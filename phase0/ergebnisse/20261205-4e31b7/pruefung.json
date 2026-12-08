@@ -1,0 +1,16 @@
+{
+  "batches_mit_wiedergeprueften_quittungen": 563,
+  "logische_testabschluesse_dieser_batches": 18479,
+  "wiedergepruefte_kontrollen": [
+    "SHA-256 und Node-IDs",
+    "vollständige Pflichtartefakte",
+    "Wiederanlieferung nach verlorenem ACK",
+    "beschädigter Snapshot",
+    "sieben Pytest-Ergebnistypen",
+    "282 native Tests und 236 Subtests",
+    "128/512 MiB und Disk-Neustart im Gast",
+    "1.800 Sekunden Lernschwelle"
+  ],
+  "messzeilen_im_register": 1186,
+  "definition": "Warmups, separate Kontrollversuche und eigenständige Referenzprozesse zählen nicht als quittierte Vergleichsbatches."
+}

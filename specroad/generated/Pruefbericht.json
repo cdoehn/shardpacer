@@ -1,0 +1,140 @@
+{
+  "gegenstand": "Prüfung der ShardPacer-Spezifikation und ihres Änderungsentwurfs",
+  "pruefung_von_utc": "2026-12-05T19:43:56.612745Z",
+  "pruefung_bis_utc": "2026-12-05T19:47:21.408988Z",
+  "ausfuehrung": {
+    "host": "elitedesk2",
+    "python": "CPython 3.14.4",
+    "specroad_version": "0.2.0",
+    "git_head": "ff304e1e402502dbbbe2dc60125b613b3812cacd",
+    "arbeitsstand": "specroad-apply einschließlich lokaler CLI-Änderungen",
+    "code_verzeichnis": "src/specroad",
+    "code_dateien": 1193,
+    "code_sha256": "34645098bea15d2b934c0b7019488e417331854cdcaa311d7f5e65231b063cdf",
+    "code_hashverfahren": "Je Datei in relativer Pfadreihenfolge: UTF-8-Pfad, Nullbyte, binärer SHA-256 des Inhalts. SHA-256 über die Folge. Python-Bytecode ist ausgenommen."
+  },
+  "projekt": {
+    "name": "ShardPacer",
+    "schema": "0.2.0",
+    "projekt_id": "8041837c-66c7-42ed-8166-d69a7769d6ac",
+    "hauptdokument": "SR-DOC-7Y83HF8RKFKTQ5B7GM467H5GNF",
+    "vorschlags_id": "SR-PROP-0YF9KSTAZH6EK3R8H9FHZHQVMF",
+    "vorschlagsstatus": "draft",
+    "operationen": 203,
+    "vorschlagsdatei_sha256": "e7e8ba805f2001929252d4ee871a38acdccd2fbd66e79ccad4db286a78bffe8d",
+    "freigabe": false
+  },
+  "quellenabgleich": {
+    "source_sha256": "1086ed2befe7afb27634fb63551db7b5d527d82a777ad480e657c7e1f40fb3a5",
+    "source_lines": 547,
+    "headings": 31,
+    "checked_nonempty_source_lines": 427,
+    "original_criteria": 74,
+    "criteria_with_requirement": 74,
+    "source_links_as_text": 10,
+    "source_code_fences": 5,
+    "counts": {
+      "document": 1,
+      "source": 1,
+      "requirement": 17,
+      "section": 32,
+      "test": 74,
+      "content_block": 53
+    },
+    "relations": {
+      "contains": 85,
+      "derived_from": 17,
+      "verified_by": 115,
+      "references": 91
+    }
+  },
+  "zielrekonstruktion": {
+    "native_artifact_documents_byte_identical": 178,
+    "native_source_files_byte_identical": 183,
+    "basis_matches": true,
+    "target_matches": true
+  },
+  "pruefungen": {
+    "validate --strict": {
+      "exitcode": 0,
+      "status": "success",
+      "umfang": "loaded_model",
+      "vollstaendig": true,
+      "checked_artifacts": 178,
+      "diagnostic_count": 0,
+      "diagnostics_by_severity": {
+        "error": 0,
+        "info": 0,
+        "warning": 0
+      }
+    },
+    "proposal validate": {
+      "exitcode": 0,
+      "bestanden": true,
+      "umfang": "proposal_structure_and_applicability",
+      "result_sha256": "c8408c8bbc6ada5abf4ebd85900048f05cdee81c469c395e56cd7e7a090e2a1c"
+    },
+    "proposal check": {
+      "exitcode": 0,
+      "bestanden": true,
+      "vollstaendige_semantische_pruefung": true,
+      "laufzeit_sekunden": 206.43,
+      "ausgangsmodell_gueltig": true,
+      "zielmodell_gueltig": true,
+      "zielartefakte": 178,
+      "lint_diagnosen": 0,
+      "gepruefte_auswirkungen": 178,
+      "audit_warnungen": 616,
+      "warncode": "SRV025",
+      "ursache": "Offenes Review von 308 verschiedenen Beziehungen.",
+      "result_sha256": "b41a47aef2acb1d33c831701109a28ee5b721130222f31b36a2ac4e44de1d6d2",
+      "basis_spezifikationsumfang_sha256": "0fa442db3de6d89749608a62ae25dc5a01b3cc4253ea25a438155db80ffb1fac",
+      "ziel_spezifikationsumfang_sha256": "0db11bf089492831dfc343ff6ac3683da9902eb8e8321d2b102e4d2e43c65927"
+    },
+    "query": {
+      "anforderungen": 17,
+      "testszenarien": 74
+    },
+    "trace SP-12": {
+      "kriterien": [
+        "AK-07",
+        "AK-09",
+        "AK-64",
+        "AK-65",
+        "AK-66",
+        "AK-67",
+        "AK-68",
+        "AK-69"
+      ],
+      "quellverweise": 1
+    },
+    "project inspect": {
+      "exitcode": 5,
+      "inventar": {
+        "content_block": 53,
+        "document": 1,
+        "requirement": 17,
+        "section": 32,
+        "source": 1,
+        "test": 74
+      },
+      "diagnosen": {
+        "VALIDATION_UNAVAILABLE": 3
+      }
+    },
+    "proposal create (Standard-CLI)": {
+      "exitcode": 7,
+      "meldung": "proposal_host_authority_required"
+    }
+  },
+  "lesefassungen": {
+    "ShardPacer.html": {
+      "bytes": 134136,
+      "sha256": "21aed123534bcaddd512ac251a307652dd0aa53fc49b1749348c630af9165ebc"
+    },
+    "ShardPacer.md": {
+      "bytes": 128094,
+      "sha256": "ab43cbad7af6ef5a68201e968847548fc8c47ad70f1264f835ac0fcc6eba9992"
+    }
+  }
+}

@@ -1,0 +1,124 @@
+{
+  "matched_unique": 57,
+  "phase_pairs": 109,
+  "native_completed": 10,
+  "represented_families_fraction": 0.7081379054169817,
+  "missing_entire_strata_s": 67412.733288146,
+  "baseline_worker_h": 64.15961371571944,
+  "within_measured_strata": {
+    "catalog_fraction": -0.010066385814369826,
+    "worker_minutes": -38.75132552180195
+  },
+  "missing_draws_zero": {
+    "catalog_fraction": -0.0040524799597551125,
+    "worker_minutes": -15.600332928514938
+  },
+  "sensitivity_missing_mean_plusminus_5pct": {
+    "catalog_fraction": 0.014593104729150914,
+    "worker_minutes": 56.177277740121674
+  },
+  "sensitivity_missing_mean_plusminus_10pct": {
+    "catalog_fraction": 0.029186209458301828,
+    "worker_minutes": 112.35455548024335
+  },
+  "conditional_strata_bootstrap_fixed_missing_zero": [
+    {
+      "catalog_fraction": -0.025678757239362374,
+      "worker_minutes": -98.85234871063344
+    },
+    {
+      "catalog_fraction": 0.004500164553039651,
+      "worker_minutes": 17.323729162811834
+    }
+  ],
+  "observed_repeated_draw_holdout_threshold10_no_credit_others": {
+    "catalog_fraction": 0.0008800878752692537,
+    "worker_minutes": 3.3879658867898153
+  },
+  "threshold10_heldout_available": 52,
+  "prefix": {
+    "elitedesk1": {
+      "disk": 60.289,
+      "ram": 56.233,
+      "effect": 0.06727595415415755
+    },
+    "elitedesk2": {
+      "ram": 62.308,
+      "disk": 60.341,
+      "effect": -0.032598067648862195
+    }
+  },
+  "capacity": [
+    {
+      "mode": "ram",
+      "elapsed": 9.839374,
+      "peak_MiB": 128.0,
+      "result": 1,
+      "out_of_space": true
+    },
+    {
+      "mode": "disk",
+      "elapsed": 26.670821,
+      "peak_MiB": 411.3359375,
+      "result": 0,
+      "out_of_space": false
+    }
+  ],
+  "grosslauf_scenarios": {
+    "1": 84.59187327856,
+    "5": 422.9593663928,
+    "10": 845.9187327856
+  },
+  "duration_1pct_minutes": 38.49576822943167,
+  "direct_sample_h": 0.8894701974058333,
+  "classes": {
+    "tiny": {
+      "hits": 28,
+      "planned": 28,
+      "weight_h": 0.24152392906388914,
+      "effect": -0.05825580404976637
+    },
+    "short": {
+      "hits": 16,
+      "planned": 16,
+      "weight_h": 5.425204991288048,
+      "effect": 0.0372588627939134
+    },
+    "medium": {
+      "hits": 8,
+      "planned": 12,
+      "weight_h": 10.586176351198342,
+      "effect": -0.00036660057748367917
+    },
+    "matrix": {
+      "hits": 0,
+      "planned": 3,
+      "weight_h": 11.618538016045,
+      "effect": null
+    },
+    "longother": {
+      "hits": 1,
+      "planned": 7,
+      "weight_h": 6.73204459211722,
+      "effect": 0.012560680365103383
+    },
+    "low": {
+      "hits": 0,
+      "planned": 2,
+      "weight_h": 4.6989808469425,
+      "effect": null
+    },
+    "proposal": {
+      "hits": 4,
+      "planned": 8,
+      "weight_h": 22.44827590538778,
+      "effect": -0.04074256699685999
+    },
+    "transport": {
+      "hits": 0,
+      "planned": 3,
+      "weight_h": 2.408240383719722,
+      "effect": null
+    }
+  }
+}

@@ -1,0 +1,23 @@
+[
+  {
+    "host": "elitedesk",
+    "disk_removed": true,
+    "ram_removed": true,
+    "private_ssh_removed": true,
+    "private_listener_closed": true
+  },
+  {
+    "host": "elitedesk1",
+    "disk_removed": true,
+    "ram_removed": true,
+    "private_ssh_removed": true,
+    "private_listener_closed": true
+  },
+  {
+    "host": "elitedesk2",
+    "disk_removed": true,
+    "ram_removed": true,
+    "private_ssh_removed": true,
+    "private_listener_closed": true
+  }
+]
