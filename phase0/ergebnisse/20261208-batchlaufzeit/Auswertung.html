@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>ShardPacer · Wie ein Batch schneller fertig wird</title><style>
+:root { color-scheme:light dark; font-family:system-ui,sans-serif; line-height:1.55; }
+body { max-width:76rem; margin:clamp(1.25rem,4vw,3.5rem) auto; padding:0 clamp(1rem,4vw,3rem); }
+h1,h2 { line-height:1.2; text-wrap:balance; } h1 { font-size:clamp(1.7rem,4vw,2.7rem); }
+h2 { margin-top:2.2rem; } p,li { max-width:80ch; } li+li { margin-top:.65rem; }
+a { text-underline-offset:.18em; } code { overflow-wrap:anywhere; } .scroll { overflow-x:auto; }
+table { border-collapse:collapse; font-variant-numeric:tabular-nums; min-width:36rem; }
+th,td { padding:.48rem .7rem; border-bottom:1px solid #88969b; text-align:right; }
+th:first-child,td:first-child { text-align:left; } th { vertical-align:bottom; }
+@media print { body { max-width:none; margin:0; } .scroll { overflow:visible; } table { min-width:0; } }
+</style></head>
+<body><main><h1 id="shardpacer-wie-ein-batch-schneller-fertig-wird">ShardPacer · Wie ein Batch schneller fertig wird</h1>
+<p><strong>Messung vom 8. Dezember 2026.</strong> Den größten wiederholbaren Gewinn brachte eine frische, batchgebundene Pytest-Sitzung je belegtem Slot, die mehr als ein Transportpaket abarbeiten darf. Bei 282 SpecRoad-Tests sank die Zeit mit dauerhafter Startfreigabe und Einzelbestätigung von <strong>3,29 auf 1,57 Sekunden</strong>. Der Vorteil blieb mit vorbereitetem Projektbytecode messbar. Die anschließende Wahl der Verteilung hängt davon ab, wie gut sich die Arbeit im Voraus vorhersagen lässt. <a href="messwerte.csv">Alle Einzelmessungen</a></p>
+<h2 id="paketgroe-sitzungsdauer-und-nachfordern">Paketgröße, Sitzungsdauer und Nachfordern</h2>
+<p>Zeiten in Sekunden bis zum letzten bestätigten Pflichtresultat. Jede Zelle ist der Median aus fünf Läufen. Alle vier Varianten führten dieselben Tests aus und bestätigten jedes Ergebnis dauerhaft.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Paketgröße und Sitzungsdauer"><table data-study="true">
+<thead>
+<tr>
+<th>Testauswahl</th>
+<th style="text-align: right;">Frischer Prozess je 24er-Paket</th>
+<th style="text-align: right;">Eine Sitzung auf einem Runner</th>
+<th style="text-align: right;">Feste Verteilung auf drei Runner nach Laufzeit</th>
+<th style="text-align: right;">Drei Runner mit Nachschub nach Testanzahl</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>12 kurze SpecRoad-Tests</td>
+<td style="text-align: right;">0,20</td>
+<td style="text-align: right;">0,20</td>
+<td style="text-align: right;">0,19</td>
+<td style="text-align: right;">0,19</td>
+</tr>
+<tr>
+<td>282 SpecRoad-Tests</td>
+<td style="text-align: right;">3,09</td>
+<td style="text-align: right;">2,38</td>
+<td style="text-align: right;">1,48</td>
+<td style="text-align: right;">1,52</td>
+</tr>
+<tr>
+<td>Dieselben 282, ein Runner wird langsamer</td>
+<td style="text-align: right;">3,73</td>
+<td style="text-align: right;">2,38</td>
+<td style="text-align: right;">4,54</td>
+<td style="text-align: right;">1,99</td>
+</tr>
+<tr>
+<td>64 SpecRoad-Transaktionstests</td>
+<td style="text-align: right;">13,20</td>
+<td style="text-align: right;">18,54</td>
+<td style="text-align: right;">6,94</td>
+<td style="text-align: right;">8,37</td>
+</tr>
+<tr>
+<td>18 rechenintensive Tests</td>
+<td style="text-align: right;">5,56</td>
+<td style="text-align: right;">5,56</td>
+<td style="text-align: right;">1,95</td>
+<td style="text-align: right;">2,02</td>
+</tr>
+<tr>
+<td>66 gemischte Tests mit 12 MiB Pflichtartefakten</td>
+<td style="text-align: right;">0,70</td>
+<td style="text-align: right;">0,90</td>
+<td style="text-align: right;">0,50</td>
+<td style="text-align: right;">0,60</td>
+</tr>
+</tbody>
+</table></div>
+<p>Für den Vergleich wurde die 24er-Paketierung aus der früheren Machbarkeitsstudie erneut gemessen. Ein freier Slot übernimmt das nächste Paket in Einreichreihenfolge. Bei 282 Tests entstehen 12 Pytest-Starts. Bei 12 oder 18 Tests erhält ein einziger Slot das gesamte Paket. Die feste Drei-Runner-Variante verteilt zuvor die voraussichtlich längsten Tests auf den jeweils am frühesten verfügbaren Slot und startet auf jedem belegten Slot einmal Pytest. Bei den 18 CPU-Tests entsteht der große Gewinn durch die Verteilung auf drei Worker. Bei den zwölf kurzen Tests liegen Solo und die schnelleren verteilten Varianten nur Millisekunden auseinander. <a href="versuchscode.tar.gz">Vergleichsvarianten im Versuchscode</a></p>
+<p>Die Sitzungsgrenze lässt sich vom bloßen Vorplanen trennen. Bei den 282 Tests brauchte die feste Verteilung mit weiterhin höchstens 24 Tests je Sitzung <strong>3,61 s</strong>, mit derselben Vorverteilung und durchgehenden Sitzungen <strong>1,48 s</strong>. Eine zusätzliche Gruppierung nach Quellmodul verringerte die über die Slots summierten Modul-Collections von 27 auf 9. Im gepaarten Zusatzvergleich sank die Zeit von <strong>1,48 auf 1,17 s</strong>. Bei den Transaktionstests kostete die Modulgruppierung 7,97 s gegenüber 6,94 s mit gleichmäßigerer Verteilung nach Laufzeit. <a href="messbelege.tar.gz">Einzelmessungen und Referenzdaten</a></p>
+<h2 id="welche-verteilung-sich-im-betrieb-lohnt">Welche Verteilung sich im Betrieb lohnt</h2>
+<p>In der folgenden Reihe erhielt jeder unabhängige Test unmittelbar vor dem Setup eine eigene, dauerhaft registrierte Startfreigabe über SSH. Ein Pflichtverbund erhielt die gemeinsame Freigabe am Gruppenanfang. Damit ist der Zeitvergleich näher am vorgesehenen Produktpfad.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Startfreigabe je Test"><table data-study="true">
+<thead>
+<tr>
+<th>Testauswahl</th>
+<th style="text-align: right;">24er-Pakete</th>
+<th style="text-align: right;">Feste Laufzeitverteilung</th>
+<th style="text-align: right;">Nachfordern nach Anzahl</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>282 SpecRoad-Tests</td>
+<td style="text-align: right;">3,29</td>
+<td style="text-align: right;">1,69</td>
+<td style="text-align: right;">1,57</td>
+</tr>
+<tr>
+<td>Dieselben 282, ein Runner wird langsamer</td>
+<td style="text-align: right;">3,85</td>
+<td style="text-align: right;">4,80</td>
+<td style="text-align: right;">2,05</td>
+</tr>
+</tbody>
+</table></div>
+<p>Bei der künstlichen Bremsung um 25 ms je Test auf einem Runner gewann das Nachfordern gegen die feste Vorverteilung in <strong>allen fünf Paaren</strong>. Es wurden ausschließlich noch unbegonnene Pflichtversuche zugeteilt. Der Gewinn entstand ohne Wiederholung oder Beschleunigungskopie. Für einen unbekannten Testplan wurde das Nachfordern auch in regulärer Collection-Reihenfolge ganz ohne frühere Einzellaufzeiten ausprobiert. Es erreichte bei den ungebremsten 282 Tests 1,44 s und bei den Transaktionen 7,13 s. <a href="messwerte.csv">Messwerte</a></p>
+<p>In einer eigenen anschließenden Gegenprobe erhielten die Runner weiterhin einzelne Startfreigaben. Bei der festen Modulzuordnung wurden große Module aufgeteilt, sobald ihre erwartete Laufzeit den Zielanteil eines Runners überstieg. Beim dynamischen Nachfordern packte eine Variante bis zu 16 Einheiten nach Anzahl. Die andere verwendete die erwartete Restarbeit geteilt durch das Sechsfache der Slotzahl als Zeitrichtwert, mit mindestens 5 ms und höchstens 32 unabhängigen Tests pro Antwort. Eine lange unteilbare Einheit bekam ihr eigenes Paket. Das sind Versuchsparameter.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Vergleich der Nachforderung"><table data-study="true">
+<thead>
+<tr>
+<th>Testauswahl</th>
+<th style="text-align: right;">Feste Zuteilung nach Modul und Laufzeit</th>
+<th style="text-align: right;">Nachfordern nach Anzahl</th>
+<th style="text-align: right;">Nachfordern nach erwarteter Laufzeit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>282 SpecRoad-Tests</td>
+<td style="text-align: right;">1,37</td>
+<td style="text-align: right;">1,58</td>
+<td style="text-align: right;">1,59</td>
+</tr>
+<tr>
+<td>Dieselben 282, ein Runner wird langsamer</td>
+<td style="text-align: right;">4,25</td>
+<td style="text-align: right;">2,06</td>
+<td style="text-align: right;">1,94</td>
+</tr>
+<tr>
+<td>64 SpecRoad-Transaktionstests</td>
+<td style="text-align: right;">8,16</td>
+<td style="text-align: right;">8,42</td>
+<td style="text-align: right;">6,88</td>
+</tr>
+</tbody>
+</table></div>
+<p>Bei den Transaktionen gewann die zeitbasierte Paketbildung in <strong>allen fünf</strong> direkten Vergleichen gegen die Zuteilung nach Stückzahl. Die gewöhnliche, feste Drei-Slot-Verteilung kam in dieser Reihe auf 7,03 s. Mit warmem Projektbytecode und denselben Startfreigaben lagen die 282 Tests bei <strong>2,34 s</strong> für 24er-Pakete, <strong>1,22 s</strong> für drei fest verteilte Sitzungen, <strong>1,15 s</strong> mit Modulgruppierung und <strong>1,15 s</strong> für zeitbasierte Nachforderung. Auf jedem Rechner lagen 1.202 vorbereitete Bytecodedateien. Das originale SpecRoad-<code>conftest.py</code> schaltet das Schreiben von Bytecode ab. Deshalb wurde der Cache vor der Zeitmessung auf einer eigenen Snapshot-Kopie vorbereitet. Ein regulärer Collection-Lauf mit dem originalen <code>conftest.py</code> bestätigte anschließend echte Cachetreffer für alle neun umgeschriebenen Testmodule. In den übrigen Reihen war das Schreiben neuer Projekt-Bytecodes deaktiviert. Installierte Paket- und Standardbibliotheks-Bytecodes standen zur Verfügung. <a href="messbelege.tar.gz">Bytecode-Beleg und Rohdaten</a></p>
+<h2 id="wie-viele-maschinen-helfen">Wie viele Maschinen helfen?</h2>
+<p>Bei identischer Verteilung, drei gleichzeitig laufenden Pytest-Prozessen, SSH sowie dauerhafter Start- und Ergebnisbestätigung beeinflusste auch die Platzierung die Zeit. Bei 282 SpecRoad-Tests erreichten drei Slots auf <strong>einem Rechner 1,92 s</strong>, je ein Slot auf <strong>drei Rechnern 1,69 s</strong>. Bei den CPU-Tests waren es 2,13 und 2,00 s, bei der Mischlast 0,63 und 0,60 s. Der große Sprung bei der CPU-Last entstand bereits durch parallele Worker. Für den zusätzlichen Hostnutzen zählen die tatsächliche Last und die Kapazität des jeweiligen Rechners. <a href="messwerte.csv">Topologiemessungen</a></p>
+<p>Die Laufzeitdatenbank von SpecRoad erklärt, warum eine feste Testanzahl schlecht zur Arbeit passt. Von 5.570 vollständig erfolgreichen Versuchen auf den drei Studienrunnern in Lauf 798 brauchten <strong>3.904 weniger als 100 ms</strong>. Die <strong>557 langsamsten Tests</strong> verursachten <strong>57,6 %</strong> der summierten Setup-, Call- und Teardown-Zeit. Die Prozentwerte beschreiben aufsummierte Testzeit. Eine Prognose für die Gesamtdauer der parallelen Suite erfordert zusätzlich deren Slotbelegung und Sitzungskosten. <a href="messbelege.tar.gz">Datenbankauswertung und Herkunft</a></p>
+<h2 id="vorschlag-fur-die-spezifikation">Vorschlag für die Spezifikation</h2>
+<ol>
+<li><strong>Zuerst die Sitzungsgrenze präzisieren.</strong> „Ein belegter Slot darf seine frische Pytest-Sitzung für weitere kompatible Tests desselben Batches und Snapshots über Transportblockgrenzen hinweg fortführen. Für jeden Einzelstart bzw. zwingenden Gruppenstart prüft der Server die aktuelle Freigabe. Der Adapter erhält Fixture-Lebensdauer, Schreibisolation, Einzelbestätigung und geprüften Cleanup.“ Die bestehende Freigabe für gemeinsame Sessions und die Regeln für Transportblöcke sind der geeignete Ort. <a href="../../../specroad/generated/ShardPacer.html#sp-03-08">SP-03.08</a> · <a href="../../../specroad/generated/ShardPacer.html#sp-04-02">SP-04.02</a></li>
+<li><strong>Den Restplan in erwarteter Zeit bemessen.</strong> Bei gut bekannten Zeiten darf der Scheduler einen günstigen Laufzeitplan samt Modullokalität vorgeben. Weicht die tatsächliche Geschwindigkeit ab, sollen freie geeignete Runner unbegonnene Einheiten nachfordern können. Die erwartete Restdauer, die erneuten Start- und Collection-Kosten und die Kosten des Nachforderns bestimmen die Paketgröße. Ohne Daten bleibt die reguläre Verteilung mit kleinen, nachforderbaren Einheiten möglich. Die automatische Umschaltung zwischen beiden Strategien ist ein aus den Einzelvergleichen abgeleiteter Vorschlag. <a href="../../../specroad/generated/ShardPacer.html#sp-10-02">SP-10.02</a> · <a href="../../../specroad/generated/ShardPacer.html#sp-10-06">SP-10.06</a></li>
+<li><strong>Zwei Abnahmefälle machen den Unterschied prüfbar.</strong> Ein Batch mit vielen kurzen kompatiblen Tests überquert mehrere Transportblockgrenzen. Die Prüfung zählt Pytest-Starts und vergleicht alle Resultate mit direktem Pytest. In einem zweiten Lauf wird ein Runner nach dem Start gebremst. Ein freier Runner übernimmt noch unbegonnene Arbeit, eine vorgegebene Gruppe bleibt zusammen und ein inzwischen höher priorisierter Batch erhält an der nächsten sicheren Grenze die gültige Startfreigabe. Die Abnahme erfasst die Zeit bis zur letzten dauerhaften Bestätigung. <a href="../../../specroad/generated/ShardPacer.html#sp-03-13">Gruppenvertrag</a> · <a href="../../../specroad/generated/ShardPacer.html#sp-01-07">Live-Freigabe</a></li>
+</ol>
+<p>Die Versuchsreihe umfasst <strong>350 gemessene Batchläufe</strong> und insgesamt <strong>373 Batches</strong> mit Referenz- und Gruppenkontrollen. Die erneut geöffnete SQLite-Datenbank enthielt <strong>61.823 geprüfte Einzelergebnisse</strong> und <strong>258 Pflichtdateien</strong> mit zusammen 516 MiB. Bei den 282er-Läufen stimmten zusätzlich alle <strong>236 Subtest-Ausgänge</strong> je Batch. <a href="messwerte.csv">Einzelmessungen</a> · <a href="messbelege.tar.gz">Integritäts- und Rohbelege</a></p>
+<h2 id="was-tatsachlich-gemessen-wurde">Was tatsächlich gemessen wurde</h2>
+<p>Der Python-Messprototyp verteilte vom ersten Studienrechner aus echte Pytest-Aufrufe über bestehende, schlüsselgeprüfte SSH-Verbindungen. Der Steuerungsserver des Produkts ist in Rust vorgesehen. Die Stoppuhr begann vor der Annahmebuchung und der Verteilung der bereits aufgelösten Auswahl. Sie endete, sobald der Server das letzte benötigte Einzelergebnis einschließlich aller Pflichtbytes in SQLite 3 dauerhaft gespeichert und sein ACK auf den SSH-Kanal geschrieben hatte. Bis zu 16 Einzelergebnisse konnten parallel auf ihre Bestätigung warten. Jede Bestätigung hatte eine eigene Transaktion mit WAL und <code>synchronous=FULL</code>. Auch die Zeit bis zur vollständigen Bereinigung aller Sessions ist pro Lauf erfasst. <a href="messwerte.csv">Einzelmessungen</a></p>
+<p>Alle drei Rechner hatten einen Core i7-8700 mit sechs physischen Kernen. Python 3.14.4 und Pytest 9.2.0 liefen als gewöhnlicher Benutzer mit privaten Schreibbereichen auf ext4. Der Steuerungsrechner war zugleich Runner. Die Programme verwendeten einen warmen Snapshot, eine installierte Umgebung und bestehende SSH-Verbindungen. Start des frischen Python-Prozesses, Importe, erneute Collection der benötigten Module, Testausführung, Ergebnistransfer und dauerhafte Bestätigung lagen innerhalb der Messung. Die erstmalige Übertragung des Snapshots, Installation und Auflösung des Auftragsmanifests liegen davor. In der Verteilungsreihe hatte jeder Rechner einen freien Slot. In der Topologiereihe lagen dieselben drei Slots abwechselnd auf einem oder auf drei Rechnern. <a href="messbelege.tar.gz">Umgebung und Rohdaten</a></p>
+<p>Die neun SpecRoad-Module und die zwei zusätzlichen Transaktionsmodule stammen aus Git-Stand <code>ff304e1e402502dbbbe2dc60125b613b3812cacd</code>. Die Tests liefen aus unveränderten Quellen. Alle Varianten verwendeten dasselbe Adapterprofil der Machbarkeitsstudie. Der konkurrierende SpecRoad-Verteiler, das automatische Laden externer Pytest-Plugins und der Pytest-Schreibcache waren für den Vergleich ausgeschaltet. Der synthetische Mischbatch enthielt 66 CPU-, Speicher-, Datei- und Kurztests einschließlich sechs verschiedener Pflichtartefakte zu je 2 MiB. Der CPU-Batch enthielt 18 unterschiedlich lange Rechenaufgaben. <a href="messbelege.tar.gz">Eingaben, Prüfsummen und Referenzergebnisse</a></p>
+<p>Die Laufzeitgewichte stammen aus je einem separaten Referenzlauf auf jedem der drei Runner. Pro Test wurden in jedem Referenzlauf Setup, Call und Teardown addiert. Das Gewicht war der Median dieser drei Summen. Die fünf Wiederholungen einer Messreihe änderten diese Gewichte nicht. Ihre Reihenfolge war innerhalb der Wiederholungen durch einen festen Zufallsstart gemischt. Bei Einzel- und Zwei-Host-Läufen wechselte der bevorzugte Rechner. Für die Laständerung bekam jeweils ein wechselnder Runner nach der Kalibrierung pro tatsächlich dort gestarteten Test zusätzlich 25 ms Wartezeit im Setup. In zwei der fünf Solo-Läufe traf die Bremsung den ausgewählten Rechner. Die fünf Einzelwerte reichten daher von 2,36 bis 12,13 Sekunden. Der direkte Vergleich zwischen zwei Drei-Runner-Strategien hat in jeder Wiederholung denselben gebremsten Rechner. <a href="versuchscode.tar.gz">Versuchscode</a></p>
+<h2 id="bedeutung-fur-ein-beliebiges-pytest-repository">Bedeutung für ein beliebiges Pytest-Repository</h2>
+<p>Die Berichte aller ausgewählten Node-IDs wurden je Batch gegen den regulären Pytest-Ausführungsablauf auf demselben Snapshot geprüft. Dazu gehörten Setup, Call, Teardown, Subtest-Ausgänge und die Hashes der Pflichtartefakte. Ein eigener Abnahmeversuch enthielt eine vorgegebene Gruppe mit veränderlicher gemeinsamer Fixture, vorgeschriebener Reihenfolge und einem absichtlich fehlschlagenden Fixture-Abbau. Die Gruppe lief zusammen im selben Prozess. Der Fehler blieb wie im Referenzlauf dem zweiten Test zugeordnet. Ihre Einzel-ACKs warteten bis zum Gruppenende. Die Kontrollreihen mit Startfreigabe bestätigten zusätzlich jeden Einzelstart bzw. den Gruppenstart vom Server vor dem Setup über SSH und schrieben die Zuordnung dauerhaft in SQLite. <a href="versuchscode.tar.gz">Versuchscode und Kontrollfälle</a></p>
+<p>Beim Übertragen ins Produkt gelten die bestehenden Grenzen für Teilbarkeit, isolierte Schreibpfade, Fixture-Abbau, aktuelle Batch-Priorität und geprüften Cleanup. Der Versuchstreiber verwendete frische Prozesse und private Disk-Verzeichnisse je Session. Er untersuchte die ausgewählten, geprüften Kombinationen. Beliebige Projektplugins mit eigenem Ausführungsloop, konkurrierende Batches mit Live-Prioritätswechsel, Verbindungsabbrüche und die vollständige Bereinigung nach jedem Einzelversuch innerhalb einer fortgeführten Session gehören zur Produktabnahme. Die Messwerte gelten für die warmen Bedingungen des lokalen Netzes. <a href="../../../specroad/generated/ShardPacer.html#sp-03-08">Gemeinsame Sessions</a> · <a href="../../../specroad/generated/ShardPacer.html#sp-01-07">Startfreigaben</a> · <a href="../../../specroad/generated/ShardPacer.html#sp-07-02">Bereinigung</a></p>
+<p>Verwandte Verfahren sind die Lastverteilung mit <code>worksteal</code> in pytest-xdist und die Ausführung nach Fixture-Geltungsbereich in Pytest. Der gemessene Versuchstreiber verteilt noch unbegonnene Arbeit aus einer zentralen Warteschlange über SSH. Die Zeitwerte gehören zu diesem ShardPacer-Prototyp mit einzeln bestätigten Ergebnissen. <a href="https://pytest-xdist.readthedocs.io/en/stable/distribution.html">pytest-xdist zur Verteilung</a> · <a href="https://docs.pytest.org/en/stable/how-to/fixtures.html">Pytest zu Fixture-Geltungsbereichen</a></p>
+<h2 id="versuche-wiederholen">Versuche wiederholen</h2>
+<p>Das Codearchiv enthält die Startskripte für die drei freigegebenen SSH-Aliase. <code>reproduce.py</code> erwartet den vorhandenen Phase-0-Ordner, ein SpecRoad-Git-Repository mit dem angegebenen Commit und einen neuen Ausgabeordner. Es richtet kurzlebige private Arbeitsbereiche ein, prüft die Messdateien und räumt seine Ressourcen wieder ab. <code>summarize.py</code> erzeugt daraus die Tabelle. <code>history.py</code> wertet zusätzlich Lauf 798 aus der vorhandenen SpecRoad-Laufzeitdatenbank nur lesend aus. <a href="versuchscode.tar.gz">Versuchscode</a> · <a href="messbelege.tar.gz">Belege der dokumentierten Messung</a></p></main></body></html>

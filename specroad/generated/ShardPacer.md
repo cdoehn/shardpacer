@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: d965088a22f3692550867694f9aca5f2e104f17115e12e1498c0a5fcd1d48edf
+model\_root\_sha256: 28febc90edf5ca207982a71558fae11b01f14cfc1e8a12ed3a4afa15449dee18
 
 tool\_version: 0\.2\.0
 
@@ -32,7 +32,7 @@ text\_direction: auto
 
 <a id="artifact-53502d424c4f434b2d37413956454843373441564b594739534442454a303243364b44"></a>
 
-**Stand 08\.12\.2026\.** Diese Fassung berücksichtigt die Entscheidungen aus Phase 0, Batch\-Prioritäten, die Endphase von Aufträgen, wiederkehrende Tests, die Live\-Aufnahme von Runnern, unveränderte Pytest\-Repositories und optionale Testgruppen\. Hinzu kommen die Berechnung des Hostfaktors und die Anzeige der voraussichtlichen Endzeit eines Batches\. Die Fassung enthält alle fünf getroffenen Implementierungsentscheidungen, einschließlich der versionierten Kommunikation zwischen Server und Adapter und des einstellbaren Zeitbudgets je Verbesserungsrunde\.
+**Stand 08\.12\.2026\.** Diese Fassung berücksichtigt die Entscheidungen aus Phase 0, Batch\-Prioritäten, die Endphase von Aufträgen, wiederkehrende Tests, die Live\-Aufnahme von Runnern, unveränderte Pytest\-Repositories und optionale Testgruppen\. Hinzu kommen die Berechnung des Hostfaktors und die Anzeige der voraussichtlichen Endzeit eines Batches\. Die Fassung enthält alle fünf getroffenen Implementierungsentscheidungen, einschließlich der versionierten Kommunikation zwischen Server und Adapter und des einstellbaren Zeitbudgets je Verbesserungsrunde\. Diese Revision regelt die Fortführung einer Pytest\-Session über Transportblöcke und die laufzeitabhängige Nachforderung noch unbegonnener Arbeit\.
 
 **Grundlage:** Spezifikation vom 30\.11\.2026, Repository\-Stand <code>d019aaa</code>
 
@@ -229,11 +229,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Vor jedem Start prüft der Server die aktuelle Fokus\- und Plangeneration\. Ein veralteter Vorlade\- oder Startauftrag darf keinen neuen Test des zurückgestellten Batches auslösen\.
+Unmittelbar vor jedem unabhängig startbaren Test und vor Beginn einer zwingend gemeinsam auszuführenden Gruppe erteilt der Server die Startfreigabe nach Prüfung von Batch\-Rangfolge, Slot sowie aktueller Fokus\- und Plangeneration\. Das gilt auch in einer fortgeführten Session\. Die Gruppenfreigabe gilt bis zur sicheren Grenze des begonnenen Verbunds\. Nur die aktuell zulässige Zuteilung berechtigt zum Start\. Veraltete Reservierungen und bereits gepufferte Pakete verleihen kein Startrecht\.
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d363545393545414a325352504753465032473330474b30384134"></a>
 
@@ -291,7 +291,7 @@ text\_direction: auto
 - Der Server nimmt jeden Batch direkt an, speichert dessen Priorität und bestimmt die Rangfolge für Zuteilungen einschließlich des vorgezogenen Starts in der Endphase\. Er berücksichtigt die belegten Slots aller Aufträge und speichert Ergebnisse und Messwerte dauerhaft\. \(SP\-01 · SP\-01\.02 · SP\-02\)
 - Ein geeigneter Rechner kann unabhängig vom Hardwaremodell als Runner registriert werden\. Sein SSH\-Ziel muss erreichbar sein und das Zielkonto den öffentlichen Schlüssel des Steuerungsservers zulassen\. Der Server initiiert jede Verbindung per SSH\-Public\-Key\-Authentifizierung ohne interaktive Eingabe und prüft den registrierten Hostschlüssel\. Passwort\- und interaktive Anmeldung sind ausgeschlossen\. \(SP\-02\.02 · SP\-02\.03\)
 - Ein während des Betriebs neu registrierter Runner kann sofort am laufenden Batch mitarbeiten\. Nach erfolgreicher SSH\-Anmeldung und Hostschlüsselprüfung berücksichtigt der Scheduler seine freien, geeigneten Slots bei der nächsten Zuteilung\. Bestehende Versuche laufen weiter\. \(SP\-02\.09\)
-- Der Server verwendet authentifizierte SSH\-Verbindungen je Runner wieder\. Während Tests laufen, darf er pro Host **einen** kommenden Testblock in einen eigenen, begrenzten Prozess\-RAM\-Puffer übertragen\. Bereitstellung und Python\-Vorbereitung beginnen mit der Zuteilung eines freien, bereinigten Workers\. \(SP\-02\.04 · SP\-05\)
+- Der Server verwendet authentifizierte SSH\-Verbindungen je Runner wieder\. Während Tests laufen, darf er pro Host **einen** kommenden Testblock in einen eigenen, begrenzten Prozess\-RAM\-Puffer übertragen\. Erst mit der Zuteilung an einen freien, bereinigten Worker oder der bestätigten Übernahme durch eine passende Session an sicherer Grenze darf der Runner den Vorpuffer verwenden\. \(SP\-02\.04 · SP\-05\)
 - Bei freiem, bereinigtem und zugeteiltem Worker schreibt der Runner temporäre Arbeitsdateien direkt aus dem SSH\-Datenstrom an ihre Zielpfade im isolierten Disk\-Arbeitsbereich\. Fehlende unveränderliche Objekte veröffentlicht er nach der Inhaltsprüfung im gemeinsamen Disk\-Code\-Cache\. \(SP\-04\.01 · SP\-05\.01\)
 - Pro Runner\-Host ist die Anzahl gleichzeitig nutzbarer Worker\-Slots konfigurierbar\. Das Limit gilt gemeinsam für alle Batches und umfasst zusätzliche Lern\- und Beschleunigungsversuche\. Änderungen wirken live\. Beim Absenken laufen bestehende Aufgaben regulär aus, während neue Starts warten, bis unter dem neuen Limit wieder Kapazität frei ist\. \(SP\-02\.05 · SP\-02\.06\)
 - Der Server\-Host kann über SSH, etwa über localhost, als gewöhnlicher Runner registriert werden\. Er verwendet denselben Ausführungscode und dieselben Regeln für Kapazität, Messung und Bereinigung\. \(SP\-02\.07\)
@@ -1006,7 +1006,7 @@ Der Adapter liefert stabile Aufgabenidentitäten, übernimmt Vorbereitung, Ausf�
 4. **Testermittlung und Identität\.** Pytest liefert pro ausgewähltem Test eine Node\-ID für genau diese Ausführung\. Für den batchübergreifenden Vergleich liefert der Adapter zusätzlich die stabile Codequelle, den repositoryrelativen Testpfad, den logischen Sammlungs\- und Funktionspfad sowie die typisierten Parameter mit tatsächlichem Wert oder nachweislich stabiler inhaltsgebundener Kennung\. Der Server bindet diese Merkmale an den vollständigen Produkt\- und Testcodestand\. \(SP\-03\.03 · SP\-03\.04 · SP\-17\.06\)
 5. **Keine zweite Verteilungsinstanz:** **pytest\-xdist wird nicht für Scheduling oder Verteilung verwendet und ist keine benötigte Laufzeitabhängigkeit** von ShardPacer\. Der Rust\-Scheduler entscheidet selbst, welcher Host/Worker welche Tests und Testgruppen erhält, einschließlich Lernen, spekulativer Versuche, Kapazitätsgrenzen und Replanungen\. Der Pytest\-Aufruf erfolgt auf dem Zielhost lokal, z\. B\. über <code>python -m pytest</code> mit gezielt ausgewählten Node\-IDs\. Pytest führt weiterhin Testfunktionen, Fixtures, Parametrisierung, Setup, Call und Teardown aus\. Eine zwingend xdist\-spezifische Ausführungssemantik, die der Adapter nicht erhalten kann, meldet er konkret\. ShardPacer verlangt dafür keine Änderung am Checkout\. \(SP\-02\.08 · SP\-03\.05\)
 6. **Strukturierte Rückmeldungen\.** Der Adapter meldet je Test und Versuch Node\-ID, Ausgang, Fehlerdetails, Setup\-/Call\-/Teardown\-Phasen, Laufzeiten und Log\-/Artefaktreferenzen\. Subtests, Skip, XFail, XPass sowie Setup\-, Teardown\- und Collection\-Fehler sind jeweils zuordenbar\. Der Server erhält die Einzelresultate auch bei einer gemeinsamen Session oder einer teilweise bearbeiteten Gruppe\. Solange ein für den Testausgang erforderlicher Teardown aussteht, bleibt die Meldung vorläufig\. Der Adapter ordnet auch einen Fehler beim gemeinsamen Fixture\-Abbau den betroffenen Ergebnissen gemäß der Referenzausführung zu\. \(SP\-03\.06 · SP\-03\.07\)
-7. **Kompatible Sessions\.** Der Adapter kennzeichnet, welche Tests eine frische Pytest\-Session gemeinsam nutzen können, welche Fixture\-Verbünde zusammen ausgeführt werden müssen und welche Tests einen eigenen Prozess benötigen\. ShardPacer verwendet Gruppen für die nachweislich kompatiblen Tests\. Voraussetzung sind die korrekte Lebensdauer der Fixtures sowie ein überprüfbar sauberer Zustand an jeder zulässigen Testgrenze\. Unabhängig verteilbare Tests ohne Gruppenvorgabe dürfen einzeln starten\. Für vorgegebene oder fachlich notwendige Gruppen gelten die nachstehenden Regeln zum gemeinsamen Aufruf\. Erfordert die Fixture\-Semantik einen unteilbaren Verbund, muss dieser als Ganzes sicher isolierbar sein\. Andernfalls meldet der Adapter die fehlende Eignung auf diesem Runner vor dem Start\. Eine unteilbare Gruppe darf nur an ihrer sicheren Grenze unterbrochen werden\. Ein Transportblock kann mehrere getrennte Sessions enthalten\. Wiederholte Aufrufe von <code>pytest.main()</code> in einem langlebigen Prozess sind kein Ausführungsmodus\. \(SP\-03\.07 · SP\-03\.08 · SP\-03\.09\)
+7. **Kompatible Sessions\.** Der Adapter kennzeichnet, welche Tests eine frische Pytest\-Session gemeinsam nutzen können, welche Fixture\-Verbünde zusammen ausgeführt werden müssen und welche Tests einen eigenen Prozess benötigen\. ShardPacer verwendet Gruppen für die nachweislich kompatiblen Tests\. Voraussetzung sind die korrekte Lebensdauer der Fixtures sowie ein überprüfbar sauberer Zustand an jeder zulässigen Testgrenze\. Unabhängig verteilbare Tests ohne Gruppenvorgabe dürfen einzeln starten\. Für vorgegebene oder fachlich notwendige Gruppen gelten die nachstehenden Regeln zum gemeinsamen Aufruf\. Erfordert die Fixture\-Semantik einen unteilbaren Verbund, muss dieser als Ganzes sicher isolierbar sein\. Andernfalls meldet der Adapter die fehlende Eignung auf diesem Runner vor dem Start\. Eine unteilbare Gruppe darf nur an ihrer sicheren Grenze unterbrochen werden\. Ein Transportblock kann mehrere getrennte Sessions enthalten\. Umgekehrt kann ein Slot im selben Pytest\-Aufruf kompatible Arbeit desselben Batches, Snapshots und Umgebungsfingerprints aus einem Folgeblock übernehmen\. Vor jedem unabhängigen Test bzw\. zu Beginn eines zwingend gemeinsamen Verbunds holt er die aktuelle Serverfreigabe ein\. Wiederholte Aufrufe von <code>pytest.main()</code> in einem langlebigen Prozess sind kein Ausführungsmodus\. \(SP\-03\.07 · SP\-03\.08 · SP\-03\.09\)
 8. **Plugin\-Auswahl\.** Ein geprüftes Testprofil lädt alle benötigten Plugins und Fixtures explizit und kann Autoload abschalten\. Fehlt ein solcher Nachweis, gelten die Plugin\-Einstellungen des Snapshots\. Die Assertion\-Introspektion bleibt Teil des Ergebnisvertrags\. \(SP\-03\.10\)
 
 **Gemeinsamer Aufruf\.** Explizite Gruppen und zwingende Fixture\- oder Sitzungsverbünde werden bei Überschneidung vereinigt\. Die Gruppe belegt einen Slot bis zum sicheren Gruppenende\. Ihre Mitglieder teilen einen Pytest\-Prozess, ihre reguläre Reihenfolge und den für die Session benötigten Zustand\. Lernläufe, Kopien und Wiederholungen dürfen kein gruppengebundenes Mitglied einzeln starten\. Unbeteiligte Tests bleiben nach Batch\-Rangfolge verteilbar\. Ist die gemeinsame Ausführung auf einem Runner nachweislich unvereinbar mit der nötigen Umgebung oder Isolation, meldet der Adapter dort den Grund vor dem Start\. \(SP\-03\.09 · SP\-03\.11 · SP\-03\.13\)
@@ -1171,11 +1171,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Zur Beschleunigung darf der Adapter unabhängig verteilbare Tests bei kompatiblen Fixtures und sauberem Zustand an den zulässigen Testgrenzen in einer frischen Pytest\-Session bündeln\. Ohne solche Freigabe laufen sie einzeln\. Für vorgegebene und fachlich notwendige Gruppen gelten die Grenzen ihres gemeinsamen Aufrufs\.
+Der Adapter unterstützt auf einem belegten Slot eine frische Pytest\-Session, die einen einzelnen Batch, Snapshot und Umgebungsfingerprint bindet\. Begünstigt die Fortführung den erwarteten Batchabschluss, führt er weitere freigegebene, nachweislich kompatible Tests über Transportblockgrenzen hinweg im selben Pytest\-Aufruf aus\. Er erhält die reguläre Fixture\-Lebensdauer, isolierte Versuchsschreibdaten, Einzelergebnisse und den geprüften sauberen Zustand an jeder zulässigen Testgrenze\. Ein unabhängig verteilbarer Test ohne Kompatibilitätsfreigabe läuft im eigenen Prozess\. Vorgegebene oder fachlich notwendige Gruppen behalten ihren gemeinsamen Aufruf\.
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d343541564337445451354d5846474e4d5043434657425156324a"></a>
 
@@ -1265,7 +1265,7 @@ Die Mitglieder einer beim Einreichen vorgegebenen oder vom Adapter als zwingend 
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d374a35385939343048385234584734504d50475a353232573953"></a>
 
@@ -1399,7 +1399,7 @@ Nach dem Einzel\-ACK entfernt und prüft der Runner die ausschließlich dem Vers
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d35315746504d4e46434545514547333053574b4a33315a394a42"></a>
 
@@ -1417,7 +1417,7 @@ Die Freigabe vergleicht die gemeldete Belegungs\-ID atomar mit der aktuellen\. A
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d32414750434747374d4737433530513246323434333253465a51"></a>
 
@@ -1529,13 +1529,13 @@ text\_direction: auto
 
 1. **Blockbildung\.** Ein Block besitzt Block\-ID, Repository\-/Snapshot\-ID, ausgewählte Node\-IDs, Umgebungsverweis und ein Manifest mit Dateipfaden, Inhalts\-Hashes und Größen\. Rust bildet Blöcke für denselben Zielhost anhand der erwarteten Laufzeit, Paketgröße, vorhandener Inhalte, Fixture\-Grenzen und noch verteilbarer Arbeit\. Auch bei kleinen Restmengen sollen geeignete Slots sinnvoll ausgelastet werden\. \(SP\-04\)
 2. **Produkt\- und Testcode\.** Das Manifest referenziert die unveränderlichen Inhalte im gemeinsamen Disk\-Code\-Cache des Zielhosts\. Über SSH werden nur fehlende Inhaltsobjekte übertragen\. Mehrere Revisionen und Repositories können denselben Host und identische verifizierte Objekte nutzen\. Die Bindung an den konkreten Snapshot und die passende Python\-Umgebung gilt für jeden Versuch\. \(SP\-06 · SP\-06\.02 · SP\-06\.03\)
-3. **SSH\-Transport und Worker\-Vorbereitung\.** Beim Vorladen empfängt Rust Bytes und Manifest im begrenzten Host\-RAM\-Puffer\. Erst nach Zuteilung eines freien, bereinigten Workers prüft und veröffentlicht der Runner die fehlenden Snapshot\-Objekte\. Er entpackt die Arbeitsdateien aus dem Puffer oder direkt aus dem SSH\-Strom in den Disk\-Arbeitsbereich\. Darauf folgt die Python\-/Pytest\-Vorbereitung\. Der Datenstrom wird stückweise mit Flusskontrolle verarbeitet\. Archivpfade und Symlinks dürfen Schreibzugriffe ausschließlich innerhalb des zugewiesenen Bereichs erlauben\. \(SP\-04\.01 · SP\-05\.01\)
-4. **Blöcke nach Platzbedarf aufteilen\.** Überschreitet ein teilbarer Block die konfigurierte Paketgröße oder reicht der tatsächlich freie Platz für seine Bereitstellung nicht aus, bildet der Dispatcher kleinere Blöcke unter Beachtung der Fixture\- und Sitzungsgrenzen\. Bereits vorhandene Snapshot\-Objekte werden gemeinsam gelesen und benötigen beim Bereitstellen keinen zusätzlichen Platz\. \(SP\-04\.02\)
+3. **SSH\-Transport und Worker\-Vorbereitung\.** Beim Vorladen empfängt Rust Bytes und Manifest im begrenzten Host\-RAM\-Puffer\. Ein freier, bereinigter Worker oder eine bereits gebundene Session an sicherer Grenze erhält die Zuteilung\. Erst dann prüft und veröffentlicht der Runner die fehlenden Snapshot\-Objekte\. Bereits geprüfte Snapshot\-Inhalte und die gültige Collection einer passenden Session bleiben nutzbar\. Er entpackt die Arbeitsdateien aus dem Puffer oder direkt aus dem SSH\-Strom in den Disk\-Arbeitsbereich\. Darauf folgt die Python\-/Pytest\-Vorbereitung\. Der Datenstrom wird stückweise mit Flusskontrolle verarbeitet\. Archivpfade und Symlinks dürfen Schreibzugriffe ausschließlich innerhalb des zugewiesenen Bereichs erlauben\. \(SP\-04\.01 · SP\-05\.01\)
+4. **Blöcke nach Platzbedarf aufteilen\.** Überschreitet ein teilbarer Block die konfigurierte Paketgröße oder reicht der tatsächlich freie Platz für seine Bereitstellung nicht aus, bildet der Dispatcher kleinere Blöcke unter Beachtung der Fixture\- und Sitzungsgrenzen\. Bereits vorhandene Snapshot\-Objekte werden gemeinsam gelesen und benötigen beim Bereitstellen keinen zusätzlichen Platz\. \(SP\-04\.02\) Die Paketgrenzen beschränken den Transport\. Eine kompatible Sitzung kann nach erneuter Freigabe den nächsten Block auf demselben Slot übernehmen\. \(SP\-03\.08\)
 5. **Ausführung und Einzelmessungen:** Ein empfangener Block stellt Dateien und die Liste der geplanten Tests bereit\. Der Rust\-Runner kontrolliert die Ausführung und gibt den im Block enthaltenen Tests weiterhin **einzeln nachweisbare** Status, Zeiten und Ergebnisse\. Wo die Isolation es zulässt, darf eine gemeinsame Pytest\-Session den Python\-Startoverhead reduzieren\. Andernfalls reduziert die Blockübertragung nur den Transport\-/Vorbereitungs\-Overhead, während einzeln verteilbare Tests separat gestartet werden\. Der Server darf Gruppenzeiten nicht mit individuellen Testlaufzeiten verwechseln; Paketierungs\-, SSH\-, Entpack\-, Python\-Start\- und Teardown\-Zeiten bleiben gesondert messbar\. \(SP\-04\.03\)
 6. **Inkrementelle Verteilung\.** Blockgrenzen erhalten die Möglichkeit, noch nicht begonnene Ausführungseinheiten bei geänderter Laufzeit, Kapazität oder Batch\-Priorität neu zuzuordnen\. Je Host kann während der Ausführung ein kommender Block im SSH\-Puffer liegen\. Bei Planwechsel wird seine Bindung erneut geprüft\. Bei Teilbearbeitung werden bestätigte Einzelresultate übernommen\. Für offene Tests wird vor einem neuen Versuch der tatsächliche Stand des alten Versuchs abgeglichen\. \(SP\-04\.04 · SP\-05\.03\)
-7. **Konfigurierbare Gruppierung:** Blockbildung ist eine reguläre Funktion mit konfigurierbaren Grenzen für **Tests je Block**, **Paketgröße** und optional eine **geschätzte Blocklaufzeit**\. Die erste Version braucht keinen selbstlernenden Parameter\-Tuner: Der Scheduler verwendet feste, überprüfbare Regeln und zeigt die Transport\-/Gruppierungskosten in der Messdatenbank\. Bei expliziter Einzeltest\-Auswahl kann ein Block aus nur einem Test bestehen\. \(SP\-04\.02\)
+7. **Nachschub und Transportgrenzen\.** Testzahl und Nutzbytes begrenzen jedes Transportpaket\. Für die Zuteilung bemisst der Scheduler den Nachschub nach erwarteter Restdauer, freien geeigneten Slots und Aufwand für Start, Collection und Nachforderung\. Ein konfigurierter Zeitrichtwert ergänzt diese Berechnung\. Ohne vergleichbare Messdaten bleibt teilbare Arbeit in kleinen Einheiten für weitere Slots nachforderbar\. Pflichtgruppen bleiben ganz\. Der Scheduler zeichnet die Kosten getrennt von den individuellen Testzeiten auf\. \(SP\-04\.02 · SP\-10\.07\)
 8. **Keine Veränderung des Sicherheitsvertrags:** In den Blöcken dürfen keine Dateien anderer Batches unkontrolliert verbleiben\. Vor jedem separaten Testversuch beziehungsweise vor jeder als sicher gemeinsam ausgeführten Testgruppe ist eine saubere schreibbare Umgebung sicherzustellen; der Runner setzt die versuchseigenen Schreibpfade nach Einzelbestätigung zurück\. Der für einen vorgegebenen oder fachlich notwendigen Pytest\-Aufruf benötigte Fixture\- und Sitzungszustand bleibt in dessen isoliertem Arbeitsbereich bis zur sicheren Gruppengrenze erhalten\. Können Gruppen\- und Fixture\-Semantik oder diese Isolation nicht gleichzeitig erfüllt werden, hat **Isolation Vorrang**, auch wenn dies den erhofften Startzeitgewinn reduziert\. \(SP\-03\.08 · SP\-03\.09 · SP\-07\.02\)
-9. **Blockgrenzen und Startfreigabe\.** Jeder neu disponierte Block enthält ausschließlich Tests einer Batch\-ID\. Ein Block des Nachfolgers ist in der Endphase zulässig\. Direkt vor jedem Start prüft der Server die aktuelle Rangfolge, die Freigabe dieses Batches auf diesem Slot und die Plan\-/Fokusgeneration\. Nach Prioritätswechsel oder erneut startbarer Pflichtarbeit beim Vorgänger erhalten vorgemerkte Tests eine neue Prüfung\. Begonnene, nachgewiesen nicht unterbrechbare Gruppen dürfen bis zur sicheren Grenze auslaufen\. \(SP\-01\.07 · SP\-01\.09 · SP\-04\.05\)
+9. **Blockgrenzen und Startfreigabe\.** Jeder neu disponierte Block enthält ausschließlich Tests einer Batch\-ID\. Ein Block des Nachfolgers ist in der Endphase zulässig\. Direkt vor jedem unabhängigen Test bzw\. zu Beginn der zwingend gemeinsamen Gruppe prüft der Server Rangfolge, Batch, Slot und Plan\-/Fokusgeneration\. Das gilt an jeder sicheren Startgrenze auch nach einer Nachforderung in der bestehenden Belegung\. Erhält ein anderer Batch Vorrang auf diesem Slot, endet die Sitzung an der sicheren Grenze\. Der andere Batch beginnt nach den ausstehenden Einzelbestätigungen und dem geprüften Cleanup mit eigener Belegung und frischer Sitzung\. Fehlt für die laufende Sitzung zulässiger Nachschub, schließt der Runner sie ebenfalls ab und gibt den Slot nach denselben Regeln frei\. Nach Prioritätswechsel oder erneut startbarer Pflichtarbeit beim Vorgänger erhalten vorgemerkte Tests eine neue Prüfung\. Begonnene, nachgewiesen nicht unterbrechbare Gruppen dürfen bis zur sicheren Grenze auslaufen\. \(SP\-01\.07 · SP\-01\.09 · SP\-04\.05\)
 
 **Datenfluss:**
 
@@ -1547,12 +1547,14 @@ Produktcode + Python-Testcode + Testauswahl
   -> Zuordnung je Test mit aktueller Plan-/Fokusgeneration
   -> Rust-Dispatcher: Snapshot-/Hash-Manifest abgleichen; nur fehlende Inhalte übertragen
   -> SSH-Prefetch: je Host höchstens ein kommender Block (fehlende Bytes + Manifest)
-  -> Worker wird frei, ist bereinigt und wird zugeteilt
+  -> freien, bereinigten Slot zuteilen oder an sicherer Grenze in derselben Belegung passenden Nachschub zuweisen
   -> Rust prüft und veröffentlicht fehlende Inhalte im gemeinsamen Disk-Code-Cache
-  -> Snapshot schreibgeschützt bereitstellen, isolierten Disk-Arbeitsbereich öffnen
-  -> geprüfte Python-Umgebung: Pytest, Setup, Fixtures, Einzeltest bzw. kompatible Gruppe
+  -> schreibgeschützten Snapshot und isolierte Versuchspfade prüfen und bereitstellen
+  -> frische batchgebundene Pytest-Session starten oder die passende Session fortführen
+  -> aktuelle Serverfreigabe vor Einzeltest bzw. zwingendem Gruppenstart, dann Setup, Call, Teardown
   -> Ergebnis je Versuch und Pflichtartefakte asynchron zum Server übertragen
-  -> dauerhafte Einzelbestätigung, Bereinigung und bestätigte Slot-Freigabe
+  -> dauerhafte Einzelbestätigung und versuchseigene Bereinigung
+  -> an sicherer Grenze Nachschub prüfen oder nach allen ACKs und vollständigem Cleanup die Belegung freigeben
 ```
 
 <a id="artifact-53502d424c4f434b2d3457524e46464644324139304d39504a53374647445457475730"></a>
@@ -1603,11 +1605,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Der Dispatcher teilt Blöcke nach den konfigurierten Test\- und Paketgrenzen sowie dem verfügbaren Platz\. Vorgegebene Gruppen und zwingende Fixture\-Verbünde bleiben auch über Transportgrenzen hinweg je ein Pytest\-Aufruf\. Die geschätzte Blocklaufzeit kann zusätzlich als Richtwert dienen\.
+Der Dispatcher begrenzt jede Transportlieferung nach konfigurierter Testzahl, Nutzbytes und verfügbarem Platz\. Eine Transportblockgrenze allein beendet keine kompatible Pytest\-Session\. Vorgegebene Gruppen und zwingende Fixture\-Verbünde bleiben auch über mehrere Lieferungen je ein Pytest\-Aufruf\. Ein konfigurierter Richtwert für die Paketlaufzeit ergänzt die Transportgrenzen\.
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d374441374b5738305458485a473747584d343837463543335748"></a>
 
@@ -1661,7 +1663,7 @@ Ein vor dem Fokuswechsel übertragener Block darf danach nur seine bereits begon
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d30504343485034335152514d37315246305a36455a42454b4453"></a>
 
@@ -1692,7 +1694,7 @@ text\_direction: auto
 <a id="artifact-53502d424c4f434b2d3432543548383454573938325131335a5854593031594e504143"></a>
 
 1. **Ein kommender Block je Host\.** Rust darf während laufender Tests einen Block aus fehlenden Bytes und Manifest in gewöhnlichen Prozess\-RAM übertragen\. Eine Reservierung zählt ab Beginn der Übertragung bis zur Übergabe an einen zugeteilten Worker oder bis zum sicheren Verwerfen\. Alle Slots eines Hosts teilen diese eine Vorlademöglichkeit\. Ein Block, den ein Worker bereits übernommen hat, gilt als in Bearbeitung\. \(SP\-05\)
-2. **Zustände und Reihenfolge\.** Es gilt <code>planned → transferring → buffered_in_host_ram → worker_assigned → materializing_workspace → python_preparation → running → result_pending → durable_ack → cleanup → done</code>\. Bis zur Worker\-Zuteilung hat der Runner ausschließlich Transportbytes und Manifest im Puffer\. Snapshot\-Validierung, Entpacken, Veröffentlichung im Code\-Cache, Imports, Collection und Fixtures beginnen erst nach der Zuteilung\. \(SP\-05\.01\)
+2. **Zustände und Reihenfolge\.** Es gilt <code>planned → transferring → buffered_in_host_ram → worker_assigned → materializing_workspace → python_preparation → running → result_pending → durable_ack → cleanup → done</code>\. Diese Zustandsfolge beschreibt eine neue Belegung\. Bei einer Nachforderung prüft der Server an der sicheren Grenze die aktuelle Belegungs\-ID und die Bindung der Session\. Der Runner übernimmt erst nach der Zuteilung die neue Lieferung\. Gültige Collection und Sitzung werden weiterverwendet\. Bis zur zulässigen Übergabe liegen ausschließlich Transportbytes und Manifest im Puffer\. Snapshot\-Validierung, Entpacken, Veröffentlichung im Code\-Cache, Imports, Collection und Fixtures beginnen erst nach der Zuteilung\. \(SP\-05\.01\)
 3. **Rückstau\.** Das hostweite RAM\-Budget begrenzt die Vorladebytes\. Bei belegtem Puffer oder überschrittenem Budget wartet der nächste Vortransport\. Ein freier Worker kann regulär direkt über SSH beliefert werden\. Steuerdaten, laufende Versuche und notwendiger Ergebnisrücktransport haben Vorrang\. \(SP\-05\.02\)
 4. **Bindung und Fehler\.** Der Runner prüft Batch, Fokus\-/Plangeneration, Block und Snapshot vor der Verwendung\. Überholte oder unvollständige Puffer werden verworfen\. Ein Verbindungsabbruch und eine erneute Zustellung können keine doppelte Startfreigabe auslösen\. \(SP\-05\.03\)
 5. **Messung\.** <code>prefetch_started</code> und <code>prefetch_buffered</code> erfassen Transferzeit, Nutzbytes und Pufferbelegung\. <code>workspace_materialized</code>, <code>python_preparation_started</code>, <code>python_preparation_finished</code> und <code>test_started</code> erfassen die Schritte nach Zuteilung\. Die ETA rechnet mit der verbleibenden Bereitstellungszeit\. \(SP\-05\.04\)
@@ -1727,11 +1729,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Snapshot\-Prüfung, Veröffentlichung und Entpacken erfolgen erst nach Zuteilung eines freien, bereinigten Workers\. Darauf folgen Python\-Vorbereitung, Collection und Fixtures\.
+Prüfung, Veröffentlichung und Entpacken fehlender Inhalte beginnen mit der Zuteilung an einen freien, bereinigten Worker oder mit der vom Server bestätigten Übergabe einer Folgelieferung an die bereits gebundene Session an einer sicheren Grenze\. Der Vorpuffer enthält bis dahin nur Transportbytes und Manifest\. Der erste Aufruf durchläuft die Python\-Vorbereitung\. Eine fortgeführte Session verwendet die für denselben Snapshot geprüften Inhalte und gültigen Collection\-Ergebnisse weiter\. Für neu benötigte Module führt der Adapter die reguläre Pytest\-Collection aus\. Kann er deren Semantik in der laufenden Session nicht erhalten, startet er für diese Auswahl einen frischen Aufruf\.
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d37483145564a5750543332475841433959305033545654545744"></a>
 
@@ -2242,10 +2244,10 @@ text\_direction: auto
 <a id="artifact-53502d424c4f434b2d3231393437363135444d41525347585034444a3654365a4d3158"></a>
 
 1. **Fokus und feste Belegung ermitteln\.** Der Rust\-Scheduler berücksichtigt Batch\-Priorität, Eingangsfolge, Host\-Eignung und die aktuelle Kapazität\. Laufende Versuche aller Batches, noch unbestätigte Rücktransfers, Bereinigung und gültige Reservierungen zählen zur belegten Kapazität\. Er plant zuerst die ohnehin erforderlichen Erstläufe auf möglichst noch nicht vermessenen, geeigneten Runnern des auf dem jeweiligen Slot zugelassenen Batches\. \(SP\-10\.01\)
-2. **Greedy zuordnen\.** Der Scheduler betrachtet für verbleibende Tests besonders die Bindung an wenige schnelle oder zulässige Hosts\. Er wählt die Zuordnung mit günstigem prognostiziertem spätesten Abschluss, einschließlich Bereitstellung, Ausführung und dauerhafter Bestätigung\. Cache\-Treffer und fehlende Transferbytes dürfen bei vergleichbarer Laufzeit die Wahl beeinflussen\. Sie überstimmen weder Eignung noch Fokus oder Lernpflicht\. \(SP\-10\.02 · SP\-10\.03\)
+2. **Greedy zuordnen\.** Der Scheduler betrachtet für verbleibende Tests besonders die Bindung an wenige schnelle oder zulässige Hosts\. Er wählt die Zuordnung mit günstigem prognostiziertem spätesten Abschluss, einschließlich Bereitstellung, Ausführung und dauerhafter Bestätigung\. In die Vorverteilung gehen Prozessstart, Importe, Collection und die Kosten weiterer Nachforderungen ein\. Bei gleich frühem oder früherem erwartetem Abschluss darf der Scheduler Tests eines Moduls auf demselben Slot vorsehen\. Der Modulpfad allein erzeugt keine Pflichtgruppe\. Cache\-Treffer und fehlende Transferbytes dürfen bei vergleichbarer Laufzeit die Wahl beeinflussen\. Sie überstimmen weder Eignung noch Fokus oder Lernpflicht\. \(SP\-10\.02 · SP\-10\.03\)
 3. **Restplan lokal verbessern\.** Der Scheduler verschiebt oder tauscht noch nicht begonnene Aufgaben im Hintergrund innerhalb des einstellbaren Zeitbudgets <code>optimizer_time_budget</code> \(Standard 10 ms je Runde\)\. Bei jeder Zuteilung aktualisiert er den Restplan und die Reservierungen\. Längere geeignete Aufgaben können zuerst starten, soweit dies zum Plan und zu den Fixture\-Grenzen passt\. \(SP\-10\.04\)
-4. **Freie Slots aus der Ready\-Queue belegen\.** Ein gültiger Plan stellt sofort startbare Aufgaben in einer priorisierten Queue bereit\. Vor jeder Freigabe prüft der Scheduler die aktuelle Freigabe für Batch und Slot einschließlich Rangfolge, Endphase und Plangeneration, Eignung, Slot\- und RAM\-Kapazität sowie bestätigtes Cleanup\. Aufwendigere Planverbesserungen laufen getrennt vom Startpfad\. Ihr Ergebnis darf nur für einen weiterhin aktuellen Zustand übernommen werden\. \(SP\-10\.05\)
-5. **Auf Änderungen reagieren\.** Neue Ergebnisse, veränderte Restzeiten, Limits, Fokuswechsel und freie Slots lösen eine inkrementelle Neubewertung aus\. Begonnene Arbeit läuft weiter\. Bei einem letzten offenen Test prüft der Scheduler die Kopienregel\. Bleiben in der Endphase Ressourcen frei, starten darauf Tests des nächsten Batches\. Bei vielen gleichzeitigen Abschlüssen begrenzen Übertragungsparallelität und Rückstau die tatsächliche Last\. \(SP\-10\.06\)
+4. **Freie Slots aus der Ready\-Queue belegen\.** Ein gültiger Plan stellt sofort startbare Aufgaben in einer priorisierten Queue bereit\. Vor jeder Freigabe prüft der Scheduler die aktuelle Freigabe für Batch und Slot einschließlich Rangfolge, Endphase und Plangeneration, Eignung, Slot\- und RAM\-Kapazität sowie bestätigtes Cleanup\. Ein belegter Slot kann an einer sicheren Testgrenze kompatible Folgearbeit anfordern\. Die bestehende Belegungs\-ID bleibt bis zur tatsächlichen Freigabe belegt\. Die Nachforderung durchläuft dieselbe Prüfung der Startrangfolge\. Aufwendigere Planverbesserungen laufen getrennt vom Startpfad\. Ihr Ergebnis darf nur für einen weiterhin aktuellen Zustand übernommen werden\. \(SP\-10\.05\)
+5. **Auf Änderungen reagieren\.** Neue Ergebnisse, veränderte Restzeiten, Limits, Fokuswechsel und freie Slots lösen eine inkrementelle Neubewertung aus\. Weicht die gemessene von der erwarteten Geschwindigkeit ab, vergleicht der Scheduler die Vorverteilung mit der Übernahme noch unbegonnener Einheiten durch einen geeigneten nachfordernden Slot\. Ergibt diese einen früheren dauerhaften Batchabschluss, entzieht der Server dem bisherigen Ziel atomar die Startberechtigung und vergibt die Einheit neu\. Ein bereits laufender Versuch bleibt auf seinem Slot\. \(SP\-10\.07\) Bei einem letzten offenen Test prüft der Scheduler die Kopienregel\. Bleiben in der Endphase Ressourcen frei, starten darauf Tests des nächsten Batches\. Bei vielen gleichzeitigen Abschlüssen begrenzen Übertragungsparallelität und Rückstau die tatsächliche Last\. \(SP\-10\.06\)
 
 text\_direction: auto
 
@@ -2272,13 +2274,18 @@ refresh_dispatch():  # auch bei Abschluss eines Batches oder geänderter Restzei
         return
     refresh_ready_queue_incrementally(state, initial_plan=host_aware_greedy, learning_first=true)
     improve_pending_assignments_in_background_by_moves_and_swaps(state.generation)
+    size_refills_by_remaining_time_and_setup_collection_request_costs_or_small_unknown_units()
     form_bounded_transport_blocks_per_admitted_batch()
     prefetch_bytes_if_host_buffer_free(max_upcoming_blocks_per_host=1)
-    for slot in free_clean_slots():
+    for slot in free_clean_slots_or_bound_sessions_at_safe_refill_boundaries():
         for batch in open_batches_by_current_priority_and_tie_order(state):
-            if try_start_required_first_attempt_or_authorized_retry_atomically(batch, slot, state.generation):
+            if bound_session_must_yield_to_admitted_work(slot, batch):
+                finish_session_and_release_after_all_ACKs_and_verified_cleanup(slot)
+                break  # bestätigte Freigabe löst eine neue Zuteilung aus
+            reconsider_unstarted_units_and_atomically_revoke_obsolete_assignment_if_earlier_finish(batch, slot)
+            if try_start_required_first_attempt_or_authorized_retry_atomically(batch, slot, state.generation, unit=independent_test_or_indivisible_group):
                 break
-            if try_last_test_copy(batch, slot) or not all_missing_results_in_flight_or_uploading(batch):
+            if (slot.is_free_and_clean and try_last_test_copy(batch, slot)) or not all_missing_results_in_flight_or_uploading(batch):
                 break  # erst in der Endphase die nächste Batch-ID auf diesem Slot prüfen
         update_remaining_plan_and_capacities()
     publish_server_completion_ETA()
@@ -2331,12 +2338,12 @@ on_learning_attempt_progress(attempt):
     if reference exists and needed_logical_result_is_secured_or_recoverable(attempt) and
        attempt.elapsed >= reference.duration + learning_excess_timeout:
         stop_learning_attempt(attempt)
-        factor = robust_host_slowdown_factor_from_other_measured_tests(
+        factor = arithmetic_mean_of_runtime_ratios_for_shared_measured_tests(
                      attempt.host, reference.host)
-        if factor is sufficiently_supported:
+        if factor.comparison_test_count >= 1:
             estimate = max(attempt.elapsed, reference.duration * factor)
             persist_estimate_with_provenance(attempt, estimate, factor)
-            if try_last_test_copy(batch, slot) or not all_missing_results_in_flight_or_uploading(batch):
+        else:
             persist_censored_lower_bound(attempt, attempt.elapsed)
         complete_result_transfer_and_cleanup_then_replan()
 ```
@@ -2371,11 +2378,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Der Scheduler berücksichtigt für jeden verbleibenden Test seine zulässigen Hosts und deren Laufzeiten\. Er wählt die Zuordnung mit günstigem vorhergesagtem spätestem Abschluss einschließlich Bereitstellung, Ausführung und Bestätigung\.
+Der Scheduler plant bei vergleichbaren Laufzeitdaten jeden verbleibenden Test auf geeigneten Slots vor und wählt die Zuordnung mit dem frühesten erwarteten Abschluss des Batches\. Er berücksichtigt Bereitstellung, Prozessstart, Importe, Collection, Ausführung, Nachforderung und dauerhafte Bestätigung\. Tests eines Moduls dürfen bevorzugt auf demselben Slot laufen, wenn der erwartete Batchabschluss mindestens gleich früh bleibt und Eignung, Priorität und Lernabdeckung gewahrt sind\. Die Modulzugehörigkeit allein bindet die Tests nicht aneinander\.
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d3546335735413150344553364b30454a4a33394e374b34393752"></a>
 
@@ -2443,7 +2450,25 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Neue Ergebnisse, geänderte Restzeiten, Limits, Fokuswechsel und frei werdende Slots lösen eine inkrementelle Neubewertung aus\. Begonnene Arbeit bleibt ihrer tatsächlichen Belegung zugeordnet\.
+Neue Ergebnisse, Abweichungen von erwarteten Laufzeiten, geänderte Limits, Fokuswechsel und freie Slots lösen eine inkrementelle Neubewertung aus\. Erwartet der Server durch eine Nachforderung einen früheren dauerhaften Abschluss, teilt er noch nicht begonnene zulässige Arbeit einem geeigneten Slot zu, auch wenn sie bereits anderswo vorgemerkt oder übertragen wurde\. Die neue Zuordnung entzieht dem bisherigen Ziel atomar seine Startberechtigung\. Begonnene Versuche und Gruppen behalten ihre Belegung bis zur sicheren Grenze\.
+
+artifact\_type: requirement
+
+revision: 2
+
+<a id="artifact-53502d424c4f434b2d37443246424a34415a335132424254563647465350474d4e4b34"></a>
+
+language: de\-DE
+
+text\_direction: auto
+
+<a id="artifact-53502d5245512d37304a52454b3739343751564556354454323343423947503256"></a>
+
+#### SP\-REQ\-70JREK7947QVEV5DT23CB9GP2V — Nachschub nach erwarteter Laufzeit bemessen
+
+normative\_force: Muss
+
+Bei vergleichbaren Laufzeitdaten bemisst der Scheduler den Nachschub anhand der erwarteten Restdauer, der verfügbaren geeigneten Slots und der Kosten für Nachforderung, Prozessstart und Collection\. Er bindet nur so viel im Voraus, dass andere geeignete Slots noch unbegonnene Arbeit übernehmen können, wenn das den Batch früher beendet\. Fehlen vergleichbare Zeiten, vergibt er kleine nachforderbare Einheiten, sodass freie Slots vorhandene teilbare Arbeit sofort übernehmen können\. Eine vorgegebene oder zwingende Gruppe zählt als eine Ausführungseinheit\.
 
 artifact\_type: requirement
 
@@ -3111,11 +3136,13 @@ text\_direction: auto
 
 Die Machbarkeitsstudie ist abgeschlossen\. Auf drei Testhosts wurden 24 Maßnahmen verglichen und 563 quittierte Vergleichsbatches mit 18\.479 logischen Testabschlüssen geprüft\. Der Messplan, der Ergebnisbericht und der reproduzierbare Harness dokumentieren auch die untersuchten Alternativen\. Messplan \(<code>ShardPacer_Machbarkeitsstudie_Messplan.md</code>\) · Ergebnisbericht \(<code>ShardPacer_Machbarkeitsstudie_Ergebnisse.md</code>\) · Messharness \(<code>phase0/README.md</code>\)
 
+Der ergänzende Vergleich mit 282 SpecRoad\-Tests und warmem Projektbytecode ergab 2,34 s mit einem Pytest\-Start pro 24er\-Paket und 1,15 s mit fortgeführter Session und laufzeitbasiertem Nachschub\. Gemessen wurde bis zum letzten dauerhaften Pflichtresultat\. Die Werte begründen die Wahl der Verfahren\. Die Produktabnahme prüft sie auf der jeweiligen Testauswahl\.
+
 Für die erste Version gelten vier Entscheidungen\.
 
-1. **Wiederkehrende Einrichtung vermeiden\.** Worker lesen denselben verifizierten Disk\-Snapshot\. Sie verwenden passende Python\-Umgebungen und bestehende SSH\-Verbindungen erneut\. Der Adapter bündelt ausdrücklich kompatible Tests in einer Pytest\-Session und meldet jede Testidentität und jedes Ergebnis einzeln\. \(SP\-06\)
-2. **Nach gemessener Hostleistung planen\.** Die hostbewusste Greedy\-Zuordnung, lokale Verschiebungen und Tausche sowie eine vorbereitete Ready\-Queue bilden den Scheduler\. Die geringste erwartete Zeit bis zur dauerhaften Ergebnisbestätigung bestimmt den Plan\. Bei vergleichbaren Laufzeiten darf ein Treffer im Disk\-Code\-Cache die Hostwahl entscheiden\. \(SP\-10\.02\)
-3. **Übertragung begrenzen\.** Rust lädt je Host höchstens einen kommenden Block als Bytes und Manifest vor\. Nach Worker\-Zuteilung folgen Snapshot\-Prüfung, Bereitstellung und Python\-Vorbereitung\. Ergebnisse und Pflichtartefakte werden mit begrenzter Parallelität übertragen und je Versuch dauerhaft bestätigt\. \(SP\-02\.04 · SP\-05\)
+1. **Wiederkehrende Einrichtung vermeiden\.** Worker lesen denselben verifizierten Disk\-Snapshot\. Sie verwenden passende Python\-Umgebungen und bestehende SSH\-Verbindungen erneut\. Ein belegter Slot kann kompatible Tests desselben Batches und Snapshots aus mehreren Transportblöcken in einem Pytest\-Aufruf bearbeiten\. Jeder Test behält seine Startfreigabe, Versuchsdaten und Einzelbestätigung\. \(SP\-03\.08 · SP\-06\)
+2. **Nach erwarteter Dauer verteilen\.** Der Rust\-Scheduler plant bekannte Laufzeiten vor und berücksichtigt vermiedene Prozessstarts, Importe und Collection\. Bei veränderter Geschwindigkeit kann ein geeigneter Slot noch unbegonnene Arbeit nachfordern\. Maßgeblich ist die Zeit bis zur dauerhaften Bestätigung des letzten Pflichtresultats\. \(SP\-10\.02 · SP\-10\.06 · SP\-10\.07\)
+3. **Übertragung begrenzen\.** Rust lädt je Host höchstens einen kommenden Block als Bytes und Manifest vor\. Der Runner übernimmt die Lieferung nach Zuteilung\. Bei einem neuen Aufruf bereitet er Snapshot und Python\-Umgebung vor\. Eine passende laufende Sitzung verwendet nach bestätigter Übernahme ihren geprüften Zustand weiter\. Ergebnisse und Pflichtartefakte werden mit begrenzter Parallelität übertragen und je Versuch dauerhaft bestätigt\. \(SP\-02\.04 · SP\-05\)
 4. **Am Batch\-Ende auf anderen Hosts mitrechnen\.** Läuft nur noch der letzte benötigte Test auf einem langsamen Host, darf jeder andere geeignete, voraussichtlich früher fertige Host höchstens eine zusätzliche Kopie dieses Tests übernehmen\. Beschleunigungskopien für den letzten offenen Test \(<code>#beschleunigungskopien-für-den-letzten-offenen-test</code>\) \(SP\-12\)
 
 Tiefere Vorladepuffer und eine Rust\-Materialisierung bereits vor der Worker\-Zuteilung sind für eine spätere Neubewertung zurückgestellt\. Der Messharness enthält die Vergleichsvarianten\.
@@ -3290,8 +3317,8 @@ text\_direction: auto
 | \[text\_direction=auto\] pytest\_python\_executable | \[text\_direction=auto\] Python\-Interpreter in der reproduzierbaren Testumgebung des jeweiligen Hosts | \[text\_direction=auto\] pro Host/Umgebung zu konfigurieren; Python &gt;=3\.10 \(SP\-03\.01\) |
 | \[text\_direction=auto\] test\_block\_max\_tests | \[text\_direction=auto\] Maximale Zahl logisch getrennter Pytest\-Tests in einem Übertragungsblock | \[text\_direction=auto\] konfigurierbar; Startwert bei Implementierung festzulegen \(SP\-04\.02\) |
 | \[text\_direction=auto\] test\_block\_max\_bytes | \[text\_direction=auto\] Maximale Größe eines Blocks für die SSH\-Übertragung | \[text\_direction=auto\] konfigurierbar, beim Vorladen gilt zusätzlich das RAM\-Budget des Hosts \(SP\-04\.02\) |
-| \[text\_direction=auto\] test\_block\_target\_duration | \[text\_direction=auto\] Optionaler Richtwert für die geschätzte Gesamtlaufzeit eines zu übertragenden Blocks | \[text\_direction=auto\] optional konfigurierbar, Startwert bei Implementierung festzulegen \(SP\-04\.02\) |
-| \[text\_direction=auto\] test\_block\_shared\_pytest\_session | \[text\_direction=auto\] Vom Adapter als kompatibel freigegebene Tests in einer frischen Pytest\-Session zusammenfassen | \[text\_direction=auto\] für freigegebene Gruppen verwenden, sonst isolierte Einzelprozesse bzw\. erforderliche Fixture\-Verbünde \(SP\-03\.08\) |
+| \[text\_direction=auto\] test\_block\_target\_duration | \[text\_direction=auto\] Zusätzlicher Zeitrichtwert für eine Transportlieferung | \[text\_direction=auto\] optional konfigurierbar\. Ohne Vorgabe bemisst der Scheduler den Nachschub aus Restdauer und Zuteilungskosten \(SP\-04\.02 · SP\-10\.07\) |
+| \[text\_direction=auto\] test\_block\_shared\_pytest\_session | \[text\_direction=auto\] Fortführung einer für den Batch, Snapshot und Umgebungsfingerprint freigegebenen Pytest\-Session über Transportblöcke | \[text\_direction=auto\] bei kompatibler Arbeit und früherem erwartetem Abschluss verwenden\. Einzelstarts und zwingende gemeinsame Gruppen behalten ihre Freigabegrenzen \(SP\-03\.08 · SP\-01\.07\) |
 
 text\_direction: auto
 
@@ -3335,9 +3362,9 @@ text\_direction: auto
 24. Ein teilbarer Sammelblock überschreitet die konfigurierte Paketgröße\. Der Dispatcher bildet kleinere Blöcke, erhält unteilbare Fixture\-Verbünde und prüft den Platzbedarf der schreibbaren Arbeitsdateien getrennt von bereits vorhandenen Snapshot\-Objekten\.
 25. Eine Pytest\-Gruppe mit gemeinsam benötigter <code>module</code>\-/<code>session</code>\-Fixture durchläuft auf demselben Slot den vereinbarten Aufbau und Abbau\. Ein erstes Einzel\-ACK gibt den Slot noch nicht frei\. Erst nach allen Einzelbestätigungen, Gruppenabbau und geprüftem Cleanup kann dort neue Arbeit starten\. Unabhängige Tests ohne Freigabe für eine gemeinsame Session laufen separat\. Kann ein zwingend unteilbarer Verbund auf dem Runner nicht sicher isoliert werden, meldet der Adapter die fehlende Eignung und startet dort kein Gruppenmitglied\. Ein gezielt fehlschlagender Fixture\-Abbau erzeugt denselben zugeordneten Fehler wie direkter Pytest und kein vorzeitig bestätigtes Erfolgsergebnis\.
 26. Die Messdaten unterscheiden nachweisbar **Block\-Paketierung, SSH\-Streaming, Entpacken, Pytest\-Start, Testphasen, Ergebnisübertragung und Bereinigung**\. Eine Block\-Gesamtdauer ersetzt keine individuelle Testlaufzeit\.
-27. Bei direkter Übertragung an einen zugeteilten Worker werden Arbeitsdateien aus dem SSH\-Strom unmittelbar im isolierten Disk\-Bereich bereitgestellt\. Beim Vorladen empfängt zuerst der Host\-RAM\-Puffer den Block\. In beiden Fällen belegt die Ablaufspur die Bereitstellung ohne zusätzliche vollständige Paketdatei auf Disk sowie die anschließende Python\-Vorbereitung\.
-28. Während auf einem Host alle Worker Tests ausführen, startet ShardPacer den SSH\-Prefetch des nächsten Testblocks **nur in den separaten Host\-RAM\-Puffer**\. Kein aktives Worker\-Dateisystem wird verändert, und kein Python\-Preparation\-Code wird ausgeführt\. Erst wenn ein Worker vollständig bereinigt und frei ist, wird der Block dort bereitgestellt und Python bereitet die Tests vor\. Ein erneuter vollständiger SSH\-Transfer ist dann nicht nötig; die Python\-Vorbereitungszeit bleibt bestehen\.
-29. Ist ein Prefetch abgeschlossen, werden bis zur Freigabe eines passenden Workers **keine Python\-Importe, Fixtures oder Test\-Setup\-Schritte** gestartet\. Der Rust\-Runner verwaltet ausschließlich die Pufferbytes und das Manifest\. Erst nach Materialisierung im Testarbeitsbereich findet der Python\-Adapter die Arbeitsumgebung vor und kann Preparation ausführen\.
+27. Bei direkter Übertragung für eine neue Worker\-Belegung werden Arbeitsdateien aus dem SSH\-Strom unmittelbar im isolierten Disk\-Bereich bereitgestellt\. Beim Vorladen empfängt zuerst der Host\-RAM\-Puffer den Block\. In beiden Fällen belegt die Ablaufspur die Bereitstellung ohne zusätzliche vollständige Paketdatei auf Disk sowie die anschließende Python\-Vorbereitung\.
+28. Während auf einem Host alle Worker Tests ausführen und der Folgeblock eine neue Belegung benötigt, startet ShardPacer den SSH\-Prefetch des nächsten Testblocks **nur in den separaten Host\-RAM\-Puffer**\. Kein aktives Worker\-Dateisystem wird verändert, und kein Python\-Preparation\-Code wird ausgeführt\. Erst wenn ein Worker vollständig bereinigt und frei ist, wird der Block dort bereitgestellt und Python bereitet die Tests vor\. Ein erneuter vollständiger SSH\-Transfer ist dann nicht nötig; die Python\-Vorbereitungszeit bleibt bestehen\.
+29. Ist ein Prefetch für eine neue Worker\-Belegung abgeschlossen, werden bis zur Freigabe eines passenden Workers **keine Python\-Importe, Fixtures oder Test\-Setup\-Schritte** gestartet\. Der Rust\-Runner verwaltet ausschließlich die Pufferbytes und das Manifest\. Erst nach Materialisierung im Testarbeitsbereich findet der Python\-Adapter die Arbeitsumgebung vor und kann Preparation ausführen\.
 30. Zwei freie Übertragungskanäle oder mehrere belegte Worker eines Hosts können zusammen höchstens einen kommenden Block in Übertragung oder im Vorpuffer haben\. Ist der Puffer voll, greift Rückstau\.
 31. Bei Änderung der Host\-Zuordnung oder bei Crash darf ein veralteter, unvollständiger oder falschem Code\-Snapshot zugeordneter Block nicht ausgeführt werden\. Überflüssige Vorpuffer werden sicher gelöscht und die Änderungen in der ETA berücksichtigt\.
 32. Zwei Worker eines Hosts lesen denselben verifizierten Snapshot direkt aus dem gemeinsamen Disk\-Code\-Cache\. Beide schreiben in getrennte Disk\-Arbeitsbereiche\. Die referenzierten Quellen werden hostweit nur einmal bereitgestellt\.
@@ -3353,7 +3380,7 @@ text\_direction: auto
 42. Eine Änderung am Quelltext oder Wechsel der Python\-Implementierung, des Bytecode\-/Optimierungstags oder der relevanten Pytest\-Assertion\-Rewriting\-Version führt zu einem Cache\-Miss und korrekter Neucompilierung; inkompatibler Bytecode wird niemals ausgeführt\.
 43. Bei freigegebener Wiederverwendung des Assertion\-Rewriting\-Bytecodes bleiben Ausgang, Fehlerdetails und Assertion\-Introspektion identisch\. Bei einer geänderten Rewriting\-Konfiguration greift die normale Quellverarbeitung\.
 44. Nach einem Lauf mit deaktiviertem Bytecode\-Schreiben sind weder im schreibgeschützten Snapshot noch in der geprüften Python\-Umgebung neue Testdateien entstanden\. Für den Versuch temporär erzeugte Daten verschwinden bei der Bereinigung\.
-45. Während des SSH\-Prefetch verwaltet Rust nur Bytes und Manifest\. Snapshot\-Prüfung, Veröffentlichung, Python\-Imports, Bytecode\-Erzeugung, Collection und Fixtures für diesen Auftrag beginnen erst nach der Zuteilung eines freien, bereinigten Workers\.
+45. Während des SSH\-Prefetch verwaltet Rust nur Bytes und Manifest\. Bei einer neuen Belegung beginnen Snapshot\-Prüfung, Veröffentlichung, Python\-Imports, Bytecode\-Erzeugung, Collection und Fixtures erst nach der Zuteilung eines freien, bereinigten Workers\. Bei einer passenden bestehenden Belegung bleiben Folgebytes bis zur bestätigten Übernahme an der sicheren Grenze im Vorpuffer\. Die bereits gültige Collection und die laufende Pytest\-Session werden dabei weiterverwendet\.
 46. Der Phase\-0\-Bericht, der reproduzierbare Harness und die Entscheidungsmatrix sind lokal verfügbar\. Die Produktabnahme prüft die hier festgelegten Ausführungs\-, Integritäts\- und Isolationsregeln auf den vorgesehenen Runnern\.
 47. **Reproduzierbarkeit/Methodik:** Für dieselbe Testliste liegen vergleichbare vollständige Runs in wechselnder Variantenreihenfolge und getrenntem Cold\-/Warm\-Zustand vor\. Die Studie berichtet Streuung, Median, p95 und wo sinnvoll Konfidenzintervalle; ein unvollendeter Test erzeugt keinen erfundenen abgeschlossenen Arbeitswert\. Beim regulären ShardPacer\-Batch ist der Messendpunkt die dauerhafte Speicherung des letzten erforderlichen logischen Ergebnisses samt Pflichtartefakten\. Ein später beendeter Lernversuch und die letzte Slotfreigabe erhalten eigene Zeitstempel\.
 48. **Pytest\-Prozess\- und Plugin\-Vergleich:** Ausgewählte kurze Tests werden mit isoliertem Einzelprozess und kompatibler gemeinsamer Session sowie mit/ohne automatisches Pluginladen gemessen\. Alle erwarteten Plugins, Fixtures, Node\-IDs und Ergebnisse bleiben korrekt; bei Isolationseinbußen wird die gemeinsame Session für diese Tests abgelehnt\.
@@ -3368,7 +3395,7 @@ text\_direction: auto
 57. **Unterbrochenen Batch fortsetzen\.** Nach der Rückkehr des Fokus zu A plant der Server nur dessen noch erforderliche Versuche\. Bereits bestätigte Ergebnisse und Messdaten bleiben erhalten\. Bei gleicher Priorität behält A seine frühere Eingangsfolge gegenüber C\.
 58. **Veraltete Pläne und Blöcke:** Ein alter Ready\-Queue\-Eintrag, eine Reservierung oder ein bereits vorab übertragener Block darf nach einem Fokuswechsel keine neue Arbeit des alten Batches starten\. Parallel eintreffende Prioritätsänderungen und Startfreigaben werden mit eindeutiger Reihenfolge und Plan\-/Fokusbindung behandelt\. Nur nachweislich bereits begonnene, unteilbare Gruppen laufen bis zur sicheren Grenze aus\.
 59. **Erneut optimieren statt starr abarbeiten:** Während eines Batches ändern sich gemessene Hostlaufzeiten, ein Slot wird frei oder ein Host\-Limit wird angepasst\. Bei der nächsten Zuteilung verwendet der Scheduler den aktuellen Restplan, verteilt noch nicht begonnene Tests bei Bedarf neu und aktualisiert seine Prognosen\. Ein alter Gesamtplan darf nicht ungeprüft weiter abgearbeitet werden\.
-60. **Auslastung und ausgewogene Endzeiten:** Auf unterschiedlich schnellen Hosts mit ausreichend unabhängigen geeigneten Tests vermeidet der Scheduler unnötigen Leerlauf und gleicht prognostizierte Restlasten anhand der Laufzeiten aus\. Die Studie weist Worker\-Auslastung, Endzeitstreuung und Batch\-Makespan aus\. Gleiche Testanzahlen, künstliches Warten oder nutzlose Kopien gelten nicht als Nachweis\.
+60. **Auslastung und ausgewogene Endzeiten:** Auf unterschiedlich schnellen Hosts mit ausreichend unabhängigen geeigneten Tests vermeidet der Scheduler unnötigen Leerlauf und gleicht prognostizierte Restlasten anhand der Laufzeiten aus\. Die Studie weist Worker\-Auslastung, Endzeitstreuung und Batch\-Makespan aus\. Gleiche Testanzahlen, künstliches Warten oder nutzlose Kopien gelten nicht als Nachweis\. In einer kontrollierten Gegenprobe haben zwei teilbare Restmengen dieselbe Testzahl und dieselben Transportgrenzen\. Die Laufzeitdaten und Nachforderungskosten sind so gewählt, dass mehrere kurze Tests in den günstigen Zeitrahmen passen und ein langer ihn ausschöpft\. Eine Nachforderung umfasst bei den kurzen Tests mehr Tests als bei den langen\. Bei den langen Tests übernimmt der zweite freie Slot bereits Arbeit, während der erste noch läuft\. Für voneinander unabhängige Tests desselben Moduls werden außerdem zwei Prognosen verglichen\. Überwiegt die eingesparte Collection\-Zeit, ist die gemeinsame Zuordnung zulässig\. Erzielt die Verteilung auf zwei Slots einen früheren Batchabschluss, müssen beide Slots Arbeit erhalten\.
 61. **Begrenzte Arbeit und Blockaden:** Ist der vorrangige Batch vor seiner Endphase blockiert oder fehlen die erforderlichen Ressourcen, wird der Leerlauf\-/Blockadegrund angezeigt\. Die Warteschlange bleibt bis zur Aufhebung der Blockade, einer Prioritätsänderung oder dem nachgewiesenen Eintritt in die Endphase geordnet\. Das Slotlimit gilt über alle Batches\. Ein Bediener kann den Fokus über die Batch\-Prioritäten ändern\.
 62. **Lernen, Cache und Ergebnisübernahme erhalten:** Wartender Lernbedarf oder ein warmer Cache eines anderen Batches überstimmt den Fokus nicht\. Bereits laufende alte Lernversuche und Rücktransfers bleiben korrekt zugeordnet; fehlende Ergebnisbestätigung oder Cleanup gibt keinen Slot frei\. Ein Fokuswechsel löscht keine gültigen Code\-Cache\-Inhalte oder serverseitigen Nachweise\.
 63. **Bedienung und Messnachweis\.** CLI, API und Monitor zeigen Batch\-Prioritäten und bei zugelassenen offenen Aufrufen den vorrangigen Batch und gegebenenfalls bereits laufende Nachfolger\. Ist der letzte Batch beendet, melden alle drei einen leeren Fokus, auch wenn noch ein Slot aufräumt\. Bei einem Fokuswechsel bleiben zurückgestellte Aufrufe und auslaufende Arbeit erkennbar\. Die zur Laufzeit bedienbare Prioritätsänderung ist gespeichert und nachvollziehbar\. Phasenmessungen binden Batch\-ID, Batch\-Priorität und Plan\-/Fokusgeneration\. Die tatsächliche Bearbeitungszeit des Nachfolgers beginnt mit seiner ersten Arbeit, auch vor Abschluss des vorrangigen Batches\.
@@ -3393,9 +3420,11 @@ text\_direction: auto
 82. **Runner im laufenden Batch zuschalten\.** Der Testtreiber reicht einen Batch mit zwei unabhängigen Tests T1 und T2 ein\. H1 ist der einzige registrierte Runner und hat einen Slot\. T1 belegt ihn und wartet auf die Freigabe des Testtreibers\. T2 ist startbereit\. Während T1 läuft, registriert der Testtreiber H2 mit <code>shardpacer runner add H2 --ssh ZIEL --slots 1</code>\. Nach erfolgreicher SSH\-Anmeldung und Hostschlüsselprüfung muss T2 auf H2 starten, bevor der Testtreiber T1 freigibt\. Die Versuchshistorie zeigt für T1 auf H1 und T2 auf H2 dieselbe Batch\-ID und jeweils genau einen Start\. Beide Pflichtresultate werden bestätigt\. Der Steuerungsserver läuft dabei durchgehend ohne Neustart\. In einer zweiten Ausführung mit abweichendem SSH\-Hostschlüssel erhält H2 keine Startfreigabe\. T1 läuft auf H1 weiter\.
 83. **Pytest\-Repository ohne Anpassungen ausführen\.** Ein unveränderter Checkout enthält gewöhnliche Pytest\-Tests, eine parametrisierte Auswahl, eine vorhandene conftest\.py und ein vom Repository benötigtes Plugin\. Ein einfacher zweiter Checkout enthält nur ein Testmodul\. Auf beiden vergleicht der Testtreiber den regulären Pytest\-Aufruf mit <code>shardpacer batch submit --all</code> bei identischem Snapshot und gleicher Umgebung, jeweils an der unterstützten Pytest\-Untergrenze und mit der Referenzversion\. Die gesammelten Node\-IDs, Einzelergebnisse einschließlich eines absichtlich fehlschlagenden Tests im ersten Checkout und der Batch\-Ausgang entsprechen der Referenz\. Vor und nach dem Auftrag stimmen die Eingabedateien byteweise überein\. Kein Checkout enthält ShardPacer\-Dateien, zusätzliche Marker oder Adapter\-Hooks\.
 84. **Vorgegebene Gruppen und unabhängige Tests im selben Batch\.** Eine unveränderte Suite enthält A, B, C und D\. Der Testtreiber reicht alle vier Tests ein und gibt über die CLI die Gruppen B/A und B/D an\. A, B und D erscheinen jeweils einmal in derselben Pytest\-Session auf demselben Runner, mit identischer Prozesskennung, einmaligem Aufbau und Abbau der gemeinsamen Session\-Fixture und derselben Reihenfolge wie im Referenzlauf\. C läuft bei zwei freien geeigneten Hosts parallel auf dem anderen Runner\. Auch bei einer Transportblockgrenze von einem Test bleibt die gemeinsame Session erhalten\. Der Lauf über die externe Gruppendatei ergibt dieselbe Gruppierung und dieselben Einzelresultate\. Ein zweiter Batch ohne Vorgabe erbt die Gruppierung des ersten nicht\.
-85. **Standardverteilung und begründete gemeinsame Ausführung\.** Ohne Gruppenoption und ohne ShardPacer\-Metadaten führt der Testtreiber zwei unabhängige, startbereite Tests mit zwei geeigneten Hosts zu je einem freien Slot aus\. Bei einem früheren Abschluss durch parallele Belegung überlappen sich die Versuche auf beiden Hosts\. In einem zweiten unveränderten Checkout stellt ein reguläres Pytest\-Plugin einen für die ganze Auswahl benötigten veränderlichen Sitzungszustand her\. Dem Adapter ist diese Eigenschaft bekannt\. Er meldet den konkreten Grund und führt die ursprüngliche Auswahl in einer Session aus\. Reihenfolge laut Plugin, bis zum Gruppenende benötigte Schreibdaten, Fixture\-Abbau und Einzelergebnisse entsprechen dem direkten Pytest\-Aufruf\. Nach den Einzelbestätigungen und dem Gruppenabbau ist der gemeinsame Schreibbereich bereinigt\.
+85. **Standardverteilung und begründete gemeinsame Ausführung\.** Mit leerer Laufzeitdatenbank, ohne Gruppenoption und ohne ShardPacer\-Metadaten führt der Testtreiber zwei unabhängige, startbereite Tests mit zwei geeigneten Hosts zu je einem freien Slot aus\. Bei einem früheren Abschluss durch parallele Belegung überlappen sich die Versuche auf beiden Hosts\. In einem zweiten unveränderten Checkout stellt ein reguläres Pytest\-Plugin einen für die ganze Auswahl benötigten veränderlichen Sitzungszustand her\. Dem Adapter ist diese Eigenschaft bekannt\. Er meldet den konkreten Grund und führt die ursprüngliche Auswahl in einer Session aus\. Reihenfolge laut Plugin, bis zum Gruppenende benötigte Schreibdaten, Fixture\-Abbau und Einzelergebnisse entsprechen dem direkten Pytest\-Aufruf\. Nach den Einzelbestätigungen und dem Gruppenabbau ist der gemeinsame Schreibbereich bereinigt\.
 86. **Gruppenvorgaben vollständig und wiederholbar einreichen\.** Eine Node\-ID mit Leerzeichen, Komma und Parameterklammern erreicht die Gruppe über beide Eingabeformen unverändert\. Ein unbekanntes oder außerhalb der Auswahl liegendes Mitglied, eine leere Gruppenvorgabe und eine unvollständige JSON\-Datei führen zu Exitcode 2 ohne startbaren Teilbatch\. Eine Wiederholung mit derselben Request\-ID, Auswahl und gleichwertigen Gruppen über CLI oder Datei liefert dieselbe Batch\-ID, auch nach Dienstneustart\. Bei geänderten Gruppen liefert dieselbe Request\-ID Exitcode 2\. Der ursprüngliche Batch behält seine Gruppen\.
 87. Der Rust\-Server und der Pytest\-Adapter tauschen Start, Ergebnis und Einzelbestätigung als UTF\-8\-JSON mit Version 1 und genau einer Nachricht pro Zeile aus\. Der Test liefert eine Nachricht in zwei Teilstücken und liefert mehrere Zeilen in einem Lesevorgang\. Eine beim Verbindungsabbruch unvollständige Nachricht verändert den Zustand nicht\. Eine unbekannte Version meldet einen Protokollfehler\. Bricht die Verbindung nach dem dauerhaften Speichern und vor Empfang der Bestätigung ab, erhält die erneute Zustellung mit denselben Kennungen dieselbe Bestätigung\. Ergebnis und Pflichtartefakte bleiben genau einmal zugeordnet\.
+88. **Eine Sitzung über drei Transportblöcke\.** Auf einem geeigneten Slot erhält ein Batch zwölf kompatible unabhängige Tests desselben Moduls in drei Transportblöcken zu je vier\. Die beiden Folgeblöcke werden nacheinander während der laufenden Sitzung angeboten\. Ein Vergleichslauf startet Pytest einmal pro Block\. Mit aktivierter Fortführung weist die Spur für alle drei Blöcke dieselbe Belegungs\- und Sitzungskennung, genau einen Pytest\-Start und vor jedem der zwölf Setups eine aktuelle Serverfreigabe nach\. Node\-IDs, Fixture\-Lebensdauer, Subtests, Ausgänge und Pflichtartefakte stimmen mit einem normalen Pytest\-Aufruf derselben Auswahl überein\. Versuchseigene Schreibdaten sind zwischen unabhängigen Tests isoliert\. Für beide Varianten werden Prozessstarts und die Zeit bis zum letzten dauerhaften Einzel\-ACK erfasst\. Ein zweiter Batch mit demselben Snapshot erhält nach allen ACKs und geprüftem Cleanup eine neue Sitzung\.
+89. **Nachforderung und Live\-Priorität\.** Ein kontrollierter Vergleich verwendet denselben Batch, dieselben Referenzzeiten und zwei geeignete Runner\. Nach dem Start wird ein Runner gebremst\. Auf ihm läuft ein Versuch, weitere unabhängige Tests sind dort bereits vorgemerkt\. Der freie Runner fordert nach und startet mindestens einen dieser noch nicht begonnenen Tests\. Der Quellrunner kann ihn mit der alten Zuteilung nicht mehr starten\. Die Spur zeigt je Test genau einen regulären Start, den Verbleib des laufenden Versuchs auf seinem Slot und ein früheres letztes dauerhaftes Pflicht\-ACK als bei eingefrorener Vorverteilung unter derselben Bremsung\. In einem zweiten Durchlauf wird ein auf diesem Slot startbereiter anderer Batch vor der nächsten Startfreigabe höher priorisiert, während ein vorgegebener Verbund läuft\. Der Verbund bleibt in Reihenfolge und Prozess zusammen\. An der nächsten sicheren Grenze endet die alte Sitzung, der höher priorisierte Batch erhält nach bestätigter Slotfreigabe den nächsten Start in einer frischen Sitzung\. Ein bereits vorgemerkter unabhängiger Test des alten Batches startet erst nach erneuter gültiger Freigabe\.
 
 text\_direction: auto
 
@@ -3588,6 +3617,7 @@ text\_direction: auto
 - SP\-10\.04 · Restplan in begrenzter Zeit verbessern
 - SP\-10\.05 · Freie Slots aus gültiger Ready\-Queue belegen
 - SP\-10\.06 · Restplan ereignisgesteuert neu bewerten
+- SP\-10\.07 · Nachschub nach erwarteter Laufzeit bemessen
 - SP\-12 · Höchstens eine zusätzliche Kopie je anderem Host
 - SP\-12\.01 · Kopien nur für den letzten noch laufenden Test
 - SP\-12\.02 · Zielhost für eine Kopie zulassen
