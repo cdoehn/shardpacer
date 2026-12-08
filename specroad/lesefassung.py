@@ -6,7 +6,6 @@ from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
-import tarfile
 import xml.etree.ElementTree as ET
 
 
@@ -325,17 +324,6 @@ def main():
     if sha256((project/data['source']).read_bytes()).hexdigest()!=data['source_sha256']:
         raise ValueError('Planexport und native Planquelle unterscheiden sich')
     document=document_view(Page(args.dokumentexport.read_text()).root,records,data)
-    # Links aus älteren ShardPacer-Lesefassungen behalten beim Präfixwechsel ihr Sprungziel.
-    archive=project/'historie/ShardPacer-SR-r5.tar.gz'
-    with tarfile.open(archive,'r:gz') as old:
-        old_targets={native_anchor(Path(member.name).stem) for member in old if member.isfile() and re.fullmatch(r'ShardPacer/specroad/spec/[^/]+/SR-[^/]+\.json',member.name)}
-    main_el=document.find('.//main')
-    for parent in list(main_el.iter()):
-        for marker in list(parent):
-            encoded=marker.get('id','')
-            if encoded.startswith('artifact-53502d') and encoded.replace('artifact-53502d','artifact-53522d',1) in old_targets:
-                alias=ET.Element('a',{'id':encoded.replace('artifact-53502d','artifact-53522d',1)})
-                parent.insert(list(parent).index(marker),alias)
     dest=project/'generated'
     write_page(document,dest/'ShardPacer.html')
     write_page(plan_view(records,data),dest/'ShardPacer-Implementierungsplan.html')
