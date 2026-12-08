@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: db9d9592916fb35e1c98956482db86a5fe0b58a26c3818bb9d4a9eedcfeeb0b9
+model\_root\_sha256: 03a482f9fa8c06d3169afc5502a99e415f9a99cbf33a87a38e48a70f29fd362f
 
 tool\_version: 0\.2\.0
 
@@ -12,7 +12,7 @@ project\_id: 8041837c\-66c7\-42ed\-8166\-d69a7769d6ac
 
 document\_id: SP\-DOC\-7Y83HF8RKFKTQ5B7GM467H5GNF
 
-document\_revision: 4
+document\_revision: 5
 
 language: de\-DE
 
@@ -58,9 +58,9 @@ ShardPacer ist ein eigenständiger Scheduler für verteilte Aufgaben\. Ein **Bat
 
 ShardPacer verfolgt drei aufeinander aufbauende Ziele:
 
-1. **Ein Testauftrag hat Vorrang\.** Der offene, zugelassene Batch mit der höchsten Priorität wird zuerst bedient\. Bei Gleichstand behält der führende Batch den Fokus, andernfalls entscheidet die ursprüngliche Eingangsfolge\. Am Ende des führenden Auftrags können freie Ressourcen schon Tests des nächsten Auftrags ausführen\. \(SP\-01 · SP\-01\.03 · SP\-01\.09\)
-2. **Laufzeiten über mehrere Batches lernen\.** Für einen eingereichten Test nutzt der Scheduler dessen ohnehin erforderliche Ausführung zur Messung\. Bei einem späteren Auftreten mit derselben Testidentität bevorzugt er einen geeigneten Runner, auf dem noch ein vergleichbarer Messwert fehlt\. Die Abdeckung wächst mit den Aufträgen, in denen der Test tatsächlich vorkommt\. \(SP\-09 · SP\-09\.02 · SP\-17\.06\)
-3. **Früheste dauerhafte Fertigstellung\.** Bei jeder Zuteilung berücksichtigt der Scheduler die verbleibende Arbeit, gemessene Hostlaufzeiten und freie Kapazitäten\. Er gleicht die Restlast geeigneter Worker aus\. Begrenzte Ergebnisübertragungen und Rückstaukontrolle schützen Server und Runner bei vielen gleichzeitigen Abschlüssen\. \(SP\-10\)
+1. **Ein Testauftrag hat Vorrang\.** Der offene, zugelassene Batch mit der höchsten Priorität wird zuerst bedient\. Bei Gleichstand behält der führende Batch den Fokus, andernfalls entscheidet die ursprüngliche Eingangsfolge\. Am Ende des führenden Auftrags können freie Ressourcen schon Tests des nächsten Auftrags ausführen\. \(SP\-01 · SP\-01\.03 · SP\-01\.09 · SP\-Z\-01\)
+2. **Laufzeiten über mehrere Batches lernen\.** Für einen eingereichten Test nutzt der Scheduler dessen ohnehin erforderliche Ausführung zur Messung\. Bei einem späteren Auftreten mit derselben Testidentität bevorzugt er einen geeigneten Runner, auf dem noch ein vergleichbarer Messwert fehlt und der Lernvorrang offen ist\. Die Abdeckung wächst mit den Aufträgen, in denen der Test tatsächlich vorkommt\. \(SP\-09 · SP\-09\.02 · SP\-17\.06 · SP\-Z\-02\)
+3. **Früheste dauerhafte Fertigstellung\.** Bei jeder Zuteilung berücksichtigt der Scheduler die verbleibende Arbeit, gemessene Hostlaufzeiten und freie Kapazitäten\. Er gleicht die Restlast geeigneter Worker aus\. Begrenzte Ergebnisübertragungen und Rückstaukontrolle schützen Server und Runner bei vielen gleichzeitigen Abschlüssen\. \(SP\-10 · SP\-Z\-03\)
 
 Das Ziel „alle ausgelastet und möglichst gleichzeitig fertig“ bezieht sich auf die **nützliche Arbeit der beteiligten geeigneten Worker und Hosts am aktiven Testaufruf**\. Es verbindet einen möglichst kleinen spätesten Abschluss \(Makespan\) mit geringer vermeidbarer Leerlaufzeit und ausgewogenen prognostizierten Restlasten\. Es ist keine Garantie exakt identischer Endzeiten: Unteilbare Tests, Laufzeitunsicherheit, Eignung, Abhängigkeiten und Ressourcenlimits bleiben maßgeblich\. Künstliches Warten oder nutzlose Zusatzarbeit nur für eine gleichzeitige Endanzeige ist unzulässig\. \(SP\-01\.08 · SP\-10 · SP\-10\.06 · SP\-13\.05\)
 
@@ -80,7 +80,7 @@ Der Server bestimmt einen vorrangigen offenen Batch\. Er erhält den ersten Zugr
 
 artifact\_type: requirement
 
-revision: 6
+revision: 7
 
 text\_direction: auto
 
@@ -102,7 +102,7 @@ text\_direction: auto
 6. **Restarbeit erhalten:** Abgeschlossene Ergebnisse und Messungen des zurückgestellten Batches bleiben gültig, soweit ihre bisherigen Bindungen gelten\. Noch offene Tests, Lernbedarf und bereits begonnene Versuche bleiben eindeutig zugeordnet\. Wenn dieser Batch erneut eine Startfreigabe erhält, werden nur seine noch erforderlichen Versuche geplant; erfolgreiche logische Tests werden nicht allein wegen des Fokuswechsels wiederholt\. \(SP\-01\.06\)
 7. **Alte Reservierungen und Prefetch binden den Fokus nicht:** Noch nicht begonnene Zuteilungen und Vorladeaufträge tragen eine Plan\-/Fokusgeneration\. Nach einem Wechsel dürfen veraltete Aufträge keinen neuen Teststart auslösen\. Nicht benötigte Vorpuffer werden sicher freigegeben oder nachvollziehbar zurückgestellt, ohne den aktiven Batch zu behindern; verifizierte Code\-Cache\-Inhalte dürfen bestehen bleiben\. Vor einer neuen Startfreigabe werden Rangfolge, gegebenenfalls Endphase aller vorrangigen Batches, Planstand, Eignung und reale freie Kapazität erneut geprüft\. \(SP\-01\.07\)
 8. **Versuchsarten je freiem Slot\.** Der Scheduler prüft je zugelassenem Batch in Rangfolge geeignete Lernarbeit, reguläre Pflichtarbeit und eine mögliche Beschleunigungskopie des letzten Tests\. Den nächsten Batch berücksichtigt er auf diesem Slot, sobald alle vorrangigen offenen Batches in der Endphase liegen und den Slot dafür nicht sinnvoll einsetzen können\. Bereits gestartete Versuche zählen bis zur tatsächlichen Freigabe als belegt\. \(SP\-09\.01 · SP\-12 · SP\-01\.09\)
-9. **Freie Ressourcen am Batch\-Ende\.** Die Endphase beginnt, wenn für jedes noch fehlende Pflichtresultat bereits ein Versuch läuft oder seine Daten auf die dauerhafte Übernahme warten\. Ein freier, bereinigter Slot startet sofort geeignete Tests des nächsten Batches nach der aktuellen Rangfolge, wenn er den vorrangigen Batch nicht weiter beschleunigen kann\. Das gilt auch bei mehreren noch laufenden Tests und während der letzten Ergebnisübertragung\. Jede Zuteilung prüft die tatsächlichen Slot\-, RAM\-, Disk\- und Transfergrenzen\. Vor der Endphase bleibt ein blockierter vorrangiger Auftrag im Fokus\. Wird wieder Pflichtarbeit dieses Auftrags startbar, hat sie bei der nächsten Freigabe Vorrang\. Bereits gestartete Tests des Nachfolgers laufen bis zur sicheren Grenze\. Jeder Batch erreicht seinen eigenen dauerhaften Endzustand\. \(SP\-01\.08 · SP\-01\.09 · SP\-10\.05 · SP\-12\.01\)
+9. **Freie Ressourcen am Batch\-Ende\.** Die Endphase beginnt, wenn alle noch benötigten selbstständig zuteilbaren Einheiten laufen oder ihre Pflichtdaten auf die dauerhafte Übernahme warten\. Spätere Mitglieder eines tatsächlich gestarteten unteilbaren Verbunds sind gebunden\. Eine reine Reservierung oder Vorladung zählt weiterhin als wartende Arbeit\. Ein freier, bereinigter Slot startet sofort geeignete Tests des nächsten Batches nach der aktuellen Rangfolge, wenn er den vorrangigen Batch nicht weiter beschleunigen kann\. Das gilt auch bei mehreren noch laufenden Tests und während der letzten Ergebnisübertragung\. Jede Zuteilung prüft die tatsächlichen Slot\-, RAM\-, Disk\- und Transfergrenzen\. Vor der Endphase bleibt ein blockierter vorrangiger Auftrag im Fokus\. Wird wieder Pflichtarbeit dieses Auftrags startbar, hat sie bei der nächsten Freigabe Vorrang\. Bereits gestartete Tests des Nachfolgers laufen bis zur sicheren Grenze\. Jeder Batch erreicht seinen eigenen dauerhaften Endzustand\. \(SP\-01\.08 · SP\-01\.09 · SP\-10\.05 · SP\-12\.01\)
 10. **Nachvollziehbarkeit\.** CLI, API und Monitor zeigen Batch\-ID, aktuelle Priorität, vorrangigen Batch, bereits mitlaufende Nachfolger, Wartegründe und Fokuswechsel mit Auslöser\. Änderungen über CLI und Monitor gelten für die angegebene Batch\-ID\. Bei mehreren bestätigten Änderungen gilt der zuletzt gespeicherte Wert\. Auslaufende Versuche bleiben dem Auftrag zugeordnet, der sie gestartet hat\. \(SP\-01\.04 · SP\-13\.04\)
 
 **Beispiel\.** Jeder dieser Aufträge hat seine eigene Priorität\. Eine Live\-Erhöhung von B über A gibt B den ersten Zugriff auf neue Zuteilungen\. Bei der bestehenden Rangfolge A vor B gilt folgender Ablauf\. Die letzten beiden Tests des vorrangigen Batches A laufen auf H1 und H2\. H3 hat seine Ergebnisse übertragen, aufgeräumt und einen freien Slot\. Auf H3 startet ein Test des nächsten Batches B, während A weiterläuft\. Ist später nur noch ein Test von A offen und kann eine zulässige Kopie auf einem frei werdenden Host A früher fertigstellen, bekommt diese Kopie dort Vorrang\.
@@ -123,7 +123,7 @@ Jeder eigenständig angenommene Testauftrag erhält eine eigene Batch\-ID und bi
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d35434854345354564b3042444851303031584a4443444d4a4334"></a>
 
@@ -141,7 +141,7 @@ Der Server speichert für jeden Batch eine eigene ganzzahlige Priorität\. Sie w
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d324d465a4e4a33585954345652345a4e46543632413746324856"></a>
 
@@ -159,7 +159,7 @@ Unter allen zugelassenen offenen Batches erhält derjenige mit der höchsten akt
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d3557374730334d46514d37335742393248524e58363950594e51"></a>
 
@@ -177,7 +177,7 @@ Bei laufendem Server lassen sich Prioritäten einzelner offener Batches anhand i
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d325343353650574e415736514e364e574354363059434d585336"></a>
 
@@ -195,7 +195,7 @@ Begonnene Versuche laufen unter ihrer ursprünglichen Batch\-ID bis zur sicheren
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d324e4652514b515848574a514b5250505a544857475a46535047"></a>
 
@@ -213,7 +213,7 @@ Ein zurückgestellter Batch behält seine bestätigten Ergebnisse, Messungen und
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d365a41514e515a42485254515251563338364b4e4e314243455a"></a>
 
@@ -231,7 +231,7 @@ Unmittelbar vor jedem unabhängig startbaren Test und vor Beginn einer zwingend 
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d363545393545414a325352504753465032473330474b30384134"></a>
 
@@ -249,7 +249,7 @@ Vor seiner Endphase behält ein blockierter vorrangiger Batch seinen Platz\. Ein
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d344246314e475a4434433057565734324342454746454b473037"></a>
 
@@ -263,11 +263,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Sobald für jedes ausstehende Pflichtresultat des vorrangigen Batches ein Versuch läuft oder dessen Ergebnis zur dauerhaften Übernahme vorliegt, gibt der Server tatsächlich freie, geeignete Ressourcen für den nächsten offenen Batch nach Priorität und Eingangsfolge frei\. Pro Slot hat sinnvolle Arbeit für den vorrangigen Batch Vorrang, einschließlich zulässiger, voraussichtlich schnellerer Kopien des letzten Tests\. Der nächste Batch darf vor der dauerhaften Bestätigung des vorherigen mit der Testausführung beginnen\.
+Die Endphase des vorrangigen Batches beginnt, wenn jede noch benötigte, selbstständig zuteilbare Ausführungseinheit bereits läuft oder ihre Pflichtdaten zur dauerhaften Übernahme vorliegen\. Ein tatsächlich gestarteter unteilbarer Verbund bindet auch seine späteren Mitglieder\. Bloß reservierte oder vorgeladene Einheiten bleiben wartend\. Pro freiem, geeignetem Slot hat sinnvolle Arbeit für den vorrangigen Batch einschließlich einer zulässigen schnelleren Endkopie Vorrang\. Andernfalls startet dort der nächste offene Batch nach Rangfolge schon vor dem Abschluss des Vorgängers\.
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 
@@ -306,6 +306,9 @@ text\_direction: auto
 - Der Server nimmt jeden Batch direkt an, speichert dessen Priorität und bestimmt die Rangfolge für Zuteilungen einschließlich des vorgezogenen Starts in der Endphase\. Er berücksichtigt die belegten Slots aller Aufträge und speichert Ergebnisse und Messwerte dauerhaft\. \(SP\-01 · SP\-01\.02 · SP\-02\)
 - Ein geeigneter Rechner kann unabhängig vom Hardwaremodell als Runner registriert werden\. Sein SSH\-Ziel muss erreichbar sein und das Zielkonto den öffentlichen Schlüssel des Steuerungsservers zulassen\. Der Server initiiert jede Verbindung per SSH\-Public\-Key\-Authentifizierung ohne interaktive Eingabe und prüft den registrierten Hostschlüssel\. Passwort\- und interaktive Anmeldung sind ausgeschlossen\. \(SP\-02\.02 · SP\-02\.03\)
 - Ein während des Betriebs neu registrierter Runner kann sofort am laufenden Batch mitarbeiten\. Nach erfolgreicher SSH\-Anmeldung und Hostschlüsselprüfung berücksichtigt der Scheduler seine freien, geeigneten Slots bei der nächsten Zuteilung\. Bestehende Versuche laufen weiter\. \(SP\-02\.09\)
+
+Bei bestätigtem <code>runner remove</code> geht der bisherige Host in den Zustand <code>draining</code>\. Seine laufende Sitzung darf einen begonnenen Verbund zu Ende führen\. Neue unabhängige Starts bleiben gesperrt\. Der Host behält die Rechte zur Nachlieferung und Bereinigung unter seinen bisherigen Kennungen, auch bei Wiederverbindung\. <code>runner show</code> meldet den Übergang zu <code>abgemeldet</code> nach der letzten geprüften Freigabe\. Ein wiederholtes Abmelden bestätigt den aktuellen Zustand\. \(SP\-02\.10 · SP\-15\.03\)
+
 - Der Server verwendet authentifizierte SSH\-Verbindungen je Runner wieder\. Während Tests laufen, darf er pro Host **einen** kommenden Testblock in einen eigenen, begrenzten Prozess\-RAM\-Puffer übertragen\. Erst mit der Zuteilung an einen freien, bereinigten Worker oder der bestätigten Übernahme durch eine passende Session an sicherer Grenze darf der Runner den Vorpuffer verwenden\. \(SP\-02\.04 · SP\-05\)
 - Bei freiem, bereinigtem und zugeteiltem Worker schreibt der Runner temporäre Arbeitsdateien direkt aus dem SSH\-Datenstrom an ihre Zielpfade im isolierten Disk\-Arbeitsbereich\. Fehlende unveränderliche Objekte veröffentlicht er nach der Inhaltsprüfung im gemeinsamen Disk\-Code\-Cache\. \(SP\-04\.01 · SP\-05\.01\)
 - Pro Runner\-Host ist die Anzahl gleichzeitig nutzbarer Worker\-Slots konfigurierbar\. Das Limit gilt gemeinsam für alle Batches und umfasst zusätzliche Lern\- und Beschleunigungsversuche\. Änderungen wirken live\. Beim Absenken laufen bestehende Aufgaben regulär aus, während neue Starts warten, bis unter dem neuen Limit wieder Kapazität frei ist\. \(SP\-02\.05 · SP\-02\.06\)
@@ -328,7 +331,7 @@ Ein einziger Steuerungsserver nimmt Testaufträge direkt als Batches entgegen un
 
 artifact\_type: requirement
 
-revision: 6
+revision: 7
 
 <a id="artifact-53502d424c4f434b2d32305250313336504156453839465157453752564b35444d5130"></a>
 
@@ -346,7 +349,7 @@ Der Steuerungsserver speichert Versuche, Ergebnisse, Artefaktzuordnungen, Bestä
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d36303341343034445731474e57545853324d3650354239504730"></a>
 
@@ -364,7 +367,7 @@ Der Server kann sich an jedem geeigneten, als Runner registrierten Rechner per S
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d355036534b354e39395948573945444853334d39303351473639"></a>
 
@@ -382,7 +385,7 @@ Der Server prüft den SSH\-Hostschlüssel eines Runners gegen den registrierten 
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d374d3843334657364e505a353946375653353858304731325459"></a>
 
@@ -400,7 +403,7 @@ Der Server verwendet die authentifizierte SSH\-Verbindung eines Runners für wei
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d32473047414b543448474142524e4e4a324d5a4a43364a5a3357"></a>
 
@@ -414,11 +417,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Das konfigurierbare Worker\-Limit eines Hosts gilt für seine gleichzeitig belegten Slots über alle Batches\. Reguläre, Lern\- und Beschleunigungsversuche zählen mit\.
+Das wirksame Worker\-Limit eines Hosts gilt für alle gleichzeitig belegten Slots\. Reguläre, Lern\- und Beschleunigungsversuche zählen mit\. Während einer exklusiven Kalibrierreihe ist das Kandidatenlimit gemäß SP\-14\.04 wirksam\.
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d335946464857524443474d525a5236595a473734324532303037"></a>
 
@@ -436,7 +439,7 @@ Ein geändertes Slotlimit gilt sofort für neue Starts\. Beim Absenken laufen be
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3432575a44505834444e5a44534439475a4d5944574648485442"></a>
 
@@ -454,7 +457,7 @@ Der Steuerungshost kann über SSH als gewöhnlicher Runner mit denselben Regeln 
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d36344b43345051464a43415a5759304a42363051314248423858"></a>
 
@@ -472,7 +475,7 @@ Der zentrale Server, Scheduler, Dispatcher, SSH\-Transport und die Runner\-Steue
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d35335250364847464e3038484e41344356375441373844483750"></a>
 
@@ -490,7 +493,25 @@ Während ein Batch läuft, kann der Bediener einen weiteren Runner mit runner ad
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
+
+<a id="artifact-53502d424c4f434b2d3151353656335152334559424459583831423956353836445346"></a>
+
+language: de\-DE
+
+text\_direction: auto
+
+<a id="artifact-53502d5245512d3452585235544156323844324431413658585a44574a4646464b"></a>
+
+#### SP\-REQ\-4RXR5TAV28D2D1A6XXZDWJFFFK — Runner geordnet aus der Verteilung nehmen
+
+normative\_force: Muss
+
+Mit der bestätigten Abmeldung speichert der Server den Zustand draining und entzieht dem Host alle unbegonnenen Startrechte\. Auch eine offene Session erhält keine weitere Freigabe für einen unabhängigen Test\. Ein begonnener unteilbarer Verbund erreicht seine sichere Grenze\. Ergebnisse, Einzelbestätigungen und Bereinigung werden unter den bisherigen Kennungen auch nach Wiederverbindung abgeschlossen\. Erst nach Freigabe aller Belegungen endet die Abmeldung\.
+
+artifact\_type: requirement
+
+revision: 1
 
 text\_direction: auto
 
@@ -516,13 +537,13 @@ text\_direction: auto
 | --- | --- | --- |
 | \[text\_direction=auto\] Steuerungsdienst betreiben | \[text\_direction=auto\] server start, server status, server stop | \[text\_direction=auto\] Dienst starten, Erreichbarkeit prüfen und geordnet beenden\. Angenommene Aufrufe und bestätigte Ergebnisse bleiben beim Wiederanlauf zugeordnet\. \(SP\-15\.01\) |
 | \[text\_direction=auto\] Batch\-Priorität ändern | \[text\_direction=auto\] batch set\-priority BATCH WERT | \[text\_direction=auto\] Den ganzzahligen Wert eines offenen Batches live ändern\. Der Server bestätigt die Speicherung und bewertet den Fokus sofort neu\. \(SP\-01\.04 · SP\-15\.02\) |
-| \[text\_direction=auto\] Runner verwalten | \[text\_direction=auto\] runner add HOST \-\-ssh ZIEL \-\-slots N, runner list, runner show HOST, runner check HOST, runner set\-slots HOST N, runner remove HOST | \[text\_direction=auto\] SSH\-Ziel und Slots registrieren, Verbindung und Hostschlüssel vom Steuerungshost aus prüfen, Belegung und Sperrgründe anzeigen\. Ein neu aufgenommener, geprüfter Runner kann bereits Tests des laufenden Batches übernehmen\. Slotänderungen wirken live\. Beim Abmelden enden neue Zuteilungen an diesen Host\. Laufende Versuche, ausstehende Bestätigungen und Bereinigung werden geordnet abgeschlossen\. \(SP\-02\.06 · SP\-02\.09 · SP\-15\.03\) |
-| \[text\_direction=auto\] Tests auswählen und einreichen | \[text\_direction=auto\] test list \-\-repo REPO \-\-snapshot STAND \-\-env UMGEBUNG, batch submit \-\-repo REPO \-\-snapshot STAND \-\-env UMGEBUNG \[\-\-priority WERT\] AUSWAHL \[GRUPPEN\] | \[text\_direction=auto\] Der Adapter listet die Pytest\-Node\-IDs des gewählten Stands auf\. Bei der Annahme bindet der Server den Batch an Codequelle, aufgelösten Snapshot, Umgebung, Auswahl und optionale Testgruppen\. Mit \-\-priority setzt der Aufrufer die Anfangspriorität \(Standard 0\)\. \(SP\-01\.02 · SP\-03\.04 · SP\-15\.04 · SP\-15\.17\) |
+| \[text\_direction=auto\] Runner verwalten | \[text\_direction=auto\] runner add HOST \-\-ssh ZIEL \-\-slots N, runner list, runner show HOST, runner check HOST, runner set\-slots HOST N, runner remove HOST | \[text\_direction=auto\] SSH\-Ziel und Slots registrieren, Verbindung und Hostschlüssel vom Steuerungshost aus prüfen, Belegung und Sperrgründe anzeigen\. Ein neu aufgenommener, geprüfter Runner kann bereits Tests des laufenden Batches übernehmen\. Slotänderungen wirken live\. Die Abmeldung bestätigt draining und sperrt auch Folgefreigaben in offenen Sessions\. Laufende Versuche, ausstehende Bestätigungen und Bereinigung werden geordnet abgeschlossen\. \(SP\-02\.06 · SP\-02\.09 · SP\-02\.10 · SP\-15\.03\) |
+| \[text\_direction=auto\] Tests auswählen und einreichen | \[text\_direction=auto\] test list \-\-repo REPO \-\-snapshot STAND \-\-env UMGEBUNG, batch submit \-\-repo REPO \-\-snapshot STAND \-\-env UMGEBUNG \[\-\-priority WERT\] AUSWAHL \[GRUPPEN\] \[\-\-single\-session\] | \[text\_direction=auto\] Der Adapter listet die Pytest\-Node\-IDs des gewählten Stands auf\. Bei der Annahme bindet der Server den Batch an Codequelle, aufgelösten Snapshot, Umgebung, Auswahl und optionale Testgruppen\. Mit \-\-priority setzt der Aufrufer die Anfangspriorität \(Standard 0\)\. \(SP\-01\.02 · SP\-03\.04 · SP\-15\.04 · SP\-15\.17 · SP\-15\.18\) |
 | \[text\_direction=auto\] Warteschlange und Batches bedienen | \[text\_direction=auto\] status, batch list \[\-\-repo REPO\], batch show BATCH, batch tests BATCH, batch wait BATCH, batch cancel BATCH | \[text\_direction=auto\] Priorität je Batch, Fokus, Wartegründe, Fortschritt, ETA und Einzelteststatus abfragen\. Auf Abschluss warten oder einen ausgewählten Batch ausdrücklich abbrechen\. \(SP\-15\.09 · SP\-15\.11\) |
 | \[text\_direction=auto\] Live\-Monitor öffnen | \[text\_direction=auto\] monitor | \[text\_direction=auto\] Öffnet die interaktive TUI\. Skripte lesen Fokus, Wartegründe und Belegung mit shardpacer \-\-json status\. \(SP\-15\.12\) |
 | \[text\_direction=auto\] Ergebnisse, Versuche und Artefakte abrufen | \[text\_direction=auto\] batch results BATCH \[\-\-test TEST\], batch attempts BATCH \[\-\-test TEST\], attempt show VERSUCH, attempt logs VERSUCH, attempt artifacts VERSUCH, artifact get ARTEFAKT \-\-output DATEI | \[text\_direction=auto\] Logisches Testergebnis und einzelne Versuche mit Host, Zweck, Phasenzeiten und Bestätigungsstand anzeigen\. Artefakte anhand der aufgelisteten Kennung herunterladen\. \(SP\-15\.14\) |
-| \[text\_direction=auto\] Laufzeiten abfragen | \[text\_direction=auto\] timing list \-\-repo REPO \[\-\-test TEST\] \[\-\-runner HOST\] | \[text\_direction=auto\] Laufzeithistorie und Lernabdeckung anzeigen\. Messungen, Schätzungen und Teilmessungen tragen ihren jeweiligen Qualitätszustand\. \(SP\-15\.14\) |
-| \[text\_direction=auto\] Workerzahl kalibrieren | \[text\_direction=auto\] calibration run HOST \-\-repo REPO \-\-snapshot STAND \-\-env UMGEBUNG \-\-tests\-from DATEI \-\-workers LISTE, calibration list, calibration show ID | \[text\_direction=auto\] Kalibrierung für denselben Testsatz mit den angegebenen Workerzahlen, etwa 4,6,8, starten\. Unter der zurückgegebenen Kalibrier\-ID sind die Dauern je Kandidat und der gespeicherte Grenzwert abrufbar\. \(SP\-15\.16\) |
+| \[text\_direction=auto\] Laufzeiten abfragen | \[text\_direction=auto\] timing list \-\-repo REPO \[\-\-test TEST\] \[\-\-runner HOST\], timing remeasure \-\-repo REPO \-\-test\-id TEST\-ID \-\-runner HOST \-\-env UMGEBUNG | \[text\_direction=auto\] Laufzeithistorie und Lernabdeckung anzeigen\. Die Nachmessung öffnet einmalig den Lernvorrang für einen später eingereichten Erstlauf\. Messungen, Schätzungen und Teilmessungen tragen ihren jeweiligen Qualitätszustand\. \(SP\-15\.14 · SP\-09\.08\) |
+| \[text\_direction=auto\] Workerzahl kalibrieren | \[text\_direction=auto\] calibration run HOST \-\-repo REPO \-\-snapshot STAND \-\-env UMGEBUNG \-\-tests\-from DATEI \-\-workers LISTE, calibration list, calibration show ID, calibration cancel ID | \[text\_direction=auto\] Kalibrierung für denselben Testsatz mit den angegebenen Workerzahlen, etwa 4,6,8, starten\. Unter der zurückgegebenen Kalibrier\-ID lässt sich die Reihe geordnet abbrechen\. Unter derselben ID sind die Dauern je Kandidat und der gespeicherte Grenzwert abrufbar\. \(SP\-15\.16 · SP\-14\.05\) |
 | \[text\_direction=auto\] Einstellungen verwalten | \[text\_direction=auto\] config list, config get SCHLÜSSEL, config set SCHLÜSSEL WERT | \[text\_direction=auto\] Gültige Einstellungen und wirksame Werte ausgeben\. Dienstweite Werte gelten am angegebenen Server\. Runnerspezifische Werte werden mit \-\-runner HOST adressiert\. Die Priorität eines Auftrags wird über seine Batch\-ID geändert\. Der Server prüft Wert und Geltungsbereich und bestätigt die Änderung\. \(SP\-15\.15\) |
 
 <a id="artifact-53502d424c4f434b2d33524844504a444b325430364e484537384631584a443142534e"></a>
@@ -541,7 +562,7 @@ Die CLI kann den zentralen Dienst starten, seinen Zustand abfragen und ihn geord
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d34484a57334a5a44513031304138364a4a304e4d31364e574751"></a>
 
@@ -559,7 +580,7 @@ Mit batch submit \-\-priority WERT lässt sich die Anfangspriorität angeben\. b
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d3552373337595453304341524435415757454e50563151365045"></a>
 
@@ -573,11 +594,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Die CLI kann Runner mit SSH\-Ziel und Slots registrieren, anzeigen, prüfen, umkonfigurieren und abmelden\. Bei der Abmeldung enden neue Zuteilungen\. Laufende Arbeit wird geordnet abgeschlossen\.
+Die CLI kann Runner mit SSH\-Ziel und Slots registrieren, anzeigen, prüfen, umkonfigurieren und abmelden\. Bei der Abmeldung enden neue Zuteilungen\. Laufende Arbeit wird geordnet abgeschlossen\. Die bestätigte Abmeldung und ihre sichere Fertigstellung folgen SP\-02\.10\.
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3141425a375142334e305034485839374e563858475837565245"></a>
 
@@ -591,11 +612,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Die CLI kann Ergebnisse, einzelne Versuche, Logs, Pflichtartefakte und Laufzeitwerte nach ihrer Zuordnung am zentralen Server abrufen\. Eine Abfrage erhält den tatsächlich gespeicherten Zustand\.
+Die CLI kann Ergebnisse, einzelne Versuche, Logs, Pflichtartefakte und Laufzeitwerte nach ihrer Zuordnung am zentralen Server abrufen\. Eine Abfrage erhält den tatsächlich gespeicherten Zustand\. Über timing remeasure kann der Bediener die einmalige Nachmessung nach SP\-09\.08 vormerken\.
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3537463831595846475345583845474b504d5a35393352595134"></a>
 
@@ -613,7 +634,7 @@ Die CLI zeigt gültige Einstellungen und wirksame Werte und wendet zulässige Ä
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d36363456514a5a385a34455646485458525a4e355a563851334e"></a>
 
@@ -627,11 +648,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Der Bediener kann einen Kalibrierlauf mit Testliste und Workerzahlen über die CLI starten und seine Ergebnisse dort abrufen\.
+Die CLI startet eine Kalibrierreihe für Host, Snapshot, Umgebung, Testliste und Workerzahlen, zeigt ihre Ergebnisse und das wirksame Limit an und kann die Reihe über calibration cancel ID geordnet abbrechen\.
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3147365830444a463741363957474e58353547304a5046434343"></a>
 
@@ -649,7 +670,25 @@ Der Aufrufer kann jeder Testauswahl bei batch submit optional Gruppen aus vollst
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
+
+<a id="artifact-53502d424c4f434b2d374a5432564831564e305653593851303532525234444850515a"></a>
+
+language: de\-DE
+
+text\_direction: auto
+
+<a id="artifact-53502d5245512d3742484d3232505a43533346435151345454314e374d31394838"></a>
+
+##### SP\-REQ\-7BHM22PZCS3FCQQ4TT1N7M19H8 — Gesamte Testauswahl als einen Pytest\-Aufruf einreichen
+
+normative\_force: Muss
+
+Bei jeder Auswahlform kann der Aufrufer mit \-\-single\-session alle ausgewählten Tests zu einer verbindlichen Ausführungseinheit zusammenfassen\. Ein geeigneter Runner führt sie in der regulären Collection\-Reihenfolge in einem Pytest\-Aufruf mit gemeinsamem Fixture\-Zustand aus\. Die Vorgabe gehört zu den ursprünglichen Daten der Request\-ID\. Jeder Test behält seine eigenen Ergebnisse und Zeiten\.
+
+artifact\_type: requirement
+
+revision: 1
 
 text\_direction: auto
 
@@ -663,13 +702,17 @@ text\_direction: auto
 
 <code>batch submit</code> erwartet eine von drei Auswahlformen\. <code>--all</code> wählt die vollständige Testsuite des Snapshots\. Mit dem wiederholbaren <code>--test NODE-ID</code> lassen sich einzelne Tests angeben\. <code>--tests-from DATEI</code> liest eine UTF\-8\-Liste mit einer vollständigen Node\-ID pro Zeile\. <code>--tests-from -</code> liest dasselbe Format von der Standardeingabe\. Die Textausgabe von <code>test list</code> liefert dieses Zeilenformat\. So lassen sich auch Aufrufe mit Zehntausenden Tests ohne einzelne Shell\-Argumente pro Test einreichen\. Der Server gibt den Batch erst frei, wenn Auswahl und optionale Gruppenvorgaben vollständig übermittelt und geprüft sind\. Ergibt die vollständig eingelesene oder per Collection aufgelöste Auswahl null Tests, weist der Server den Aufruf mit Exitcode 2 ab\. Es entsteht kein startbarer Batch\. \(SP\-15\.04 · SP\-15\.05\)
 
-**Optionale Testgruppen\.** Zu jeder der drei Auswahlformen kann <code>--group NODE-ID [NODE-ID ...]</code> wiederholt werden\. Jede Option bildet eine Gruppe\. Jede Node\-ID ist ein eigenes Argument\. Für viele Gruppen liest <code>--groups-from DATEI</code> ein UTF\-8\-JSON\-Array aus nichtleeren Arrays vollständiger Node\-IDs\. Die Datei darf außerhalb des Checkouts liegen\. Ihre Inhalte und direkt angegebene Gruppen ergänzen sich\. Fehlt beides, gilt die normale Verteilung\. \(SP\-15\.17 · SP\-03\.14\)
+Bei <code>--all</code> erhält die Ermittlung eine <code>collection_id</code>\. Scheitert ein Modul oder Plugin vor der Batchannahme, liefert <code>submit</code> für die abgewiesene Auswahl Exitcode 2 und die Collection\-Diagnose\. Auch bereits gefundene Tests werden verworfen\. Ein angegebener Request\-Schlüssel bleibt für einen korrigierten Auftrag frei\. Eine bereits gebundene identische Einreichung liefert weiterhin den zuvor angenommenen Batch\. \(SP\-03\.16 · SP\-15\.05 · SP\-15\.06\)
+
+**Optionale Testgruppen\.** Zu jeder der drei Auswahlformen kann <code>--group NODE-ID [NODE-ID ...]</code> wiederholt werden\. Jede Option bildet eine Gruppe\. Jede Node\-ID ist ein eigenes Argument\. Für viele Gruppen liest <code>--groups-from DATEI</code> ein UTF\-8\-JSON\-Array aus nichtleeren Arrays vollständiger Node\-IDs\. Die Datei darf außerhalb des Checkouts liegen\. Ihre Inhalte und direkt angegebene Gruppen ergänzen sich\. Ohne Gruppenoptionen und ohne <code>--single-session</code> gilt die normale Verteilung\. \(SP\-15\.17 · SP\-03\.14\)
+
+**Gesamte Auswahl zusammen ausführen\.** <code>--single-session</code> bindet die gewählte Sammlung an einen regulären Pytest\-Aufruf\. Das gilt für <code>--all</code>, <code>--test</code> und <code>--tests-from</code>, auch über mehrere Transportlieferungen\. Zusätzliche Gruppenangaben werden wie üblich validiert\. Der Schalter ist Teil des Auftragsvergleichs für die Request\-ID\. Zwei Tests mit gemeinsam genutzten Daten in einem externen Dienst können so zusammen laufen\. <code>shardpacer batch submit --repo demo --snapshot HEAD --env pytests --all --single-session</code>\. \(SP\-15\.18 · SP\-03\.13\)
 
 **Beispiel\.** <code>shardpacer batch submit --repo demo --snapshot HEAD --env pytests --all --group tests/test_flow.py::test_a tests/test_flow.py::test_b</code> wählt die ganze Suite\. A und B laufen in einem Pytest\-Aufruf\. Ein unabhängiger Test C bleibt frei verteilbar\. \(SP\-03\.13 · SP\-15\.17\)
 
-Ein Gruppenmitglied muss bereits zur gewählten Auswahl gehören\. Überschneidungen werden zu einer Gruppe vereinigt, jeder ausgewählte Test wird dabei einmal als logischer Test eingeplant\. Für die Request\-ID vergleicht der Server die so zusammengefassten Benutzervorgaben unabhängig von der Schreibweise, dem Dateipfad und der Reihenfolge der Gruppenangaben\. Die Ausführungsreihenfolge bestimmt die reguläre Pytest\-Collection der Auswahl\. Ungültige Angaben werden mit Exitcode 2 vor der Annahme abgewiesen\. \(SP\-15\.05 · SP\-15\.06 · SP\-15\.07 · SP\-15\.17\)
+Ein Gruppenmitglied muss bereits zur gewählten Auswahl gehören\. Überschneidungen werden zu einer Gruppe vereinigt, jeder ausgewählte Test wird dabei einmal als logischer Test eingeplant\. Für die Request\-ID vergleicht der Server die so zusammengefassten Benutzervorgaben sowie den Wert von \-\-single\-session\. Gleichwertige Gruppen vergleicht er unabhängig von der Schreibweise, dem Dateipfad und der Reihenfolge der Gruppenangaben\. Die Ausführungsreihenfolge bestimmt die reguläre Pytest\-Collection der Auswahl\. Ungültige Angaben werden mit Exitcode 2 vor der Annahme abgewiesen\. \(SP\-15\.05 · SP\-15\.06 · SP\-15\.07 · SP\-15\.17\)
 
-Nach dauerhaft bestätigter Annahme gibt <code>batch submit</code> im Textmodus allein die Batch\-ID aus\. Mit <code>--json</code> steht sie im Feld <code>batch_id</code>\. Der Client kehrt zurück und der Batch läuft unabhängig weiter\. Ein Skript kann bei der Einreichung <code>--request-id SCHLÜSSEL</code> mitgeben\. Der Server bindet den Schlüssel je angegebener Codequelle atomar an den vollständig angenommenen Auftrag und dessen Batch\-ID\. Auch bei zwei gleichzeitigen identischen Einreichungen entsteht genau ein Batch\. Bei einer Wiederholung vergleicht der Server die eingereichten Auftragsdaten einschließlich Snapshot\-Angabe, Umgebung, Auswahl, zusammengefasster Gruppenvorgaben und ursprünglicher Einreichpriorität \(Standard 0\)\. Eine identische Wiederholung behält den inzwischen live eingestellten Wert bei\. Für einen passenden Auftrag liefert er die bestehende Batch\-ID mit dem ursprünglich aufgelösten Snapshot und der gebundenen Auswahl\. Das gilt auch, wenn der angegebene Branch inzwischen einen anderen Stand hat\. Abweichende Auftragsdaten meldet er mit Exitcode 2 als Konflikt\. Neue, eigenständige Aufrufe dürfen dieselben Tests enthalten\. \(SP\-15\.06 · SP\-15\.07 · SP\-15\.08\)
+Nach dauerhaft bestätigter Annahme gibt <code>batch submit</code> im Textmodus allein die Batch\-ID aus\. Mit <code>--json</code> steht sie im Feld <code>batch_id</code>\. Der Client kehrt zurück und der Batch läuft unabhängig weiter\. Ein Skript kann bei der Einreichung <code>--request-id SCHLÜSSEL</code> mitgeben\. Der Server bindet den Schlüssel je angegebener Codequelle atomar an den vollständig angenommenen Auftrag und dessen Batch\-ID\. Auch bei zwei gleichzeitigen identischen Einreichungen entsteht genau ein Batch\. Bei einer Wiederholung vergleicht der Server die eingereichten Auftragsdaten einschließlich Snapshot\-Angabe, Umgebung, Auswahl, zusammengefasster Gruppenvorgaben, Wert von \-\-single\-session und ursprünglicher Einreichpriorität \(Standard 0\)\. Eine identische Wiederholung behält den inzwischen live eingestellten Wert bei\. Für einen passenden Auftrag liefert er die bestehende Batch\-ID mit dem ursprünglich aufgelösten Snapshot und der gebundenen Auswahl\. Das gilt auch, wenn der angegebene Branch inzwischen einen anderen Stand hat\. Abweichende Auftragsdaten meldet er mit Exitcode 2 als Konflikt\. Neue, eigenständige Aufrufe dürfen dieselben Tests enthalten\. \(SP\-15\.06 · SP\-15\.07 · SP\-15\.08\)
 
 <code>batch wait</code> liefert den dauerhaft gespeicherten Endzustand\. Beim regulären Abschluss speichert der Server mit dem letzten erforderlichen verwertbaren Ergebnis und seinen Pflichtartefakten im selben Transaktionsschritt den Ausgang nach Adapterregeln \(Exitcode 0 oder 1\)\. Bei einem bestätigten <code>batch cancel</code> speichert er den Abbruch \(4\)\. Ist ein noch erforderliches Ergebnis nach einem nachgewiesenen Infrastrukturfehler endgültig unerreichbar und erlaubt der Adapter keine sichere Fortsetzung, speichert er den Infrastrukturfehler samt Grund \(3\)\. Vorübergehender Verlust der Verbindung, fehlender Fokus, belegte Slots oder ausstehende Bestätigung halten den Batch offen\. Ein Verbindungsfehler des wartenden Clients kann lokal Exitcode 3 liefern und verändert den Batchzustand nicht\. \(SP\-15\.09 · SP\-15\.10 · SP\-15\.13\)
 
@@ -700,7 +743,7 @@ batch submit akzeptiert die vollständige Collection, wiederholbare einzelne Nod
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3032324d47465a483736534e50425456574a4752564535474b35"></a>
 
@@ -714,11 +757,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Der Server gibt den Batch erst nach vollständiger Übertragung oder Collection frei\. Bei leerer Auswahl, fehlerhaftem Gruppenformat oder unbekannten bzw\. nicht ausgewählten Gruppenmitgliedern liefert er Exitcode 2 ohne startbaren Batch\. Ein abgebrochener Upload hinterlässt keinen startbaren Teilbatch\.
+Der Server gibt den Batch erst nach vollständig übermittelter und erfolgreich aufgelöster Auswahl frei\. Eine leere Auswahl, fehlerhafte Gruppenvorgaben und ein Collection\-Fehler der übergebenen Auswahl führen zur atomaren Ablehnung mit Exitcode 2\. Weder ein abgebrochener Upload noch eine teilweise erfolgreiche Collection hinterlassen einen startbaren Teilbatch\.
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d3754414654334e363453353544374d45465238564a4841564733"></a>
 
@@ -732,11 +775,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Eine Request\-ID bindet je angegebener Codequelle atomar genau einen vollständigen Auftrag samt Batch\-ID, Auswahl, zusammengefassten Benutzervorgaben für Testgruppen, ursprünglicher Einreichpriorität und ursprünglich aufgelöstem Snapshot\. Eine identische Wiederholung erhält eine inzwischen live geänderte Batch\-Priorität\. Auch gleichzeitige oder spätere identische Einreichungen erhalten dieselbe Batch\-ID\.
+Eine Request\-ID bindet je angegebener Codequelle atomar genau einen vollständigen Auftrag samt Batch\-ID, Auswahl, zusammengefassten Benutzervorgaben für Testgruppen, Einzelaufruf\-Option, ursprünglicher Einreichpriorität und ursprünglich aufgelöstem Snapshot\. Auch nach Live\-Prioritätsänderung oder Branch\-Wechsel erhält eine identische Wiederholung dieselbe Batch\-ID und die gespeicherte Auswahl\.
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d3359424831434754444433544d38565254544e4251353454334b"></a>
 
@@ -750,11 +793,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Unterscheiden sich ursprüngliche Auftragsdaten einschließlich Testgruppen oder Einreichpriorität bei Wiederverwendung einer gebundenen Request\-ID, weist der Server die Einreichung mit Exitcode 2 ab\. Der bereits angenommene Auftrag bleibt erhalten\.
+Unterscheiden sich ursprüngliche Auftragsdaten einschließlich Testgruppen, Einzelaufruf\-Option oder Einreichpriorität bei Wiederverwendung einer gebundenen Request\-ID, weist der Server die Einreichung mit Exitcode 2 ab\. Der bereits angenommene Auftrag bleibt erhalten\.
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d3551584848355830454d4b365a35444750463947334d4d354354"></a>
 
@@ -772,7 +815,7 @@ Nach dauerhafter Annahme gibt batch submit im Textmodus allein die Batch\-ID und
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d344b514637545a484e4a364d31574436374d45484e4836395a34"></a>
 
@@ -790,7 +833,7 @@ Bei konkurrierendem regulärem Abschluss, bestätigtem Abbruch oder endgültigem
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3444503045344635414a5050303651315737544b5a4b53423759"></a>
 
@@ -808,7 +851,7 @@ Vorübergehender Verbindungsverlust, fehlender Fokus, belegte Slots und ausstehe
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d364e3632484733424359434b34454b414e4b5641354a48585351"></a>
 
@@ -826,7 +869,7 @@ Ein bestätigter Endzustand beendet neue Startfreigaben\. Bereits begonnene Vers
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 
@@ -866,7 +909,7 @@ Die CLI beschreibt Syntax, Optionen und Beispiele pro Befehlsgruppe und Unterbef
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d304131414a354a4553584847384358545a37334a325a56505739"></a>
 
@@ -884,7 +927,7 @@ Die CLI unterscheidet Erfolg \(0\), reguläre Testfehler bei batch wait \(1\), u
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d34505646474e3454445454513050463745313636474547434452"></a>
 
@@ -902,7 +945,7 @@ Alle Bedien\- und Verwaltungsaufgaben stehen über shardpacer in Shell und CI oh
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 text\_direction: auto
 
@@ -921,6 +964,8 @@ text\_direction: auto
 - Eine Kalibrierung verändert nicht während regulärer Testläufe selbsttätig die Workerzahl\. Falls zu einem späteren Zeitpunkt eine erneute Kalibrierung gewünscht ist, wird sie wiederum ausdrücklich gestartet\. \(SP\-14\)
 - Für jede verglichene Workerzahl verwendet die Kalibrierung dieselbe Testliste, dieselbe Python\-Umgebung und vergleichbare Disk\- und Cachebedingungen\. \(SP\-14\.01\)
 
+Die Reservierung stoppt neue reguläre Starts auf dem ausgewählten Host\. Noch laufende Arbeit, Rückübertragung und Cleanup erhalten Zeit zum Auslaufen\. Während der Reihe kann jeder administrativ und technisch zulässige Kandidat auch oberhalb des bisherigen Dauerlimits geprüft werden\. Der Server zeigt Dauerlimit und temporäres Kandidatenlimit getrennt\. Eine zweite Reihe oder eine gleichzeitige manuelle Limitänderung auf demselben Host wird als Konflikt zurückgewiesen\. <code>calibration cancel ID</code> und eine Hostabmeldung beenden die Reihe geordnet\. Nach einem Neustart bleiben Reservierung und bestätigter Ausgang erhalten\. \(SP\-14\.04 · SP\-14\.05 · SP\-02\.10\)
+
 <a id="artifact-53502d424c4f434b2d3754313550434b31424459505737394639424457525057504457"></a>
 
 language: de\-DE
@@ -937,7 +982,7 @@ Die Kalibrierung der Workerzahl eines ausgewählten Hosts wird ausdrücklich ges
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d3432353333475a5952585a59523447323442455a4e4131313838"></a>
 
@@ -955,7 +1000,7 @@ Jede zulässige Workerzahl der übergebenen Kandidatenliste wird auf demselben H
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d343035533034345a504747325856413550504a5a4e5954395858"></a>
 
@@ -973,7 +1018,7 @@ Maßzahl je Workerzahl ist die tatsächlich gemessene Gesamtdauer des abgeschlos
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d315a415a314b375338323439455338395952463043574a325743"></a>
 
@@ -991,7 +1036,43 @@ ShardPacer zeigt die gültigen Laufzeiten und Ergebnisse je Kandidat und speiche
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
+
+<a id="artifact-53502d424c4f434b2d373445525031344e373346323159474153443854384333504b34"></a>
+
+language: de\-DE
+
+text\_direction: auto
+
+<a id="artifact-53502d5245512d3734544241464e354d5632334a385a4d3630505a4b5834365157"></a>
+
+#### SP\-REQ\-74TBAFN5MV23J8ZM60PZKX46QW — Zielhost für eine Kalibrierreihe reservieren
+
+normative\_force: Muss
+
+Eine Kalibrierung reserviert ausschließlich den ausgewählten Host\. Neue reguläre Starts und Nachforderungen auf diesem Host warten\. Begonnene Ausführungseinheiten, Transfers und Cleanup laufen bis zur Freigabe aus\. Erst danach gilt je Kalibrierkandidat dessen zulässige Workerzahl als vorübergehendes Slotlimit\. Alle übrigen Hosts bedienen weiterhin ihre Batches\.
+
+artifact\_type: requirement
+
+revision: 1
+
+<a id="artifact-53502d424c4f434b2d314d38545250574b52535a434445425450353241525a57434459"></a>
+
+language: de\-DE
+
+text\_direction: auto
+
+<a id="artifact-53502d5245512d36433642453050414536345139334e35344d4859445644533442"></a>
+
+#### SP\-REQ\-6C6BE0PAE64Q93N54MHYDVDS4B — Dauerlimit erst nach erfolgreicher Kalibrierung ändern
+
+normative\_force: Muss
+
+Bis zur erfolgreichen Auswertung bleibt das gespeicherte Dauerlimit des Hosts erhalten\. Der Server übernimmt das Ergebnis einmalig und atomar\. Bei Abbruch oder einer endgültig ungültigen Reihe verwirft er das Kandidatenlimit, lässt begonnene Arbeit geordnet auslaufen und stellt das vorherige Dauerlimit wieder wirksam\. Der Wiederanlauf erhält die Zuordnung zur Kalibrier\-ID\.
+
+artifact\_type: requirement
+
+revision: 1
 
 text\_direction: auto
 
@@ -1013,7 +1094,9 @@ Der Adapter liefert stabile Aufgabenidentitäten, übernimmt Vorbereitung, Ausf�
 
 **Unveränderter Checkout\.** Ein regulär auf einem geeigneten Runner ausführbares Pytest\-Repository kann unmittelbar aus seinem Snapshot eingereicht werden\. Für die erste Version gelten Python ab 3\.10 und Pytest ab 9\.0\.0 bis ausschließlich 10\.0\.0\. Vorhandene Konfiguration, Plugins, Fixtures und normale Laufzeitvoraussetzungen wie eine benötigte Datenbank gelten wie beim direkten Pytest\-Aufruf\. Der Adapter wird durch die Runner\-Umgebung bereitgestellt\. Testautoren müssen weder ShardPacer\-Dateien einchecken noch Tests markieren, umschreiben oder zu Gruppen erklären\. \(SP\-03 · SP\-03\.12\)
 
-**Nachrichten zwischen Server und Adapter\.** Die Steuer\- und Ergebnismeldungen verwenden versionierte JSON Lines über SSH\. Start, Ergebnis und dauerhafte Einzelbestätigung beziehen sich auf dieselbe Batch\-, Test\- und Versuchs\-ID\. Testausgaben und Artefaktinhalte werden getrennt von den Protokollzeilen übertragen\. \(SP\-03\.15\)
+**Nachrichten zwischen Server und Adapter\.** Die Steuer\- und Ergebnismeldungen verwenden versionierte JSON Lines über SSH\. Start, Versuchsabschluss und dauerhafte Einzelbestätigung beziehen sich auf dieselbe Batch\-, Test\- und Versuchs\-ID\. Testausgaben und Artefaktinhalte werden getrennt von den Protokollzeilen übertragen\. \(SP\-03\.15\)
+
+**Diagnose vor der Annahme\.** Der Nachrichtentyp <code>collection_error</code> enthält <code>version</code>, <code>type</code>, <code>collection_id</code>, <code>snapshot_id</code>, <code>origin</code> \(Modulpfad oder Plugin\) und <code>diagnostic</code> \(Pytest\-Diagnose\)\. Test\- und Versuchs\-ID entfallen für diese Nachricht\. Die CLI kann die Diagnose damit unmittelbar der fehlgeschlagenen Einreichung zuordnen\. \(SP\-03\.15 · SP\-03\.16\)
 
 1. **Unterstützte Versionen:** Die erste ShardPacer\-Pytest\-Integration unterstützt **<code>pytest &gt;=9.0.0,&lt;10.0.0</code>**, Mindestversion **9\.0\.0**\. Stand 02\.12\.2026 ist **9\.2\.0** eine veröffentlichte Version und die **Referenzversion für Entwicklung und Integrationstests**; die untere Grenze 9\.0\.0 und die zugelassene 9\.x\-Reihe sind vor der Implementierungsabnahme gegen reale Testsuiten zu verifizieren\. Pytest 9\.x benötigt Python **3\.10 oder neuer**\. Ältere Pytest\-Hauptversionen werden durch diese Erstfassung ausdrücklich nicht zugesichert\. Eine spätere Erweiterung des Versionsbereichs bedarf eines Kompatibilitätstests und einer Spezifikationsänderung\. \(SP\-03\)
 2. **Umgebung prüfen und wiederverwenden\.** Der Runner prüft vor dem Start Interpreter, ABI, Plattform, Pytest, Abhängigkeiten und benötigte Plugins\. Ein Fingerprint einschließlich Paketversionen und Inhaltsprüfsummen bezeichnet die isolierte Umgebung\. Ein Treffer verwendet die geprüfte Umgebung unmittelbar\. Bei einem Miss baut der Runner die passende Umgebung isoliert auf und veröffentlicht sie erst nach erfolgreicher Prüfung\. Parallel genutzte Umgebungen sind gegen Löschung gesperrt\. Der Versuch speichert den tatsächlich verwendeten Fingerprint\. Eine nicht erfüllbare Anforderung liefert eine verständliche Diagnose\. \(SP\-03\.01 · SP\-03\.02\)
@@ -1027,6 +1110,8 @@ Der Adapter liefert stabile Aufgabenidentitäten, übernimmt Vorbereitung, Ausf�
 **Gemeinsamer Aufruf\.** Explizite Gruppen und zwingende Fixture\- oder Sitzungsverbünde werden bei Überschneidung vereinigt\. Die Gruppe belegt einen Slot bis zum sicheren Gruppenende\. Ihre Mitglieder teilen einen Pytest\-Prozess, ihre reguläre Reihenfolge und den für die Session benötigten Zustand\. Lernläufe, Kopien und Wiederholungen dürfen kein gruppengebundenes Mitglied einzeln starten\. Unbeteiligte Tests bleiben nach Batch\-Rangfolge verteilbar\. Ist die gemeinsame Ausführung auf einem Runner nachweislich unvereinbar mit der nötigen Umgebung oder Isolation, meldet der Adapter dort den Grund vor dem Start\. \(SP\-03\.09 · SP\-03\.11 · SP\-03\.13\)
 
 **Teilbarkeit im Normalfall\.** Der Scheduler darf gewöhnliche Tests von Anfang an einzeln auf geeignete Runner verteilen\. Fehlende Gruppenangaben oder ein bisher unbekanntes Repository begründen keine serielle Ausführung\. Ein konkreter Grund für einen Verbund ist etwa ein dem Adapter bekannter veränderlicher Zustand, den mehrere Tests in derselben Session benötigen\. Eine Session\-Fixture allein belegt diese Abhängigkeit noch nicht\. Bleibt bei einem solchen konkreten Befund die Grenze des Verbunds offen, führt der Adapter die ursprüngliche Auswahl als einen regulären Aufruf aus und meldet den Grund\. \(SP\-03\.14\)
+
+Eine für Pytest unsichtbare fachliche Abhängigkeit kann zum Beispiel bestehen, wenn ein Test Datensätze in einer externen Datenbank erzeugt und ein zweiter Test diese voraussetzt\. Für diesen Batch kann der Aufrufer die gesamte Auswahl mit <code>--single-session</code> binden\. Ohne Vorgabe bleibt die Standardverteilung einzelner Tests mit dem beschriebenen Rückfall bei einem konkreten Befund bestehen\. \(SP\-03\.12 · SP\-03\.14 · SP\-15\.18\)
 
 **Dokumentationsgrundlage \(Stand 02\.12\.2026\):** Pytest\-Versionshistorie \(<code>https://docs.pytest.org/en/stable/changelog.html</code>\), Python\-Kompatibilität \(<code>https://docs.pytest.org/en/stable/backwards-compatibility.html</code>\), Pytest\-Aufruf und Hinweis zu <code>pytest.main</code> \(<code>https://docs.pytest.org/en/stable/how-to/usage.html</code>\), Fixture\-Lebenszyklen \(<code>https://docs.pytest.org/en/stable/how-to/fixtures.html</code>\)\. Die Festlegung der Mindestversion ist eine **ShardPacer\-Produktentscheidung**, keine technische Mindestanforderung für das Ausführen einzelner Tests mit Pytest allgemein\.
 
@@ -1046,7 +1131,7 @@ Der erste Adapter unterstützt Pytest ab 9\.0\.0 bis ausschließlich 10\.0\.0 un
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d334854475a56455959574e56474633543554484e585647304350"></a>
 
@@ -1064,7 +1149,7 @@ Vor dem Start prüft der Runner Interpreter, ABI, Plattform, Pytest, erforderlic
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3234505a4a543145453039563044464b4d314d32355651465654"></a>
 
@@ -1082,7 +1167,7 @@ Der Runner verwendet eine passende geprüfte Umgebung erneut\. Bei einem Miss ba
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d35304743465052503747465751514641534b3736514a36455943"></a>
 
@@ -1100,7 +1185,7 @@ Ein Batch bindet Produktcode, Testcode, relevante Konfiguration, Adapter, Umgebu
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d31563851475259525a5653583734455a464241515844435a434e"></a>
 
@@ -1118,7 +1203,7 @@ Der Adapter liefert Pytest\-Node\-ID und logische Testidentität einschließlich
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d325037413238354d304b3630365458394e3450454339534a314e"></a>
 
@@ -1136,7 +1221,7 @@ Die ShardPacer\-Verteilung läuft ohne pytest\-xdist als Laufzeitabhängigkeit\.
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d303842334e374a4337583933514232503351514e485430324e4d"></a>
 
@@ -1150,11 +1235,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Der Adapter meldet pro Test und Versuch den Ausgang samt Subtests, Fehlerdetails, Phasenzeiten sowie Log\- und Artefaktverweisen\. Skip, XFail, XPass und Fehler bei Collection, Setup und Teardown bleiben unterscheidbar\.
+Der Adapter meldet pro Test und Versuch den Ausgang samt Subtests, Fehlerdetails, Phasenzeiten sowie Log\- und Artefaktverweisen\. Skip, XFail, XPass und Fehler bei Collection, Setup und Teardown bleiben unterscheidbar\. Eine Collection\-Diagnose vor Annahme wird gemäß SP\-03\.16 korreliert\.
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d37535252525436513257524e434a4236303850504e4a4e394847"></a>
 
@@ -1172,7 +1257,7 @@ Solange ein für den Testausgang erforderlicher Teardown aussteht, bleibt die Me
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d343430315735594e5847574d413553515833304a374d43483034"></a>
 
@@ -1190,7 +1275,7 @@ Der Adapter unterstützt auf einem belegten Slot eine frische Pytest\-Session, d
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d343541564337445451354d5846474e4d5043434657425156324a"></a>
 
@@ -1208,7 +1293,7 @@ Ein zwingend gemeinsamer Fixture\-Verbund läuft nur als sicher isolierbare Einh
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3141394d41345a4d57584154485a543244444b454b3146483954"></a>
 
@@ -1226,7 +1311,7 @@ Ein geprüftes Profil darf benötigte Plugins ausdrücklich laden und Autoload a
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d353744415730333059454d4459395446314e314b345432474338"></a>
 
@@ -1244,7 +1329,7 @@ Der Adapter meldet je Aufgabe, welche Runner zulässig sind und ob eine erneute 
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d323835504d4546353959364a48474b4a4a4a5a314a4346304159"></a>
 
@@ -1262,7 +1347,7 @@ Kann Pytest die gewählte Testauswahl im unterstützten Versionsbereich mit ihre
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d30515652363548483636533141424846455939453534304b4331"></a>
 
@@ -1280,7 +1365,7 @@ Die Mitglieder einer beim Einreichen vorgegebenen oder vom Adapter als zwingend 
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d374a35385939343048385234584734504d50475a353232573953"></a>
 
@@ -1294,11 +1379,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Der Scheduler behandelt jeden ausgewählten Test standardmäßig als einzeln verteilbar\. Das gilt auch bei Gruppen für andere Tests desselben Batches\. Eine Gruppenangabe für diesen Test bindet ihn an seine Gruppe\. Ein gesonderter Unabhängigkeitsnachweis ist für die Einzelverteilung nicht erforderlich\. Erkennt der Adapter eine zwingende gemeinsame Ausführung, hält er den betroffenen Verbund zusammen\. Nur wenn dieser konkrete Befund keine engere Abgrenzung zulässt, läuft die gesamte angeforderte Auswahl als ein regulärer Pytest\-Aufruf auf einem geeigneten Runner\. Der Adapter meldet den Grund\.
+Der Scheduler behandelt jeden ausgewählten Test standardmäßig als einzeln verteilbar\. Das gilt auch bei Gruppen für andere Tests desselben Batches\. Eine Gruppenangabe für diesen Test oder die Wahl von \-\-single\-session für die gesamte Auswahl bindet ihn an seine Gruppe\. Ein gesonderter Unabhängigkeitsnachweis ist für die Einzelverteilung nicht erforderlich\. Erkennt der Adapter eine zwingende gemeinsame Ausführung, hält er den betroffenen Verbund zusammen\. Ohne ausdrückliche Gruppenvorgabe läuft die gesamte Auswahl gemeinsam, wenn dieser konkrete Befund keine engere Abgrenzung zulässt\. Der Adapter meldet den Grund\.
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3137505a4643523750504441584e50594b5335484b5156315831"></a>
 
@@ -1312,11 +1397,29 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Rust\-Server und Pytest\-Adapter übertragen Startauftrag, Versuchsergebnis und dauerhafte Einzelbestätigung über den bestätigten SSH\-Kanal als UTF\-8\-kodierte JSON Lines\. Jede Nachricht ist ein JSON\-Objekt auf genau einer mit LF abgeschlossenen Zeile\. Es enthält die Protokollversion \(anfangs \`version: 1\`\), den Nachrichtentyp sowie Batch\-, Test\- und Versuchs\-ID\. Eine unvollständige Zeile löst keine Zustandsänderung aus\. Eine nicht unterstützte Version wird vor der Verarbeitung gemeldet\.
+Rust\-Server und Pytest\-Adapter übertragen UTF\-8\-kodierte JSON Lines über den bestätigten SSH\-Kanal\. Jede vollständige Nachricht besteht aus einem JSON\-Objekt und einem abschließenden LF und trägt Version \(anfangs \`version: 1\`\) und Typ\. Start, Versuchsabschluss und dessen ACK tragen Batch\-, Test\- und Versuchs\-ID\. Eine Collection\-Diagnose vor der Annahme verwendet ihre Collection\-ID und den Snapshot gemäß SP\-03\.16\. Eine unvollständige Zeile löst keine Zustandsänderung aus\. Eine unbekannte Version wird vor Verarbeitung gemeldet\.
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
+
+<a id="artifact-53502d424c4f434b2d3133335a515043393847395a385346305839323932424d57524b"></a>
+
+language: de\-DE
+
+text\_direction: auto
+
+<a id="artifact-53502d5245512d32385a44594a3358473347504a595433354432544a334b315154"></a>
+
+#### SP\-REQ\-28ZDYJ3XG3GPJYT35D2TJ3K1QT — Fehler bei der Ermittlung der Testauswahl melden
+
+normative\_force: Muss
+
+Scheitert die Collection vor der Batchannahme, meldet der Adapter einen eigenen Fehler zur Collection\-ID und zum aufgelösten Snapshot mit betroffenem Modul oder Plugin und der Pytest\-Diagnose\. Eine schon teilweise ermittelte Auswahl wird vollständig abgewiesen\. Es entstehen weder Teststarts noch ein angenommener Batch\.
+
+artifact\_type: requirement
+
+revision: 1
 
 text\_direction: auto
 
@@ -1378,7 +1481,7 @@ Jeder Versuch erhält auf Disk eigene Schreibpfade für Arbeitsverzeichnis, temp
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d363237375057374e31335a30504b32364e5a4d51315a42454745"></a>
 
@@ -1396,7 +1499,7 @@ Ein Test mit Zugriff auf dauerhafte Hostpfade darf nur bei nachgewiesener vollst
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d35324a44543434533246524a5253445641355050504e58424558"></a>
 
@@ -1414,7 +1517,7 @@ Nach dem Einzel\-ACK entfernt und prüft der Runner die ausschließlich dem Vers
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d35315746504d4e46434545514547333053574b4a33315a394a42"></a>
 
@@ -1432,7 +1535,7 @@ Die Freigabe vergleicht die gemeldete Belegungs\-ID atomar mit der aktuellen\. A
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d32414750434747374d4737433530513246323434333253465a51"></a>
 
@@ -1450,7 +1553,7 @@ Nach einer Unterbrechung gleicht der Runner eigene Starts, Prozesse und Versuchs
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d374a51335853484d5a304757303858474e4a42334a34484a5a59"></a>
 
@@ -1468,7 +1571,7 @@ Bei unvollständiger Rücksetzung meldet der Runner cleanup\_failed an Server un
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d31365a5453564e424e4657573357455950464d544e57445a5254"></a>
 
@@ -1486,7 +1589,7 @@ Der Runner prüft den freien Platz vor jedem Start gegen die je Host einstellbar
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d35435a4e394b5a584b594a365832383453385752424b534b4832"></a>
 
@@ -1504,7 +1607,7 @@ Beim Freiräumen löscht der Runner nur freigegebene verwaiste oder unvollständ
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3350434d41463133505a414431564b544e4e3951334b4b4a5234"></a>
 
@@ -1522,7 +1625,7 @@ Scheitert ein Schreibzugriff an Platzmangel, meldet der Runner den Dateisystemfe
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 
@@ -1588,7 +1691,7 @@ Jeder Transportblock bindet Block\-ID, Repository und Snapshot, ausgewählte Nod
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d314d3242445059563032345a3641544a5842523447594b44584e"></a>
 
@@ -1606,7 +1709,7 @@ Der Runner verarbeitet den Transport stückweise mit Flusskontrolle\. Arbeitspfa
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3653515751535939344a41374e434e59335432305a5133564639"></a>
 
@@ -1624,7 +1727,7 @@ Der Dispatcher begrenzt jede Transportlieferung nach konfigurierter Testzahl, Nu
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d374441374b5738305458485a473747584d343837463543335748"></a>
 
@@ -1642,7 +1745,7 @@ Auch in einem Transportblock bleiben Status, Ergebnis und Zeiten jedes Versuchs 
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d364b4747324238393831545341303951435953365246445a3959"></a>
 
@@ -1660,7 +1763,7 @@ Nach einem Abbruch übernimmt der Server bestätigte Einzelresultate und klärt 
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3656474b56514430524e46445a573832425a5934504e4732384d"></a>
 
@@ -1678,7 +1781,7 @@ Ein vor dem Fokuswechsel übertragener Block darf danach nur seine bereits begon
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d30504343485034335152514d37315246305a36455a42454b4453"></a>
 
@@ -1696,7 +1799,7 @@ normative\_force: Muss
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 text\_direction: auto
 
@@ -1730,7 +1833,7 @@ Alle Slots eines Hosts teilen höchstens einen kommenden Block aus Nutzbytes und
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d36305237435932525944364e364a574145354e46373846305859"></a>
 
@@ -1748,7 +1851,7 @@ Prüfung, Veröffentlichung und Entpacken fehlender Inhalte beginnen mit der Zut
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d37483145564a5750543332475841433959305033545654545744"></a>
 
@@ -1766,7 +1869,7 @@ Bei belegtem Puffer oder überschrittenem Budget wartet der nächste Vortranspor
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3438574348523347313352454b37343942385a33414141414534"></a>
 
@@ -1784,7 +1887,7 @@ Der Runner prüft Batch, Fokus\- und Plangeneration, Block und Snapshot vor Verw
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d33523037314d545137354445534344304b3153595031534e3243"></a>
 
@@ -1802,7 +1905,7 @@ Der Runner erfasst Vorladebeginn, fertigen Puffer, bereitgestellten Arbeitsberei
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 
@@ -1850,7 +1953,7 @@ Alle Worker eines Hosts lesen denselben verifizierten Disk\-Snapshot aus Produkt
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d3544345a354b3336345a585a354a453642384d4e505730573935"></a>
 
@@ -1868,7 +1971,7 @@ ShardPacer setzt weder dem Disk\-Code\-Cache noch einem Arbeitsbereich eine Grö
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d324e4534504a4258363259364139304346355752563159503145"></a>
 
@@ -1886,7 +1989,7 @@ Jeder Snapshot ist an Codequelle, Revision und Inhaltsmanifest gebunden\. Der Ru
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d363733315232534346354556485457334d45325357444b58354d"></a>
 
@@ -1904,7 +2007,7 @@ Für laufende oder reservierte Arbeit benötigte Cache\-Objekte und verwendete U
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3453345741504b3731385a4d5857424a365133564b4833433644"></a>
 
@@ -1922,7 +2025,7 @@ Bei Platzmangel entfernt der Runner ausschließlich ungenutzte, rekonstruierbare
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 
@@ -1955,7 +2058,7 @@ Ein Treffer für Snapshot\-Bytecode setzt übereinstimmenden Quellinhalt, Snapsh
 
 artifact\_type: requirement
 
-revision: 6
+revision: 7
 
 <a id="artifact-53502d424c4f434b2d34355633415a5a4132535a33344b5037385a4e46534d3634305a"></a>
 
@@ -1973,7 +2076,7 @@ Die zusätzliche Cache\-Verwaltung gilt nur für freigegebene Produkt\- und Test
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d354230504b303644455356505847334a3357505a3548464d4739"></a>
 
@@ -1991,7 +2094,7 @@ Bei erlaubtem Schreiben entstehen neue Bytecode\-Dateien zuerst im isolierten Ve
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3159335336564e48474a325244364b4656434637534a31444b42"></a>
 
@@ -2009,7 +2112,7 @@ Bei Wiederverwendung von Assertion\-Rewriting\-Bytecode gehören Pytest\-Version
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 
@@ -2028,14 +2131,14 @@ text\_direction: auto
 <a id="artifact-53502d424c4f434b2d304b304e373434373342434151564b32335a4652464b59543042"></a>
 
 1. **Die eingereichte Ausführung nutzen\.** Bei der Zuteilung prüft der Scheduler die Messhistorie der exakten Test\-ID\. Ein für den Batch erforderlicher Lauf kann zugleich das Ergebnis und einen neuen Runner\-Messwert liefern\. Ein früheres Ergebnis erfüllt keinen neu eingereichten Auftrag\. Neue Tests können innerhalb des zugelassenen Batches früh starten\. \(SP\-09 · SP\-09\.01 · SP\-09\.02\)
-2. **Runner wechseln\.** Unter den freien, geeigneten Runnern bevorzugt der Server für die eingereichte Ausführung einen mit fehlender vergleichbarer Laufzeit\. Bereits für gleichzeitige Batches reservierte Test\-Runner\-Kombinationen berücksichtigt er bei der Wahl, damit diese möglichst verschiedene Lücken schließen\. Ist nur ein bereits vermessener Runner frei und geeignet, darf der Test dort starten\. Andere fehlende Kombinationen bleiben für spätere Aufträge offen\. \(SP\-09 · SP\-09\.01 · SP\-17\.04\)
+2. **Runner wechseln\.** Unter den freien, geeigneten Runnern bevorzugt der Server für die eingereichte Ausführung einen mit fehlender vergleichbarer Laufzeit und offenem Lernvorrang\. Bereits für gleichzeitige Batches reservierte Test\-Runner\-Kombinationen berücksichtigt er bei der Wahl, damit diese möglichst verschiedene Lücken schließen\. Ist nur ein bereits vermessener Runner frei und geeignet, darf der Test dort starten\. Andere fehlende Kombinationen bleiben für spätere Aufträge offen\. \(SP\-09 · SP\-09\.01 · SP\-17\.04\)
 3. **Ein Lauf je Test und Batch zum Lernen\.** Der Server disponiert den für diesen Batch erforderlichen Test unter <code>(batch_id, test_id)</code> einmal als Erstversuch\. Weitere freie Runner erhalten andere zulässige Arbeit\. Die Vervollständigung der Laufzeitdatenbank löst weder parallele noch spätere Wiederholungen desselben Tests innerhalb dieses Batches aus\. Erlaubte Infrastrukturwiederholungen und eine zeitlich vorteilhafte Kopie des letzten Tests haben ihren eigenen Auslöser und Versuchszweck\. \(SP\-09\.02 · SP\-03\.11 · SP\-12\)
 4. **Unterschiedliche Tests können parallel laufen\.** Während ein Test einen neuen Runner vermisst, darf ein anderer Test desselben oder eines zur Überlappung zugelassenen Batches auf einem freien geeigneten Worker starten\. Slotlimits, Datenübertragung und Cleanup gelten über alle Versuche\. \(SP\-09\.03 · SP\-01\.09\)
 5. **Laufzeiten zuordnen\.** Der eingereichte Versuch liefert genau seinem Batch ein Ergebnis und der Test\-ID eine Hostmessung\. Gleichzeitige Aufträge mit derselben Test\-ID haben eigene Versuche und Bestätigungen\. Ein bereits vorliegendes Ergebnis aus einem anderen Batch beendet den aktuellen Lauf nicht\. \(SP\-09\.04 · SP\-17 · SP\-17\.06\)
 6. **Ergebnis einmal übernehmen\.** Das erste vollständig verwertbare, einschließlich seiner Pflichtartefakte dauerhaft gespeicherte Ergebnis erfüllt den logischen Test innerhalb seines Batches\. Falls eine erlaubte Fehlerwiederholung oder Endkopie weitere Daten liefert, bleiben Versuchszweck, Messwert und etwaige Abweichungen einzeln nachvollziehbar\. \(SP\-09\.02 · SP\-11 · SP\-12\.06\)
-7. **Nach der Lernabdeckung optimieren\.** Sind die geeigneten Runner für diese Test\-ID vergleichbar vermessen, wählt der Scheduler bei späteren Einreichungen nach der prognostizierten Fertigstellung\. Ein tatsächlicher Lauf kann den Messwert seines Runners aktualisieren\. Schätzungen und Teilmessungen bleiben als solche erkennbar\. \(SP\-09 · SP\-17\.02\)
+7. **Nach der Lernabdeckung optimieren\.** Sind alle für diese Test\-ID offenen Lernziele vermessen oder vorübergehend ausgesetzt, wählt der Scheduler bei späteren Einreichungen nach der prognostizierten Fertigstellung\. Ein tatsächlicher Lauf kann den Messwert seines Runners aktualisieren\. Schätzungen und Teilmessungen bleiben als solche erkennbar\. \(SP\-09 · SP\-17\.02\)
 
-Die Wahl eines noch nicht vermessenen oder neu konfigurierten Runners kann den betreffenden Auftrag verlängern\. Sie erzeugt keinen zusätzlichen Teststart zur Datensammlung\. Rangfolge, reale Kapazität und Eignung des Runners gelten auch beim Lernen\.
+Die Wahl eines noch nicht vermessenen oder neu konfigurierten Runners kann den betreffenden Auftrag verlängern\. Sie erzeugt keinen zusätzlichen Teststart zur Datensammlung\. Rangfolge, reale Kapazität und Eignung des Runners gelten auch beim Lernen\. Ein bestätigter Zeitabbruch setzt den Lernvorrang nach SP\-09\.08 aus\. \(SP\-09\.01 · SP\-09\.02\)
 
 <a id="artifact-53502d424c4f434b2d343352414e37533854505a453351314231444a45513045345a4a"></a>
 
@@ -2049,11 +2152,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Der Scheduler führt Laufzeitmessungen derselben nachgewiesenen Test\-ID über wiederkehrende Batches zusammen und bevorzugt geeignete Runner ohne vergleichbaren Messwert für die nächste erforderliche Ausführung\. Schätzungen bleiben von vollständigen Hostmessungen unterscheidbar\.
+Der Scheduler führt Laufzeitmessungen derselben nachgewiesenen Test\-ID über wiederkehrende Batches zusammen und bevorzugt geeignete Runner mit offenem Lernvorrang und ohne vergleichbaren Messwert für die nächste erforderliche Ausführung\. Schätzungen bleiben von vollständigen Hostmessungen unterscheidbar\.
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d36324a303631303346593954415358574b4257594a3959414a4a"></a>
 
@@ -2067,11 +2170,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Bei jedem erforderlichen Erstlauf bevorzugt der Scheduler einen freien geeigneten Runner mit fehlendem vergleichbarem Messwert\. Bereits für gleichzeitige Batches vorgesehene Messungen zählen bei der Auswahl mit\. Fehlt ein solcher freier Runner, darf ein bereits vermessener geeigneter Runner übernehmen\.
+Bei jedem erforderlichen Erstlauf bevorzugt der Scheduler einen freien geeigneten Runner mit fehlendem vergleichbarem Messwert und offenem Lernvorrang\. Reservierungen zeitgleicher Batches zählen bei der Wahl mit\. Fehlt ein solcher Runner, kann ein regulär geeigneter Host übernehmen\. Für einen kontrolliert abgebrochenen Lernlauf gilt SP\-09\.08\.
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d32583931334a484456593244474641374e5445484d574d375a44"></a>
 
@@ -2089,7 +2192,7 @@ Der Server verwendet den erforderlichen Erstlauf zugleich zur Laufzeitmessung\. 
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d315147344a415a435a533545593444514d4b454b444148443538"></a>
 
@@ -2107,7 +2210,7 @@ Hat ein freier Worker keine vorrangige geeignete Lernarbeit des auf diesem Slot 
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d354434504d35424d594e54594735503144544d4b303243503453"></a>
 
@@ -2125,7 +2228,7 @@ Jeder vollständige vergleichbare Lauf kann die Historie der exakten Test\-ID au
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 text\_direction: auto
 
@@ -2147,6 +2250,8 @@ Bei einem Lernversuch für Test <code>t</code> auf einem langsamen Host <code>h_
 - Fehlt ein gültiges Vergleichspaar, bleibt der kontrolliert abgebrochene Versuch mit der verstrichenen Laufzeit als Untergrenze gespeichert\. Bis eine Schätzung oder eine echte Messung vorliegt, steht in der Historie nur der Eintrag <code>incomplete/censored</code>\. \(SP\-09\.07\)
 - Die 30\-Minuten\-Regel gilt ausdrücklich für das zeitaufwendige Vervollständigen der Messdaten\. Sie darf ein bereits benötigtes reguläres Batch\-Ergebnis nicht ohne Ersatzstrategie beseitigen\. \(SP\-09\.07\)
 
+Nach einem bestätigten Zeitabbruch setzt der Scheduler den automatischen Lernvorrang für genau diese Test\-ID, Leistungsidentität und Umgebung aus\. Das gilt auch bei fehlendem Hostfaktor und über einen Neustart hinweg\. Reguläre Einsätze sind weiter möglich\. Eine geänderte Identität eröffnet einen neuen Vergleich\. <code>timing remeasure</code> merkt die Nachmessung für den nächsten geeigneten, ohnehin eingereichten Erstlauf vor\. Wiederholte Anforderung vor dessen Start ergibt eine Vormerkung\. Erst der tatsächliche Lernstart verbraucht sie\. \(SP\-09\.08\)
+
 **Beispiel:** Ein Test benötigt auf einem schnellen Host 120 Minuten\. Ein Lernversuch auf dem langsameren Host läuft noch\. Liegt das Ergebnis für den aktuellen Batch bereits dauerhaft vor, wird der Lernversuch bei 150 Minuten \(<code>120 + 30</code>\) abgebrochen\. Ein einziger anderer Test mit 10 Minuten auf dem Referenzrunner und 20 Minuten auf dem Zielrunner ergibt den Faktor 2\. Die Schätzung für den abgebrochenen Versuch beträgt 240 Minuten\.
 
 <a id="artifact-53502d424c4f434b2d3359345054353130444741505a4e483737583953515035435759"></a>
@@ -2165,7 +2270,7 @@ Bei einem Lernversuch mit tatsächlich gemessener schneller Referenz prüft der 
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d36534e4557585a534e4644513035535637503548365859483935"></a>
 
@@ -2183,7 +2288,7 @@ Für zwei Runner genügt ein anderer Test mit identischer Test\-ID und vollstän
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d33333356475248444d573148354b335332353631314b46443930"></a>
 
@@ -2201,7 +2306,25 @@ Ohne einen gültigen Quotienten bleibt ein zulässig abgebrochener Versuch mit d
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
+
+<a id="artifact-53502d424c4f434b2d3637413557504b304733584233525733484d5453304151444856"></a>
+
+language: de\-DE
+
+text\_direction: auto
+
+<a id="artifact-53502d5245512d3545524e4e3531355043574259364353564e4a44525859574a4e"></a>
+
+#### SP\-REQ\-5ERNN515PCWBY6CSVNJDRXYWJN — Lernvorrang nach einem Zeitabbruch aussetzen
+
+normative\_force: Muss
+
+Nach dem bestätigten Zeitabbruch eines Lernversuchs speichert der Server für Test\-ID, Runner\-Leistungsidentität und Umgebungsfingerprint, dass der automatische Lernvorrang ausgesetzt ist\. Das gilt auch nach Neustart\. Der Host bleibt regulär einsetzbar\. Eine neue Test\-ID, Runner\-Leistungsidentität oder Umgebung eröffnet einen eigenen Lernzustand\. Eine ausdrücklich angeforderte Nachmessung öffnet den Vorrang für genau einen ohnehin erforderlichen Erstlauf auf diesem Host\.
+
+artifact\_type: requirement
+
+revision: 1
 
 text\_direction: auto
 
@@ -2246,7 +2369,7 @@ Der Scheduler optimiert die Restzuteilung des aktiven Batches auf die früheste 
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 text\_direction: auto
 
@@ -2287,12 +2410,12 @@ refresh_dispatch():  # auch bei Abschluss eines Batches oder geänderter Restzei
     if state.active_batch is none:
         publish_idle_focus_and_outstanding_work()
         return
-    refresh_ready_queue_incrementally(state, initial_plan=host_aware_greedy, learning_first=true)
+    refresh_ready_queue_incrementally(state, initial_plan=host_aware_greedy, learning_first=prefer_only_open_or_explicit_learning_targets)
     improve_pending_assignments_in_background_by_moves_and_swaps(state.generation)
     size_refills_by_remaining_time_and_setup_collection_request_costs_or_small_unknown_units()
     form_bounded_transport_blocks_per_admitted_batch()
     prefetch_bytes_if_host_buffer_free(max_upcoming_blocks_per_host=1)
-    for slot in free_clean_slots_or_bound_sessions_at_safe_refill_boundaries():
+    for slot in eligible_slots_or_refill_boundaries_excluding_draining_and_calibration_hosts():
         for batch in open_batches_by_current_priority_and_tie_order(state):
             if bound_session_must_yield_to_admitted_work(slot, batch):
                 finish_session_and_release_after_all_ACKs_and_verified_cleanup(slot)
@@ -2300,7 +2423,7 @@ refresh_dispatch():  # auch bei Abschluss eines Batches oder geänderter Restzei
             reconsider_unstarted_units_and_atomically_revoke_obsolete_assignment_if_earlier_finish(batch, slot)
             if try_start_required_first_attempt_or_authorized_retry_atomically(batch, slot, state.generation, unit=independent_test_or_indivisible_group):
                 break
-            if (slot.is_free_and_clean and try_last_test_copy(batch, slot)) or not all_missing_results_in_flight_or_uploading(batch):
+            if (slot.is_free_and_clean and try_last_test_copy(batch, slot)) or not all_required_units_started_or_awaiting_durable_data(batch):
                 break  # erst in der Endphase die nächste Batch-ID auf diesem Slot prüfen
         update_remaining_plan_and_capacities()
     publish_server_completion_ETA()
@@ -2323,7 +2446,7 @@ try_last_test_copy(batch, slot):
         recheck_batch_rank_tail_of_predecessors_last_test_ETA_and_capacity=true)
 
 on_attempt_result(attempt, result):
-    verify_result_and_all_required_artifacts(attempt, result)
+    verify_completion_status_and_required_data_for_that_status(attempt, result)
     with durable_transaction_for_batch(attempt.batch):
         delivery = record_or_compare_attempt_delivery(attempt, result)
         if delivery.conflicts_with_stored_content:
@@ -2360,7 +2483,8 @@ on_learning_attempt_progress(attempt):
             persist_estimate_with_provenance(attempt, estimate, factor)
         else:
             persist_censored_lower_bound(attempt, attempt.elapsed)
-        complete_result_transfer_and_cleanup_then_replan()
+        persist_suspended_learning_preference_with_durable_abort_ack()
+        release_after_ack_and_verified_cleanup_then_replan()
 ```
 
 <a id="artifact-53502d424c4f434b2d36313138374230503638505a3538575857584b33343543534354"></a>
@@ -2379,7 +2503,7 @@ Laufende Versuche aller Batches, gültige Reservierungen, ausstehender Rücktran
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d37393535565746363943574d4b3254594a314d36583451584242"></a>
 
@@ -2397,7 +2521,7 @@ Der Scheduler plant bei vergleichbaren Laufzeitdaten jeden verbleibenden Test au
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d3546335735413150344553364b30454a4a33394e374b34393752"></a>
 
@@ -2415,7 +2539,7 @@ Bei vergleichbaren Laufzeiten dürfen vorhandene Cache\-Inhalte und fehlende Tra
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d365646414e5a35314e33314856363830593043535a3357385459"></a>
 
@@ -2433,7 +2557,7 @@ Jede Runde der lokalen Planverbesserung für noch nicht begonnene Tests verwende
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d345654524152543658383451485330395159344d3854335a4b53"></a>
 
@@ -2451,7 +2575,7 @@ Vor der Freigabe aus der priorisierten Ready\-Queue prüft der Scheduler die Fre
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d315132355a34364b4b3336335048575742373334515a41315135"></a>
 
@@ -2469,7 +2593,7 @@ Neue Ergebnisse, Abweichungen von erwarteten Laufzeiten, geänderte Limits, Foku
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d37443246424a34415a335132424254563647465350474d4e4b34"></a>
 
@@ -2487,7 +2611,7 @@ Bei vergleichbaren Laufzeitdaten bemisst der Scheduler den Nachschub anhand der 
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 
@@ -2529,7 +2653,7 @@ Für den letzten noch laufenden Test darf jeder andere geeignete Host während d
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d37484a42594b47584653484d3253304a4656393947384b354d54"></a>
 
@@ -2547,7 +2671,7 @@ Eine Beschleunigungskopie setzt einen auf dem Zielslot zulässigen Batch mit gen
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d3048374d3742565a50384746584d44445a443541343650453259"></a>
 
@@ -2565,7 +2689,7 @@ Der Zielhost benötigt einen freien bereinigten Slot, geeignete Ressourcen und U
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d354444474e57435254534854535644564d4356434a575453394a"></a>
 
@@ -2583,7 +2707,7 @@ Der Scheduler startet eine Kopie nur bei vergleichbaren Laufzeitdaten und einer 
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d374d51573243344653415356425136365731544451594e47364a"></a>
 
@@ -2597,11 +2721,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Der Server reserviert Slot und Kopienrecht gemeinsam unter Batch\-, Test\- und Host\-ID mit einer eindeutigen Versuchs\-ID\. Die Freigabe prüft die Voraussetzungen im selben geordneten Ablauf wie Fokuswechsel und Ergebnisübernahme\.
+Der Server reserviert Slot und Kopienrecht gemeinsam unter Batch\-, Test\- und Host\-ID mit einer eindeutigen Versuchs\-ID\. Die Freigabe prüft die Voraussetzungen im selben geordneten Ablauf wie Fokuswechsel und Ergebnisübernahme\. Bevor der erste SSH\-Start gesendet wird, speichert der Server diese gemeinsame Reservierung dauerhaft\. Der Runner führt wiederholte Zustellungen derselben Startfreigabe idempotent aus\.
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d364353533635393956414b593533354b58333653503356385a34"></a>
 
@@ -2619,7 +2743,7 @@ Eine gestartete, auch fehlgeschlagene Kopie verbraucht das Recht des Zielhosts\.
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d335a444e383052594a5a56564a4230544d335a5143504d575842"></a>
 
@@ -2637,7 +2761,7 @@ Das erste verwertbare, dauerhaft bestätigte Ergebnis schließt den logischen Te
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d37535834525742364d3258333759475053305748373135584a4e"></a>
 
@@ -2655,7 +2779,7 @@ Nach logischem Abschluss hebt der Server offene Kopieraufträge auf\. Laufende r
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 
@@ -2675,7 +2799,7 @@ text\_direction: auto
 
 - Das **Repository** bezeichnet die Codequelle\. Der aufgelöste Snapshot identifiziert den Stand für Ausführung, Messdaten und Cache\. Die Quelle kann bei der Einreichung direkt angegeben werden\. \(SP\-17\.01\)
 - Ein **Batch** ist genau ein Testauftrag mit einer gebundenen Sammlung von Tests\. Er hat eine <code>batch_id</code>, eine eigene <code>batch_priority</code> und eine serverseitige Eingangsfolge\. Eine konkrete Ausführung eines Tests auf einem Worker ist ein **Versuch**\. \(SP\-01\.01 · SP\-01\.02 · SP\-17 · SP\-17\.01\)
-- Der **vorrangige Batch** ist der offene Auftrag mit dem ersten Zugriff auf freie Kapazität \(Fokus\)\. In seiner **Endphase** laufen alle noch fehlenden Pflichtresultate bereits oder warten auf dauerhafte Übernahme\. Dann kann ein **nachfolgender Batch** geeignete freie Ressourcen nutzen und dabei selbst Fortschritt oder seinen Abschluss erreichen\. Zurückgestellte Batches behalten ihre Ergebnisse und ihre Eingangsfolge\. \(SP\-01 · SP\-01\.06 · SP\-01\.09\)
+- Der **vorrangige Batch** ist der offene Auftrag mit dem ersten Zugriff auf freie Kapazität \(Fokus\)\. In seiner **Endphase** sind alle noch erforderlichen Ausführungseinheiten tatsächlich begonnen oder ihre Pflichtdaten warten auf dauerhafte Übernahme\. Dann kann ein **nachfolgender Batch** geeignete freie Ressourcen nutzen und dabei selbst Fortschritt oder seinen Abschluss erreichen\. Zurückgestellte Batches behalten ihre Ergebnisse und ihre Eingangsfolge\. \(SP\-01 · SP\-01\.06 · SP\-01\.09\)
 - Ein **Host** kann mehrere Worker\-Slots haben\. Die Lernabdeckung wird je **Test und geeignetem Host** erfasst; der Scheduler verplant die konkrete Kapazität je **Worker\-Slot**\. Soweit die Slots eines Hosts in ihrer Leistungsfähigkeit erheblich differieren, muss die Leistungsidentität entsprechend feiner abgebildet werden\. \(SP\-09 · SP\-17\.04\)
 - Jeder Versuch hat eine eigene <code>attempt_id</code> und den Zweck <code>learning</code> \(Hostmessung\), <code>regular</code> \(reguläre Bearbeitung\) oder <code>speculative</code> \(Beschleunigungskopie des letzten offenen Tests\)\. Alle Versuche belegen reale Worker\-Slots\. Die Beschleunigungsgrenze bezieht sich auf die stabile <code>host_id</code> des Rechners über alle seine Worker und SSH\-Verbindungen hinweg\. \(SP\-02\.05 · SP\-17\)
 - Der Adapter meldet Ausgang, Aufbauzeit, Ausführungszeit und Abbauzeit getrennt\. Der Server persistiert je Versuch Batch, Test, Host, Worker, Zweck, Ergebnis, Zeitstempel, Phasenzeiten und Abbruchgrund\. Aufrufer können Status, Ergebnisse und Messwerte nach Batch und Aufgabe abfragen\. \(SP\-17\)
@@ -2703,7 +2827,7 @@ Jeder Versuch erhält eine eigene Versuchs\-ID und bleibt Batch, Snapshot, logis
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d33415031414b314242463448574d463238503941585738465a46"></a>
 
@@ -2721,7 +2845,7 @@ Jeder Batch hat eine eigene ID und eine feste serverseitige Eingangsfolge\. Code
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d3658333652345943385345503252504b51573236465243325037"></a>
 
@@ -2739,7 +2863,7 @@ Vollständig gemessene, geschätzte und abgebrochene Laufzeiten werden ausdrück
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3751424d424b36383130544d454a5938305836565636354a5a50"></a>
 
@@ -2757,7 +2881,7 @@ Ein Schätzwert dokumentiert Referenzhost, Referenzwert, Hostfaktor, Stichproben
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3553434335395148535254525a4450545a504858345844454139"></a>
 
@@ -2775,7 +2899,7 @@ Innerhalb derselben Test\-ID werden Hostmessungen nur bei vergleichbarer Runner\
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d3458374259384357464242543658453057544431583050465a48"></a>
 
@@ -2793,7 +2917,7 @@ Der Rust\-Scheduler hält die aktuell benötigten Laufzeitschätzungen je Aufgab
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d32434e54304a315a3254375944454b39514250503354384b4a48"></a>
 
@@ -2811,7 +2935,7 @@ Zwei Testvorkommen erhalten nur dann dieselbe test\_id, wenn Codequelle, vollst�
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d37594458503931595850455359564d3137484350545338474d4a"></a>
 
@@ -2829,7 +2953,7 @@ ShardPacer ordnet die Phasen seiner Ablaufspur über die Kennungen von Batch, Sn
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 
@@ -2843,7 +2967,7 @@ text\_direction: auto
 
 Ergebnisse, Logs und Pflichtartefakte fließen asynchron über die bestehenden SSH\-Verbindungen\. Ein konfiguriertes Limit beschränkt die Zahl ausstehender Übertragungen\. Erreicht der Empfänger sein Limit, hält der Runner weitere Sendungen zurück und schützt die zugehörigen Daten\. Andere verfügbare Slots können unter ihren eigenen Kapazitätsgrenzen weiterarbeiten\. \(SP\-11\.01\)
 
-Der Server prüft pro Versuch die Identität, die Vollständigkeit des Ergebnisses und die Inhaltsprüfsummen seiner Pflichtartefakte\. Er übernimmt die Ergebnisreferenzen und die einmalige Zuordnung zum logischen Test atomar\. **Jeder Versuch erhält sein eigenes dauerhaftes ACK**, sobald seine Pflichtdaten gesichert sind\. Die Bestätigung wartet auf keinen anderen Versuch\. Vorab sichtbare Metadaten kennzeichnen ausstehende Pflichtdaten\. Optionale Artefakte dürfen bei ausdrücklicher Kennzeichnung separat eintreffen\. Auch bei einem bereits beendeten Batch bleiben nachgelieferte Versuchsdaten ihrer ursprünglichen Belegung zugeordnet\. Die Bestätigung ändert den festgeschriebenen Batch\-Ausgang nicht\. \(SP\-02\.01 · SP\-11 · SP\-11\.02 · SP\-11\.03 · SP\-11\.06\)
+Der Server prüft pro Versuch die Identität, den Abschlussstatus, die Vollständigkeit seiner statusabhängigen Pflichtdaten und deren Inhaltsprüfsummen\. Er übernimmt die Ergebnisreferenzen und bei einem verwertbaren Ausgang die einmalige Zuordnung zum logischen Test atomar\. **Jeder Versuch erhält sein eigenes dauerhaftes ACK**, sobald seine Pflichtdaten gesichert sind\. Die Bestätigung wartet auf keinen anderen Versuch\. Vorab sichtbare Metadaten kennzeichnen ausstehende Pflichtdaten\. Optionale Artefakte dürfen bei ausdrücklicher Kennzeichnung separat eintreffen\. Auch bei einem bereits beendeten Batch bleiben nachgelieferte Versuchsdaten ihrer ursprünglichen Belegung zugeordnet\. Die Bestätigung ändert den festgeschriebenen Batch\-Ausgang nicht\. \(SP\-02\.01 · SP\-11 · SP\-11\.02 · SP\-11\.03 · SP\-11\.06\) Ein Abbruch oder Infrastrukturfehler trägt Grund, Phase und die für diesen Status festgelegten Nachweise\. Ihre dauerhafte Aufnahme wird je Versuch quittiert\. Der Batch wartet weiter auf seine noch erforderlichen verwertbaren Testergebnisse, solange er offen ist\. \(SP\-11 · SP\-11\.07\)
 
 Geht eine Verbindung nach Speicherung und vor Bestätigung verloren, liefert der Runner dieselbe <code>attempt_id</code> samt Inhaltsbindung erneut\. Der Server prüft die bereits gespeicherten Daten und bestätigt die bestehende Aufnahme\. Abweichendes Ergebnis oder abweichende Pflichtartefakt\-Hashes unter derselben Versuchs\-ID meldet der Server als Konflikt\. Die erste gespeicherte Lieferung bleibt maßgeblich\. Eine positive Bestätigung gilt ausschließlich für ihre Inhaltsbindung\. Der Runner gibt einen Slot erst nach Einzelbestätigung und geprüftem Cleanup frei\. Die logische Fertigstellung eines regulären Batches kann deshalb vor der Freigabe seiner letzten belegten Slots liegen\. \(SP\-07\.03 · SP\-11 · SP\-11\.04 · SP\-11\.05\)
 
@@ -2859,11 +2983,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Jeder Versuch erhält sein eigenes ACK, sobald sein verwertbares Ergebnis und sämtliche Pflichtartefakte dauerhaft gesichert und zugeordnet sind\. Die Bestätigung wartet auf keinen anderen Versuch\.
+Der Server quittiert jeden Versuchsabschluss einzeln und dauerhaft, sobald die zum gemeldeten Status gehörenden Pflichtdaten vollständig und inhaltsgebunden gespeichert sind\. Bei einem Testergebnis gehören alle geforderten Ergebnisartefakte dazu\. Bei Abbruch oder Infrastrukturfehler gehören Status, Grund, Phase und die dafür vereinbarten Nachweise dazu\. Andere ausstehende Versuche verzögern dieses ACK nicht\.
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d31533641565351374d474e35464e383639395941375944414d45"></a>
 
@@ -2881,7 +3005,7 @@ Ergebnisse, Logs und Pflichtartefakte werden asynchron über bestehende SSH\-Ver
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d353030523132504a5934324e535151543134334a544e38435141"></a>
 
@@ -2895,11 +3019,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Der Server prüft Versuchsidentität, Vollständigkeit des Ergebnisses und Inhaltsprüfsummen der Pflichtartefakte\. Er übernimmt die Ergebnisreferenzen und die einmalige Zuordnung zum logischen Test atomar\.
+Der Server prüft Versuchsidentität, Abschlussstatus, Vollständigkeit der statusabhängigen Pflichtdaten und deren Inhaltsprüfsummen\. Er speichert die Zuordnung zum Versuch atomar\. Für ein verwertbares Testergebnis übernimmt er zugleich die einmalige Zuordnung zum logischen Test\.
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d335851584a4156485633504e5a4e34374d545838443347485154"></a>
 
@@ -2917,7 +3041,7 @@ Vorab sichtbare Metadaten kennzeichnen ausstehende Pflichtdaten\. Ausdrücklich 
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3257384639585a57354d443335374d5742425251413058383953"></a>
 
@@ -2935,7 +3059,7 @@ Bei erneuter Zustellung derselben Versuchs\-ID mit derselben Inhaltsbindung best
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d3342545336564848324132353434473158394435304e44424a4d"></a>
 
@@ -2953,7 +3077,7 @@ Abweichende Ergebnisse oder Pflichtartefakt\-Hashes unter derselben Versuchs\-ID
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d36463630304e44313443335037524157544539395358524a5053"></a>
 
@@ -2971,7 +3095,25 @@ Nach einem Batch\-Endzustand eingehende Versuchsdaten bleiben ihrer ursprünglic
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
+
+<a id="artifact-53502d424c4f434b2d343433473136304743455a33425a4d584e4e4351324430314245"></a>
+
+language: de\-DE
+
+text\_direction: auto
+
+<a id="artifact-53502d5245512d3330304d43474e4e3638523142475a4d524b524d483358384e4e"></a>
+
+#### SP\-REQ\-300MCGNN68R1BGZMRKRMH3X8NN — Versuchsbestätigung und logischen Testabschluss unterscheiden
+
+normative\_force: Muss
+
+Nur ein verwertbares Testergebnis mit seinen dauerhaften Pflichtartefakten erfüllt den logischen Test\. Ein quittierter Abbruch oder Infrastrukturfehler beendet diesen Versuch\. Der Server hält den logischen Test offen, solange das erforderliche Ergebnis noch aussteht und der Batch weiterläuft\. Eine Wiederzustellung unter derselben Versuchs\-ID ändert die Zählung nicht\.
+
+artifact\_type: requirement
+
+revision: 1
 
 text\_direction: auto
 
@@ -3007,7 +3149,7 @@ Für jeden offenen Batch mit berechenbarer Prognose zeigt ShardPacer eine voraus
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d353243305a433647374b3545564656394a345842475452434458"></a>
 
@@ -3025,7 +3167,7 @@ Zuteilung, Messung, Abschluss, Versuchsstart und \-abbruch, Prioritäts\- und Ka
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d34595246595447304657444e544b453659464d5233394345594d"></a>
 
@@ -3043,7 +3185,7 @@ Die ETA reicht bis zur dauerhaften Übernahme des letzten logischen Ergebnisses 
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d31545a525a32344b5a53315032515a53394852394658455a4657"></a>
 
@@ -3061,7 +3203,7 @@ Bei nicht abschätzbarer Restdauer liefert die Dienstabfrage null für Uhrzeit u
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d364b5435374b3254375732524439344b32444d44324e37363435"></a>
 
@@ -3079,7 +3221,7 @@ Die Hauptansicht zeigt ID, aktuelle Priorität, Status und Fortschritt jedes Bat
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 <a id="artifact-53502d424c4f434b2d3445345142525a424a32364751474638574d4156434a35505146"></a>
 
@@ -3097,7 +3239,7 @@ Der Monitor zeigt nützliche Worker\-Auslastung, Wartegründe und erwartete letz
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d364b595135434a484a3338485951385944585a43435131573450"></a>
 
@@ -3115,7 +3257,7 @@ Die Versuchsansicht trennt Lernabdeckung und logischen Fortschritt\. Beim letzte
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d324a4647374135394d5641593941304e37484747504b4238455a"></a>
 
@@ -3133,7 +3275,7 @@ Die Runner\-Ansicht unterscheidet Slots, RAM\-Budget, freien Disk\-Platz, Disk\-
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d33453335483737395851485433344e4b4d525959483845423944"></a>
 
@@ -3151,7 +3293,7 @@ Der Monitor kennzeichnet die berechenbare Endzeit jedes Batches bei dünner wie 
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 text\_direction: auto
 
@@ -3173,9 +3315,9 @@ text\_direction: auto
 | \[text\_direction=auto\] transfer\_concurrency\_limit | \[text\_direction=auto\] Maximale Zahl gleichzeitig ausstehender Ergebnisübertragungen mit Einzelbestätigung | \[text\_direction=auto\] konfigurierbar, Rückstau bei Erreichen der Grenze \(SP\-11\.01\) |
 | \[text\_direction=auto\] prefetch\_enabled | \[text\_direction=auto\] Nur SSH\-Testblockübertragung während laufender Tests in einen getrennten Host\-RAM\-Puffer; Worker\-Bereitstellung und Python\-Preparation folgen erst nach Freigabe | \[text\_direction=auto\] ein \(verbindlich unterstützt\) \(SP\-05\) |
 | \[text\_direction=auto\] prefetch\_host\_ram\_budget | \[text\_direction=auto\] Maximale Nutzbytes im Vorpuffer eines Hosts für den einen kommenden Block | \[text\_direction=auto\] global konfigurierbar, hostweites RAM\-Sicherheitslimit beachten \(SP\-05\.02\) |
-| \[text\_direction=auto\] runner\_worker\_slots | \[text\_direction=auto\] Gleichzeitig nutzbare Slots pro Host; gemeinsames Limit für alle Batch\- und Versuchstypen | \[text\_direction=auto\] bestehende Live\-Konfiguration \(SP\-02\.05\) |
+| \[text\_direction=auto\] runner\_worker\_slots | \[text\_direction=auto\] Gleichzeitig nutzbare Slots pro Host; gemeinsames Limit für alle Batch\- und Versuchstypen | \[text\_direction=auto\] Dauerlimit je Host, während einer exklusiven Kalibrierung zeitweilig der zulässige Kandidat \(SP\-02\.05\) |
 | \[text\_direction=auto\] runner\_min\_free\_disk\_space | \[text\_direction=auto\] Untergrenze freien Speicherplatzes auf dem Dateisystem der Arbeitsverzeichnisse vor neuen Starts | \[text\_direction=auto\] je Runner konfigurierbar, z\. B\. 10 GB \(SP\-07\.06\) |
-| \[text\_direction=auto\] calibration\_worker\_counts | \[text\_direction=auto\] Bei manueller Kalibrierung zu testende Workerzahlen | \[text\_direction=auto\] vom Benutzer übergebene Liste \(SP\-14\.01\) |
+| \[text\_direction=auto\] calibration\_worker\_counts | \[text\_direction=auto\] Bei manueller Kalibrierung zu testende Workerzahlen | \[text\_direction=auto\] vom Benutzer übergebene zulässige Kandidaten, auch oberhalb des aktuellen Dauerlimits \(SP\-14\.01\) |
 | \[text\_direction=auto\] calibration\_test\_list | \[text\_direction=auto\] Bei manueller Kalibrierung für jeden Kandidaten identische Testliste | \[text\_direction=auto\] vom Benutzer übergebene Liste \(SP\-14\.01\) |
 | \[text\_direction=auto\] pytest\_version\_range | \[text\_direction=auto\] Versionen, die der erste Pytest\-Adapter aktiv unterstützt; nicht unterstützte Versionen werden vor dem Start diagnostiziert | \[text\_direction=auto\] &gt;=9\.0\.0,&lt;10\.0\.0, Referenzversion 9\.2\.0 \(02\.12\.2026\) \(SP\-03\) |
 | \[text\_direction=auto\] pytest\_python\_executable | \[text\_direction=auto\] Python\-Interpreter in der reproduzierbaren Testumgebung des jeweiligen Hosts | \[text\_direction=auto\] pro Host/Umgebung zu konfigurieren; Python &gt;=3\.10 \(SP\-03\.01\) |
@@ -3200,7 +3342,7 @@ text\_direction: auto
 
 <a id="artifact-53502d424c4f434b2d37385a3530344141344246384147544458453154465457353545"></a>
 
-1. Fünf aufeinanderfolgende Batches wählen denselben unveränderten Test\. Fünf geeignete Runner sind bei jeder Einreichung frei\. Ohne Kopienvorteil und ohne Fehler startet pro Batch genau ein Versuch\. Nach fünf Batches sind fünf echte Hostmessungen vorhanden, jeder Batch hat ein eigenes Ergebnis\. Ein sechster Batch erzeugt ebenfalls nur seinen eigenen benötigten Lauf\. Bei zwei überlappenden Batches bevorzugen die beiden Erstläufe unterschiedliche geeignete Runner ohne Messwert, sofern verfügbar und sicher parallel ausführbar\.
+1. Für N geeignete freie Hosts und N aufeinanderfolgende Batches mit derselben nachgewiesenen Test\-ID liefert jeder Batch genau einen Erstlauf und sein eigenes Ergebnis\. Ohne Kopienvorteil, Fehler oder Zeitabbruch liegen danach N echte Hostmessungen vor\. Die Produktabnahme verwendet drei reale Hosts und drei Batches\. Ein vierter Batch nutzt die Historie und startet einmal\. Der Scheduler\-Test spielt denselben Ablauf separat mit fünf simulierten Hosts durch\. Bei zwei überlappenden Batches bevorzugen die Erstläufe unterschiedliche geeignete unvermessene Hosts, soweit parallele Ausführung sicher ist\.
 2. Ein Runner darf reguläre Tests starten, während der Erstlauf eines anderen Tests zur Messung auf einem anderen Runner noch läuft\. Die Lernphase blockiert den Batch nicht global\.
 3. Liegt für einen Test eine gültige Referenzmessung von 120 Minuten vor, bricht der Scheduler den langsamen Lernversuch bei 30 Minuten Toleranz nach 150 Minuten ab, sofern das aktuelle Batch\-Ergebnis gesichert oder ein sicherer Ersatzweg verfügbar ist\. Ein einziger anderer Test mit gemessenen Laufzeiten von 10 Minuten auf dem Referenzrunner und 20 Minuten auf dem Zielrunner ergibt Faktor 2 und die Schätzung 240 Minuten mit Status <code>estimated</code>\. Bei einem Faktor von 1 bleibt die Schätzung bei den bereits verstrichenen 150 Minuten\. Drei Vergleichstests mit je 10 Sekunden auf dem Referenzrunner und 10, 20 und 90 Sekunden auf dem Zielrunner ergeben aus 1, 2 und 9 den Faktor 4\. Liegen für den ersten Test auf dem Zielrunner stattdessen zwei vollständige Läufe mit 8 und 12 Sekunden vor, bleibt sein Beitrag 1 und der Hostfaktor 4\. Nach Bestätigung des Abbruchstatus und abgeschlossener Bereinigung wird der Worker frei\. Im Gegenfall liegt nur eine historische Referenz vor und dieser Versuch ist die einzige sichere Möglichkeit für das aktuelle Batch\-Ergebnis\. Er läuft über die Schwelle hinaus weiter\.
 4. Nach einem zulässigen Abbruch ohne gemeinsamen vollständig gemessenen Vergleichstest bleibt nur die verstrichene Laufzeit als Untergrenze mit Status <code>incomplete/censored</code>\. Dasselbe gilt, wenn alle Kandidaten lediglich geschätzt, unvollständig, verschiedenen Test\-IDs zugeordnet oder wegen einer mittleren Referenzlaufzeit von null nicht teilbar sind\.
@@ -3272,14 +3414,14 @@ text\_direction: auto
 70. **Ein vollständiger CLI\-Lauf\.** Ein Skript startet den Dienst ohne TTY, registriert einen SSH\-Runner, prüft die Verbindung und reicht einen Batch ein\. Ein zweiter Client findet dieselbe Batch\-ID, fragt Status und Versuche ab, wartet auf den Abschluss und lädt ein Pflichtartefakt bytegleich herunter\. Nach geordnetem Serverneustart sind das Ergebnis und seine Zuordnung weiter abrufbar\.
 71. **Große Testlisten\.** Zwei Aufrufe mit je 30\.000 unterschiedlichen Node\-IDs werden am selben Steuerungshost eingereicht, einer aus einer Datei und einer über Standardeingabe\. Beide erhalten eigene Batch\-IDs\. Die per CLI zurückgelesenen Testauswahlen stimmen einschließlich parametrisierter IDs mit Leerzeichen mit der jeweiligen Eingabe überein\. Beide Listen bleiben auch dann ihrer jeweiligen Batch\-ID zugeordnet, wenn der zweite Auftrag bereits in der Endphase des ersten beginnt\.
 72. **Wiederholung nach Verbindungsabbruch\.** Ein vorzeitig abgebrochener Upload hinterlässt keinen startbaren Teilbatch\. Geht nach vollständiger Annahme die Antwort verloren, liefert die Wiederholung mit derselben Request\-ID genau die ursprüngliche Batch\-ID\. Zwei gleichzeitige identische Einreichungen mit demselben Schlüssel erzeugen nur einen Batch\. Nach einem Wechsel des ursprünglich angegebenen Branches verweist eine identische Wiederholung weiterhin auf den zuerst gebundenen Snapshot\. Nach einer Live\-Änderung der Batch\-Priorität gibt eine identische Wiederholung die alte Batch\-ID zurück und erhält den aktuellen Wert\. Eine abweichende Einreichpriorität oder eine geänderte Auswahl unter demselben Schlüssel liefert Exitcode 2 und lässt den angenommenen Batch unverändert\. Ein unabhängiger Aufruf mit neuer Request\-ID erhält seine eigene Batch\-ID\. Eine vollständig übertragene leere Liste und ein erfolgreich aufgelöstes <code>--all</code> mit null Tests werden jeweils mit Exitcode 2 ohne startbaren Batch abgewiesen\.
-73. **Betrieb aus Skripten\.** Ein Skript setzt die Priorität eines offenen Batches per <code>batch set-priority</code>\. Monitor und zweiter CLI\-Client zeigen den bestätigten Wert für genau diese Batch\-ID\. Eine Änderung der Runner\-Slots ist dort ebenfalls sichtbar\. Die manuell gestartete Kalibrierung liefert je Workerzahl ein abfragbares Ergebnis\. Eine ungültige Konfigurationsänderung lässt den bisherigen Wert bestehen\.
+73. **Betrieb aus Skripten\.** Ein Skript setzt die Priorität eines offenen Batches per <code>batch set-priority</code>\. Monitor und zweiter CLI\-Client zeigen den bestätigten Wert für genau diese Batch\-ID\. Eine Änderung der Runner\-Slots ist dort ebenfalls sichtbar\. Die manuell gestartete Kalibrierung liefert je Workerzahl ein abfragbares Ergebnis\. Eine ungültige Konfigurationsänderung lässt den bisherigen Wert bestehen\. Ein Skript fordert eine Nachmessung an und sieht die Vormerkung bis zum nächsten erforderlichen Erstlauf\. Es bricht eine laufende Kalibrierung anhand ihrer ID ab und liest den Endstatus und das erhaltene Dauerlimit über einen zweiten Client\.
 74. **CI\-Ergebnisse und Abbruch\.** Ein Skript liest die JSON\-Ausgabe und unterscheidet anhand der dokumentierten Exitcodes erfolgreiche Tests, Testfehler, ungültige Eingaben, Infrastrukturfehler und expliziten Batch\-Abbruch\. Nach Unterbrechen von <code>batch wait</code> läuft der Batch weiter\. Ein ausdrücklich abgebrochener Batch schützt ausstehende Pflichtdaten bis zur Serverbestätigung\. Treffen Abbruch und letztes Pflichtresultat in beiden Reihenfolgen ein, behalten erneutes Warten und Serverneustart den zuerst festgeschriebenen Ausgang bei\. Ein vorübergehend blockierter Batch bleibt offen\. Bei endgültigem Infrastrukturfehler ohne sichere Fortsetzung endet das Warten mit 3, auch wenn ein Test nie gestartet wurde\. Nachgelieferte Versuchsdaten bleiben abrufbar, die ausgegebene Entscheidung bleibt bestehen\.
 75. **SSH\-Identität und Runner\-Betrieb\.** Ein registrierter Runner akzeptiert eine unbeaufsichtigte Anmeldung mit dem freigegebenen Schlüssel\. Bei abweichendem Hostschlüssel, Passwortpflicht oder interaktiver Rückfrage kommt keine Arbeitsübertragung zustande\. Zwei weitere Übertragungen zum selben Runner verwenden die authentifizierte Verbindung wieder\. Der über SSH als Runner registrierte Steuerungshost durchläuft dieselben Slot\- und Bereinigungsprüfungen\.
 76. **SQLite 3 auf dem Steuerungshost\.** Ein Versuch mit Ergebnis, Artefaktzuordnung, Bestätigung und Laufzeit wird über den Steuerungsserver gespeichert\. Die lokale Datenbank ist als SQLite\-3\-Datenbank lesbar\. Ein Dienstabbruch vor dem Commit hinterlässt keine Teilzuordnung\. Nach einem Commit vor Auslieferung des ACK liefert die Dienstabfrage nach Neustart dieselben IDs und Laufzeiten, die identische Wiederanlieferung dieselbe Bestätigung\.
 77. **Nutzbarer Disk\-Platz ohne Anwendungsquote\.** Auf einem Testdateisystem mit ausreichendem Platz kann ein Versuch sein Arbeitsverzeichnis vergrößern und der Runner weitere geprüfte Objekte im gemeinsamen Cache veröffentlichen\. Es greift keine ShardPacer\-Größenobergrenze\. In einem getrennten Lauf mit 10 GB eingestelltem Mindestfreiraum pausiert ein neuer Start beim Unterschreiten der Schwelle, während aktive Bereiche geschützt bleiben\.
 78. **Vergleichbarkeit nach Änderungen\.** Zwei Batches mit derselben nachgewiesenen Test\-ID können auf ihre gemeinsame Messhistorie zugreifen\. Ändert sich der eingereichte Code, beginnt die neue Test\-ID ohne Hostabdeckung\. Bei geändertem Runner oder geänderter Umgebung entsteht eine getrennte Messreihe\. Erheblich unterschiedlich schnelle Slots bleiben anhand ihrer Leistungsidentität unterscheidbar\.
 79. **Planungswerte für den Startpfad\.** Bei gefüllter Laufzeithistorie lassen sich die für den aktuellen Plan verwendeten Test\-Host\-Schätzungen im Speicher des Rust\-Schedulers beobachten\. Ein freier Slot kann anhand des gültigen Plans bedient werden, ohne auf eine noch laufende lokale Planverbesserung warten zu müssen\.
-80. **Nächsten Batch vor dem Abschluss des vorherigen starten\.** A hat Priorität 10, B Priorität 5 und C Priorität 0\. Die letzten zwei Tests von A laufen auf H1 und H2\. Auf dem freien, bereinigten H3 startet ein Test von B, während A offen ist\. B darf vor A enden\. Die aufgezeichneten Zeiten zeigen <code>Start(B) &lt; dauerhafte Bestätigung(A)</code>, beide Aufträge erhalten ihre eigenen Ergebnisse und Endzustände\. Wartefälle werden separat geprüft: Bei einer laufenden Bereinigung auf H3 wartet B auf dessen Freigabe\. Kann H3 den letzten Test von A durch eine zulässige schnellere Kopie verkürzen, bekommt diese den Slot zuerst\. Ist das Kopienrecht auf H3 bereits verbraucht oder ergibt die Kopie keinen früheren Abschluss, bekommt B den freien Slot\. Wird C vor der Freigabe höher als B priorisiert, startet C\. Wird erneut Pflichtarbeit für A startbar, greift deren Vorrang ab der nächsten freien Ressource\.
+80. A hat Priorität 10, B Priorität 5 und C Priorität 0\. Die letzten zwei Tests von A laufen auf H1 und H2\. Auf dem freien, bereinigten H3 startet B schon vor der letzten dauerhaften Pflichtbestätigung von A\. B darf vor A enden, beide Aufträge behalten ihre Ergebnisse und Endzustände\. Eine laufende Bereinigung auf H3 verschiebt den Start bis zur Freigabe\. Wird C vor der Freigabe höher als B priorisiert, startet C\. Wird erneut Pflichtarbeit für A startbar, greift deren Vorrang ab der nächsten freien Ressource\.
 81. **Testidentität bei gleichem und geändertem Code\.** Zwei getrennte Batches aus derselben Codequelle und zwei Checkout\-Verzeichnissen führen denselben parametrisierten Test mit bytegleichem Codestand aus\. Die Batch\-IDs und Ergebnisse sind getrennt\. Test\-ID und Messhistorie stimmen überein\. Bei unveränderter Node\-ID werden anschließend einzeln der Testcode, eine Fixture, der Produktcode und eine andere mitgelieferte Codedatei geändert\. Jeder geänderte Codestand erhält eine eigene Test\-ID und beginnt ohne übernommenen Hostmesswert\. Im ursprünglichen Stand liefern zwei unterschiedliche Parameterwerte trotz gleicher Anzeige verschiedene IDs\. Bei nicht eindeutig serialisierbaren Parametern oder widersprüchlichem Identitätsnachweis werden keine Messhistorien zusammengeführt\. Bei einem Wechsel des Runner\- oder Python\-Umgebungsfingerprints bleibt der Test mit identischem Code erkennbar, die Messreihen für die betroffenen Laufbedingungen bleiben getrennt\.
 82. **Runner im laufenden Batch zuschalten\.** Der Testtreiber reicht einen Batch mit zwei unabhängigen Tests T1 und T2 ein\. H1 ist der einzige registrierte Runner und hat einen Slot\. T1 belegt ihn und wartet auf die Freigabe des Testtreibers\. T2 ist startbereit\. Während T1 läuft, registriert der Testtreiber H2 mit <code>shardpacer runner add H2 --ssh ZIEL --slots 1</code>\. Nach erfolgreicher SSH\-Anmeldung und Hostschlüsselprüfung muss T2 auf H2 starten, bevor der Testtreiber T1 freigibt\. Die Versuchshistorie zeigt für T1 auf H1 und T2 auf H2 dieselbe Batch\-ID und jeweils genau einen Start\. Beide Pflichtresultate werden bestätigt\. Der Steuerungsserver läuft dabei durchgehend ohne Neustart\. In einer zweiten Ausführung mit abweichendem SSH\-Hostschlüssel erhält H2 keine Startfreigabe\. T1 läuft auf H1 weiter\.
 83. **Pytest\-Repository ohne Anpassungen ausführen\.** Ein unveränderter Checkout enthält gewöhnliche Pytest\-Tests, eine parametrisierte Auswahl, eine vorhandene conftest\.py und ein vom Repository benötigtes Plugin\. Ein einfacher zweiter Checkout enthält nur ein Testmodul\. Auf beiden vergleicht der Testtreiber den regulären Pytest\-Aufruf mit <code>shardpacer batch submit --all</code> bei identischem Snapshot und gleicher Umgebung, jeweils an der unterstützten Pytest\-Untergrenze und mit der Referenzversion\. Die gesammelten Node\-IDs, Einzelergebnisse einschließlich eines absichtlich fehlschlagenden Tests im ersten Checkout und der Batch\-Ausgang entsprechen der Referenz\. Vor und nach dem Auftrag stimmen die Eingabedateien byteweise überein\. Kein Checkout enthält ShardPacer\-Dateien, zusätzliche Marker oder Adapter\-Hooks\.
@@ -3289,6 +3431,53 @@ text\_direction: auto
 87. Der Rust\-Server und der Pytest\-Adapter tauschen Start, Ergebnis und Einzelbestätigung als UTF\-8\-JSON mit Version 1 und genau einer Nachricht pro Zeile aus\. Der Test liefert eine Nachricht in zwei Teilstücken und liefert mehrere Zeilen in einem Lesevorgang\. Eine beim Verbindungsabbruch unvollständige Nachricht verändert den Zustand nicht\. Eine unbekannte Version meldet einen Protokollfehler\. Bricht die Verbindung nach dem dauerhaften Speichern und vor Empfang der Bestätigung ab, erhält die erneute Zustellung mit denselben Kennungen dieselbe Bestätigung\. Ergebnis und Pflichtartefakte bleiben genau einmal zugeordnet\.
 88. **Eine Sitzung über drei Transportblöcke\.** Auf einem geeigneten Slot erhält ein Batch zwölf kompatible unabhängige Tests desselben Moduls in drei Transportblöcken zu je vier\. Die beiden Folgeblöcke werden nacheinander während der laufenden Sitzung angeboten\. Ein Vergleichslauf startet Pytest einmal pro Block\. Mit aktivierter Fortführung weist die Spur für alle drei Blöcke dieselbe Belegungs\- und Sitzungskennung, genau einen Pytest\-Start und vor jedem der zwölf Setups eine aktuelle Serverfreigabe nach\. Node\-IDs, Fixture\-Lebensdauer, Subtests, Ausgänge und Pflichtartefakte stimmen mit einem normalen Pytest\-Aufruf derselben Auswahl überein\. Versuchseigene Schreibdaten sind zwischen unabhängigen Tests isoliert\. Für beide Varianten werden Prozessstarts und die Zeit bis zum letzten dauerhaften Einzel\-ACK erfasst\. Ein zweiter Batch mit demselben Snapshot erhält nach allen ACKs und geprüftem Cleanup eine neue Sitzung\.
 89. **Nachforderung und Live\-Priorität\.** Ein kontrollierter Vergleich verwendet denselben Batch, dieselben Referenzzeiten und zwei geeignete Runner\. Nach dem Start wird ein Runner gebremst\. Auf ihm läuft ein Versuch, weitere unabhängige Tests sind dort bereits vorgemerkt\. Der freie Runner fordert nach und startet mindestens einen dieser noch nicht begonnenen Tests\. Der Quellrunner kann ihn mit der alten Zuteilung nicht mehr starten\. Die Spur zeigt je Test genau einen regulären Start, den Verbleib des laufenden Versuchs auf seinem Slot und ein früheres letztes dauerhaftes Pflicht\-ACK als bei eingefrorener Vorverteilung unter derselben Bremsung\. In einem zweiten Durchlauf wird ein auf diesem Slot startbereiter anderer Batch vor der nächsten Startfreigabe höher priorisiert, während ein vorgegebener Verbund läuft\. Der Verbund bleibt in Reihenfolge und Prozess zusammen\. An der nächsten sicheren Grenze endet die alte Sitzung, der höher priorisierte Batch erhält nach bestätigter Slotfreigabe den nächsten Start in einer frischen Sitzung\. Ein bereits vorgemerkter unabhängiger Test des alten Batches startet erst nach erneuter gültiger Freigabe\.
+90. **Vorrang einer zulässigen Endkopie vor dem Nachfolger\.** A hat genau einen noch laufenden Test, B einen startbereiten Test\. Auf einem zweiten geeigneten Host erhält eine zulässige Endkopie mit früherer prognostizierter Pflichtbestätigung den Slot vor B\. In zwei unabhängigen Gegenproben ist das Kopienrecht auf dem Host schon verbraucht oder die Kopie würde später fertig\. In beiden Fällen beginnt B auf dem freien Host\. Die Vergabe bleibt bei zwei zeitgleichen Slotmeldungen und Wiederanlauf eindeutig\.
+91. **Endphase einer tatsächlich gestarteten Pflichtgruppe\.** A besteht nur noch aus dem unteilbaren Verbund A1, A2, A3 auf H1\. Ein Haltepunkt in A1 belegt, dass A2 und A3 noch nicht begonnen haben\. Nach Start des Verbunds beginnt B auf dem freien H2 vor Freigabe von A1\. Die drei Mitglieder bleiben im selben Prozess\. In der Gegenprobe ist die Gruppe nur reserviert und vorgeladen, A ist vor Gruppenstart blockiert\. H2 beginnt B erst nach tatsächlichem Start der Gruppe oder einer geänderten Rangfolge\.
+92. **Dauerhaftes ACK für Abbruch und Infrastrukturfehler\.** Der echte Adapter meldet den kontrollierten Abbruch eines gestarteten Versuchs\. Für das weiterhin benötigte Ergebnis lässt der Adapter einen Ersatzversuch zu\. Nach dauerhafter Speicherung seines Status geht das erste ACK verloren\. Der Runner liefert denselben Status mit derselben Versuchs\-ID erneut\. Nach Neustart bestätigt der Server denselben Inhalt erneut\. Genau ein dauerhafter Versuchsabschluss ist gespeichert\. Nach geprüftem Cleanup ist der Slot frei\. Der logische Test steht bis zum verwertbaren Ersatzresultat aus\. Dieselbe Prüfung mit bestätigtem Infrastrukturfehler liefert ein Fehler\-ACK\. Fehlt ein für den jeweiligen Status verpflichtender Nachweis, bleibt das ACK bis zur vollständigen Lieferung aus\.
+93. **Collection\-Fehler vor Batchannahme\.** Bei batch submit \-\-all sammelt Pytest zunächst ein gültiges Modul ein und scheitert anschließend beim Laden eines zweiten Moduls oder seiner conftest\.py\. Die JSON\-Diagnose nennt collection\_error, Collection\-ID, Snapshot, betroffenen Pfad und ursprüngliche Pytest\-Diagnose\. Der Einreichaufruf endet mit 2\. Es gibt keine erfundene Test\- oder Versuchs\-ID, keinen startbaren Batch, keine Teststarts und keine belegte Request\-ID\. Ein Fehler vor der ersten Node\-ID hat dieselbe Wirkung\. Ein korrigierter Stand lässt sich danach mit dem zuvor ungebundenen Schlüssel einreichen\.
+94. **Gesamte Auswahl in einem Pytest\-Aufruf\.** In einem unveränderten Pytest\-Checkout erzeugt ein Test einen Datensatz für einen späteren Test in einer externen Testdatenbank\. Der Bediener reicht die Sammlung mit \-\-single\-session ein\. Auch bei zwei freien Hosts und mehreren Transportblöcken laufen alle Mitglieder in genau einem Pytest\-Prozess auf einem Host in Referenzreihenfolge\. Ausgänge, Fixture\-Abbau und Einzelergebnisse entsprechen direktem Pytest\. Der Fall wiederholt die Prüfung mit \-\-all, \-\-test und \-\-tests\-from\. Dieselbe Request\-ID mit derselben Option liefert denselben Batch, eine geänderte Option ergibt Exitcode 2\. Ein anderer Batch mit unabhängigen Tests verwendet ohne die Option die Standardverteilung\.
+95. **Runner während Session und Rückübertragung abmelden\.** H1 hält eine offene Pytest\-Session mit einem noch vorgemerkten unabhängigen Test\. Der Bediener meldet H1 mit runner remove ab\. Ein begonnener Test oder unteilbarer Verbund erreicht seine sichere Grenze, der vorgemerkte unabhängige Test startet auf H2\. Zwischen Upload und ACK unterbricht der Treiber die Verbindung und startet den Steuerungsdienst neu\. H1 darf unter seinen alten Kennungen nachliefern und aufräumen\. Ein zweites remove ist idempotent\. Der Status wechselt erst nach allen Einzel\-ACKs und geprüftem Cleanup von draining auf abgemeldet\. Keine spätere Freigabe oder Wiederverbindung löst auf H1 einen weiteren Start aus\.
+96. **Ausgesetzter Lernvorrang und ausdrückliche Nachmessung\.** Ein erforderlicher Lernversuch auf H2 überschreitet mit sicherem Ersatzweg die Zeitschwelle\. Nach bestätigtem Abbruch und Neustart wird bei erneutem identischen Batch ein freier noch ungemessener H3 vor H2 gewählt\. Sind H1 und H3 bereits vermessen und schneller, erhält H2 keinen automatischen Lernvorrang\. Ist allein H2 frei und geeignet, bleibt ein regulärer Start möglich\. In unabhängigen Gegenproben mit demselben Ausgangsstand gilt Folgendes\. Mit neuer Leistungsidentität wird H2 neu bewertet\. Eine ausdrückliche Nachmessung für denselben Stand erzeugt bis zur nächsten passenden Einreichung null Starts und verbraucht die Freigabe bei genau einem erforderlichen Erstlauf\. Geschätzte und unvollständige Werte bleiben getrennt von echten Messungen\.
+97. **Hostreservierung, Kandidatenlimit und Abbruch der Kalibrierung\.** Das Dauerlimit von H1 beträgt vier\. Bei der Kalibrieranforderung läuft dort noch reguläre Arbeit\. Weitere reguläre Starts auf H1 warten während der Reservierung\. Die Reihe beginnt erst, wenn der bereits belegte Slot nach Upload und Cleanup frei ist\. Im reservierten Lauf sind nacheinander vier, sechs und acht zulässige Worker wirksam\. Die Gesamtzeiten umfassen dieselbe vollständige Auswahl bis zum letzten Pflicht\-ACK\. H2 führt währenddessen reguläre Batches aus\. Beim Abbruch während des Acht\-Worker\-Laufs, auch mit Dienstneustart, bleibt das Dauerlimit vier und die Reservierung endet erst nach dem Auslaufen\. Eine zweite, erfolgreiche Reihe übernimmt genau einmal den gültigen Gewinner\. Eine konkurrierende Änderung des Dauerlimits oder eine zweite Reihe für H1 überschreibt den laufenden Versuch nicht\.
+
+text\_direction: auto
+
+<a id="artifact-53502d5345432d3041424737304152383259504e344539514d3636473241433830"></a>
+
+## Ziele, Begriffe, Schnittstelle und Umsetzungsrisiken
+
+<a id="artifact-53502d424c4f434b2d314a52433945434a4d37474a344b5a57535639465756524e504a"></a>
+
+| Artifact | ID | Ziel | Zweck | Woran wir es erkennen |
+| --- | --- | --- | --- | --- |
+| <a id="artifact-53502d474f414c2d373535433332374a58355a4256544e5957473530414652503954"></a>SP\-GOAL\-755C327JX5ZBVTNYWG50AFRP9T | \[text\_direction=auto\] SP\-Z\-01 | \[text\_direction=auto\] Ein Testauftrag hat Vorrang | \[text\_direction=auto\] Der führende offene Batch erhält die nächsten geeigneten freien Ressourcen nach der aktuellen Rangfolge\. | \[text\_direction=auto\] Eine Prioritätsänderung wirkt ab der nächsten Startfreigabe\. Ein freier Host beginnt den Nachfolger, sobald die Endphasenregel es zulässt\. |
+| <a id="artifact-53502d474f414c2d35304d433539385941484339534533303945484d365233325a41"></a>SP\-GOAL\-50MC598YAHC9SE309EHM6R32ZA | \[text\_direction=auto\] SP\-Z\-02 | \[text\_direction=auto\] Laufzeiten über mehrere Batches lernen | \[text\_direction=auto\] Wiederkehrende Aufträge liefern für identische Tests vergleichbare Laufzeiten auf unterschiedlichen geeigneten Runnern\. | \[text\_direction=auto\] Bei offenen Lernzielen ergeben N reguläre Einreichungen auf N verfügbaren geeigneten Hosts N Hostmessungen mit je einem Erstlauf und einem eigenen Batch\-Ergebnis\. |
+| <a id="artifact-53502d474f414c2d32315354314d33584d46545a5251333339333954484148315745"></a>SP\-GOAL\-21ST1M3XMFTZRQ33939THAH1WE | \[text\_direction=auto\] SP\-Z\-03 | \[text\_direction=auto\] Früheste dauerhafte Fertigstellung | \[text\_direction=auto\] Der Scheduler soll die Zeit bis zur letzten dauerhaften Pflichtbestätigung des vorrangigen Auftrags minimieren\. | \[text\_direction=auto\] Die Abnahme vergleicht Zuordnungen anhand der Batch\-Gesamtdauer einschließlich Rücktransport\. Eine Endkopie erhält nur bei einer früher erwarteten Pflichtbestätigung den Vorzug\. |
+
+<a id="artifact-53502d424c4f434b2d3030474b39423745374d3056545a503539595936394d304e5431"></a>
+
+| Artifact | ID | Begriff | Bedeutung |
+| --- | --- | --- | --- |
+| <a id="artifact-53502d5445524d2d355a4d564a335a373941545a3134584d4e4847445646324b4141"></a>SP\-TERM\-5ZMVJ3Z79ATZ14XMNHGDVF2KAA | \[language=de\-DE, text\_direction=auto\] SP\-B\-01 | \[language=de\-DE, text\_direction=auto\] Batch | \[language=de\-DE, text\_direction=auto\] Ein angenommener Testauftrag mit eigener Kennung, aufgelöstem Codestand, Umgebung, Auswahl und live änderbarer Priorität\. Eine neue Einreichung mit neuer Request\-ID ergibt einen eigenen Auftrag\. |
+| <a id="artifact-53502d5445524d2d3432334e445735463539364e413838365a41573652413351334b"></a>SP\-TERM\-423NDW5F596NA886ZAW6RA3Q3K | \[language=de\-DE, text\_direction=auto\] SP\-B\-02 | \[language=de\-DE, text\_direction=auto\] Ausführungseinheit | \[language=de\-DE, text\_direction=auto\] Ein unabhängig zuteilbarer Test oder ein unteilbarer Verbund von Tests, den ein Runner in einem Pytest\-Aufruf in der festgelegten Reihenfolge ausführt\. |
+| <a id="artifact-53502d5445524d2d3754323256543644455a35464535445835313454525a30335958"></a>SP\-TERM\-7T22VT6DEZ5FE5DX514TRZ03YX | \[language=de\-DE, text\_direction=auto\] SP\-B\-03 | \[language=de\-DE, text\_direction=auto\] Endphase | \[language=de\-DE, text\_direction=auto\] Phase eines offenen Batches, in der jede noch benötigte selbstständig zuteilbare Einheit bereits läuft oder ihre Pflichtdaten zur dauerhaften Übernahme vorliegen\. |
+| <a id="artifact-53502d5445524d2d344d54434654454b564d5058345950354e574551424d335a3553"></a>SP\-TERM\-4MTCFTEKVMPX4YP5NWEQBM3Z5S | \[language=de\-DE, text\_direction=auto\] SP\-B\-04 | \[language=de\-DE, text\_direction=auto\] Versuchsbestätigung \(ACK\) | \[language=de\-DE, text\_direction=auto\] Dauerhafte Bestätigung des Servers für die inhaltsgleiche, vollständige Übernahme der zum Abschlussstatus eines einzelnen Versuchs gehörenden Daten\. |
+| <a id="artifact-53502d5445524d2d354b423845375731423359395044415a3835354142324b474632"></a>SP\-TERM\-5KB8E7W1B3Y9PDAZ855AB2KGF2 | \[language=de\-DE, text\_direction=auto\] SP\-B\-05 | \[language=de\-DE, text\_direction=auto\] Logisches Testergebnis | \[language=de\-DE, text\_direction=auto\] Einmalig übernommener verwertbarer Pytest\-Ausgang mit seinen Pflichtartefakten für genau einen Test in einem Batch\. Mehrere Versuche können zu demselben logischen Test gehören\. |
+| <a id="artifact-53502d5445524d2d31365041565746524d365956513333504d513642513234545a34"></a>SP\-TERM\-16PAVWFRM6YVQ33PMQ6BQ24TZ4 | \[language=de\-DE, text\_direction=auto\] SP\-B\-06 | \[language=de\-DE, text\_direction=auto\] Lernvorrang | \[language=de\-DE, text\_direction=auto\] Bevorzugung eines geeigneten Runners für einen ohnehin erforderlichen Erstlauf, um einen fehlenden vergleichbaren Laufzeitwert zu gewinnen\. |
+
+<a id="artifact-53502d424c4f434b2d314b585058534e3643573150374d31364b504134454e35514352"></a>
+
+| Artifact | ID | Verbindung | Vertrag |
+| --- | --- | --- | --- |
+| <a id="artifact-53502d4946432d31435057325437574a46573738375253364d43423147545a5431"></a>SP\-IFC\-1CPW2T7WJFW787RS6MCB1GTZT1 | \[text\_direction=auto\] SP\-S\-01 | \[text\_direction=auto\] Rust\-Steuerungsserver ↔ Pytest\-Adapter | \[text\_direction=auto\] Version 1, UTF\-8\-JSON Lines über bestätigtes SSH\. Start, Versuchsabschluss und ACK verwenden Batch\-, Test\- und Versuchs\-ID\. Ein collection\_error vor Annahme trägt Collection\-ID, Snapshot, Ursprung und Diagnose\. |
+
+<a id="artifact-53502d424c4f434b2d324a3646354a5731354441315650415035384841395451504745"></a>
+
+| Artifact | ID | Risiko | Auslöser | Mögliche Folge |
+| --- | --- | --- | --- | --- |
+| <a id="artifact-53502d5249534b2d32324a3952565048595a38364144525841455a4a4b524e44364b"></a>SP\-RISK\-22J9RVPHYZ86ADRXAEZJKRND6K | \[text\_direction=auto\] SP\-R\-01 | \[text\_direction=auto\] Doppelstart durch konkurrierende Freigaben | \[text\_direction=auto\] Abmeldung, Vorladung, Wiederverbindung und Slotmeldung können sich mit einem neuen Startrecht überschneiden\. | \[text\_direction=auto\] Ein abgemeldeter Host startet weiter oder zwei Prozesse verbrauchen dasselbe Kopienrecht\. |
+| <a id="artifact-53502d5249534b2d344243324d304d33574533573434464e4742574e48424e394348"></a>SP\-RISK\-4BC2M0M3WE3W44FNGBWNHBN9CH | \[text\_direction=auto\] SP\-R\-02 | \[text\_direction=auto\] Verlorenes ACK nach dauerhafter Speicherung | \[text\_direction=auto\] Ein Runner verliert die Verbindung zwischen Speicherung und Empfang der Einzelbestätigung\. | \[text\_direction=auto\] Ein logischer Test zählt doppelt, ein Ergebnis fehlt oder der Slot bleibt belegt\. |
+| <a id="artifact-53502d5249534b2d314d423839515033574446344e344b505256413556484848474d"></a>SP\-RISK\-1MB89QP3WDF4N4KPRVA5VHHHGM | \[text\_direction=auto\] SP\-R\-03 | \[text\_direction=auto\] Kalibrierlimit bleibt nach Abbruch aktiv | \[text\_direction=auto\] Bei einem temporären Kandidatenlimit oberhalb des Dauerlimits endet die Messreihe ungeplant\. | \[text\_direction=auto\] Der Host startet regulär zu viele Worker oder bleibt für Batches gesperrt\. |
 
 text\_direction: auto
 
@@ -3310,7 +3499,7 @@ Die Monitoranzeige ist entschieden \(SP\-ISS\-05, SP\-DEC\-03\)\. Sie zeigt bei 
 
 Das Rechenbudget der lokalen Planverbesserung ist entschieden \(SP\-ISS\-04, SP\-DEC\-04\)\. Jede Hintergrundrunde hat standardmäßig 10 ms\. Der Betreiber kann den Wert über <code>optimizer_time_budget</code> ändern\. Freie Worker entnehmen zulässige Arbeit sofort aus dem gültigen Plan\. \(SP\-10\.04 · SP\-10\.05\)
 
-Alle fünf erfassten Fragen sind entschieden\. Der Nachrichtenvertrag ist festgelegt \(SP\-ISS\-01, SP\-DEC\-05\)\. Start, Ergebnis und dauerhafte Einzelbestätigung verwenden versionierte JSON Lines über SSH\. Schritt 01\.R prüft den Vertrag am Server, Schritt 05\.R die Wiederzustellung mit dem Pytest\-Adapter\. \(SP\-03\.15\)
+Alle fünf erfassten Fragen sind entschieden\. Der Nachrichtenvertrag ist festgelegt \(SP\-ISS\-01, SP\-DEC\-05\)\. Start, Versuchsabschluss und dauerhafte Einzelbestätigung verwenden versionierte JSON Lines über SSH\. Bei einer fehlgeschlagenen Collection vor der Annahme identifizieren Collection\-ID und Snapshot die Diagnose\. Schritt 01\.R prüft den Vertrag am Server, Schritt 05\.R die Wiederzustellung mit dem Pytest\-Adapter\. \(SP\-03\.15\)
 
 Der Bearbeitungsstand jeder Implementierungsentscheidung steht in ihrem SpecRoad\-Issue\. Die offene Liste zeigt Issues mit Status <code>open</code> oder <code>in_progress</code>\. Jeder Eintrag hat eine verantwortliche Rolle und Abschlusskriterien\. Der zugehörige Arbeitsschritt verweist auf das Issue\.
 
@@ -3365,10 +3554,13 @@ text\_direction: auto
 - SP\-02\.07 · Steuerungshost als Runner
 - SP\-02\.08 · Verteilung in Rust
 - SP\-02\.09 · Runner während eines laufenden Batches hinzufügen
+- SP\-02\.10 · Runner geordnet aus der Verteilung nehmen
 - SP\-14 · Kalibrierung ausdrücklich starten
 - SP\-14\.01 · Vergleichbare Kalibrierläufe
 - SP\-14\.02 · Vollständige Wanduhrdauer messen
 - SP\-14\.03 · Schnellste gültige Workerzahl übernehmen
+- SP\-14\.04 · Zielhost für eine Kalibrierreihe reservieren
+- SP\-14\.05 · Dauerlimit erst nach erfolgreicher Kalibrierung ändern
 - SP\-15 · Vollständig skriptbare Kommandozeile
 - SP\-15\.01 · Steuerungsdienst per CLI betreiben
 - SP\-15\.02 · Batch\-Priorität per CLI bedienen
@@ -3387,6 +3579,7 @@ text\_direction: auto
 - SP\-15\.15 · Konfiguration per CLI verwalten
 - SP\-15\.16 · Kalibrierung per CLI bedienen
 - SP\-15\.17 · Optionale Testgruppen beim Einreichen angeben
+- SP\-15\.18 · Gesamte Testauswahl als einen Pytest\-Aufruf einreichen
 
 text\_direction: auto
 
@@ -3414,6 +3607,7 @@ text\_direction: auto
 - SP\-03\.13 · Eine Testgruppe in einem Pytest\-Aufruf ausführen
 - SP\-03\.14 · Pytest\-Tests standardmäßig einzeln verteilen
 - SP\-03\.15 · Versionierte Nachrichten zwischen Server und Pytest\-Adapter
+- SP\-03\.16 · Fehler bei der Ermittlung der Testauswahl melden
 - SP\-07 · Isolierte Schreibumgebung je Versuch
 - SP\-07\.01 · Schreibisolation vor Start nachweisen
 - SP\-07\.02 · Versuchsschreibdaten zurücksetzen
@@ -3474,6 +3668,7 @@ text\_direction: auto
 - SP\-09\.05 · Zeitgrenze für extrem langsame Lernversuche
 - SP\-09\.06 · Schätzung aus vergleichbaren Hostmessungen
 - SP\-09\.07 · Abbruch ohne belastbaren Hostfaktor
+- SP\-09\.08 · Lernvorrang nach einem Zeitabbruch aussetzen
 - SP\-10 · Früheste dauerhafte Fertigstellung anstreben
 - SP\-10\.01 · Tatsächliche freie Kapazität bestimmen
 - SP\-10\.02 · Hostbewusste Greedy\-Zuordnung
@@ -3508,6 +3703,7 @@ text\_direction: auto
 - SP\-11\.04 · Identische Wiederanlieferung bestätigen
 - SP\-11\.05 · Abweichende Wiederanlieferung als Konflikt behandeln
 - SP\-11\.06 · Späte Versuchsdaten zuordnen
+- SP\-11\.07 · Versuchsbestätigung und logischen Testabschluss unterscheiden
 - SP\-13 · Endzeit und Restdauer anzeigen
 - SP\-13\.01 · Prognose bei Zustandsänderung aktualisieren
 - SP\-13\.02 · ETA bis zum letzten Pflichtresultat berechnen

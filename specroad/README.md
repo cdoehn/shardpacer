@@ -8,15 +8,21 @@ Der aktive Entwurf verwendet das Projektkürzel `SP`. Die Kurznummer führt im F
 
 Ein Batch ist ein einzelner Testauftrag mit eigener, live änderbarer Priorität. Seine Codequelle wird bei der Einreichung angegeben. In der Endphase starten freie Runner bereits Tests des nächsten Auftrags. Laufzeiten werden über wiederkehrende Batches erlernt. Jede Änderung am eingereichten Code ergibt eine neue Testidentität. [Priorität je Batch](generated/ShardPacer.html#sp-01-02)
 
-136 Anforderungen sind sechs fachlichen Bereichen zugeordnet. Die Kurznummern SP-01 bis SP-15 sowie SP-17 bezeichnen jeweils eine Kernregel ihres Themas. Weitere eigenständig prüfbare Regeln tragen Nummern wie SP-02.01. Die sechs Bereiche sind native SpecRoad-Fähigkeiten und Dokumentabschnitte. Jede Anforderung verweist über `refines` auf ihren Bereich. Bei einer fachlichen Verfeinerung verweist sie zusätzlich auf die übergeordnete Anforderung.
+143 Anforderungen sind sechs fachlichen Bereichen zugeordnet. Die Kurznummern SP-01 bis SP-15 sowie SP-17 bezeichnen jeweils eine Kernregel ihres Themas. Weitere eigenständig prüfbare Regeln tragen Nummern wie SP-02.01. Die sechs Bereiche sind native SpecRoad-Fähigkeiten und Dokumentabschnitte. Jede Anforderung verweist über `refines` auf ihren Bereich. Bei einer fachlichen Verfeinerung verweist sie zusätzlich auf die übergeordnete Anforderung.
 
-Das Dokument enthält 41 Abschnitte. Der erzählende Text, Beispiele, Tabellen und Pseudocode bleiben neben den verbindlichen Regeln lesbar. Die 89 geplanten Abnahmefälle sind über 288 Beziehungen vom Typ `verified_by` zugeordnet. Ein Abnahmefall kann mehrere Regeln prüfen. AK-80 prüft den vorgezogenen Start des nächsten Batches. AK-81 prüft die Identität über Batches und bei Codeänderungen. [AK-82](generated/ShardPacer.html#ak-82) prüft, dass ein über die CLI neu aufgenommener Runner einen wartenden Test des laufenden Batches übernimmt. [AK-83 bis AK-86](generated/ShardPacer.html#ak-83) prüfen unveränderte Pytest-Repositories, Standardverteilung, gemeinsame Aufrufe und die optionale Gruppeneingabe. AK-75 bis AK-79 prüfen SSH, SQLite, Disk, Laufzeitdaten und die Planungswerte im Speicher.
+Das Dokument enthält 42 Abschnitte. Der erzählende Text, Beispiele, Tabellen und Pseudocode bleiben neben den verbindlichen Regeln lesbar. Die 97 geplanten Abnahmefälle sind über 333 Beziehungen vom Typ `verified_by` zugeordnet. Ein Abnahmefall kann mehrere Regeln prüfen. AK-80 prüft den vorgezogenen Start des nächsten Batches. AK-81 prüft die Identität über Batches und bei Codeänderungen. [AK-82](generated/ShardPacer.html#ak-82) prüft, dass ein über die CLI neu aufgenommener Runner einen wartenden Test des laufenden Batches übernimmt. [AK-83 bis AK-86](generated/ShardPacer.html#ak-83) prüfen unveränderte Pytest-Repositories, Standardverteilung, gemeinsame Aufrufe und die optionale Gruppeneingabe. AK-75 bis AK-79 prüfen SSH, SQLite, Disk, Laufzeitdaten und die Planungswerte im Speicher.
 
 [AK-87](generated/ShardPacer.html#ak-87) prüft den JSON-Lines-Austausch mit dem Pytest-Adapter nach einer unterbrochenen Nachricht oder einem verlorenen ACK. [AK-88](generated/ShardPacer.html#ak-88) prüft eine Pytest-Sitzung über mehrere Transportblöcke. [AK-89](generated/ShardPacer.html#ak-89) prüft die Nachforderung bei einer Verlangsamung und die nächste Startfreigabe nach einem Prioritätswechsel. [Messbericht zur Batchlaufzeit](../phase0/ergebnisse/20261208-batchlaufzeit/Auswertung.html)
 
-Der eine Implementierungsplan enthält 15 Arbeitsschritte mit je drei W/R/C-Teilen. W liefert den ersten funktionsfähigen Stand. R prüft Korrektheit, Grenzfälle und Wiederanlauf. C bereinigt die Umsetzung und wiederholt die W- und R-Abnahmen. Für jeden Abnahmefall ist genau ein R-Teil verantwortlich. Die 45 Teilaufgaben sind offen. [Nativer Plan](spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md)
+Die Fälle AK-90 bis AK-97 prüfen Endkopien und Pflichtgruppen am Batch-Ende, Statusbestätigungen, fehlgeschlagene Collection, gemeinsame Ausführung der gesamten Auswahl, Runner-Abmeldung, Lernvorrang und Kalibrierabbruch. [Abnahmefälle ab AK-90](generated/ShardPacer.html#ak-90)
 
-Alle 136 Anforderungen sind im Implementierungsplan abgedeckt. Die Produktabnahmen stehen in den jeweiligen R-Schritten.
+Das Fachregister führt die drei Ziele aus der Einleitung auf. Es enthält außerdem sechs Begriffe, den JSON-Lines-Vertrag zwischen den beiden Komponenten und drei Umsetzungsrisiken. Die vier Tabellen werden als SpecRoad-Abfragen gerendert. Von einem Risiko gelangt man zu den zugehörigen Regeln, ihren Abnahmefällen und den verantwortlichen Planschritten. [Fachregister](generated/ShardPacer.html#fachregister) · [Risiko eines verlorenen ACK](generated/ShardPacer.html#sp-r-02) · [Nachrichtenvertrag](generated/ShardPacer.html#sp-s-01)
+
+Wer den Nachrichtenvertrag ändert, kann mit der unten aufgeführten `impact`-Abfrage zu SP-03.16 die betroffenen Verweise einsehen. Der Hinweis `SRV025` kennzeichnet eine Beziehung, deren formale Bestätigung durch einen menschlichen Reviewer noch aussteht.
+
+Der eine Implementierungsplan enthält 15 Arbeitsschritte mit je drei W/R/C-Teilen. W liefert den ersten funktionsfähigen Stand. R prüft Korrektheit, Grenzfälle und Wiederanlauf. C bereinigt die Umsetzung und wiederholt die W- und R-Abnahmen. Die 45 Teilaufgaben sind offen. [Nativer Plan](spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md)
+
+Alle 143 Anforderungen sind im Implementierungsplan abgedeckt. Jeder der 97 Abnahmefälle hat genau einen verantwortlichen R-Schritt. Für AK-01 sind drei reale Hosts und eine getrennte Simulation mit fünf Hosts eingeplant. 04.R setzt für den Identitätsnachweis über zwei Aufträge auch 02.C voraus. 11.W sichert Slot und Kopienrecht bereits vor dem ersten SSH-Start. 11.R prüft konkurrierende und wiederholte Zustellungen.
 
 ## Entscheidungen und Quellen
 
@@ -33,7 +39,8 @@ cd specroad
 
 specroad validate --project . --strict
 specroad query --project . --type requirement --select /display_id --select /title --sort /display_id:asc
-specroad trace --project . --direction out --depth 1 SP-REQ-7N0Y3HXPFRJBWTF0P3Z687ZZFG
+specroad trace --project . --direction in --depth 1 SP-RISK-1MB89QP3WDF4N4KPRVA5VHHHGM
+specroad impact --project . SP-REQ-28ZDYJ3XG3GPJYT35D2TJ3K1QT
 specroad plan coverage --project . SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2
 specroad plan progress --project . SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2
 specroad query --project . --type issue --select /display_id --select /issue_status --sort /display_id:asc

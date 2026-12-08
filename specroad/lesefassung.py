@@ -68,9 +68,11 @@ a{color:var(--link);text-underline-offset:.18em}a:focus-visible,summary:focus-vi
 p,li{overflow-wrap:anywhere}p{white-space:normal}li{margin:.28rem 0}.requirement{margin:.85rem 0;padding:.1rem 1rem .7rem;border-left:.23rem solid #257371;background:#f4f8f7}
 .requirement h3,.requirement h4,.requirement h5,.requirement h6{margin:.65rem 0 .35rem}.requirement p{margin:.3rem 0}.key{font-family:ui-monospace,monospace;font-size:.88em;font-weight:650;white-space:nowrap}.trace,.meta,.state{font-size:.88rem;color:var(--sub)}
 nav h2{padding:0;font-size:1.05rem}summary{cursor:pointer;font-weight:650}table{border-collapse:collapse;display:block;max-width:100%;overflow:auto}td,th{border:1px solid var(--line);padding:.38rem .55rem;vertical-align:top}
+.register{margin:1rem 0 1.5rem}.register caption{font-size:1.12rem;font-weight:650;text-align:left;padding:.4rem 0}.register td{overflow-wrap:anywhere}
 pre{overflow:auto;white-space:pre;background:#f2f5f6;padding:1rem;border-radius:.3rem}code{font:0.91em ui-monospace,monospace}footer{margin-top:2rem;color:var(--sub)}
 .skip{position:absolute;left:-10000px}.skip:focus{position:static}.phase{padding:0 0 .5rem}.state{margin-left:.5rem}.testcase:target,.requirement:target,:target+h2,:target+h3{outline:2px solid #c88122;outline-offset:3px}
 @media(max-width:52rem){.layout{display:block}nav{position:static;max-height:none;padding:0 0 .8rem}nav details:not([open]){margin-bottom:.5rem}.frame{padding-top:1rem}main{padding:1rem}}
+@media(max-width:42rem){.register caption,.register tbody,.register tr,.register td{display:block}.register thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.register tr{border-top:1px solid var(--line);padding:.45rem 0}.register td{border:0;padding:.15rem 0}.register td::before{content:attr(data-label);display:block;font-size:.8rem;color:var(--sub);font-weight:650}}
 @media print{body{background:white;color:black}.layout{display:block}nav,.skip{display:none}.frame,main{padding:0;border:0}h2,h3,h4{break-after:avoid}.requirement{break-inside:avoid}a{color:inherit}}
 """
 
@@ -94,7 +96,7 @@ def layout(root, title, lead):
 
 
 def add_key_links(parent, known):
-    pattern = re.compile(r'(?<![\w-])SP-\d{2}(?:\.\d{2})?(?![\w.-])|(?<![\w-])SP-\d{2}(?:\.\d{2})?(?=\.(?:\s|$))')
+    pattern = re.compile(r'(?<![\w-])SP-(?:Z-)?\d{2}(?:\.\d{2})?(?=$|[^\w.-]|\.(?:\s|$))')
     def split(element, child, value):
         if not value:
             return
@@ -121,6 +123,54 @@ def add_key_links(parent, known):
             split(element, child, child.tail)
 
 
+def register_table(table, query, records, incoming):
+    rows = table.findall('./tbody/tr')
+    if not rows:
+        return
+    fields = query['payload']['query']['select']
+    if not fields or fields[0] != '/display_id':
+        return
+    entries = [records.get(''.join(row[0].itertext())) for row in rows]
+    folders = {'goal':'goals', 'term':'terms', 'risk':'risks', 'interface':'interfaces', 'issue':'issues'}
+    if not all(entry and entry['artifact_type'] in folders for entry in entries):
+        return
+    table.set('class', 'register')
+    caption = ET.Element('caption')
+    caption.text = query['title']
+    table.insert(0, caption)
+    header = table.find('./thead/tr')
+    header.remove(header[0])
+    related = [incoming.get(entry['id'], []) for entry in entries]
+    kinds = {key.split('-', 1)[0] for group in related for key in group}
+    if kinds:
+        heading = 'Abnahmefälle' if kinds == {'AK'} else 'Anforderungen'
+        if len(kinds) > 1:
+            heading = 'Anforderungen und Abnahmefälle'
+        node(header, 'th', heading, scope='col')
+    for cell in header:
+        cell.set('scope', 'col')
+    for row, entry, neighbours in zip(rows, entries, related):
+        identifier = row[0]
+        row.remove(identifier)
+        cell = row[0]
+        cell.clear()
+        for marker in list(identifier):
+            if marker.tag == 'a' and marker.get('id'):
+                marker.tail = None
+                cell.append(marker)
+        short = entry['display_id']
+        row.set('id', short_anchor(short))
+        link(cell, short, '../spec/'+folders[entry['artifact_type']]+'/'+entry['id']+'.json')
+        if kinds:
+            links(node(row, 'td'), [(key, '#'+short_anchor(key)) for key in sorted(neighbours)])
+        if entry['artifact_type'] == 'interface':
+            endpoints = [records[entry[key]] for key in ('source_component', 'target_component')]
+            endpoints_cell = node(row[1], 'p', **{'class':'trace'})
+            links(endpoints_cell, [(r['title'], '../spec/components/'+r['id']+'.json') for r in endpoints])
+        for heading, value in zip(header, row):
+            value.set('data-label', ''.join(heading.itertext()))
+
+
 def document_view(root, records, plan):
     reqs = {k:v for k,v in records.items() if v['artifact_type']=='requirement'}
     tests = {k:v for k,v in records.items() if v['artifact_type']=='test'}
@@ -130,6 +180,12 @@ def document_view(root, records, plan):
             for binding in row['requirement_bindings']:
                 steps[binding['requirement_id']].append(row['display_id'])
     lookup = {native_anchor(k):v for k,v in records.items()}
+    incoming = defaultdict(list)
+    trace_labels = {'addresses':'Produktziel', 'mitigates':'Umsetzungsrisiko', 'allocated_to':'Zuständigkeit'}
+    for record in [*reqs.values(), *tests.values()]:
+        for edge in record['relations']:
+            if edge['type'] in trace_labels or (edge['type']=='references' and records[edge['target']]['artifact_type']=='term'):
+                incoming[edge['target']].append(record['display_id'])
     blocks = list(root.find('body'))
     nav, main, foot = layout(root, 'ShardPacer – Spezifikation', f'{len(reqs)} Anforderungen · {len(tests)} geplante Abnahmekriterien')
     node(nav, 'h2', 'Inhalt')
@@ -138,12 +194,12 @@ def document_view(root, records, plan):
     link(sep, 'W/R/C-Implementierungsplan', 'ShardPacer-Implementierungsplan.html')
     meta = node(foot, 'details')
     node(meta,'summary','SpecRoad-Exportdaten')
-    known = {r['display_id'] for r in reqs.values()}
+    known = {r['display_id'] for r in records.values() if r['artifact_type'] in ('requirement', 'goal')}
     cases_seen = set()
     for index, block in enumerate(blocks):
+        preceding = lookup.get(blocks[index - 1].get('id'), {}) if index else {}
         if block.tag=='p':
             # SpecRoad emits an empty query as an anchor followed by a standalone paragraph.
-            preceding = lookup.get(blocks[index - 1].get('id'), {}) if index else {}
             if block.text == 'No matching artifacts.' and preceding.get('title') == 'Offene Entscheidungsfragen aus dem Issue-Register':
                 block.text = 'Keine offenen Implementierungsentscheidungen.'
                 main.append(block)
@@ -152,6 +208,8 @@ def document_view(root, records, plan):
             continue
         marker = next((a for a in block.iter('a') if a.get('id') in lookup),None)
         r = lookup[marker.get('id')] if marker is not None else None
+        if block.tag=='table' and preceding.get('block_kind')=='query':
+            r = preceding
         if r and r['artifact_type']=='document':
             main.append(marker)
             continue
@@ -161,6 +219,10 @@ def document_view(root, records, plan):
         typ = r['artifact_type']
         if typ=='section' and block.find('h2') is not None:
             link(node(menu,'li'), r['title'], '#'+native_anchor(r['id']))
+            for edge in r['relations']:
+                child = records[edge['target']]
+                if child.get('block_kind')=='query' and 'term' in child['payload']['query']['filters'].get('type',[]):
+                    block.set('id','fachregister')
         elif typ=='content_block' and r.get('title')=='Text · Akzeptanzkriterien und Testszenarien':
             for ordered in block.iter('ol'):
                 for idx,li in enumerate(ordered.findall('li'),int(ordered.get('start','1'))):
@@ -184,6 +246,13 @@ def document_view(root, records, plan):
             links(trace,[(k,'#'+short_anchor(k)) for k in sorted(evidence)])
             step_links=node(block,'p', **{'class':'trace'});step_links.text='Umsetzung '
             links(step_links,[(s,'ShardPacer-Implementierungsplan.html#schritt-'+s) for s in steps[r['id']]])
+            for relation, label_text in trace_labels.items():
+                targets = [records[e['target']] for e in r['relations'] if e['type']==relation]
+                if targets:
+                    paragraph = node(block,'p', **{'class':'trace'})
+                    paragraph.text = label_text+' '
+                    links(paragraph, [(t['display_id'], '../spec/components/'+t['id']+'.json'
+                                      if t['artifact_type']=='component' else '#'+short_anchor(t['display_id'])) for t in targets])
             for decision in records.values():
                 if decision['artifact_type']=='decision' and any(e['type']=='constrains' and e['target']==r['id'] for e in decision['relations']):
                     audit=node(block,'p', **{'class':'trace'})
@@ -191,17 +260,8 @@ def document_view(root, records, plan):
                     link(audit,decision['display_id'],'../spec/decisions/'+decision['id']+'.json')
             continue
         if typ=='content_block' and r.get('block_kind')=='query':
-            issue_by_id={v['id']:v for v in records.values() if v['artifact_type']=='issue'}
             for table in block.iter('table'):
-                rows=table.findall('./tbody/tr')
-                if rows and all(''.join(row[0].itertext()) in issue_by_id for row in rows):
-                    headings=table.find('./thead/tr')
-                    headings.remove(headings[0])
-                    for row in rows:
-                        issue=issue_by_id[''.join(row[0].itertext())]
-                        row.remove(row[0])
-                        row[0].clear()
-                        link(row[0],issue['display_id'],'../spec/issues/'+issue['id']+'.json')
+                register_table(table,r,records,incoming)
         add_key_links(block,known)
     assert cases_seen=={r['display_id'] for r in tests.values()}
     return root
