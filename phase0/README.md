@@ -1,6 +1,6 @@
 # Phase 0 auf drei EliteDesks nachstellen
 
-Der [Ergebnisbericht](../ShardPacer_Machbarkeitsstudie_Ergebnisse.md) beschreibt den Lauf vom 5. Dezember 2026. Die [lokale Ergebnisablage](ergebnisse/20261205-4e31b7/) enthält die Rohdaten aller drei Rechner, Prüfsummen, Listen der Testidentitäten sowie aus den Quittungen berechnete Tabellen.
+Die [Studienspezifikation](specroad/generated/Machbarkeitsstudie.html) enthält die Anforderungen an den Versuchsaufbau und seine Auswertung. Der [Ergebnisbericht](ShardPacer_Machbarkeitsstudie_Ergebnisse.md) beschreibt den Lauf vom 5. Dezember 2026. Die [lokale Ergebnisablage](ergebnisse/20261205-4e31b7/) enthält die Rohdaten aller drei Rechner, Prüfsummen, Listen der Testidentitäten sowie aus den Quittungen berechnete Tabellen.
 
 ## Voraussetzungen und Start
 

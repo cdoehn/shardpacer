@@ -5,4 +5,4 @@ ShardPacer verteilt Pytest-Testaufträge auf registrierte Runner. Die Produktspe
 - [Produktspezifikation als HTML](specroad/generated/ShardPacer.html)
 - [Implementierungsplan als HTML](specroad/generated/ShardPacer-Implementierungsplan.html)
 - [SpecRoad-Projekt mit Anforderungen, Abnahmefällen und Entscheidungen](specroad/README.md)
-- [Ergebnisse der Machbarkeitsstudie](ShardPacer_Machbarkeitsstudie_Ergebnisse.md)
+- [Anforderungen der Machbarkeitsstudie](phase0/specroad/generated/Machbarkeitsstudie.html) · [Ergebnisbericht](phase0/ShardPacer_Machbarkeitsstudie_Ergebnisse.md)

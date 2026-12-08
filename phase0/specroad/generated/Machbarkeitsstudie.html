@@ -1,0 +1,153 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>ShardPacer – Machbarkeitsstudie</title><style>body{font-family:sans-serif;max-width:80em;margin:2em auto;padding:0 1em}table{border-collapse:collapse}td,th{border:1px solid;padding:.4em;vertical-align:top}pre,p,td{white-space:pre-wrap}img{max-width:100%}aside{border-left:.3em solid;padding:1em}.specroad-page-break{break-after:page;page-break-after:always}</style><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{overflow-wrap:anywhere}</style></head><body>
+<p>GENERATED — DO NOT EDIT</p>
+<p>model_root_sha256: fb3b22e6aa876f494cc055bd149c17a7b8eee7b29d9127418188a5cce733e144</p>
+<p>tool_version: 0.2.0</p>
+<p>schema_version: 0.2.0</p>
+<p>profiles: [&quot;core@0.2.0&quot;, &quot;software-de@0.2.0&quot;]</p>
+<p>project_id: 486df0ab-74da-4dd8-acca-2e3377ed6735</p>
+<p>document_id: MS-DOC-36TGN2SNMF0FW6KBGYC24NVW1H</p>
+<p>document_revision: 1</p>
+<div dir="auto" lang="de-DE"><a id="artifact-4d532d444f432d333654474e32534e4d46304657364b4247594332344e56573148"></a><h1>ShardPacer – Machbarkeitsstudie</h1>
+</div>
+<div dir="auto"><a id="artifact-4d532d5345432d3245353138343734595143465931524d57575938363939594a31"></a><h2>Ziel der Untersuchung</h2>
+</div>
+<div dir="auto"><a id="artifact-4d532d424c4f434b2d305a384b5635575036534a4131504a4a4d5456504e58324a3136"></a>
+
+<p>Diese Studie untersucht, welche Maßnahmen die Zeit vom Eingang eines Pytest-Batches bis zur dauerhaften Bestätigung seines letzten Pflichtresultats verkürzen. Sie spezifiziert die Vergleichsläufe, Messpunkte und Nachweise des Versuchsaufbaus.</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d5345432d324d4437313359543836434b365753543942505a575945534a48"></a><h2>MS-01 · Vergleich und Entscheidung</h2>
+</div>
+<a id="artifact-4d532d424c4f434b2d36514d39335844384a5a434d4146513154424235465632483257"></a>
+
+<div dir="auto" lang="de-DE"><a id="artifact-4d532d5245512d3033364a444b4b4d5335365a5259585854544457304537534257"></a><h3>MS-REQ-036JDKKMS56ZRYXXTTDW0E7SBW — Optimierungen kontrolliert vergleichen</h3>
+<p>normative_force: Muss</p>
+<p>Zu jeder untersuchten Optimierung gehört eine verständliche Basisvariante mit vergleichbarer Testauswahl, Fixture-Semantik und vollständigen Ergebnisbestätigungen. Die Entscheidungsmatrix hält Auswirkungen und Korrektheit fest.</p>
+<p>artifact_type: requirement</p>
+<p>revision: 1</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d424c4f434b2d32475a4759345135334e3536325a57445630525a373154455635"></a>
+
+<ul><li><p><strong>Kontrollierte Vergleiche:</strong> für jede Optimierung eine verständliche <strong>Baseline</strong> ohne die Option und wenigstens eine Versuchsvariante mit Option, bei identischen Tests, Code-Snapshots, Abhängigkeiten, Workerzahlen, Ergebnisanforderungen und – soweit möglich – Systemlast. Sowohl <strong>Cold-Cache</strong>- als auch <strong>Warm-Cache</strong>-Betrieb getrennt ausweisen. Als externe Referenz sind <strong>gewöhnliches Pytest ohne ShardPacer</strong> und, wo vergleichbar, <strong>pytest-xdist ausschließlich im Benchmark</strong> zulässig; xdist wird dadurch ausdrücklich <strong>keine ShardPacer-Laufzeitabhängigkeit</strong>. Die Reihenfolge von Varianten alternieren/randomisieren; Warm-up und Messphase dokumentieren.</p>
+</li>
+<li><p><strong>Fairness und Korrektheit:</strong> Anzahl und Identität ausgeführter Tests, Fixture-Semantik, Side Effects, Ergebnisgleichheit, Fehlerbilder, Testisolation, Ressourcenlimits und Datenpersistenz müssen gleichwertig bleiben. Ein schnellerer Lauf mit ausgelassenen oder anders ausgeführten Tests gilt <strong>nicht</strong> als Optimierung. Zusätzliche CPU-/RAM-Last und Profiling-Overhead separat messen.</p>
+</li>
+</ul>
+<p>Der Ergebnisbericht enthält Zeitprofile, eine Rangfolge der Engpässe, die Entscheidungsmatrix und die daraus abgeleiteten Implementierungsprioritäten. Aufgeschobene Varianten wie tiefere SSH-Vorladepuffer und die Materialisierung vor der Zuteilung sind als Versuchsvarianten erkennbar.</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d424c4f434b2d34354b48465235444a43513433504a4b39414130525138543036"></a>
+
+<p><strong>MS-AK-01 · Vergleichspaar und Entscheidungsmatrix.</strong> Für jede untersuchte Maßnahme sind Basisvariante, geänderte Bedingung, Zahl und Identität der Tests, Fixture-Semantik, Isolation und vollständige Ergebnisbestätigungen nachvollziehbar. Bericht, Entscheidungsmatrix, ausführbarer Messharness und Rohbelege sind lokal auffindbar. Die Entscheidung nennt Nutzen, zusätzliche Kosten und verbleibende Grenzen.</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d5345432d36464d5754424a54454e573536454541575648475236545a4852"></a><h2>MS-02 · Workloads und Topologien</h2>
+</div>
+<a id="artifact-4d532d424c4f434b2d37424350484659334e4151393952304b4133484743394a52474e"></a>
+
+<div dir="auto" lang="de-DE"><a id="artifact-4d532d5245512d31423152375a4251593730435a31533953375653535631425746"></a><h3>MS-REQ-1B1R7ZBQY70CZ1S9S7VSSV1BWF — Workloads und Topologien abdecken</h3>
+<p>normative_force: Muss</p>
+<p>Die Vergleichsmatrix enthält kurze, gemischte, lange und datenintensive Arbeit, unterschiedliche Workerzahlen und Hostkapazitäten sowie Konkurrenz um den Fokus. Die Auswahl der real verwendeten Workloads und Topologien ist nachvollziehbar.</p>
+<p>artifact_type: requirement</p>
+<p>revision: 1</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d424c4f434b2d32594654373954345947394d4d424e37584b3138334d305a4353"></a>
+
+<ul><li><p><strong>Workloads:</strong> mindestens (a) viele sehr kurze Tests mit hoher Ereignisrate, (b) gemischte kurze/mittlere/lange Tests, (c) wenige langlaufende CPU-intensive Tests, (d) I/O-intensive Tests mit vielen kleinen Dateien, (e) speicherintensive Tests und (f) Wechsel zwischen mehreren Code-Snapshots und Python-Umgebungen. Wo möglich zusätzlich eine <strong>reale repräsentative Pytest-Suite</strong>; synthetische Tests ersetzen keine realen Vergleichsmessungen.</p>
+</li>
+<li><p><strong>Topologien.</strong> Ein Host mit verschiedenen Workerzahlen, mehrere Hosts mit unterschiedlichen nutzbaren Kapazitäten und mehrere angemeldete Batches mit einem vorrangigen Auftrag und möglichen vorgezogenen Starts am Batch-Ende. Messungen umfassen knappes Host-RAM, Erhöhung und Absenkung der Batch-Priorität, Gleichstände und mehrere Batches mit derselben Codequelle. Auslaufende Versuche werden ihrem ursprünglichen Batch zugerechnet.</p>
+</li>
+</ul>
+</div>
+<div dir="auto"><a id="artifact-4d532d424c4f434b2d3751314838563038514a48435031594553574a544b56484b4646"></a>
+
+<p><strong>MS-AK-02 · Abdeckung der Versuchsmatrix.</strong> Das Versuchsregister ordnet die tatsächlich gelaufenen Fälle den Workloads und Topologien zu. Es belegt die reale Pytest-Stichprobe, unterschiedliche Hostkapazitäten und Workerzahlen sowie konkurrierende Batches mit Prioritätswechsel und Gleichstand. Abweichungen und fehlende Vergleichsmöglichkeiten sind ausgewiesen.</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d5345432d37453036473256445147374a31464b3759315147353754465442"></a><h2>MS-03 · Versuchsbedingungen und Auswertung</h2>
+</div>
+<a id="artifact-4d532d424c4f434b2d324537325745434b59375933434d59513443424a4d594a435758"></a>
+
+<div dir="auto" lang="de-DE"><a id="artifact-4d532d5245512d32414a414e4b3750445438435230545242324b4d5146344e4632"></a><h3>MS-REQ-2AJANK7PDT8CR0TRB2KMQF4NF2 — Versuchsbedingungen reproduzierbar festhalten</h3>
+<p>normative_force: Muss</p>
+<p>Vergleichsläufe halten Versionen, Parameter, Umgebung, Cachezustand, Testauswahl und Wiederholungen fest. Vollständige Läufe machen Streuung und Messaufwand nachvollziehbar.</p>
+<p>artifact_type: requirement</p>
+<p>revision: 1</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d424c4f434b2d37323736375745304a585a324e45504b5135584e543033324536"></a>
+
+<ul><li><p><strong>Wiederholbarkeit:</strong> genügend vollständige Durchläufe und abgeschlossene Tests je Variante erfassen, um Streuung sichtbar zu machen. Mindestens fünf Wiederholungen pro praktikabler Konfiguration als Ausgangspunkt; bei teuren Langläufern ist ein dokumentierter statistisch begründeter reduzierter Versuchsplan zulässig. Keine anteilige erfundene Testarbeit als Messwert. Median, p95, Streuung und – soweit die Stichprobe es erlaubt – Unsicherheits- beziehungsweise Konfidenzintervalle berichten. Knapp unterschiedliche Werte sind <strong>kein nachgewiesener Geschwindigkeitsgewinn</strong>.</p>
+</li>
+</ul>
+</div>
+<div dir="auto"><a id="artifact-4d532d424c4f434b2d314232484253424656414846434458394543335351574d435241"></a>
+
+<p><strong>MS-AK-03 · Reproduzierbarkeit und Aussagesicherheit.</strong> Für dieselbe Testauswahl sind Versionen, Parameter, Umgebung, Cachezustand, Warm-up, Variantenreihenfolge und Einzelwiederholungen belegt. Pro praktikabler Konfiguration liegen mindestens fünf vollständige Wiederholungen vor oder der reduzierte Plan ist begründet. Median, p95 und Streuung sowie bei tragfähiger Stichprobe Unsicherheitsintervalle sind aus den Belegen nachvollziehbar. Unvollendete Tests liefern keinen abgeschlossenen Arbeitswert.</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d5345432d305a47314545394d31355034424a41304146584e44365853434e"></a><h2>MS-04 · Phasenprofile und Kennzahlen</h2>
+</div>
+<a id="artifact-4d532d424c4f434b2d37584847434a4a4b52314b393038415a4459344751344a574538"></a>
+
+<div dir="auto" lang="de-DE"><a id="artifact-4d532d5245512d324d50374138563051563439484e4a51383956315a4d4b32444e"></a><h3>MS-REQ-2MP7A8V0QV49HNJQ89V1ZMK2DN — Engpässe anhand von Phasenprofilen zuordnen</h3>
+<p>normative_force: Muss</p>
+<p>Für die Vergleiche werden die in der Profiling-Tabelle definierten End-to-End-, Pytest-, Scheduler-, Transfer-, Cache-, Umgebungs- und Ergebnisprofile gemessen. Die End-to-End-Zeit endet mit dem letzten dauerhaften Pflichtresultat.</p>
+<p>artifact_type: requirement</p>
+<p>revision: 1</p>
+</div>
+<a id="artifact-4d532d424c4f434b2d35375435373746454a4559414d39454a53443445585353305259"></a>
+
+<table><thead><tr><th>Profiling</th><th>Verpflichtende Messgrößen und Vergleiche</th></tr></thead><tbody>
+<tr><td><span dir="auto">End-to-End-Batchprofil</span></td><td><span dir="auto">Wanduhrdauer vom Batch-Eingang bis zur dauerhaften serverseitigen Bestätigung des letzten erforderlichen logischen Ergebnisses samt Pflichtartefakten (C_max), tatsächliche Wartezeit vor dem ersten Start, überlappende Bearbeitungszeit der Batches und aktive Bearbeitungsdauer, Durchsatz gewichteter abgeschlossener Testarbeit, nützliche Worker-Auslastung, vermeidbare und begründete Leerlaufzeit, Streuung prognostizierter/tatsächlicher letzter Arbeitsabschlüsse der beteiligten Worker, Tail-Zeit, ETA-Prognosefehler und Peak-Ende-/Transferereignisse.</span></td></tr>
+<tr><td><span dir="auto">Python-/Pytest-Profil</span></td><td><span dir="auto">Interpreterstart, Imports, Plugin-Autoload, Collection, Setup/Call/Teardown, Assertion-Rewriting und .pyc-Hit/Miss, Kosten einzelner vs. gemeinsamer Pytest-Sessions und Fixture-Auswirkungen. Messung mit Pytest-Hooks; optional python -X importtime, cProfile und geeigneten Import-/CPU-Tracern.</span></td></tr>
+<tr><td><span dir="auto">Rust-/Scheduler-Profil</span></td><td><span dir="auto">CPU-Zeit, Zuteilungslatenz nach Worker-Freigabe (Median/p95/p99), Zeit von bestätigter Prioritätsänderung bis Fokuswechsel und erstem zulässigen Start, auslaufende Arbeit, Häufigkeit und Dauer lokaler Neuplanung, Lock-Contention und Allokationen bei steigender Test- und Hostanzahl. Jede Freigabe trägt ihre Fokus- und Plangeneration.</span></td></tr>
+<tr><td><span dir="auto">SSH-/Transfer-Profil</span></td><td><span dir="auto">Verbindungswiederverwendung, Snapshot-Hits/Misses, übertragene Bytes, Kopien, Datenrate, Pufferspeicher, Blockgrößen, Vorlade-Treffer, Stau/Backpressure, Zeitpunkt der Bereitstellung sowie Konflikte mit Ergebnistransfers.</span></td></tr>
+<tr><td><span dir="auto">Cache-/Dateisystem-/RAM-Profil</span></td><td><span dir="auto">Disk-Code-Cache und kalter/warmer Betriebssystem-Dateicache, validierte .pyc aus dem Snapshot, Belegung des temporären Disk-Arbeitsbereichs und freigegebene Bytes, I/O, Page Faults, RAM-Spitzen, Swap und Cleanup-Zeit.</span></td></tr>
+<tr><td><span dir="auto">Abhängigkeiten-/Umgebungs-Profil</span></td><td><span dir="auto">Kosten von Neuerstellung/Neuinstallation vs. Wiederverwendung einer reproduzierbaren, versionierten Python-Umgebung; Korrektheit bei Umgebungswechseln.</span></td></tr>
+<tr><td><span dir="auto">Ergebnis-/Datenbank-Profil</span></td><td><span dir="auto">Serialisierung, Log-/Artefaktgrößen, Rücktransport, dauerhafter Schreib-Ack, Warteschlangen, Sync-Anteile und sichere Überlappung mit weiterer Testarbeit.</span></td></tr>
+</tbody></table>
+<div dir="auto"><a id="artifact-4d532d424c4f434b2d36315a5850374b575330435950544e355159424a474658574156"></a>
+
+<p>Die Auswertung erfasst den Einfluss von Prozess- und Pluginstart, Umgebungstreffern, Scheduler-Neuplanung und überlapptem Ergebnistransport. Sie weist Worker-Auslastung, Endzeitstreuung und Batch-Makespan gemeinsam aus.</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d424c4f434b2d323942474a36544d46324a444856345745505335484737443943"></a>
+
+<p><strong>MS-AK-04 · Sieben Phasenprofile und Engpässe.</strong> Der Bericht ordnet Messungen den sieben Profilbereichen zu. Er vergleicht isolierte und gemeinsame Pytest-Sessions, Plugin-Autoload, Umgebungswechsel, Vollneuplanung und inkrementelle Ready-Queue sowie den überlappten Ergebnistransport bei Fehlern. Für den Scheduler sind Nachbelegungslatenz (p50/p95/p99), Replan-CPU, Worker-Auslastung, Endzeitstreuung und Batch-Makespan ausgewiesen. Messaufwand, Gleichwertigkeit und Grenzen sind je Vergleich nachvollziehbar.</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d5345432d314753324648513044345458424159453753435958545336304a"></a><h2>MS-05 · Messpunkte und Korrelation</h2>
+</div>
+<a id="artifact-4d532d424c4f434b2d34375333454d4e33584756484b4437464d4a36455238424b3836"></a>
+
+<div dir="auto" lang="de-DE"><a id="artifact-4d532d5245512d36384647504d313652323145465335374a3359374339415a3456"></a><h3>MS-REQ-68FGPM16R21EFS57J3Y7C9AZ4V — Messpunkte je Lauf korrelieren</h3>
+<p>normative_force: Muss</p>
+<p>Phasen erhalten monotone Start- und Endzeitpunkte sowie die vorgesehenen Korrelationskennungen. Überlappende Intervalle gehen nur einmal in die gemessene Endzeit ein.</p>
+<p>artifact_type: requirement</p>
+<p>revision: 1</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d424c4f434b2d31385650594a345150505a5a3338425930485a4e37474a464443"></a>
+
+<p><strong>Messpunkt-Vertrag:</strong> Für die Nachverfolgung sind mindestens monotone Start-/Endzeitstempel und Korrelationen <code>batch_id</code>, <code>snapshot_id</code>, <code>test_id</code>, <code>attempt_id</code>, <code>host_id</code>, <code>worker_id</code>, <code>block_id</code> sowie getrennte Phasen für <code>collect</code>, <code>cache_lookup</code>, <code>transfer</code>, <code>materialize</code>, <code>python_start</code>, <code>import</code>, <code>setup</code>, <code>call</code>, <code>teardown</code>, <code>result_upload</code>, <code>result_durable_ack</code> und <code>cleanup</code> vorzusehen. Prioritätsänderungen, Fokuswechsel und Startfreigaben binden außerdem die aktuelle Batch-Priorität und Plan-/Fokusgeneration. Ein Ereignis enthält nach Möglichkeit Bytezahlen, Treffer oder Miss im Disk-Code-Cache und verwendete Workerzahl. Überlappende Phasen dürfen <strong>nicht zu einer scheinbaren Wanduhr-Gesamtdauer aufsummiert</strong> werden. Profile dürfen keine Geheimnisse, Testdateiinhalte oder SSH-Schlüssel protokollieren.</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d424c4f434b2d335246524e53355353424336454d5a5a4136464343573752364b"></a>
+
+<p><strong>MS-AK-05 · Korrelation und Messende.</strong> Eine Ablaufspur ordnet überlappende Phasen mit lokalen monotonen Zeitstempeln den jeweiligen Batches, Versuchen, Hosts, Workern und Blöcken zu. Der Messendpunkt auf der Serveruhr ist das letzte dauerhaft bestätigte Pflichtresultat samt Artefakten. Spätere Lernbestätigungen und Slotfreigaben sind separat ablesbar. Die Spur enthält ausschließlich zugelassene Metadaten.</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d5345432d334a5052445057463551394337313345455a5856485a33345256"></a><h2>Ergebnisse und Belege</h2>
+</div>
+<div dir="auto"><a id="artifact-4d532d424c4f434b2d35443658513558444a5030304d523742343742374b3352544541"></a>
+
+<p>Auf drei Testhosts wurden 24 Maßnahmen verglichen. Die Hauptauswertung umfasst 563 quittierte Vergleichsbatches mit 18.479 logischen Testabschlüssen. In der ergänzenden Auswahl mit 282 SpecRoad-Tests und warmem Projektbytecode betrugen die gemessenen Zeiten 2,34 s mit einem Pytest-Start pro 24er-Paket und 1,15 s mit fortgeführter Sitzung und laufzeitbasiertem Nachschub.</p>
+</div>
+<div dir="auto"><a id="artifact-4d532d424c4f434b2d3535563850584539344e343733444b5051305850414651595757"></a>
+
+<ul><li><p><a href="../../ShardPacer_Machbarkeitsstudie_Ergebnisse.md">Ergebnisbericht mit Entscheidungsmatrix</a></p>
+</li>
+<li><p><a href="../../README.md">Versuchsaufbau und Wiederholung</a></p>
+</li>
+<li><p><a href="../../ergebnisse/20261205-4e31b7/versuchsregister.csv">Versuchsregister mit Einzelreihen</a></p>
+</li>
+<li><p><a href="../../ergebnisse/20261205-4e31b7/SHA256SUMS">Prüfsummen der Originalbelege</a></p>
+</li>
+<li><p><a href="../../ergebnisse/20261208-planbudget/Vergleich.md">Vergleich von 10 und 100 ms Planungsbudget</a></p>
+</li>
+<li><p><a href="../../ergebnisse/20261208-batchlaufzeit/Auswertung.html">Vergleich der Pytest-Sitzungen und Verteilverfahren</a></p>
+</li>
+</ul>
+</div>
+</body></html>

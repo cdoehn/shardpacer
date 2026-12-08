@@ -233,7 +233,7 @@ def plan_view(records, data):
         if path.startswith('../../../'):return path[3:]
         raise ValueError(f'Unbekannter Planverweis {path}')
     def inline(el,s):
-        pat=r'\[([^\]]+)\]\(([^\s)]+)\)|\*\*(.+?)\*\*|`([^`]+)`'
+        pat=r'\[([^\]]+)\]\(([^\s)]+)\)|\*\*(.+?)\*\*|`([^`]+)`| {2,}(?=\n)'
         prior=None;end=0
         for match in re.finditer(pat,s):
             t=s[end:match.start()]
@@ -241,7 +241,8 @@ def plan_view(records, data):
             else:prior.tail=t
             if match[1]:prior=link(el,match[1],href(match[2]))
             elif match[3]:prior=node(el,'strong',match[3])
-            else:prior=node(el,'code',match[4])
+            elif match[4] is not None:prior=node(el,'code',match[4])
+            else:prior=node(el,'br')
             end=match.end()
         if prior is None:el.text=(el.text or '')+s[end:]
         else:prior.tail=s[end:]
@@ -276,7 +277,11 @@ def plan_view(records, data):
     for r in sorted(request_records.values(),key=lambda v:v['display_id']):
         group=next(records[e['target']]['title'] for e in r['relations'] if e['type']=='refines' and records[e['target']]['artifact_type']=='capability')
         families[group].append(r)
-    step_for={b['requirement_id']:step for step in byid.values() if step.get('entry_kind')=='step' for b in step['requirement_bindings']}
+    steps_for=defaultdict(list)
+    for step in byid.values():
+        if step.get('entry_kind')=='step':
+            for binding in step['requirement_bindings']:
+                steps_for[binding['requirement_id']].append(step)
     for group,items in families.items():
         section=node(registry,'section')
         node(section,'h3',group)
@@ -284,8 +289,8 @@ def plan_view(records, data):
             k=r['display_id'];entry=node(section,'article',id=short_anchor(k), **{'class':'requirement'})
             node(entry,'h4',k+' · '+r['title']);node(entry,'p',r['statement'])
             trace=node(entry,'p', **{'class':'trace'})
-            step=step_for[r['id']]
-            dest=[('Spezifikation','ShardPacer.html#'+short_anchor(k)),('Schritt '+step['display_id'],'#'+phase_id(step))]
+            dest=[('Spezifikation','ShardPacer.html#'+short_anchor(k))]
+            dest.extend(('Schritt '+step['display_id'],'#'+phase_id(step)) for step in steps_for[r['id']])
             for e in r['relations']:
                 if e['type']=='verified_by':
                     ak=records[e['target']]['display_id'];dest.append((ak,'#'+short_anchor(ak)))
