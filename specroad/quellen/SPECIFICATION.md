@@ -8,7 +8,7 @@ Der unterstützte Testaufruf in V1 ist Pytest. Auch ein gemischtes Repository ka
 
 Zur ersten Version gehört die vollständige Kommandozeile `shardpacer` für Bedienung, Verwaltung und CI-Betrieb. [CLI-Befehle und Beispiele](#kommandozeile-cli) ([SP-15](#sp-15))
 
-**Produktversionen.** Version 1 umfasst Linux und Pytest. In Version 2 kommt mit Cargo der zweite produktive Testadapter hinzu. Ein gemischtes Repository kann ab V2 je Batch mit dem gewählten Adapter getestet werden. Die Werkzeuge zum Bauen und Ausführen stammen aus der jeweiligen Linux-Umgebung. ([SP-02.11](#sp-02-11) · [SP-03.17](#sp-03-17) · [SP-03.18](#sp-03-18) · [SP-15.19](#sp-15-19))
+**Produktversionen.** Version 1 umfasst Linux und Pytest. In Version 2 kommt mit Cargo der zweite produktive Testadapter hinzu. Ein gemischtes Repository kann ab V2 je Batch mit dem gewählten Adapter getestet werden. Version 3 ergänzt Skriptaufträge mit großen Datensätzen sowie CTest, Flutter-Unit- und Widget-Tests und lokale Kotlin-/Java-Tests für Android. Die Werkzeuge zum Bauen und Ausführen stammen aus der jeweiligen Linux-Umgebung. ([SP-02.11](#sp-02-11) · [SP-03.17](#sp-03-17) · [SP-03.18](#sp-03-18) · [SP-15.19](#sp-15-19))
 
 <a id="sp-v-01"></a>
 **SP-V-01 · Version 1.** Python-Tests mit Pytest auf Linux verteilen und den gemeinsamen Adaptervertrag abnehmen.
@@ -16,9 +16,31 @@ Zur ersten Version gehört die vollständige Kommandozeile `shardpacer` für Bed
 <a id="sp-v-02"></a>
 **SP-V-02 · Version 2.** Python-Tests weiterhin unterstützen und zusätzlich Rust-Unit- und Integrationstests mit Cargo auf Linux verteilen.
 
+<a id="sp-v-03"></a>
+**SP-V-03 · Version 3.** Auf Linux zusätzlich Skriptaufträge mit Ein- und Ausgaben im Gigabytebereich über den gemeinsamen Disk-Code-Cache, C/C++-Tests mit CTest, Flutter-Unit- und Widget-Tests sowie lokale Kotlin- und Java-Tests für Android-Projekte auf der JVM ausführen.
+
+## Version 3 · Rechenaufträge und Testadapter auf Linux
+
+Ein Skriptauftrag beschreibt einen ausführbaren Prozess mit Code, Eingaben und erwarteten Ausgaben. Ein unverändertes Skript kann seine vorhandenen Kommandozeilenargumente verwenden. Zum Beispiel nimmt `shardpacer batch submit --repo solver --snapshot HEAD --env solver-linux --adapter script --job-from auftrag.json` diese externe Auftragsdatei entgegen. ([SP-15.20](#sp-15-20) · [SP-03.19](#sp-03-19))
+
+```json
+{
+  "version": 1,
+  "argv": ["{code}/run.sh", "--mesh", "{inputs}/mesh.dat", "--out", "{results}/model.bin"],
+  "inputs": {"mesh.dat": {"file": "data/mesh.dat"}},
+  "required_results": ["model.bin"]
+}
+```
+
+Der Client löst relative Quelldateien neben der Auftragsdatei auf, bei stdin relativ zum Aufrufverzeichnis. Als Alternative zu `{"file":"data/mesh.dat"}` akzeptiert ein Eingabename `{"sha256":"<64 Hexziffern>"}` für einen zugänglichen, bestätigten Inhalt. Der Adapter übergibt die Argumente einzeln. Code und Eingaben sind schreibgeschützt, im privaten Arbeitsverzeichnis darf das Skript Zwischendaten erzeugen. Das Ergebnisverzeichnis enthält die einzusammelnden Dateien. Der Prozess meldet seinen Ausgang mit dem Exitcode. Über `attempt artifacts` und `artifact get` kann der Aufrufer bestätigte Ergebnisse auflisten und als Dateien abrufen. ([SP-07.09](#sp-07-09) · [SP-11.08](#sp-11-08) · [SP-17.08](#sp-17-08))
+
+Beim ersten Lauf gelangen fehlende Eingabebytes in den bestehenden Disk-Code-Cache des Runners. Nach dem Lauf veröffentlicht er die abgeschlossenen Ergebnisdateien dort als geprüfte Objekte. Der Steuerungshost bestätigt einen erfolgreichen Auftrag erst nach dauerhafter Übernahme aller Pflichtausgaben. Ein späterer Auftrag kann dieselben Bytes als Eingabe referenzieren. Ein Cache-Treffer spart die Datenübertragung. Der neue Auftrag wird ausgeführt und erhält sein eigenes Ergebnis. Für große Dateien gelten derselbe Pfad und dieselbe Bestätigung. ([SP-04.06](#sp-04-06) · [SP-04.07](#sp-04-07) · [SP-06.06](#sp-06-06) · [SP-11.08](#sp-11-08))
+
+Für C/C++ wählt `--adapter ctest` registrierte CTest-Tests, für Flutter wählt `--adapter flutter` Unit- und Widget-Tests. `--adapter android-jvm` führt lokale Kotlin- und Java-Tests des gewählten Android-Moduls und der Buildvariante auf der Linux-JVM aus. Die Auswahl erfolgt mit `test list` und `batch submit`. Jedes Werkzeug nutzt die passende Linux-Umgebung. Pytest bleibt der Standardadapter. ([SP-03.20](#sp-03-20) · [SP-03.21](#sp-03-21) · [SP-03.22](#sp-03-22))
+
 ## Ziel
 
-ShardPacer ist ein eigenständiger Scheduler für verteilte Aufgaben. Ein **Batch** ist ein einzelner Testauftrag mit einer Sammlung von Tests für einen bestimmten Codestand und eine Laufzeitumgebung. **Jeder Batch hat eine eigene, während des Betriebs änderbare Priorität.** Der zentrale Server verteilt die Tests des vorrangigen Batches so, dass sein letztes erforderliches Ergebnis möglichst früh dauerhaft vorliegt. In seiner Endphase beginnen bereits frei werdende geeignete Worker mit dem nächsten Batch. Bereits laufende Versuche eines zuvor aktiven Batches dürfen beim Fokuswechsel geordnet auslaufen. Der einzige Produktadapter in Version 1 unterstützt **Pytest ab Version 9.0.0** (unterstützte Hauptversion 9.x). ShardPacer erhält Produktcode, Testcode und die auszuführende Testauswahl und führt die Python-Tests auf geeigneten Hosts aus. **Rust übernimmt das Scheduling und die gesamte Verteilung; pytest-xdist ist keine Abhängigkeit.** Der Kern arbeitet mit generischen Aufgaben, sodass weitere Testframeworks und beliebige Rechenprozesse später ergänzt werden können. ([SP-01](#sp-01) · [SP-01.09](#sp-01-09) · [SP-02](#sp-02) · [SP-03](#sp-03) · [SP-03.05](#sp-03-05))
+ShardPacer ist ein eigenständiger Scheduler für verteilte Aufgaben. Ein **Batch** ist ein einzelner Auftrag für einen bestimmten Codestand und eine Laufzeitumgebung. Bei Testaufträgen umfasst er die eingereichte Sammlung von Tests. Ab Version 3 kann er auch einen beschriebenen Rechenprozess mit seinen Eingaben und Pflichtausgaben enthalten. **Jeder Batch hat eine eigene, während des Betriebs änderbare Priorität.** Der zentrale Server verteilt die Tests des vorrangigen Batches so, dass sein letztes erforderliches Ergebnis möglichst früh dauerhaft vorliegt. In seiner Endphase beginnen bereits frei werdende geeignete Worker mit dem nächsten Batch. Bereits laufende Versuche eines zuvor aktiven Batches dürfen beim Fokuswechsel geordnet auslaufen. Der einzige Produktadapter in Version 1 unterstützt **Pytest ab Version 9.0.0** (unterstützte Hauptversion 9.x). ShardPacer erhält Produktcode, Testcode und die auszuführende Testauswahl und führt die Python-Tests auf geeigneten Hosts aus. **Rust übernimmt das Scheduling und die gesamte Verteilung; pytest-xdist ist keine Abhängigkeit.** Der Scheduler plant die Einheiten des gewählten Adapters. Version 2 nutzt diesen Vertrag für Rust-Tests, Version 3 auch für die zusätzlichen Testwerkzeuge und Skriptprozesse. ([SP-01](#sp-01) · [SP-01.09](#sp-01-09) · [SP-02](#sp-02) · [SP-03](#sp-03) · [SP-03.05](#sp-03-05))
 
 ShardPacer verfolgt drei aufeinander aufbauende Ziele:
 
@@ -93,6 +115,8 @@ Alle Bedien- und Verwaltungsaufgaben müssen mit `shardpacer` aus einer Shell od
 
 **Adapterwahl ab Version 2.** Für ein Cargo-Projekt wählen `shardpacer test list --adapter cargo` und `shardpacer batch submit --adapter cargo` den Rust-Adapter mit den üblichen Angaben zu Codequelle, Snapshot und Umgebung. Der Aufrufer kann die gelisteten Auswahlkennungen weiterreichen. Paket, Testziel und vollständiger Testname unterscheiden gleichnamige Tests. Für die Vorbereitung und Laufzeitmessungen zählt die passende Kombination aus Codestand, Toolchain, Zielarchitektur und Buildkonfiguration. Ohne Adapteroption gilt auch in V2 Pytest. ([SP-03.18](#sp-03-18) · [SP-15.19](#sp-15-19) · [SP-17.06](#sp-17-06))
 
+Ab V3 wählen test list und batch submit zusätzlich ctest, flutter oder android-jvm. Ein Skriptauftrag verwendet batch submit --adapter script --job-from mit einer externen Prozessbeschreibung. ([SP-03.20](#sp-03-20) · [SP-03.21](#sp-03-21) · [SP-03.22](#sp-03-22) · [SP-15.20](#sp-15-20))
+
 Bei `--all` erhält die Ermittlung eine `collection_id`. Scheitert ein Modul oder Plugin vor der Batchannahme, liefert `submit` für die abgewiesene Auswahl Exitcode 2 und die Collection-Diagnose. Auch bereits gefundene Tests werden verworfen. Ein angegebener Request-Schlüssel bleibt für einen korrigierten Auftrag frei. Eine bereits gebundene identische Einreichung liefert weiterhin den zuvor angenommenen Batch. ([SP-03.16](#sp-03-16) · [SP-15.05](#sp-15-05) · [SP-15.06](#sp-15-06))
 
 **Optionale Testgruppen.** Zu jeder der drei Auswahlformen kann `--group NODE-ID [NODE-ID ...]` wiederholt werden. Jede Option bildet eine Gruppe. Jede Node-ID ist ein eigenes Argument. Für viele Gruppen liest `--groups-from DATEI` ein UTF-8-JSON-Array aus nichtleeren Arrays vollständiger Node-IDs. Die Datei darf außerhalb des Checkouts liegen. Ihre Inhalte und direkt angegebene Gruppen ergänzen sich. Ohne Gruppenoptionen und ohne `--single-session` gilt die normale Verteilung. ([SP-15.17](#sp-15-17) · [SP-03.14](#sp-03-14))
@@ -134,7 +158,7 @@ shardpacer --json batch results "$batch_id"
 
 Der Adapter liefert stabile Aufgabenidentitäten, übernimmt Vorbereitung, Ausführung und Abbau und meldet Ergebnisse mit Phasenzeiten. Je Aufgabe gibt er zulässige Runner, sichere Wiederholbarkeit und Zulässigkeit paralleler Ausführungen an. Diese Angaben steuern Lernversuche, die Beschleunigung des letzten offenen Tests und erforderliche Wiederholungen nach bestätigten Infrastrukturfehlern. ([SP-03.06](#sp-03-06) · [SP-03.11](#sp-03-11))
 
-**Grenze zwischen Planung und Testwerkzeug.** Der Scheduler plant mit den Einheiten und Eigenschaften des Adapters. Auswahlkennungen bleiben für ihn undurchsichtig. Der Pytest-Adapter interpretiert Node-IDs, Fixture-Lebensdauern und Pytest-spezifische Ausgänge. Der Runner darf für ihn Python-Umgebungen und Bytecode bereitstellen. Er übergibt die für Gruppen, sichere Wiederholung und Einzelbestätigung benötigten Informationen in gemeinsamer Form. Ein späterer Adapter für ein lokal auf Linux ausführbares Werkzeug kann sein Testprogramm selbst vorbereiten und denselben Vertrag verwenden. Die V1-Abnahme prüft diese Grenze mit einem Testdouble. V2 nutzt sie für den produktiven Cargo-Adapter. CTest für C/C++ oder lokal auf Linux laufende JVM- und Flutter-Tests sind mögliche spätere Erweiterungen. ([SP-03.17](#sp-03-17) · [SP-03.11](#sp-03-11) · [SP-03.15](#sp-03-15))
+**Grenze zwischen Planung und Testwerkzeug.** Der Scheduler plant mit den Einheiten und Eigenschaften des Adapters. Auswahlkennungen bleiben für ihn undurchsichtig. Der Pytest-Adapter interpretiert Node-IDs, Fixture-Lebensdauern und Pytest-spezifische Ausgänge. Der Runner darf für ihn Python-Umgebungen und Bytecode bereitstellen. Er übergibt die für Gruppen, sichere Wiederholung und Einzelbestätigung benötigten Informationen in gemeinsamer Form. Ein späterer Adapter für ein lokal auf Linux ausführbares Werkzeug kann sein Testprogramm selbst vorbereiten und denselben Vertrag verwenden. Die V1-Abnahme prüft diese Grenze mit einem Testdouble. V2 nutzt sie für den produktiven Cargo-Adapter. V3 nutzt den Vertrag für Skriptprozesse, CTest, Flutter-Unit- und Widget-Tests und lokale Android-JVM-Tests. ([SP-03.17](#sp-03-17) · [SP-03.11](#sp-03-11) · [SP-03.15](#sp-03-15))
 
 **Unveränderter Checkout.** Ein regulär auf einem geeigneten Runner ausführbares Pytest-Repository kann unmittelbar aus seinem Snapshot eingereicht werden. Für die erste Version gelten Python ab 3.10 und Pytest ab 9.0.0 bis ausschließlich 10.0.0. Vorhandene Konfiguration, Plugins, Fixtures und normale Laufzeitvoraussetzungen wie eine benötigte Datenbank gelten wie beim direkten Pytest-Aufruf. Der Adapter wird durch die Runner-Umgebung bereitgestellt. Testautoren müssen weder ShardPacer-Dateien einchecken noch Tests markieren, umschreiben oder zu Gruppen erklären. ([SP-03](#sp-03) · [SP-03.12](#sp-03-12))
 
@@ -204,6 +228,8 @@ Produktcode + Python-Testcode + Testauswahl
 ## Gemeinsamer Disk-Code-Cache und isolierte Arbeitsbereiche
 
 ShardPacer setzt für Arbeitsbereiche und Disk-Code-Cache keine Größenobergrenze. Jeder Versuch kann in seinem eigenen Arbeitsbereich den tatsächlich verfügbaren Platz des Dateisystems nutzen. ([SP-06.01](#sp-06-01))
+
+Ab Version 3 verwendet ShardPacer denselben Disk-Code-Cache für Eingabedateien und fertig geschriebene Ergebnisse. Ein bereits bestätigtes Objekt kann ein Folgeauftrag direkt als Eingabe angeben. ([SP-06.06](#sp-06-06) · [SP-04.06](#sp-04-06) · [SP-04.07](#sp-04-07))
 
 | Bereich | Inhalt und Lebensdauer |
 |---|---|
@@ -401,6 +427,8 @@ on_learning_attempt_progress(attempt):
 ## Ergebnisübertragung und dauerhafte Einzelbestätigung
 
 Ergebnisse, Logs und Pflichtartefakte fließen asynchron über die bestehenden SSH-Verbindungen. Ein konfiguriertes Limit beschränkt die Zahl ausstehender Übertragungen. Erreicht der Empfänger sein Limit, hält der Runner weitere Sendungen zurück und schützt die zugehörigen Daten. Andere verfügbare Slots können unter ihren eigenen Kapazitätsgrenzen weiterarbeiten. ([SP-11.01](#sp-11-01))
+
+Bei großen Dateien in Version 3 laufen die Daten stückweise über den Datenkanal. Der Prozessausgang und die vollständige dauerhafte Übernahme seiner Pflichtausgaben sind getrennt erkennbar. ([SP-04.06](#sp-04-06) · [SP-04.07](#sp-04-07) · [SP-11.08](#sp-11-08))
 
 Der Server prüft pro Versuch die Identität, den Abschlussstatus, die Vollständigkeit seiner statusabhängigen Pflichtdaten und deren Inhaltsprüfsummen. Er übernimmt die Ergebnisreferenzen und bei einem verwertbaren Ausgang die einmalige Zuordnung zum logischen Test atomar. **Jeder Versuch erhält sein eigenes dauerhaftes ACK**, sobald seine Pflichtdaten gesichert sind. Die Bestätigung wartet auf keinen anderen Versuch. Vorab sichtbare Metadaten kennzeichnen ausstehende Pflichtdaten. Optionale Artefakte dürfen bei ausdrücklicher Kennzeichnung separat eintreffen. Auch bei einem bereits beendeten Batch bleiben nachgelieferte Versuchsdaten ihrer ursprünglichen Belegung zugeordnet. Die Bestätigung ändert den festgeschriebenen Batch-Ausgang nicht. ([SP-02.01](#sp-02-01) · [SP-11](#sp-11) · [SP-11.02](#sp-11-02) · [SP-11.03](#sp-11-03) · [SP-11.06](#sp-11-06)) Ein Abbruch oder Infrastrukturfehler trägt Grund, Phase und die für diesen Status festgelegten Nachweise. Ihre dauerhafte Aufnahme wird je Versuch quittiert. Der Batch wartet weiter auf seine noch erforderlichen verwertbaren Testergebnisse, solange er offen ist. ([SP-11](#sp-11) · [SP-11.07](#sp-11-07))
 
@@ -611,6 +639,13 @@ Zwei Obergrenzen gelten unabhängig von der Anzahl der Worker-Slots. Ein Host ha
 98. **V1 mit Pytest auf Linux abnehmen.** Ein Linux-Steuerungshost nimmt über die reguläre CLI einen Batch für einen Linux-Runner an. Das unveränderte Beispielrepository enthält Python-Tests und zusätzliche C-Quelldateien. Der Batch benötigt keine ShardPacer-Datei und keine Adapteroption. Auswahl und Ausgänge stimmen mit dem direkten Pytest-Lauf auf demselben Stand überein. Die V1-Auslieferung führt genau einen produktiv verfügbaren Testadapter, Pytest.
 99. **Adaptergrenze mit frameworkfremden Auswahlkennungen prüfen.** Der Prüfaufbau speist dieselbe Linux-Scheduler-Implementierung einmal mit den Einheiten des Pytest-Adapters und einmal mit einem Testdouble. Beide melden dieselben Laufzeiten, Gruppengrenzen und geeigneten Slots. Das Testdouble verwendet Auswahlkennungen wie fall+7 und satz@2 und liefert über den gemeinsamen Vertrag ein Versuchsergebnis mit Pflichtartefakt zurück. In beiden Durchläufen stimmen Rangfolge, Belegung der Gruppe und Einzelbestätigung überein. Eine gleichlautende Auswahl auf demselben Codestand unter zwei verschiedenen Adapterkennungen ergibt zwei Testidentitäten. Die Abhängigkeitsprüfung des Scheduling-Moduls bestätigt, dass es weder Pytest-Node-IDs zerlegt noch Python zur Verteilungsentscheidung lädt. Das Testdouble gehört ausschließlich zum Prüfaufbau.
 100. **Rust mit Cargo auf Linux ausführen und Pytest weiter bedienen (V2).** Ein unverändertes Cargo-Beispiel enthält einen Unit-Test und zwei gleichnamige Tests in unterschiedlichen Integrationstestzielen. Auf Linux listet test list --adapter cargo die drei Tests unterscheidbar auf. Ein Batch führt die gewählte Teilmenge auf geeigneten Runnern aus. Ein erfolgreicher und ein absichtlich fehlschlagender Rust-Test ergeben dieselben Ausgänge wie die entsprechende direkte Cargo-Ausführung und erhalten je eine dauerhafte Bestätigung. Nach Änderung am Quellcode entstehen neue Testidentitäten. Ein Fehler beim Erstellen der Testprogramme liefert eine Diagnose zum Snapshot und erzeugt keinen erfolgreich gemeldeten Test. In einem gemischten Repository führt eine Einreichung ohne Adapteroption weiterhin dessen Pytest-Auswahl aus. Ein Wechsel des Adapters bei sonst identischer Einreichung mit bereits gebundener Request-ID wird abgewiesen.
+101. **Skript ohne Repository-Anpassung mit gebundenen Eingaben starten (V3).** Ein unveränderter Checkout enthält ein gewöhnliches Skript. Ein außerhalb liegender Deskriptor übergibt eine lokale Datei und eine bereits bekannte Objektreferenz. Dateieingabe und stdin ergeben dieselbe Auftragsspezifikation. Der Auftrag wartet sichtbar auf ein passendes Profil. Nach Registrierung eines passenden Linux-Runners erhält er seine Argumente unverändert einschließlich Leerzeichen, liest beide Eingaben schreibgeschützt, schreibt privat und liefert das deklarierte Ergebnis. Ungültige Version, Pfadausbruch oder fehlende Eingabe scheitern vor Annahme. Ein nach außen zeigender Ergebnislink scheitert bei der Übernahme. Neue Request-IDs lösen getrennte Ausführungen aus. Eine Änderung von Code, Argumenten, Profil oder Eingabebytes ändert jeweils die logische Identität. Eine bytegleiche Datei aus anderer Quelle behält sie. Ein geänderter Deskriptor unter derselben Request-ID wird abgewiesen.
+102. **Exitcode, fehlende Ausgaben und sichere Wiederholung unterscheiden (V3).** Vier Skriptläufe liefern (a) Exitcode 0 mit allen Pflichtdateien, (b) Exitcode 0 mit fehlender Pflichtdatei, (c) Exitcode 7 mit Diagnose auf stderr und (d) einen durch den Runner abgebrochenen Prozess. Nur (a) endet nach bestätigter Übernahme der Dateien erfolgreich. (b) nennt den fehlenden Pfad, (c) erhält die 7 samt stdout/stderr, (d) den Infrastrukturgrund. Bei unklarem Start und unverändertem Standarddeskriptor bleibt die Zahl der tatsächlichen Starts eins. Ein zweiter freier Host startet ohne erklärte Parallel- und Wiederholbarkeit keine Endkopie.
+103. **Große Ein- und Ausgaben kalt und mit gefülltem Code-Cache übertragen (V3).** Bei ausreichend freiem Speicher oberhalb der eingestellten Reserve erhält ein Runner eine mindestens 5 GiB große, tatsächlich belegte Eingabedatei. Das Skript erzeugt mindestens 5 GiB andere Ergebnisbytes. Der kalte Lauf weist Nutzbytes in beiden Richtungen und übereinstimmende SHA-256-Referenzwerte nach. Steuerkanal und Transferpuffer werden beobachtet. Dateibytes bleiben im Datenkanal und die Pufferbelegung bleibt innerhalb des eingestellten Gesamtbudgets. Beim erneuten Batch auf demselben Host laufen die Berechnung und ihre Bestätigung erneut. Wenn Eingabe und Ausgabe jeweils denselben Inhalt wie im ersten Lauf haben und dieser auf beiden Seiten vorliegt, weist der Transferzähler null erneut gesendete Objektnutzbytes aus. Der Client lädt das bestätigte Ergebnis mit artifact get herunter und prüft dessen SHA-256. Ein Folgeauftrag liest es per Objektreferenz als Eingabe.
+104. **Großen Datentransfer nach Abbruch jenseits 4 GiB fortsetzen (V3).** Der Prüftreiber unterbricht einen Eingabetransfer und anschließend den Ergebnistransfer jeweils nach mehr als 4 GiB bestätigten Daten. Er beschädigt jeweils einen gespeicherten Teil. Nach Wiederverbindung sendet ShardPacer nur diesen und noch fehlende Teile nach. Vor vollständiger Gesamtprüfung bleibt das Objekt unsichtbar und ein Erfolg unbestätigt. Eine Cache-Bereinigung während des Rückstaus erhält aktive Eingaben und das ausstehende Ergebnis. Die Referenzprüfsummen stimmen, der Prozess wurde genau einmal gestartet und ein verlorenes Schluss-ACK erzeugt keinen weiteren Batchabschluss.
+105. **CTest-Auswahl samt Abhängigkeiten gegen CTest prüfen (V3).** Ein unverändertes CMake-Beispiel registriert Tests aus C und C++, eine Fixture mit Aufbau und Abbau sowie ein einzelnes registriertes Programm mit mehreren internen Prüfungen. test list --adapter ctest und ein Batch mit Teilmenge verwenden die festgelegte Buildkonfiguration. Ergebnisse einschließlich eines fehlschlagenden Tests und die Ausführungsreihenfolge der Abhängigkeiten stimmen mit direktem CTest überein. Das registrierte Programm erscheint als eine Einheit. Ein Buildfehler ist mit Snapshot und Konfiguration sichtbar.
+106. **Flutter-Unit- und Widget-Auswahl gegen flutter test prüfen (V3).** Ein gewöhnliches unverändertes Flutter-Projekt enthält getrennte Unit- und Widget-Testdateien, auch mit gleichnamigen Fällen. test list --adapter flutter unterscheidet die Dateien. Ein Batch mit Teilmenge führt mit dem gebundenen SDK mindestens einen Unit- und einen Widget-Test auf Linux ohne angeschlossenes Gerät aus. Ausgänge und Diagnose eines absichtlich gescheiterten Widget-Tests stimmen mit direktem flutter test überein. Keine Datei außerhalb der Auswahl wird gestartet.
+107. **Lokale Android-Tests in Kotlin und Java auf der Linux-JVM prüfen (V3).** Ein unverändertes Android-Gradle-Projekt enthält lokale Unit-Tests in Kotlin und Java, gleich benannte Auswahlen in zwei Modulen oder Varianten sowie eine instrumentierte Testsuite. Der Adapter listet die lokalen Auswahlen unterscheidbar. Ein Batch führt die Teilmenge für das gewählte Modul und die Variante über den Wrapper auf Linux aus. Sowohl ein erfolgreicher als auch ein absichtlich fehlschlagender Fall entsprechen dem direkten lokalen Gradle-Test. Die instrumentierte Suite wird nicht gestartet. Im Prüfumfeld sind weder Gerät noch Emulator angeschlossen.
 
 ## Ziele, Begriffe, Schnittstelle und Umsetzungsrisiken
 
@@ -630,7 +665,7 @@ Die Register verbinden die Produktziele mit ihren Regeln, erläutern Fachbegriff
 ### Fachbegriffe
 
 <a id="sp-b-01"></a>
-**SP-B-01 · Batch.** Ein angenommener Testauftrag mit eigener Kennung, aufgelöstem Codestand, Umgebung, Auswahl und live änderbarer Priorität. Eine neue Einreichung mit neuer Request-ID ergibt einen eigenen Auftrag.
+**SP-B-01 · Batch.** Ein angenommener Test- oder ab Version 3 auch Rechenauftrag mit eigener Kennung, aufgelöstem Codestand, Umgebung, Auswahl und live änderbarer Priorität. Eine neue Einreichung mit neuer Request-ID ergibt einen eigenen Auftrag.
 
 <a id="sp-b-02"></a>
 **SP-B-02 · Ausführungseinheit.** Ein unabhängig zuteilbarer Test oder ein unteilbarer Verbund, den der Adapter auf einem Runner in der festgelegten Reihenfolge ausführt. Bei Pytest bleibt der Verbund in demselben Pytest-Aufruf.
@@ -682,6 +717,8 @@ Das Rechenbudget der lokalen Planverbesserung ist entschieden (SP-ISS-04, SP-DEC
 Alle fünf erfassten Fragen sind entschieden. Der Nachrichtenvertrag ist festgelegt (SP-ISS-01, SP-DEC-05). Start, Versuchsabschluss und dauerhafte Einzelbestätigung verwenden versionierte JSON Lines über SSH. Bei einer fehlgeschlagenen Collection vor der Annahme identifizieren Collection-ID und Snapshot die Diagnose. Schritt 01.R prüft den Vertrag am Server, Schritt 05.R die Wiederzustellung mit dem Pytest-Adapter. ([SP-03.15](#sp-03-15))
 
 **SP-DEC-06 · Linux-Produktumfang und Reihenfolge der Testadapter.** Version 1 unterstützt Python-Tests mit Pytest auf Linux und legt den gemeinsamen Adaptervertrag fest. In Version 2 kommt Rust über Cargo auf Linux als weiterer produktiver Adapter hinzu. Android- und macOS-Integrationstests, Geräte- und Simulatorverwaltung und eine plattformübergreifende Testmatrix sind für diese beiden Versionen nicht eingeplant. Damit lässt sich die Verteilung mit vorhandenen Pytest-Projekten abnehmen. Spätere Testwerkzeuge können dieselben Regeln zur Verteilung und Ergebnisübernahme verwenden. ([SP-02.11](#sp-02-11) · [SP-03](#sp-03) · [SP-03.17](#sp-03-17) · [SP-03.18](#sp-03-18) · [SP-15.19](#sp-15-19))
+
+**SP-DEC-07 · Vier zusätzliche Auftragsarten für Version 3 auf Linux.** Version 3 umfasst Skriptaufträge mit großen Ein- und Ausgaben im vorhandenen Code-Cache, CTest für C/C++, Flutter-Unit- und Widget-Tests sowie lokale Kotlin- und Java-Tests für Android-Projekte. Alle vier nutzen Linux-Runner. Android-Gerätetests, mobile Integrationstests und macOS-Runner liegen außerhalb dieses Umfangs. Die lokalen Testwerkzeuge und Skripte können dieselbe Zuteilung, Datenübertragung und dauerhafte Ergebnisbestätigung nutzen. ([SP-15.20](#sp-15-20) · [SP-06.06](#sp-06-06) · [SP-03.20](#sp-03-20) · [SP-03.21](#sp-03-21) · [SP-03.22](#sp-03-22))
 
 Der Bearbeitungsstand jeder Implementierungsentscheidung steht in ihrem SpecRoad-Issue. Die offene Liste zeigt Issues mit Status `open` oder `in_progress`. Jeder Eintrag hat eine verantwortliche Rolle und Abschlusskriterien. Der zugehörige Arbeitsschritt verweist auf das Issue.
 
@@ -845,6 +882,9 @@ Die Tabelle verbindet jede Entscheidung mit ihrem Issue und ihrem Prüfschritt. 
 <a id="sp-15-19"></a>
 **SP-15.19 · Testadapter beim Einreichen auswählen (V2).** In Version 2 können test list und batch submit mit --adapter cargo die Rust-Tests des gewählten Stands adressieren. Ohne Adapteroption gilt weiterhin Pytest. Der Server bindet die gewählte Adapterkennung an den Batch und seine Request-ID, auch wenn dieselbe Codequelle Python- und Rust-Tests enthält.
 
+<a id="sp-15-20"></a>
+**SP-15.20 · Skriptauftrag mit externer Beschreibung einreichen (V3).** Die CLI nimmt mit batch submit --adapter script --job-from DATEI oder --job-from - eine versionierte JSON-Beschreibung zusätzlich zu Codequelle, Snapshot und Umgebung an. Version 1 des Formats beschreibt je Einreichung einen Prozess durch argv, eine Zuordnung von Eingabenamen zu lokalen Quelldateien oder geprüften SHA-256-Objektreferenzen und eine Liste erforderlicher Ergebnisdateien oder Verzeichnisse. Die optionalen Freigaben repeat_safe und parallel_safe haben den Standardwert false. Unbekannte Formatversionen, unzugängliche Eingaben und unzulässige Pfade liefern eine Diagnose vor der Annahme. Der Auftrag erfordert keine ShardPacer-Datei im Repository.
+
 ### Testausführung und Isolation
 
 <a id="sp-03"></a>
@@ -904,6 +944,18 @@ Die Tabelle verbindet jede Entscheidung mit ihrem Issue und ihrem Prüfschritt. 
 <a id="sp-03-18"></a>
 **SP-03.18 · Rust-Tests mit Cargo auf Linux ausführen (V2).** Version 2 führt zusätzlich Rust-Unit- und Integrationstests aus gewöhnlichen Cargo-Projekten mit dem Standard-Testharness auf Linux aus. Der Cargo-Adapter bereitet die Testprogramme für den eingereichten Snapshot und die gewählte Buildkonfiguration vor, ermittelt Tests je Paket und Testziel und kann sie einzeln auswählen. Er meldet Ergebnisse und Pflichtartefakte über den bestehenden Adaptervertrag. Vorhandene Cargo-Projekte benötigen dafür keine ShardPacer-Datei.
 
+<a id="sp-03-19"></a>
+**SP-03.19 · Skriptprozess in der deklarierten Linux-Umgebung ausführen (V3).** Der Skriptadapter startet den angegebenen Prozess mit seiner Argumentliste in der zum Auftrag passenden Linux-Umgebung. Das Profil bindet die erforderlichen Versionen von Interpreter, Programmen und Bibliotheken einschließlich ihrer Laufzeitkonfiguration. Der Runner prüft das Profil vor dem Start. Fehlt auf allen geeigneten Runnern die Umgebung, bleibt der Auftrag mit erkennbarem Wartegrund offen. Ein Prozess bildet eine unteilbare Einheit. Ein neuer Start nach unklarem Ausgang setzt die erklärte Wiederholbarkeit voraus, eine parallele Endkopie zusätzlich die erklärte Sicherheit gleichzeitiger Ausführung.
+
+<a id="sp-03-20"></a>
+**SP-03.20 · Registrierte C/C++-Tests mit CTest ausführen (V3).** Mit --adapter ctest listet test list die von CTest registrierten Tests eines gewöhnlichen CMake-Projekts auf Linux auf. batch submit führt die gewählte Teilmenge aus. Der Adapter bindet Snapshot, Toolchain und Buildkonfiguration, erhält registrierte Fixture- und Ordnungsabhängigkeiten und ordnet jedem ausgewählten CTest-Test den nativen Ausgang zu. Ein als ein Test registriertes Programm bleibt eine Einheit. Das Projekt benötigt dafür keine ShardPacer-Datei.
+
+<a id="sp-03-21"></a>
+**SP-03.21 · Flutter-Unit- und Widget-Tests auf Linux ausführen (V3).** Mit --adapter flutter listet test list die lokal mit flutter test ausführbare Unit- und Widget-Auswahl eines gewöhnlichen Flutter-Projekts auf. batch submit führt die gewählte Teilmenge mit dem gebundenen Flutter-SDK auf dem Linux-Host aus. Auswahl und Kennungen unterscheiden mindestens die Testdateien. Gemeinsam auszuführende Fälle bleiben zusammen. Der Adapter meldet die Ausgänge in der gewählten, gelisteten Granularität und erhält die nativen Einzelmeldungen. Das Projekt benötigt dafür keine ShardPacer-Datei. Gerätegebundene Integrationstests liegen außerhalb dieses Adapters.
+
+<a id="sp-03-22"></a>
+**SP-03.22 · Lokale Kotlin- und Java-Tests für Android auf der JVM ausführen (V3).** Mit --adapter android-jvm listet test list lokale Kotlin- und Java-Tests eines gewöhnlichen Android-Gradle-Projekts für das gewählte Modul und die Buildvariante auf. batch submit führt die Auswahl über dessen lokalen Unit-Test-Task auf der Linux-JVM aus. Der Adapter bindet Gradle-Wrapper, geeignetes JDK und die vom Projekt benötigten Android-SDK-Komponenten. Modul und Variante unterscheiden gleichnamige Auswahlen. Die Ausgänge sind dem Auswahlumfang zugeordnet. Das Projekt benötigt dafür keine ShardPacer-Datei. Instrumentierte Tests, Geräte und Emulatoren gehören nicht zu diesem Adapter.
+
 <a id="sp-07"></a>
 **SP-07 · Isolierte Schreibumgebung je Versuch.** Jeder Versuch erhält auf Disk eigene Schreibpfade für Arbeitsverzeichnis, temporäre Daten, Test-Home, Caches, Artefakte und erzeugte Konfiguration. Diese Zuordnung gilt auch bei einem System-Temp im RAM sowie für Kindprozesse.
 
@@ -931,6 +983,9 @@ Die Tabelle verbindet jede Entscheidung mit ihrem Issue und ihrem Prüfschritt. 
 <a id="sp-07-08"></a>
 **SP-07.08 · Tatsächlichen Platzmangel melden.** Scheitert ein Schreibzugriff an Platzmangel, meldet der Runner den Dateisystemfehler mit Versuchs-ID und Phase. Ein sicherer Neuversuch setzt ausreichend freien Platz voraus.
 
+<a id="sp-07-09"></a>
+**SP-07.09 · Eingaben, Arbeitsbereich und Ergebnisse des Skripts trennen (V3).** Jeder Skriptversuch erhält den geprüften Code und seine benannten Eingaben schreibgeschützt sowie ein eigenes beschreibbares Arbeitsverzeichnis und ein leeres beschreibbares Ergebnisverzeichnis. Der Adapter setzt das Arbeitsverzeichnis als Prozess-Arbeitsverzeichnis und ersetzt {code}, {inputs}, {work} und {results} in den einzelnen Argumenten durch die jeweiligen absoluten Pfade. Er lässt nur eindeutig benannte Eingaben und deklarierte Ergebnisziele innerhalb der jeweiligen Wurzel zu und prüft beim Einsammeln auch auf außerhalb liegende Linkziele.
+
 ### Übertragung und Caches
 
 <a id="sp-04"></a>
@@ -950,6 +1005,12 @@ Die Tabelle verbindet jede Entscheidung mit ihrem Issue und ihrem Prüfschritt. 
 
 <a id="sp-04-05"></a>
 **SP-04.05 · Startgrenze gruppierter Arbeit.** Ein vor dem Fokuswechsel übertragener Block darf danach nur seine bereits begonnene, nachgewiesen nicht unterbrechbare Gruppe bis zur sicheren Grenze fortsetzen. Die Verzögerung des Fokuswechsels ist messbar.
+
+<a id="sp-04-06"></a>
+**SP-04.06 · Gigabyte-Dateien mit begrenztem Speicher streamen (V3).** ShardPacer überträgt einzelne Eingabe- und Ergebnisdateien auch oberhalb von 4 GiB in beiden Richtungen. Bytezahlen und Dateipositionen werden mit mindestens 64 Bit verarbeitet. Die Dateibytes fließen stückweise über einen Datenkanal der bestätigten SSH-Verbindung. JSON-Lines-Steuernachrichten enthalten Kennungen, Manifeste und Bestätigungen. Ein konfigurierbares Pufferbudget und eine begrenzte Zahl gleichzeitiger Transfers begrenzen den belegten Transferspeicher unabhängig von der Dateigröße. Tatsächlicher Speicherplatz und die konfigurierte Freiraumreserve gelten auch hier.
+
+<a id="sp-04-07"></a>
+**SP-04.07 · Unterbrochene Dateiübertragungen verifiziert fortsetzen (V3).** Bei einer Unterbrechung von Eingabe- oder Ergebnisübertragung setzt ShardPacer an den bereits gespeicherten und durch Prüfsumme bestätigten Teilen desselben Inhalts fort. Nur fehlende oder beschädigte Teile werden erneut übertragen. Vor der atomaren Veröffentlichung prüft der Empfänger Gesamtlänge und SHA-256. Ein Verbindungsabbruch beim Rücktransport eines beendeten Versuchs löst nur die erneute Datenzustellung mit derselben Versuchs-ID aus. Eine verlorene Bestätigung lässt sich erneut abrufen.
 
 <a id="sp-05"></a>
 **SP-05 · Ein SSH-Vorpuffer je Runner-Host.** Alle Slots eines Hosts teilen höchstens einen kommenden Block aus Nutzbytes und Manifest im Prozess-RAM. Die Reservierung zählt vom Transferbeginn bis zur Übergabe an einen zugeteilten Worker oder zum sicheren Verwerfen.
@@ -983,6 +1044,9 @@ Die Tabelle verbindet jede Entscheidung mit ihrem Issue und ihrem Prüfschritt. 
 
 <a id="sp-06-05"></a>
 **SP-06.05 · Unbenutzte Cache-Inhalte verdrängen.** Bei Platzmangel entfernt der Runner ausschließlich ungenutzte, rekonstruierbare ShardPacer-Objekte, die am längsten ungenutzten zuerst. Er prüft den freien Platz nach jeder Löschung und lässt eine weiterhin unmögliche Aufnahme warten.
+
+<a id="sp-06-06"></a>
+**SP-06.06 · Code-Cache für Eingaben und abgeschlossene Ausgaben gemeinsam nutzen (V3).** Der vorhandene persistente Disk-Code-Cache je Runner speichert neben Code-Snapshots auch unveränderliche Eingabe- und abgeschlossene Ergebnisobjekte. Objekte werden anhand von SHA-256 und Länge geprüft, atomar veröffentlicht und von allen Workern des Hosts gelesen. Liegt der identische, geprüfte Inhalt beim berechtigten Empfänger vor, werden nur die Manifestreferenzen übertragen. Ein gespeichertes Ergebnis kann als Eingabe eines späteren Auftrags dienen. Aktive Eingaben und die einzige Kopie eines noch unbestätigten Ergebnisses sind vor Verdrängung geschützt. Für den Abschluss zählt weiterhin die dauerhafte Übernahme auf dem Steuerungshost.
 
 <a id="sp-08"></a>
 **SP-08 · Snapshot-Bytecode an seinen Ursprung binden.** Ein Treffer für Snapshot-Bytecode setzt übereinstimmenden Quellinhalt, Snapshot, Pfadzuordnung, Python-Implementierung, Cache-Tag, Optimierungsmodus und relevante Umgebung voraus. Bei unklarer Bindung oder Beschädigung lädt Python die Quelle.
@@ -1099,6 +1163,9 @@ Die Tabelle verbindet jede Entscheidung mit ihrem Issue und ihrem Prüfschritt. 
 <a id="sp-11-07"></a>
 **SP-11.07 · Versuchsbestätigung und logischen Testabschluss unterscheiden.** Nur ein verwertbares Testergebnis mit seinen dauerhaften Pflichtartefakten erfüllt den logischen Test. Ein quittierter Abbruch oder Infrastrukturfehler beendet diesen Versuch. Der Server hält den logischen Test offen, solange das erforderliche Ergebnis noch aussteht und der Batch weiterläuft. Eine Wiederzustellung unter derselben Versuchs-ID ändert die Zählung nicht.
 
+<a id="sp-11-08"></a>
+**SP-11.08 · Prozess-Exitcode und Pflichtausgaben bestätigen (V3).** Exitcode 0 meldet den erfolgreichen Prozesslauf. ShardPacer bestätigt den Auftragserfolg erst, wenn zu jeder deklarierten Pflichtausgabe Pfad, Länge und SHA-256 aller zugehörigen Dateien geprüft und die Daten auf dem Steuerungshost dauerhaft übernommen sind. Eine fehlende Pflichtausgabe ergibt einen nachvollziehbaren Auftragsfehler. Ein regulärer Exitcode ungleich 0 ergibt einen fachlichen Fehlschlag mit unverändertem Exitcode und Diagnose. Die Statusdaten enthalten stdout und stderr. Eine Beendigung durch die Infrastruktur ist als eigener Versuchsausgang erkennbar.
+
 <a id="sp-13"></a>
 **SP-13 · Endzeit und Restdauer anzeigen.** Für jeden offenen Batch mit berechenbarer Prognose zeigt ShardPacer eine voraussichtliche Fertigstellungsuhrzeit und eine erwartete Restdauer.
 
@@ -1149,3 +1216,6 @@ Die Tabelle verbindet jede Entscheidung mit ihrem Issue und ihrem Prüfschritt. 
 
 <a id="sp-17-07"></a>
 **SP-17.07 · Phasen eines Versuchs korrelieren.** ShardPacer ordnet die Phasen seiner Ablaufspur über die Kennungen von Batch, Snapshot, Test, Versuch, Host, Worker und Block zu. Es misst lokale Intervalle mit monotonen Zeitstempeln. Für die Batchdauer zählt auf der Serveruhr die Zeit vom Eingang bis zur dauerhaften Bestätigung des letzten Pflichtresultats samt Pflichtartefakten. Überlappende Intervalle gehen einmal in die verstrichene Zeit ein.
+
+<a id="sp-17-08"></a>
+**SP-17.08 · Identität eines Skriptauftrags über Batches sichern (V3).** Die logische Identität einer Skripteinheit bindet Codequelle und vollständigen Snapshot, Adapter und Formatversion, die geordnete Argumentliste, die Eingabenamen mit ihren Inhaltsprüfsummen, die Pflichtausgaben und die aufgelöste Laufzeitumgebung. Private Versuchspfade und die Herkunft einer bytegleichen Eingabedatei beeinflussen die Identität nicht. Eine neue Einreichung mit neuer Request-ID bleibt ein eigener auszuführender Batch, auch wenn ihre Laufzeithistorie oder Datentransfers wiederverwendbar sind. Dieselbe Request-ID bindet die gesamte Einreichung einschließlich der Wiederholungs- und Parallelfreigaben.
