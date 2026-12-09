@@ -15,21 +15,29 @@ pre{overflow:auto;white-space:pre;background:#f2f5f6;padding:1rem;border-radius:
 @media(max-width:52rem){.layout{display:block}nav{position:static;max-height:none;padding:0 0 .8rem}nav details:not([open]){margin-bottom:.5rem}.frame{padding-top:1rem}main{padding:1rem}}
 @media(max-width:42rem){.register caption,.register tbody,.register tr,.register td{display:block}.register thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.register tr{border-top:1px solid var(--line);padding:.45rem 0}.register td{border:0;padding:.15rem 0}.register td::before{content:attr(data-label);display:block;font-size:.8rem;color:var(--sub);font-weight:650}}
 @media print{body{background:white;color:black}.layout{display:block}nav,.skip{display:none}.frame,main{padding:0;border:0}h2,h3,h4{break-after:avoid}.requirement{break-inside:avoid}a{color:inherit}}
-</style></head><body><a href="#inhalt" class="skip">Zum Inhalt</a><div class="frame"><header><h1>ShardPacer – Spezifikation</h1><p class="meta">143 Anforderungen · 97 geplante Abnahmekriterien</p></header><div class="layout"><nav aria-label="Inhaltsverzeichnis"><h2>Inhalt</h2><ol><li><a href="#artifact-53502d5345432d3443464a5a474142584a375339393441314e574b4a383053584b">Stand und Geltungsbereich</a></li><li><a href="#artifact-53502d5345432d344b3434475432483845585937563937484e5343543944333252">Allgemeine Anforderungen</a></li><li><a href="#artifact-53502d5345432d35353436444d4844434a4a4535354439563051524a464833344b">Steuerungsserver und Bedienung</a></li><li><a href="#artifact-53502d5345432d31394b5641355930453353505942534a36455243415732384430">Testausführung und Isolation</a></li><li><a href="#artifact-53502d5345432d334a4442454158384e39484733465a32565a3846524b57334841">Übertragung und Caches</a></li><li><a href="#artifact-53502d5345432d374a37585033535353395a475648444456513348564d57394a4a">Lernen und Scheduling</a></li><li><a href="#artifact-53502d5345432d32574436315730384647343754475a3047344841524d514a3843">Ergebnisse, Messdaten und Monitor</a></li><li><a href="#artifact-53502d5345432d345a374539485130353234415336384543504458463139503738">Konfiguration</a></li><li><a href="#artifact-53502d5345432d32414b423139544338384646514a475a5033574e4244525a5744">Akzeptanzkriterien und Testszenarien</a></li><li><a href="#artifact-53502d5345432d3041424737304152383259504e344539514d3636473241433830">Ziele, Begriffe, Schnittstelle und Umsetzungsrisiken</a></li><li><a href="#artifact-53502d5345432d30575a575859454a4448393648395a303658324330593539514b">Offene Implementierungsentscheidungen</a></li><li><a href="#artifact-53502d5345432d35423158564d395945363743395a51455a434141433148304441">Anforderungsregister</a></li></ol><p><a href="ShardPacer-Implementierungsplan.html">W/R/C-Implementierungsplan</a></p></nav><main id="inhalt"><a id="artifact-53502d444f432d37593833484638524b464b5451354237474d3436374835474e46"></a><div dir="auto"><a id="artifact-53502d5345432d3443464a5a474142584a375339393441314e574b4a383053584b"></a><h2>Stand und Geltungsbereich</h2>
+</style></head><body><a href="#inhalt" class="skip">Zum Inhalt</a><div class="frame"><header><h1>ShardPacer – Spezifikation</h1><p class="meta">147 Anforderungen · 100 geplante Abnahmekriterien</p></header><div class="layout"><nav aria-label="Inhaltsverzeichnis"><h2>Inhalt</h2><ol><li><a href="#artifact-53502d5345432d3443464a5a474142584a375339393441314e574b4a383053584b">Stand und Geltungsbereich</a></li><li><a href="#artifact-53502d5345432d344b3434475432483845585937563937484e5343543944333252">Allgemeine Anforderungen</a></li><li><a href="#artifact-53502d5345432d35353436444d4844434a4a4535354439563051524a464833344b">Steuerungsserver und Bedienung</a></li><li><a href="#artifact-53502d5345432d31394b5641355930453353505942534a36455243415732384430">Testausführung und Isolation</a></li><li><a href="#artifact-53502d5345432d334a4442454158384e39484733465a32565a3846524b57334841">Übertragung und Caches</a></li><li><a href="#artifact-53502d5345432d374a37585033535353395a475648444456513348564d57394a4a">Lernen und Scheduling</a></li><li><a href="#artifact-53502d5345432d32574436315730384647343754475a3047344841524d514a3843">Ergebnisse, Messdaten und Monitor</a></li><li><a href="#artifact-53502d5345432d345a374539485130353234415336384543504458463139503738">Konfiguration</a></li><li><a href="#artifact-53502d5345432d32414b423139544338384646514a475a5033574e4244525a5744">Akzeptanzkriterien und Testszenarien</a></li><li><a href="#artifact-53502d5345432d3041424737304152383259504e344539514d3636473241433830">Ziele, Begriffe, Schnittstelle und Umsetzungsrisiken</a></li><li><a href="#artifact-53502d5345432d30575a575859454a4448393648395a303658324330593539514b">Offene Implementierungsentscheidungen</a></li><li><a href="#artifact-53502d5345432d35423158564d395945363743395a51455a434141433148304441">Anforderungsregister</a></li></ol><p><a href="ShardPacer-Implementierungsplan.html">W/R/C-Implementierungsplan</a></p></nav><main id="inhalt"><a id="artifact-53502d444f432d37593833484638524b464b5451354237474d3436374835474e46"></a><div dir="auto"><a id="artifact-53502d5345432d3443464a5a474142584a375339393441314e574b4a383053584b"></a><h2>Stand und Geltungsbereich</h2>
 </div>
 <div dir="auto"><a id="artifact-53502d424c4f434b2d37413956454843373441564b594739534442454a303243364b44"></a>
 
-<p><strong>Stand 08.12.2026.</strong> ShardPacer verteilt Pytest-Batches nach ihrer live änderbaren Priorität auf geeignete Runner. Diese Spezifikation legt Ausführung, Laufzeitmessung, Ergebnisbestätigung und Produktabnahme fest.</p>
-<p><strong>Erste Version.</strong> Rust verteilt die Tests der zur Ausführung zugelassenen Batches über bestehende SSH-Verbindungen. Je Host dienen ein verifizierter Disk-Code-Cache und passende Python-Umgebungen mehreren Workern. Der Runner kann einen Transportblock in den Prozess-RAM vorladen. Jeder Versuch schreibt seine Testdateien in einen isolierten Disk-Arbeitsbereich ohne Größenbegrenzung durch ShardPacer. Für den letzten offenen Test auf einem langsamen Host ist höchstens eine zusätzliche Beschleunigungskopie je anderem geeigneten Host zulässig. (<a class="key" href="#sp-02-08">SP-02.08</a> · <a class="key" href="#sp-06-01">SP-06.01</a> · <a class="key" href="#sp-07">SP-07</a> · <a class="key" href="#sp-12">SP-12</a>)</p>
+<p><strong>Stand 09.12.2026.</strong> ShardPacer verteilt in Version 1 Batches mit Python-Tests nach ihrer live änderbaren Batch-Priorität auf geeignete Linux-Runner. Die Tests laufen mit Pytest. Diese Spezifikation legt Ausführung, Laufzeitmessung, Ergebnisbestätigung und Produktabnahme fest.</p>
+<p><strong>Erste Version.</strong> Steuerungshost und Runner verwenden Linux. Der in Rust implementierte Scheduler verteilt die Tests der zur Ausführung zugelassenen Batches über bestehende SSH-Verbindungen. Je Host dienen ein verifizierter Disk-Code-Cache und passende Python-Umgebungen mehreren Workern. Der Runner kann einen Transportblock in den Prozess-RAM vorladen. Jeder Versuch schreibt seine Testdateien in einen isolierten Disk-Arbeitsbereich ohne Größenbegrenzung durch ShardPacer. Für den letzten offenen Test auf einem langsamen Host ist höchstens eine zusätzliche Beschleunigungskopie je anderem geeigneten Host zulässig. (<a class="key" href="#sp-02-08">SP-02.08</a> · <a class="key" href="#sp-06-01">SP-06.01</a> · <a class="key" href="#sp-07">SP-07</a> · <a class="key" href="#sp-12">SP-12</a> · <a class="key" href="#sp-02-11">SP-02.11</a> · <a class="key" href="#sp-03-17">SP-03.17</a>)</p>
+<p>Der unterstützte Testaufruf in V1 ist Pytest. Auch ein gemischtes Repository kann seine vorhandenen Python-Tests einreichen. Android- und macOS-Integrationstests, Geräte, Emulatoren und eine Testmatrix für mehrere Zielplattformen liegen außerhalb des V1-Umfangs. (<a class="key" href="#sp-03">SP-03</a> · <a class="key" href="#sp-02-11">SP-02.11</a>)</p>
 <p>Zur ersten Version gehört die vollständige Kommandozeile <code>shardpacer</code> für Bedienung, Verwaltung und CI-Betrieb. CLI-Befehle und Beispiele (<code>#kommandozeile-cli</code>) (<a class="key" href="#sp-15">SP-15</a>)</p>
+<p><strong>Produktversionen.</strong> Version 1 umfasst Linux und Pytest. In Version 2 kommt mit Cargo der zweite produktive Testadapter hinzu. Ein gemischtes Repository kann ab V2 je Batch mit dem gewählten Adapter getestet werden. Die Werkzeuge zum Bauen und Ausführen stammen aus der jeweiligen Linux-Umgebung. (<a class="key" href="#sp-02-11">SP-02.11</a> · <a class="key" href="#sp-03-17">SP-03.17</a> · <a class="key" href="#sp-03-18">SP-03.18</a> · <a class="key" href="#sp-15-19">SP-15.19</a>)</p>
 </div>
+<a id="artifact-53502d424c4f434b2d314536395450524858475a515a33474847575635364b32484236"></a>
+
+<table class="register"><caption>Produktversionen</caption><thead><tr><th scope="col">ID</th><th scope="col">Produktversion</th><th scope="col">Ziel der Version</th></tr></thead><tbody>
+<tr id="sp-v-01"><td data-label="ID"><a id="artifact-53502d52454c2d314e353644525648574d4333585051485050443342414635434b"></a><a href="../spec/releases/SP-REL-1N56DRVHWMC3XPQHPPD3BAF5CK.json">SP-V-01</a></td><td data-label="Produktversion"><span dir="auto">Version 1</span></td><td data-label="Ziel der Version"><span dir="auto">Python-Tests mit Pytest auf Linux verteilen und den gemeinsamen Adaptervertrag abnehmen.</span></td></tr>
+<tr id="sp-v-02"><td data-label="ID"><a id="artifact-53502d52454c2d34515846324133355437345859365956505248594857364b3841"></a><a href="../spec/releases/SP-REL-4QXF2A35T74XY6YVPRHYHW6K8A.json">SP-V-02</a></td><td data-label="Produktversion"><span dir="auto">Version 2</span></td><td data-label="Ziel der Version"><span dir="auto">Python-Tests weiterhin unterstützen und zusätzlich Rust-Unit- und Integrationstests mit Cargo auf Linux verteilen.</span></td></tr>
+</tbody></table>
 <div dir="auto"><a id="artifact-53502d5345432d344b3434475432483845585937563937484e5343543944333252"></a><h2>Allgemeine Anforderungen</h2>
 </div>
 <div dir="auto"><a id="artifact-53502d5345432d31513034354241574b41484e445338424a5052454e46414d5a4b"></a><h3>Ziel</h3>
 </div>
 <div dir="auto"><a id="artifact-53502d424c4f434b2d36444b514258345441395837425654594731373443374a4a574b"></a>
 
-<p>ShardPacer ist ein eigenständiger Scheduler für verteilte Aufgaben. Ein <strong>Batch</strong> ist ein einzelner Testauftrag mit einer Sammlung von Tests für einen bestimmten Codestand und eine Laufzeitumgebung. <strong>Jeder Batch hat eine eigene, während des Betriebs änderbare Priorität.</strong> Der zentrale Server verteilt die Tests des vorrangigen Batches so, dass sein letztes erforderliches Ergebnis möglichst früh dauerhaft vorliegt. In seiner Endphase beginnen bereits frei werdende geeignete Worker mit dem nächsten Batch. Bereits laufende Versuche eines zuvor aktiven Batches dürfen beim Fokuswechsel geordnet auslaufen. Der erste Adapter unterstützt <strong>Pytest ab Version 9.0.0</strong> (unterstützte Hauptversion 9.x). ShardPacer erhält Produktcode, Testcode und die auszuführende Testauswahl und führt die Python-Tests auf geeigneten Hosts aus. <strong>Rust übernimmt das Scheduling und die gesamte Verteilung; pytest-xdist ist keine Abhängigkeit.</strong> Der Kern arbeitet mit generischen Aufgaben, sodass weitere Testframeworks und beliebige Rechenprozesse später ergänzt werden können. (<a class="key" href="#sp-01">SP-01</a> · <a class="key" href="#sp-01-09">SP-01.09</a> · <a class="key" href="#sp-02">SP-02</a> · <a class="key" href="#sp-03">SP-03</a> · <a class="key" href="#sp-03-05">SP-03.05</a>)</p>
+<p>ShardPacer ist ein eigenständiger Scheduler für verteilte Aufgaben. Ein <strong>Batch</strong> ist ein einzelner Testauftrag mit einer Sammlung von Tests für einen bestimmten Codestand und eine Laufzeitumgebung. <strong>Jeder Batch hat eine eigene, während des Betriebs änderbare Priorität.</strong> Der zentrale Server verteilt die Tests des vorrangigen Batches so, dass sein letztes erforderliches Ergebnis möglichst früh dauerhaft vorliegt. In seiner Endphase beginnen bereits frei werdende geeignete Worker mit dem nächsten Batch. Bereits laufende Versuche eines zuvor aktiven Batches dürfen beim Fokuswechsel geordnet auslaufen. Der einzige Produktadapter in Version 1 unterstützt <strong>Pytest ab Version 9.0.0</strong> (unterstützte Hauptversion 9.x). ShardPacer erhält Produktcode, Testcode und die auszuführende Testauswahl und führt die Python-Tests auf geeigneten Hosts aus. <strong>Rust übernimmt das Scheduling und die gesamte Verteilung; pytest-xdist ist keine Abhängigkeit.</strong> Der Kern arbeitet mit generischen Aufgaben, sodass weitere Testframeworks und beliebige Rechenprozesse später ergänzt werden können. (<a class="key" href="#sp-01">SP-01</a> · <a class="key" href="#sp-01-09">SP-01.09</a> · <a class="key" href="#sp-02">SP-02</a> · <a class="key" href="#sp-03">SP-03</a> · <a class="key" href="#sp-03-05">SP-03.05</a>)</p>
 <p>ShardPacer verfolgt drei aufeinander aufbauende Ziele:</p>
 <ol start="1"><li><p><strong>Ein Testauftrag hat Vorrang.</strong> Der offene, zugelassene Batch mit der höchsten Priorität wird zuerst bedient. Bei Gleichstand behält der führende Batch den Fokus, andernfalls entscheidet die ursprüngliche Eingangsfolge. Am Ende des führenden Auftrags können freie Ressourcen schon Tests des nächsten Auftrags ausführen. (<a class="key" href="#sp-01">SP-01</a> · <a class="key" href="#sp-01-03">SP-01.03</a> · <a class="key" href="#sp-01-09">SP-01.09</a> · <a class="key" href="#sp-z-01">SP-Z-01</a>)</p>
 </li>
@@ -43,7 +51,7 @@ pre{overflow:auto;white-space:pre;background:#f2f5f6;padding:1rem;border-radius:
 <a id="artifact-53502d424c4f434b2d33563237374435435231515a4a594b4543543631533637314e57"></a>
 
 <div dir="auto" lang="de-DE" id="sp-01" class="requirement"><a id="artifact-53502d5245512d3357485a5456544430574d37345359353330413547414a515145"></a><h4>SP-01 · Ein Testaufruf im Fokus</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Server bestimmt einen vorrangigen offenen Batch. Er erhält den ersten Zugriff auf geeignete freie Ressourcen. In seiner Endphase sind auf freien Ressourcen neue Starts nachfolgender Batches gemäß SP-01.09 zulässig. Ohne zugelassenen offenen Batch bleibt der Fokus leer.</p>
 <p class="trace">Abnahme <a href="#ak-54">AK-54</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a></p><p class="trace">Produktziel <a href="#sp-z-01">SP-Z-01</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d37594152314244314d4730353331314b57315247583154563659"></a><h3>Priorität und Ausführung eines Batches</h3>
@@ -77,55 +85,55 @@ pre{overflow:auto;white-space:pre;background:#f2f5f6;padding:1rem;border-radius:
 <a id="artifact-53502d424c4f434b2d314d3839574e3436573853504b515932433135514a525259524d"></a>
 
 <div dir="auto" lang="de-DE" id="sp-01-01" class="requirement"><a id="artifact-53502d5245512d305844544856483134525034304742375645364d4a5657393531"></a><h4>SP-01.01 · Getrennte Testaufrufe</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Jeder eigenständig angenommene Testauftrag erhält eine eigene Batch-ID und bindet seine Testauswahl, Codequelle, aufgelösten Snapshot und Umgebung. Auch Aufträge mit identischen Eingaben bleiben getrennt.</p>
 <p class="trace">Abnahme <a href="#ak-54">AK-54</a> · <a href="#ak-71">AK-71</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a></p></div>
 <a id="artifact-53502d424c4f434b2d35434854345354564b3042444851303031584a4443444d4a4334"></a>
 
 <div dir="auto" lang="de-DE" id="sp-01-02" class="requirement"><a id="artifact-53502d5245512d3632373646544248583746575745544139534d355741514a5646"></a><h4>SP-01.02 · Eigene Priorität je Batch</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Server speichert für jeden Batch eine eigene ganzzahlige Priorität. Sie wird bei der Einreichung gesetzt und beträgt ohne Angabe 0. Ein größerer Wert hat Vorrang.</p>
 <p class="trace">Abnahme <a href="#ak-54">AK-54</a> · <a href="#ak-55">AK-55</a> · <a href="#ak-56">AK-56</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a></p></div>
 <a id="artifact-53502d424c4f434b2d324d465a4e4a33585954345652345a4e46543632413746324856"></a>
 
 <div dir="auto" lang="de-DE" id="sp-01-03" class="requirement"><a id="artifact-53502d5245512d3644343148383152303150524b39585138353146365847425957"></a><h4>SP-01.03 · Gleichstand und Eingangsfolge</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Unter allen zugelassenen offenen Batches erhält derjenige mit der höchsten aktuellen Priorität den Fokus. Bei gleicher höchster Priorität bleibt der aktive Batch im Fokus. Gehört er nicht zu diesen Batches oder ist keiner aktiv, entscheidet deren älteste ursprüngliche Eingangsfolge.</p>
 <p class="trace">Abnahme <a href="#ak-55">AK-55</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a></p><p class="trace">Produktziel <a href="#sp-z-01">SP-Z-01</a></p></div>
 <a id="artifact-53502d424c4f434b2d3557374730334d46514d37335742393248524e58363950594e51"></a>
 
 <div dir="auto" lang="de-DE" id="sp-01-04" class="requirement"><a id="artifact-53502d5245512d344e474a383552375a36473332334256323334543141344d544d"></a><h4>SP-01.04 · Priorität im Betrieb ändern</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei laufendem Server lassen sich Prioritäten einzelner offener Batches anhand ihrer Batch-ID erhöhen und senken. Die bestätigte Änderung ist dauerhaft, gilt nur für diesen Batch und löst sofort eine Neubewertung aus. Ab dem Fokuswechsel erhält der nun vorrangige Batch zuerst Zugriff auf neue Zuteilungen.</p>
 <p class="trace">Abnahme <a href="#ak-56">AK-56</a> · <a href="#ak-73">AK-73</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a></p></div>
 <a id="artifact-53502d424c4f434b2d325343353650574e415736514e364e574354363059434d585336"></a>
 
 <div dir="auto" lang="de-DE" id="sp-01-05" class="requirement"><a id="artifact-53502d5245512d3452413953504238574b5a46383131473045525358504347444a"></a><h4>SP-01.05 · Begonnene Arbeit beim Fokuswechsel</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Begonnene Versuche laufen unter ihrer ursprünglichen Batch-ID bis zur sicheren Grenze weiter. Ihre Slots zählen bis zur Freigabe als belegt.</p>
 <p class="trace">Abnahme <a href="#ak-56">AK-56</a> · <a href="#ak-58">AK-58</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a></p></div>
 <a id="artifact-53502d424c4f434b2d324e4652514b515848574a514b5250505a544857475a46535047"></a>
 
 <div dir="auto" lang="de-DE" id="sp-01-06" class="requirement"><a id="artifact-53502d5245512d355842363438374d52475838344d423031315638395243394857"></a><h4>SP-01.06 · Unterbrochenen Batch fortsetzen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Ein zurückgestellter Batch behält seine bestätigten Ergebnisse, Messungen und ursprüngliche Eingangsfolge. Bei erneuter Startfreigabe plant der Server nur seine noch erforderliche Arbeit.</p>
 <p class="trace">Abnahme <a href="#ak-57">AK-57</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a></p></div>
 <a id="artifact-53502d424c4f434b2d365a41514e515a42485254515251563338364b4e4e314243455a"></a>
 
 <div dir="auto" lang="de-DE" id="sp-01-07" class="requirement"><a id="artifact-53502d5245512d373638454830573144433042543239543537313539383241594b"></a><h4>SP-01.07 · Alte Startfreigaben verwerfen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Unmittelbar vor jedem unabhängig startbaren Test und vor Beginn einer zwingend gemeinsam auszuführenden Gruppe erteilt der Server die Startfreigabe nach Prüfung von Batch-Rangfolge, Slot sowie aktueller Fokus- und Plangeneration. Das gilt auch in einer fortgeführten Session. Die Gruppenfreigabe gilt bis zur sicheren Grenze des begonnenen Verbunds. Nur die aktuell zulässige Zuteilung berechtigt zum Start. Veraltete Reservierungen und bereits gepufferte Pakete verleihen kein Startrecht.</p>
 <p class="trace">Abnahme <a href="#ak-31">AK-31</a> · <a href="#ak-58">AK-58</a> · <a href="#ak-88">AK-88</a> · <a href="#ak-89">AK-89</a> · <a href="#ak-91">AK-91</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p><p class="trace">Produktziel <a href="#sp-z-01">SP-Z-01</a></p></div>
 <a id="artifact-53502d424c4f434b2d363545393545414a325352504753465032473330474b30384134"></a>
 
 <div dir="auto" lang="de-DE" id="sp-01-08" class="requirement"><a id="artifact-53502d5245512d3453324138503656585a33433430334247393256314b51344358"></a><h4>SP-01.08 · Blockierten Fokus beibehalten</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Vor seiner Endphase behält ein blockierter vorrangiger Batch seinen Platz. Eine vorübergehende Blockade allein gibt nachfolgende Batches nicht zur Ausführung frei. Der Wartegrund ist sichtbar.</p>
 <p class="trace">Abnahme <a href="#ak-54">AK-54</a> · <a href="#ak-61">AK-61</a> · <a href="#ak-91">AK-91</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-10">10</a></p></div>
 <a id="artifact-53502d424c4f434b2d344246314e475a4434433057565734324342454746454b473037"></a>
 
 <div dir="auto" lang="de-DE" id="sp-01-09" class="requirement"><a id="artifact-53502d5245512d365a504d4a5a434d594d39334a395a513531334247354a393453"></a><h4>SP-01.09 · Freie Ressourcen am Batch-Ende an den nächsten Batch vergeben</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die Endphase des vorrangigen Batches beginnt, wenn jede noch benötigte, selbstständig zuteilbare Ausführungseinheit bereits läuft oder ihre Pflichtdaten zur dauerhaften Übernahme vorliegen. Ein tatsächlich gestarteter unteilbarer Verbund bindet auch seine späteren Mitglieder. Bloß reservierte oder vorgeladene Einheiten bleiben wartend. Pro freiem, geeignetem Slot hat sinnvolle Arbeit für den vorrangigen Batch einschließlich einer zulässigen schnelleren Endkopie Vorrang. Andernfalls startet dort der nächste offene Batch nach Rangfolge schon vor dem Abschluss des Vorgängers.</p>
 <p class="trace">Abnahme <a href="#ak-61">AK-61</a> · <a href="#ak-80">AK-80</a> · <a href="#ak-90">AK-90</a> · <a href="#ak-91">AK-91</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-10">10</a></p><p class="trace">Produktziel <a href="#sp-z-01">SP-Z-01</a></p><p class="trace">Umsetzungsrisiko <a href="#sp-r-01">SP-R-01</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d344258414253344b514d5435365157453353393736415a303548"></a><h3>Ausführungsmodell der ersten Version</h3>
@@ -153,7 +161,7 @@ pre{overflow:auto;white-space:pre;background:#f2f5f6;padding:1rem;border-radius:
 </li>
 <li><p>Der Server nimmt jeden Batch direkt an, speichert dessen Priorität und bestimmt die Rangfolge für Zuteilungen einschließlich des vorgezogenen Starts in der Endphase. Er berücksichtigt die belegten Slots aller Aufträge und speichert Ergebnisse und Messwerte dauerhaft. (<a class="key" href="#sp-01">SP-01</a> · <a class="key" href="#sp-01-02">SP-01.02</a> · <a class="key" href="#sp-02">SP-02</a>)</p>
 </li>
-<li><p>Ein geeigneter Rechner kann unabhängig vom Hardwaremodell als Runner registriert werden. Sein SSH-Ziel muss erreichbar sein und das Zielkonto den öffentlichen Schlüssel des Steuerungsservers zulassen. Der Server initiiert jede Verbindung per SSH-Public-Key-Authentifizierung ohne interaktive Eingabe und prüft den registrierten Hostschlüssel. Passwort- und interaktive Anmeldung sind ausgeschlossen. (<a class="key" href="#sp-02-02">SP-02.02</a> · <a class="key" href="#sp-02-03">SP-02.03</a>)</p>
+<li><p>Ein geeigneter Linux-Rechner kann unabhängig vom Hardwaremodell als Runner registriert werden. Sein SSH-Ziel muss erreichbar sein und das Zielkonto den öffentlichen Schlüssel des Steuerungsservers zulassen. Der Server initiiert jede Verbindung per SSH-Public-Key-Authentifizierung ohne interaktive Eingabe und prüft den registrierten Hostschlüssel. Passwort- und interaktive Anmeldung sind ausgeschlossen. (<a class="key" href="#sp-02-02">SP-02.02</a> · <a class="key" href="#sp-02-03">SP-02.03</a> · <a class="key" href="#sp-02-11">SP-02.11</a>)</p>
 </li>
 <li><p>Ein während des Betriebs neu registrierter Runner kann sofort am laufenden Batch mitarbeiten. Nach erfolgreicher SSH-Anmeldung und Hostschlüsselprüfung berücksichtigt der Scheduler seine freien, geeigneten Slots bei der nächsten Zuteilung. Bestehende Versuche laufen weiter. (<a class="key" href="#sp-02-09">SP-02.09</a>)</p>
 </li>
@@ -174,69 +182,75 @@ pre{overflow:auto;white-space:pre;background:#f2f5f6;padding:1rem;border-radius:
 <a id="artifact-53502d424c4f434b2d364852334731443553523138464b43384636344359544a514731"></a>
 
 <div dir="auto" lang="de-DE" id="sp-02" class="requirement"><a id="artifact-53502d5245512d3630474344485241545141475a50315335365150414a41534146"></a><h4>SP-02 · Ein zentraler Steuerungsserver</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Ein einziger Steuerungsserver nimmt Testaufträge direkt als Batches entgegen und verwaltet eine gemeinsame Warteschlange aller zugelassenen Batches.</p>
 <p class="trace">Abnahme <a href="#ak-54">AK-54</a> · <a href="#ak-71">AK-71</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a></p></div>
 <a id="artifact-53502d424c4f434b2d32305250313336504156453839465157453752564b35444d5130"></a>
 
 <div dir="auto" lang="de-DE" id="sp-02-01" class="requirement"><a id="artifact-53502d5245512d374e30593348585046524a425754463050335a3638375a5a4647"></a><h4>SP-02.01 · Dauerhafte Steuerungsdaten in SQLite 3</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Steuerungsserver speichert Versuche, Ergebnisse, Artefaktzuordnungen, Bestätigungszustände und Laufzeitmessungen dauerhaft in SQLite 3 auf dem Steuerungshost.</p>
 <p class="trace">Abnahme <a href="#ak-76">AK-76</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-01">01</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-0A4VDWE6MQAFW54WWDE8Q7RC43.json">SP-DEC-01</a></p></div>
 <a id="artifact-53502d424c4f434b2d36303341343034445731474e57545853324d3650354239504730"></a>
 
 <div dir="auto" lang="de-DE" id="sp-02-02" class="requirement"><a id="artifact-53502d5245512d355a504b43345850515a303339364d485737303247423450584d"></a><h4>SP-02.02 · Unbeaufsichtigte SSH-Anmeldung</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Server kann sich an jedem geeigneten, als Runner registrierten Rechner per SSH-Public-Key-Authentifizierung ohne interaktive Eingabe anmelden, wenn das SSH-Ziel erreichbar ist und das Zielkonto den öffentlichen Schlüssel des Servers zulässt. Passwort- und interaktive Anmeldung sind ausgeschlossen.</p>
 <p class="trace">Abnahme <a href="#ak-75">AK-75</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a></p></div>
 <a id="artifact-53502d424c4f434b2d355036534b354e39395948573945444853334d39303351473639"></a>
 
 <div dir="auto" lang="de-DE" id="sp-02-03" class="requirement"><a id="artifact-53502d5245512d36413234473442445a3842475642475735324a324b4238303939"></a><h4>SP-02.03 · Registrierten SSH-Hostschlüssel prüfen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Server prüft den SSH-Hostschlüssel eines Runners gegen den registrierten Schlüssel, bevor er ihm Arbeit überträgt.</p>
 <p class="trace">Abnahme <a href="#ak-75">AK-75</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a></p></div>
 <a id="artifact-53502d424c4f434b2d374d3843334657364e505a353946375653353858304731325459"></a>
 
 <div dir="auto" lang="de-DE" id="sp-02-04" class="requirement"><a id="artifact-53502d5245512d3653385759455a5039473548323648355648595a583847344651"></a><h4>SP-02.04 · SSH-Verbindungen wiederverwenden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Server verwendet die authentifizierte SSH-Verbindung eines Runners für weitere Übertragungen wieder.</p>
 <p class="trace">Abnahme <a href="#ak-27">AK-27</a> · <a href="#ak-75">AK-75</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a></p></div>
 <a id="artifact-53502d424c4f434b2d32473047414b543448474142524e4e4a324d5a4a43364a5a3357"></a>
 
 <div dir="auto" lang="de-DE" id="sp-02-05" class="requirement"><a id="artifact-53502d5245512d31594e4d51304339364447574b3051414435324235433358414a"></a><h4>SP-02.05 · Gemeinsames Slotlimit eines Hosts</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Das wirksame Worker-Limit eines Hosts gilt für alle gleichzeitig belegten Slots. Reguläre, Lern- und Beschleunigungsversuche zählen mit. Während einer exklusiven Kalibrierreihe ist das Kandidatenlimit gemäß SP-14.04 wirksam.</p>
 <p class="trace">Abnahme <a href="#ak-09">AK-09</a> · <a href="#ak-97">AK-97</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a></p><p class="trace">Umsetzungsrisiko <a href="#sp-r-03">SP-R-03</a></p></div>
 <a id="artifact-53502d424c4f434b2d335946464857524443474d525a5236595a473734324532303037"></a>
 
 <div dir="auto" lang="de-DE" id="sp-02-06" class="requirement"><a id="artifact-53502d5245512d35514d3453565941414642425945515742575738364454353550"></a><h4>SP-02.06 · Slotlimit im Betrieb senken</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Ein geändertes Slotlimit gilt sofort für neue Starts. Beim Absenken laufen bestehende Versuche aus. Neue Starts warten, bis wieder Kapazität unter dem Limit frei ist.</p>
 <p class="trace">Abnahme <a href="#ak-09">AK-09</a> · <a href="#ak-73">AK-73</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a></p></div>
 <a id="artifact-53502d424c4f434b2d3432575a44505834444e5a44534439475a4d5944574648485442"></a>
 
 <div dir="auto" lang="de-DE" id="sp-02-07" class="requirement"><a id="artifact-53502d5245512d3159374d443458513452344533314b48354858375451544a4453"></a><h4>SP-02.07 · Steuerungshost als Runner</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Steuerungshost kann über SSH als gewöhnlicher Runner mit denselben Regeln für Kapazität, Ausführung und Bereinigung registriert werden.</p>
 <p class="trace">Abnahme <a href="#ak-75">AK-75</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a></p></div>
 <a id="artifact-53502d424c4f434b2d36344b43345051464a43415a5759304a42363051314248423858"></a>
 
 <div dir="auto" lang="de-DE" id="sp-02-08" class="requirement"><a id="artifact-53502d5245512d3130534b394541374535503641455945464b4859524151365a59"></a><h4>SP-02.08 · Verteilung in Rust</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der zentrale Server, Scheduler, Dispatcher, SSH-Transport und die Runner-Steuerung sind in Rust implementiert. Die Verteilungsentscheidung liegt beim Rust-Scheduler.</p>
 <p class="trace">Abnahme <a href="#ak-21">AK-21</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p></div>
 <a id="artifact-53502d424c4f434b2d35335250364847464e3038484e41344356375441373844483750"></a>
 
 <div dir="auto" lang="de-DE" id="sp-02-09" class="requirement"><a id="artifact-53502d5245512d3338344d48565032514634473944414a4233354e335848335a56"></a><h4>SP-02.09 · Runner während eines laufenden Batches hinzufügen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Während ein Batch läuft, kann der Bediener einen weiteren Runner mit runner add registrieren. Sobald SSH-Anmeldung und Hostschlüsselprüfung erfolgreich sind, berücksichtigt der Scheduler die freien, geeigneten Slots des Runners bei der nächsten Zuteilung nach der geltenden Batch-Rangfolge. Hat nur dieser Runner einen freien, geeigneten Slot für einen startbereiten Test des vorrangigen Batches, startet der Test dort unter derselben Batch-ID. Dafür sind weder ein Neustart des Steuerungsservers noch eine erneute Einreichung nötig. Bereits laufende Versuche laufen unter ihrer bisherigen Versuchs-ID weiter.</p>
 <p class="trace">Abnahme <a href="#ak-82">AK-82</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a></p></div>
 <a id="artifact-53502d424c4f434b2d3151353656335152334559424459583831423956353836445346"></a>
 
 <div dir="auto" lang="de-DE" id="sp-02-10" class="requirement"><a id="artifact-53502d5245512d3452585235544156323844324431413658585a44574a4646464b"></a><h4>SP-02.10 · Runner geordnet aus der Verteilung nehmen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Mit der bestätigten Abmeldung speichert der Server den Zustand draining und entzieht dem Host alle unbegonnenen Startrechte. Auch eine offene Session erhält keine weitere Freigabe für einen unabhängigen Test. Ein begonnener unteilbarer Verbund erreicht seine sichere Grenze. Ergebnisse, Einzelbestätigungen und Bereinigung werden unter den bisherigen Kennungen auch nach Wiederverbindung abgeschlossen. Erst nach Freigabe aller Belegungen endet die Abmeldung.</p>
 <p class="trace">Abnahme <a href="#ak-95">AK-95</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p><p class="trace">Umsetzungsrisiko <a href="#sp-r-01">SP-R-01</a></p></div>
+<a id="artifact-53502d424c4f434b2d3757434a314353574358474a30524434334d5346454752594b52"></a>
+
+<div dir="auto" lang="de-DE" id="sp-02-11" class="requirement"><a id="artifact-53502d5245512d3245374737524a39433943464d4644354151534e305a37365433"></a><h4>SP-02.11 · Linux als Plattform für Steuerung und Runner</h4>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
+<p>Version 1 unterstützt Linux als Betriebssystem für den Steuerungsserver und die Runner. Jeder produktive Testaufruf wird auf einem geeigneten Linux-Runner ausgeführt.</p>
+<p class="trace">Abnahme <a href="#ak-98">AK-98</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-0DSCBX8TPN05HN62YWHQJ9PP3N.json">SP-DEC-06</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d34475a473747424e4b574852374d453453434142344d444d304b"></a><h3>Kommandozeile (CLI)</h3>
 </div>
 <div dir="auto"><a id="artifact-53502d424c4f434b2d304a37365354395a455a5337365639414d5257364752484b4854"></a>
@@ -262,56 +276,63 @@ pre{overflow:auto;white-space:pre;background:#f2f5f6;padding:1rem;border-radius:
 <a id="artifact-53502d424c4f434b2d33524844504a444b325430364e484537384631584a443142534e"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-01" class="requirement"><a id="artifact-53502d5245512d36595931364436303933384238584b50464a3833464635565645"></a><h5>SP-15.01 · Steuerungsdienst per CLI betreiben</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die CLI kann den zentralen Dienst starten, seinen Zustand abfragen und ihn geordnet stoppen. Nach dem Wiederanlauf bleiben angenommene Aufrufe und bestätigte Ergebnisse abrufbar.</p>
 <p class="trace">Abnahme <a href="#ak-70">AK-70</a> · <a href="#ak-76">AK-76</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <a id="artifact-53502d424c4f434b2d34484a57334a5a44513031304138364a4a304e4d31364e574751"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-02" class="requirement"><a id="artifact-53502d5245512d315a46414b525433343642584353474b44504a3034375048425a"></a><h5>SP-15.02 · Batch-Priorität per CLI bedienen</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Mit batch submit --priority WERT lässt sich die Anfangspriorität angeben. batch set-priority BATCH WERT ändert die Priorität eines offenen Batches anhand seiner ID. batch show BATCH und die JSON-Ausgabe liefern den zuletzt bestätigten Wert im Feld batch_priority.</p>
 <p class="trace">Abnahme <a href="#ak-70">AK-70</a> · <a href="#ak-73">AK-73</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <a id="artifact-53502d424c4f434b2d3552373337595453304341524435415757454e50563151365045"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-03" class="requirement"><a id="artifact-53502d5245512d323447315a5132453042464e4a48585958364d56515841334753"></a><h5>SP-15.03 · Runner per CLI verwalten</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die CLI kann Runner mit SSH-Ziel und Slots registrieren, anzeigen, prüfen, umkonfigurieren und abmelden. Bei der Abmeldung enden neue Zuteilungen. Laufende Arbeit wird geordnet abgeschlossen. Die bestätigte Abmeldung und ihre sichere Fertigstellung folgen SP-02.10.</p>
 <p class="trace">Abnahme <a href="#ak-70">AK-70</a> · <a href="#ak-73">AK-73</a> · <a href="#ak-95">AK-95</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <a id="artifact-53502d424c4f434b2d3141425a375142334e305034485839374e563858475837565245"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-14" class="requirement"><a id="artifact-53502d5245512d3438393138374537414e53575a544d534237465058473934485a"></a><h5>SP-15.14 · Ergebnisse und Versuchshistorie abrufen</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die CLI kann Ergebnisse, einzelne Versuche, Logs, Pflichtartefakte und Laufzeitwerte nach ihrer Zuordnung am zentralen Server abrufen. Eine Abfrage erhält den tatsächlich gespeicherten Zustand. Über timing remeasure kann der Bediener die einmalige Nachmessung nach SP-09.08 vormerken.</p>
 <p class="trace">Abnahme <a href="#ak-17">AK-17</a> · <a href="#ak-70">AK-70</a> · <a href="#ak-74">AK-74</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <a id="artifact-53502d424c4f434b2d3537463831595846475345583845474b504d5a35393352595134"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-15" class="requirement"><a id="artifact-53502d5245512d3654484e30354e363943443059334b355a3956583154585a4552"></a><h5>SP-15.15 · Konfiguration per CLI verwalten</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die CLI zeigt gültige Einstellungen und wirksame Werte und wendet zulässige Änderungen mit dem dokumentierten Konfigurationsbefehl an.</p>
 <p class="trace">Abnahme <a href="#ak-70">AK-70</a> · <a href="#ak-73">AK-73</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <a id="artifact-53502d424c4f434b2d36363456514a5a385a34455646485458525a4e355a563851334e"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-16" class="requirement"><a id="artifact-53502d5245512d333043483330453646584253433437503454434b4b4a30595054"></a><h5>SP-15.16 · Kalibrierung per CLI bedienen</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die CLI startet eine Kalibrierreihe für Host, Snapshot, Umgebung, Testliste und Workerzahlen, zeigt ihre Ergebnisse und das wirksame Limit an und kann die Reihe über calibration cancel ID geordnet abbrechen.</p>
 <p class="trace">Abnahme <a href="#ak-10">AK-10</a> · <a href="#ak-73">AK-73</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <a id="artifact-53502d424c4f434b2d3147365830444a463741363957474e58353547304a5046434343"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-17" class="requirement"><a id="artifact-53502d5245512d335738484a41434838354359454536323233594a323645573230"></a><h5>SP-15.17 · Optionale Testgruppen beim Einreichen angeben</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Aufrufer kann jeder Testauswahl bei batch submit optional Gruppen aus vollständigen Pytest-Node-IDs mitgeben. Die Gruppenvorgaben gelten nur für diesen Batch. Die CLI unterstützt die wiederholbare Option --group und für große Listen --groups-from DATEI. Beide Formen sind ohne Datei im getesteten Repository nutzbar.</p>
 <p class="trace">Abnahme <a href="#ak-84">AK-84</a> · <a href="#ak-86">AK-86</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <a id="artifact-53502d424c4f434b2d374a5432564831564e305653593851303532525234444850515a"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-18" class="requirement"><a id="artifact-53502d5245512d3742484d3232505a43533346435151345454314e374d31394838"></a><h5>SP-15.18 · Gesamte Testauswahl als einen Pytest-Aufruf einreichen</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei jeder Auswahlform kann der Aufrufer mit --single-session alle ausgewählten Tests zu einer verbindlichen Ausführungseinheit zusammenfassen. Ein geeigneter Runner führt sie in der regulären Collection-Reihenfolge in einem Pytest-Aufruf mit gemeinsamem Fixture-Zustand aus. Die Vorgabe gehört zu den ursprünglichen Daten der Request-ID. Jeder Test behält seine eigenen Ergebnisse und Zeiten.</p>
 <p class="trace">Abnahme <a href="#ak-94">AK-94</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
+<a id="artifact-53502d424c4f434b2d363335594a575243454b314e3457435046424444464332463359"></a>
+
+<div dir="auto" lang="de-DE" id="sp-15-19" class="requirement"><a id="artifact-53502d5245512d30585751535945415139583735384b5254593758503152535659"></a><h5>SP-15.19 · Testadapter beim Einreichen auswählen (V2)</h5>
+<p class="meta">Muss · <a href="#sp-v-02">Version 2</a></p>
+<p>In Version 2 können test list und batch submit mit --adapter cargo die Rust-Tests des gewählten Stands adressieren. Ohne Adapteroption gilt weiterhin Pytest. Der Server bindet die gewählte Adapterkennung an den Batch und seine Request-ID, auch wenn dieselbe Codequelle Python- und Rust-Tests enthält.</p>
+<p class="trace">Abnahme <a href="#ak-100">AK-100</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-16">16</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-0DSCBX8TPN05HN62YWHQJ9PP3N.json">SP-DEC-06</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d344d4750324252505843444853464444353442575435415a4d33"></a><h4>Einreichen und im Skript auf den Abschluss warten</h4>
 </div>
 <div dir="auto"><a id="artifact-53502d424c4f434b2d364233354e4a5841415736354139503554335a414e564750454a"></a>
 
 <p><code>batch submit</code> erwartet eine von drei Auswahlformen. <code>--all</code> wählt die vollständige Testsuite des Snapshots. Mit dem wiederholbaren <code>--test NODE-ID</code> lassen sich einzelne Tests angeben. <code>--tests-from DATEI</code> liest eine UTF-8-Liste mit einer vollständigen Node-ID pro Zeile. <code>--tests-from -</code> liest dasselbe Format von der Standardeingabe. Die Textausgabe von <code>test list</code> liefert dieses Zeilenformat. So lassen sich auch Aufrufe mit Zehntausenden Tests ohne einzelne Shell-Argumente pro Test einreichen. Der Server gibt den Batch erst frei, wenn Auswahl und optionale Gruppenvorgaben vollständig übermittelt und geprüft sind. Ergibt die vollständig eingelesene oder per Collection aufgelöste Auswahl null Tests, weist der Server den Aufruf mit Exitcode 2 ab. Es entsteht kein startbarer Batch. (<a class="key" href="#sp-15-04">SP-15.04</a> · <a class="key" href="#sp-15-05">SP-15.05</a>)</p>
+<p><strong>Adapterwahl ab Version 2.</strong> Für ein Cargo-Projekt wählen <code>shardpacer test list --adapter cargo</code> und <code>shardpacer batch submit --adapter cargo</code> den Rust-Adapter mit den üblichen Angaben zu Codequelle, Snapshot und Umgebung. Der Aufrufer kann die gelisteten Auswahlkennungen weiterreichen. Paket, Testziel und vollständiger Testname unterscheiden gleichnamige Tests. Für die Vorbereitung und Laufzeitmessungen zählt die passende Kombination aus Codestand, Toolchain, Zielarchitektur und Buildkonfiguration. Ohne Adapteroption gilt auch in V2 Pytest. (<a class="key" href="#sp-03-18">SP-03.18</a> · <a class="key" href="#sp-15-19">SP-15.19</a> · <a class="key" href="#sp-17-06">SP-17.06</a>)</p>
 <p>Bei <code>--all</code> erhält die Ermittlung eine <code>collection_id</code>. Scheitert ein Modul oder Plugin vor der Batchannahme, liefert <code>submit</code> für die abgewiesene Auswahl Exitcode 2 und die Collection-Diagnose. Auch bereits gefundene Tests werden verworfen. Ein angegebener Request-Schlüssel bleibt für einen korrigierten Auftrag frei. Eine bereits gebundene identische Einreichung liefert weiterhin den zuvor angenommenen Batch. (<a class="key" href="#sp-03-16">SP-03.16</a> · <a class="key" href="#sp-15-05">SP-15.05</a> · <a class="key" href="#sp-15-06">SP-15.06</a>)</p>
 <p><strong>Optionale Testgruppen.</strong> Zu jeder der drei Auswahlformen kann <code>--group NODE-ID [NODE-ID ...]</code> wiederholt werden. Jede Option bildet eine Gruppe. Jede Node-ID ist ein eigenes Argument. Für viele Gruppen liest <code>--groups-from DATEI</code> ein UTF-8-JSON-Array aus nichtleeren Arrays vollständiger Node-IDs. Die Datei darf außerhalb des Checkouts liegen. Ihre Inhalte und direkt angegebene Gruppen ergänzen sich. Ohne Gruppenoptionen und ohne <code>--single-session</code> gilt die normale Verteilung. (<a class="key" href="#sp-15-17">SP-15.17</a> · <a class="key" href="#sp-03-14">SP-03.14</a>)</p>
 <p><strong>Gesamte Auswahl zusammen ausführen.</strong> <code>--single-session</code> bindet die gewählte Sammlung an einen regulären Pytest-Aufruf. Das gilt für <code>--all</code>, <code>--test</code> und <code>--tests-from</code>, auch über mehrere Transportlieferungen. Zusätzliche Gruppenangaben werden wie üblich validiert. Der Schalter ist Teil des Auftragsvergleichs für die Request-ID. Zwei Tests mit gemeinsam genutzten Daten in einem externen Dienst können so zusammen laufen. <code>shardpacer batch submit --repo demo --snapshot HEAD --env pytests --all --single-session</code>. (<a class="key" href="#sp-15-18">SP-15.18</a> · <a class="key" href="#sp-03-13">SP-03.13</a>)</p>
@@ -330,49 +351,49 @@ shardpacer --json batch results "$batch_id"
 <a id="artifact-53502d424c4f434b2d304d4a4a44314d514441353148325133445a5642305159444530"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-04" class="requirement"><a id="artifact-53502d5245512d314248434253314a4843443957363544513351414654424d4545"></a><h5>SP-15.04 · Testauswahl vollständig und skalierbar übergeben</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>batch submit akzeptiert die vollständige Collection, wiederholbare einzelne Node-IDs oder eine UTF-8-Liste aus Datei oder Standardeingabe. Zwei getrennte Aufrufe mit je 30.000 Node-IDs behalten ihre jeweilige Auswahl.</p>
 <p class="trace">Abnahme <a href="#ak-70">AK-70</a> · <a href="#ak-71">AK-71</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <a id="artifact-53502d424c4f434b2d3032324d47465a483736534e50425456574a4752564535474b35"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-05" class="requirement"><a id="artifact-53502d5245512d374e564e533835393641424a504e4b5853594157333639584337"></a><h5>SP-15.05 · Nur vollständige, nichtleere Aufrufe annehmen</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Server gibt den Batch erst nach vollständig übermittelter und erfolgreich aufgelöster Auswahl frei. Eine leere Auswahl, fehlerhafte Gruppenvorgaben und ein Collection-Fehler der übergebenen Auswahl führen zur atomaren Ablehnung mit Exitcode 2. Weder ein abgebrochener Upload noch eine teilweise erfolgreiche Collection hinterlassen einen startbaren Teilbatch.</p>
 <p class="trace">Abnahme <a href="#ak-71">AK-71</a> · <a href="#ak-72">AK-72</a> · <a href="#ak-86">AK-86</a> · <a href="#ak-93">AK-93</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a></p></div>
 <a id="artifact-53502d424c4f434b2d3754414654334e363453353544374d45465238564a4841564733"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-06" class="requirement"><a id="artifact-53502d5245512d374a48584e355847425653444d574e343851313147385a353843"></a><h5>SP-15.06 · Einreichung mit Request-ID wiederholen</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Eine Request-ID bindet je angegebener Codequelle atomar genau einen vollständigen Auftrag samt Batch-ID, Auswahl, zusammengefassten Benutzervorgaben für Testgruppen, Einzelaufruf-Option, ursprünglicher Einreichpriorität und ursprünglich aufgelöstem Snapshot. Auch nach Live-Prioritätsänderung oder Branch-Wechsel erhält eine identische Wiederholung dieselbe Batch-ID und die gespeicherte Auswahl.</p>
 <p class="trace">Abnahme <a href="#ak-72">AK-72</a> · <a href="#ak-86">AK-86</a> · <a href="#ak-93">AK-93</a> · <a href="#ak-94">AK-94</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a></p></div>
 <a id="artifact-53502d424c4f434b2d3359424831434754444433544d38565254544e4251353454334b"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-07" class="requirement"><a id="artifact-53502d5245512d34454430423339354335425741414b35594e33394e354a334248"></a><h5>SP-15.07 · Abweichenden Auftrag unter gleicher Request-ID ablehnen</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Unterscheiden sich ursprüngliche Auftragsdaten einschließlich Testgruppen, Einzelaufruf-Option oder Einreichpriorität bei Wiederverwendung einer gebundenen Request-ID, weist der Server die Einreichung mit Exitcode 2 ab. Der bereits angenommene Auftrag bleibt erhalten.</p>
-<p class="trace">Abnahme <a href="#ak-72">AK-72</a> · <a href="#ak-86">AK-86</a> · <a href="#ak-94">AK-94</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a></p></div>
+<p class="trace">Abnahme <a href="#ak-72">AK-72</a> · <a href="#ak-86">AK-86</a> · <a href="#ak-94">AK-94</a> · <a href="#ak-100">AK-100</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a></p></div>
 <a id="artifact-53502d424c4f434b2d3551584848355830454d4b365a35444750463947334d4d354354"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-08" class="requirement"><a id="artifact-53502d5245512d3658375231425438364234473037355a37565753503641465242"></a><h5>SP-15.08 · Batch-ID nach dauerhafter Annahme ausgeben</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Nach dauerhafter Annahme gibt batch submit im Textmodus allein die Batch-ID und in der JSON-Ausgabe das Feld batch_id zurück. Der angenommene Batch läuft unabhängig vom Client weiter.</p>
 <p class="trace">Abnahme <a href="#ak-70">AK-70</a> · <a href="#ak-72">AK-72</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <a id="artifact-53502d424c4f434b2d344b514637545a484e4a364d31574436374d45484e4836395a34"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-09" class="requirement"><a id="artifact-53502d5245512d3152334a5a48475633484e364746514e30343748465a48485338"></a><h5>SP-15.09 · Ersten dauerhaften Batch-Endzustand erhalten</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei konkurrierendem regulärem Abschluss, bestätigtem Abbruch oder endgültigem Infrastrukturfehler entscheidet der erste dauerhaft festgeschriebene Endzustand. Beim regulären Abschluss wird der Ausgang mit dem letzten Pflichtresultat im selben Transaktionsschritt festgeschrieben.</p>
 <p class="trace">Abnahme <a href="#ak-74">AK-74</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <a id="artifact-53502d424c4f434b2d3444503045344635414a5050303651315737544b5a4b53423759"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-10" class="requirement"><a id="artifact-53502d5245512d32354a3652523652355130475337464238305431544254434153"></a><h5>SP-15.10 · Unterbrochenes Warten wiederaufnehmen</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Vorübergehender Verbindungsverlust, fehlender Fokus, belegte Slots und ausstehende Bestätigung halten den Batch offen. Ein Client kann das Warten mit derselben Batch-ID fortsetzen und erhält den gespeicherten Zustand.</p>
 <p class="trace">Abnahme <a href="#ak-74">AK-74</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <a id="artifact-53502d424c4f434b2d364e3632484733424359434b34454b414e4b5641354a48585351"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-11" class="requirement"><a id="artifact-53502d5245512d37445333304a573158453146345a4243394d563945415338504b"></a><h5>SP-15.11 · Neue Starts nach Batch-Ende sperren</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Ein bestätigter Endzustand beendet neue Startfreigaben. Bereits begonnene Versuche laufen bis zur sicheren Grenze und liefern ihre Pflichtdaten weiter. Nie gestartete Tests bleiben als solche erkennbar.</p>
 <p class="trace">Abnahme <a href="#ak-74">AK-74</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d334e3639533546464751325948414b324b4a385a353356353339"></a><h4>Ausgabe und Exitcodes</h4>
@@ -393,19 +414,19 @@ shardpacer --json batch results "$batch_id"
 <a id="artifact-53502d424c4f434b2d34474648315a43574253545447525a364b515043525739425944"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-12" class="requirement"><a id="artifact-53502d5245512d3752543153464238504a323839435a3330475a4d434d59533237"></a><h5>SP-15.12 · Hilfe und maschinenlesbare Ausgabe</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die CLI beschreibt Syntax, Optionen und Beispiele pro Befehlsgruppe und Unterbefehl. Die dokumentierte JSON-Ausgabe ist für Skripte maschinenlesbar und getrennt von Diagnosen.</p>
 <p class="trace">Abnahme <a href="#ak-70">AK-70</a> · <a href="#ak-73">AK-73</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <a id="artifact-53502d424c4f434b2d304131414a354a4553584847384358545a37334a325a56505739"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15-13" class="requirement"><a id="artifact-53502d5245512d364b413530524433304b57384e4b48413447433654574e503830"></a><h5>SP-15.13 · Exitcodes unterscheiden</h5>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die CLI unterscheidet Erfolg (0), reguläre Testfehler bei batch wait (1), ungültige oder abgewiesene Eingaben (2), Infrastruktur- oder Verbindungsfehler (3) und bestätigten Batch-Abbruch (4). Der Abruf vorhandener Ergebnisse kann auch bei Testfehlern erfolgreich sein.</p>
 <p class="trace">Abnahme <a href="#ak-70">AK-70</a> · <a href="#ak-72">AK-72</a> · <a href="#ak-74">AK-74</a> · <a href="#ak-93">AK-93</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <a id="artifact-53502d424c4f434b2d34505646474e3454445454513050463745313636474547434452"></a>
 
 <div dir="auto" lang="de-DE" id="sp-15" class="requirement"><a id="artifact-53502d5245512d3456513354465253535a503639593845305a425143324e315235"></a><h4>SP-15 · Vollständig skriptbare Kommandozeile</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Alle Bedien- und Verwaltungsaufgaben stehen über shardpacer in Shell und CI ohne interaktives Terminal zur Verfügung. Clientbefehle verwenden das konfigurierte oder ausdrücklich angegebene Serverziel.</p>
 <p class="trace">Abnahme <a href="#ak-70">AK-70</a> · <a href="#ak-73">AK-73</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d323250435a35584735424e47385742453157334d314553584332"></a><h3>Manuelle Worker-Kalibrierung (separates Feature)</h3>
@@ -430,37 +451,37 @@ shardpacer --json batch results "$batch_id"
 <a id="artifact-53502d424c4f434b2d3754313550434b31424459505737394639424457525057504457"></a>
 
 <div dir="auto" lang="de-DE" id="sp-14" class="requirement"><a id="artifact-53502d5245512d3132464353395452354345475250513137585348465759344757"></a><h4>SP-14 · Kalibrierung ausdrücklich starten</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die Kalibrierung der Workerzahl eines ausgewählten Hosts wird ausdrücklich gestartet. Reguläre Batches verändern die Workerzahl nicht selbsttätig.</p>
 <p class="trace">Abnahme <a href="#ak-10">AK-10</a> · <a href="#ak-73">AK-73</a> · <a href="#ak-97">AK-97</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-13">13</a></p></div>
 <a id="artifact-53502d424c4f434b2d3432353333475a5952585a59523447323442455a4e4131313838"></a>
 
 <div dir="auto" lang="de-DE" id="sp-14-01" class="requirement"><a id="artifact-53502d5245512d3757474d3735455132533550325354384430355837335a504d34"></a><h4>SP-14.01 · Vergleichbare Kalibrierläufe</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Jede zulässige Workerzahl der übergebenen Kandidatenliste wird auf demselben Host mit derselben vollständigen Testliste, Python-Umgebung und vergleichbaren Disk- und Cachebedingungen geprüft.</p>
 <p class="trace">Abnahme <a href="#ak-10">AK-10</a> · <a href="#ak-97">AK-97</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-13">13</a></p></div>
 <a id="artifact-53502d424c4f434b2d343035533034345a504747325856413550504a5a4e5954395858"></a>
 
 <div dir="auto" lang="de-DE" id="sp-14-02" class="requirement"><a id="artifact-53502d5245512d325157415439515a3135533231533753323058364b3950424847"></a><h4>SP-14.02 · Vollständige Wanduhrdauer messen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Maßzahl je Workerzahl ist die tatsächlich gemessene Gesamtdauer des abgeschlossenen Kalibrierbatches. Zeitfenster und anteilige Hochrechnungen ersetzen diese Messung nicht.</p>
 <p class="trace">Abnahme <a href="#ak-10">AK-10</a> · <a href="#ak-97">AK-97</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-13">13</a></p></div>
 <a id="artifact-53502d424c4f434b2d315a415a314b375338323439455338395952463043574a325743"></a>
 
 <div dir="auto" lang="de-DE" id="sp-14-03" class="requirement"><a id="artifact-53502d5245512d325738394153474d4d4e5144515154454d3644305044514b3547"></a><h4>SP-14.03 · Schnellste gültige Workerzahl übernehmen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>ShardPacer zeigt die gültigen Laufzeiten und Ergebnisse je Kandidat und speichert für den Host die Workerzahl mit der kürzesten gültigen Gesamtdauer. Fehlgeschlagene oder unvergleichbare Läufe zählen nicht als gültige Messungen.</p>
 <p class="trace">Abnahme <a href="#ak-10">AK-10</a> · <a href="#ak-73">AK-73</a> · <a href="#ak-97">AK-97</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-13">13</a></p></div>
 <a id="artifact-53502d424c4f434b2d373445525031344e373346323159474153443854384333504b34"></a>
 
 <div dir="auto" lang="de-DE" id="sp-14-04" class="requirement"><a id="artifact-53502d5245512d3734544241464e354d5632334a385a4d3630505a4b5834365157"></a><h4>SP-14.04 · Zielhost für eine Kalibrierreihe reservieren</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Eine Kalibrierung reserviert ausschließlich den ausgewählten Host. Neue reguläre Starts und Nachforderungen auf diesem Host warten. Begonnene Ausführungseinheiten, Transfers und Cleanup laufen bis zur Freigabe aus. Erst danach gilt je Kalibrierkandidat dessen zulässige Workerzahl als vorübergehendes Slotlimit. Alle übrigen Hosts bedienen weiterhin ihre Batches.</p>
 <p class="trace">Abnahme <a href="#ak-97">AK-97</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-13">13</a></p><p class="trace">Umsetzungsrisiko <a href="#sp-r-03">SP-R-03</a></p></div>
 <a id="artifact-53502d424c4f434b2d314d38545250574b52535a434445425450353241525a57434459"></a>
 
 <div dir="auto" lang="de-DE" id="sp-14-05" class="requirement"><a id="artifact-53502d5245512d36433642453050414536345139334e35344d4859445644533442"></a><h4>SP-14.05 · Dauerlimit erst nach erfolgreicher Kalibrierung ändern</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bis zur erfolgreichen Auswertung bleibt das gespeicherte Dauerlimit des Hosts erhalten. Der Server übernimmt das Ergebnis einmalig und atomar. Bei Abbruch oder einer endgültig ungültigen Reihe verwirft er das Kandidatenlimit, lässt begonnene Arbeit geordnet auslaufen und stellt das vorherige Dauerlimit wieder wirksam. Der Wiederanlauf erhält die Zuordnung zur Kalibrier-ID.</p>
 <p class="trace">Abnahme <a href="#ak-97">AK-97</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-13">13</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p><p class="trace">Umsetzungsrisiko <a href="#sp-r-03">SP-R-03</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d31394b5641355930453353505942534a36455243415732384430"></a><h2>Testausführung und Isolation</h2>
@@ -470,6 +491,7 @@ shardpacer --json batch results "$batch_id"
 <div dir="auto"><a id="artifact-53502d424c4f434b2d3435334b5253314859524b4e534548334543303656474d524b4b"></a>
 
 <p>Der Adapter liefert stabile Aufgabenidentitäten, übernimmt Vorbereitung, Ausführung und Abbau und meldet Ergebnisse mit Phasenzeiten. Je Aufgabe gibt er zulässige Runner, sichere Wiederholbarkeit und Zulässigkeit paralleler Ausführungen an. Diese Angaben steuern Lernversuche, die Beschleunigung des letzten offenen Tests und erforderliche Wiederholungen nach bestätigten Infrastrukturfehlern. (<a class="key" href="#sp-03-06">SP-03.06</a> · <a class="key" href="#sp-03-11">SP-03.11</a>)</p>
+<p><strong>Grenze zwischen Planung und Testwerkzeug.</strong> Der Scheduler plant mit den Einheiten und Eigenschaften des Adapters. Auswahlkennungen bleiben für ihn undurchsichtig. Der Pytest-Adapter interpretiert Node-IDs, Fixture-Lebensdauern und Pytest-spezifische Ausgänge. Der Runner darf für ihn Python-Umgebungen und Bytecode bereitstellen. Er übergibt die für Gruppen, sichere Wiederholung und Einzelbestätigung benötigten Informationen in gemeinsamer Form. Ein späterer Adapter für ein lokal auf Linux ausführbares Werkzeug kann sein Testprogramm selbst vorbereiten und denselben Vertrag verwenden. Die V1-Abnahme prüft diese Grenze mit einem Testdouble. V2 nutzt sie für den produktiven Cargo-Adapter. CTest für C/C++ oder lokal auf Linux laufende JVM- und Flutter-Tests sind mögliche spätere Erweiterungen. (<a class="key" href="#sp-03-17">SP-03.17</a> · <a class="key" href="#sp-03-11">SP-03.11</a> · <a class="key" href="#sp-03-15">SP-03.15</a>)</p>
 <p><strong>Unveränderter Checkout.</strong> Ein regulär auf einem geeigneten Runner ausführbares Pytest-Repository kann unmittelbar aus seinem Snapshot eingereicht werden. Für die erste Version gelten Python ab 3.10 und Pytest ab 9.0.0 bis ausschließlich 10.0.0. Vorhandene Konfiguration, Plugins, Fixtures und normale Laufzeitvoraussetzungen wie eine benötigte Datenbank gelten wie beim direkten Pytest-Aufruf. Der Adapter wird durch die Runner-Umgebung bereitgestellt. Testautoren müssen weder ShardPacer-Dateien einchecken noch Tests markieren, umschreiben oder zu Gruppen erklären. (<a class="key" href="#sp-03">SP-03</a> · <a class="key" href="#sp-03-12">SP-03.12</a>)</p>
 <p><strong>Nachrichten zwischen Server und Adapter.</strong> Die Steuer- und Ergebnismeldungen verwenden versionierte JSON Lines über SSH. Start, Versuchsabschluss und dauerhafte Einzelbestätigung beziehen sich auf dieselbe Batch-, Test- und Versuchs-ID. Testausgaben und Artefaktinhalte werden getrennt von den Protokollzeilen übertragen. (<a class="key" href="#sp-03-15">SP-03.15</a>)</p>
 <p><strong>Diagnose vor der Annahme.</strong> Der Nachrichtentyp <code>collection_error</code> enthält <code>version</code>, <code>type</code>, <code>collection_id</code>, <code>snapshot_id</code>, <code>origin</code> (Modulpfad oder Plugin) und <code>diagnostic</code> (Pytest-Diagnose). Test- und Versuchs-ID entfallen für diese Nachricht. Die CLI kann die Diagnose damit unmittelbar der fehlgeschlagenen Einreichung zuordnen. (<a class="key" href="#sp-03-15">SP-03.15</a> · <a class="key" href="#sp-03-16">SP-03.16</a>)</p>
@@ -498,105 +520,117 @@ shardpacer --json batch results "$batch_id"
 <a id="artifact-53502d424c4f434b2d3232444131545134393934324b595244514e524e534d52334a51"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03" class="requirement"><a id="artifact-53502d5245512d3542534a524d354d365431424351365154354e50383336353134"></a><h4>SP-03 · Unterstützte Pytest-Versionen</h4>
-<p class="meta">Muss</p>
-<p>Der erste Adapter unterstützt Pytest ab 9.0.0 bis ausschließlich 10.0.0 unter einer kompatiblen Python-Umgebung ab 3.10. Die Integration wird an der unteren Grenze und der vorgesehenen Referenzversion geprüft.</p>
-<p class="trace">Abnahme <a href="#ak-20">AK-20</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p></div>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
+<p>In Version 1 liefert ShardPacer ausschließlich den Pytest-Adapter aus. Er führt Python-Tests mit Pytest ab 9.0.0 bis ausschließlich 10.0.0 unter einer kompatiblen Python-Umgebung ab 3.10 aus. Die Integration wird an der unteren Grenze und der vorgesehenen Referenzversion geprüft.</p>
+<p class="trace">Abnahme <a href="#ak-20">AK-20</a> · <a href="#ak-98">AK-98</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-0DSCBX8TPN05HN62YWHQJ9PP3N.json">SP-DEC-06</a></p></div>
 <a id="artifact-53502d424c4f434b2d334854475a56455959574e56474633543554484e585647304350"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-01" class="requirement"><a id="artifact-53502d5245512d35335030464359594859305a4d56595659413044484758434e52"></a><h4>SP-03.01 · Python-Umgebung an Fingerprint binden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Vor dem Start prüft der Runner Interpreter, ABI, Plattform, Pytest, erforderliche Plugins und Abhängigkeiten anhand des Umgebungsfingerprints. Der Versuch enthält den tatsächlich verwendeten Fingerprint.</p>
 <p class="trace">Abnahme <a href="#ak-20">AK-20</a> · <a href="#ak-51">AK-51</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p></div>
 <a id="artifact-53502d424c4f434b2d3234505a4a543145453039563044464b4d314d32355651465654"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-02" class="requirement"><a id="artifact-53502d5245512d355739343152423059514d414433323130543053593145544731"></a><h4>SP-03.02 · Geprüfte Umgebungen wiederverwenden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Runner verwendet eine passende geprüfte Umgebung erneut. Bei einem Miss baut er die Umgebung isoliert auf und veröffentlicht sie erst nach erfolgreicher Prüfung. Während der Nutzung bleibt sie geschützt.</p>
 <p class="trace">Abnahme <a href="#ak-51">AK-51</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p></div>
 <a id="artifact-53502d424c4f434b2d35304743465052503747465751514641534b3736514a36455943"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-03" class="requirement"><a id="artifact-53502d5245512d374a524a414a5a444b3357443734574630453753534150524332"></a><h4>SP-03.03 · Snapshot und Testauswahl binden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Ein Batch bindet Produktcode, Testcode, relevante Konfiguration, Adapter, Umgebung und Auswahl an den aufgelösten Stand.</p>
-<p class="trace">Abnahme <a href="#ak-20">AK-20</a> · <a href="#ak-22">AK-22</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p></div>
+<p class="trace">Abnahme <a href="#ak-20">AK-20</a> · <a href="#ak-22">AK-22</a> · <a href="#ak-100">AK-100</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p></div>
 <a id="artifact-53502d424c4f434b2d31563851475259525a5653583734455a464241515844435a434e"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-04" class="requirement"><a id="artifact-53502d5245512d343347454b4e5450444a363546354e33524a4d4d51563444364a"></a><h4>SP-03.04 · Parametrisierte Tests eindeutig zuordnen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Adapter liefert Pytest-Node-ID und logische Testidentität einschließlich Parametern. Unterschiedliche Anzeigenamen dürfen nur bei eindeutig geprüftem Parameterbezug zusammengeführt werden.</p>
 <p class="trace">Abnahme <a href="#ak-20">AK-20</a> · <a href="#ak-71">AK-71</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p></div>
 <a id="artifact-53502d424c4f434b2d325037413238354d304b3630365458394e3450454339534a314e"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-05" class="requirement"><a id="artifact-53502d5245512d344d4d593437485337353148484e514352304b4d4d5648474148"></a><h4>SP-03.05 · Pytest ohne xdist verteilen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die ShardPacer-Verteilung läuft ohne pytest-xdist als Laufzeitabhängigkeit. Auf dem Zielhost führt Pytest die ausgewählten Tests und Fixtures aus.</p>
 <p class="trace">Abnahme <a href="#ak-21">AK-21</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p></div>
 <a id="artifact-53502d424c4f434b2d303842334e374a4337583933514232503351514e485430324e4d"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-06" class="requirement"><a id="artifact-53502d5245512d373851364741414a533346303354354a4430564a3044304b4554"></a><h4>SP-03.06 · Pytest-Ausgänge einzeln melden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Adapter meldet pro Test und Versuch den Ausgang samt Subtests, Fehlerdetails, Phasenzeiten sowie Log- und Artefaktverweisen. Skip, XFail, XPass und Fehler bei Collection, Setup und Teardown bleiben unterscheidbar. Eine Collection-Diagnose vor Annahme wird gemäß SP-03.16 korreliert.</p>
 <p class="trace">Abnahme <a href="#ak-23">AK-23</a> · <a href="#ak-25">AK-25</a> · <a href="#ak-46">AK-46</a> · <a href="#ak-48">AK-48</a> · <a href="#ak-93">AK-93</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-15">15</a></p><p class="trace">Zuständigkeit <a href="#sp-s-01">SP-S-01</a></p></div>
 <a id="artifact-53502d424c4f434b2d37535252525436513257524e434a4236303850504e4a4e394847"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-07" class="requirement"><a id="artifact-53502d5245512d3142304e4d304330374e5246574e36474b4e4632455842425937"></a><h4>SP-03.07 · Ergebnis bis zum Fixture-Abbau vorläufig halten</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Solange ein für den Testausgang erforderlicher Teardown aussteht, bleibt die Meldung vorläufig. Der Adapter ordnet einen Fehler im gemeinsamen Abbau den betroffenen Tests wie in der Referenzausführung zu.</p>
 <p class="trace">Abnahme <a href="#ak-25">AK-25</a> · <a href="#ak-53">AK-53</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d343430315735594e5847574d413553515833304a374d43483034"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-08" class="requirement"><a id="artifact-53502d5245512d373338363950524133414a5458484832333035525336474b304e"></a><h4>SP-03.08 · Gemeinsame Session freigeben</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Adapter unterstützt auf einem belegten Slot eine frische Pytest-Session, die einen einzelnen Batch, Snapshot und Umgebungsfingerprint bindet. Begünstigt die Fortführung den erwarteten Batchabschluss, führt er weitere freigegebene, nachweislich kompatible Tests über Transportblockgrenzen hinweg im selben Pytest-Aufruf aus. Er erhält die reguläre Fixture-Lebensdauer, isolierte Versuchsschreibdaten, Einzelergebnisse und den geprüften sauberen Zustand an jeder zulässigen Testgrenze. Ein unabhängig verteilbarer Test ohne Kompatibilitätsfreigabe läuft im eigenen Prozess. Vorgegebene oder fachlich notwendige Gruppen behalten ihren gemeinsamen Aufruf.</p>
 <p class="trace">Abnahme <a href="#ak-22">AK-22</a> · <a href="#ak-25">AK-25</a> · <a href="#ak-48">AK-48</a> · <a href="#ak-88">AK-88</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d343541564337445451354d5846474e4d5043434657425156324a"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-09" class="requirement"><a id="artifact-53502d5245512d34394b584d524b4144515735393439355258304e5a30445a3844"></a><h4>SP-03.09 · Unteilbare Fixture-Verbünde</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Ein zwingend gemeinsamer Fixture-Verbund läuft nur als sicher isolierbare Einheit und darf nur an seiner sicheren Grenze unterbrochen werden. Bei fehlender Eignung meldet der Adapter den Grund vor dem Start.</p>
 <p class="trace">Abnahme <a href="#ak-25">AK-25</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d3141394d41345a4d57584154485a543244444b454b3146483954"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-10" class="requirement"><a id="artifact-53502d5245512d35523958414b3852573545454a503339583144435839594e4430"></a><h4>SP-03.10 · Plugin-Auswahl je Snapshot</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Ein geprüftes Profil darf benötigte Plugins ausdrücklich laden und Autoload abschalten. Bei ungeprüfter Verträglichkeit gelten die Plugin-Einstellungen des Snapshots einschließlich der Assertion-Ausgabe.</p>
 <p class="trace">Abnahme <a href="#ak-43">AK-43</a> · <a href="#ak-48">AK-48</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p></div>
 <a id="artifact-53502d424c4f434b2d353744415730333059454d4459395446314e314b345432474338"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-11" class="requirement"><a id="artifact-53502d5245512d344132475a5a3435344d32474a5033354e57534d4743515a514d"></a><h4>SP-03.11 · Eignung und sichere Wiederholung melden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Adapter meldet je Aufgabe, welche Runner zulässig sind und ob eine erneute oder parallele Ausführung sicher ist. Diese Freigabe gilt bei Lernen, Kopien und Infrastrukturwiederholungen.</p>
-<p class="trace">Abnahme <a href="#ak-25">AK-25</a> · <a href="#ak-67">AK-67</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p></div>
+<p class="trace">Abnahme <a href="#ak-25">AK-25</a> · <a href="#ak-67">AK-67</a> · <a href="#ak-99">AK-99</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p></div>
 <a id="artifact-53502d424c4f434b2d323835504d4546353959364a48474b4a4a4a5a314a4346304159"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-12" class="requirement"><a id="artifact-53502d5245512d304239584a37564d5634513559504b57593639443154375a4d31"></a><h4>SP-03.12 · Unveränderte Pytest-Repositories ausführen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Kann Pytest die gewählte Testauswahl im unterstützten Versionsbereich mit ihren regulären Abhängigkeiten und Ressourcen auf einem geeigneten Runner ausführen, muss ShardPacer sie aus demselben unveränderten Checkout ausführen können. ShardPacer verwendet den angegebenen Snapshot, die vorhandene Pytest-Konfiguration, Fixtures und benötigten Plugins. Eigene Dateien, Marker, Hooks, Änderungen am Testcode oder Gruppenangaben für ShardPacer sind dafür nicht erforderlich.</p>
-<p class="trace">Abnahme <a href="#ak-83">AK-83</a> · <a href="#ak-94">AK-94</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p></div>
+<p class="trace">Abnahme <a href="#ak-83">AK-83</a> · <a href="#ak-94">AK-94</a> · <a href="#ak-98">AK-98</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p></div>
 <a id="artifact-53502d424c4f434b2d30515652363548483636533141424846455939453534304b4331"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-13" class="requirement"><a id="artifact-53502d5245512d33504e45425830334a46534733564b5a3258304a4b413648314d"></a><h4>SP-03.13 · Eine Testgruppe in einem Pytest-Aufruf ausführen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die Mitglieder einer beim Einreichen vorgegebenen oder vom Adapter als zwingend erkannten Gruppe laufen auf demselben Runner im selben Pytest-Prozess und in derselben Session. Der Adapter erhält die reguläre Pytest-Reihenfolge, die Fixture-Lebensdauer und den gemeinsamen Sitzungszustand. Jeder Test behält seine eigenen Ergebnisse und Zeiten.</p>
 <p class="trace">Abnahme <a href="#ak-84">AK-84</a> · <a href="#ak-85">AK-85</a> · <a href="#ak-89">AK-89</a> · <a href="#ak-91">AK-91</a> · <a href="#ak-94">AK-94</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d374a35385939343048385234584734504d50475a353232573953"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-14" class="requirement"><a id="artifact-53502d5245512d313646564b454257384a584554524d5a4b5058523048504d4652"></a><h4>SP-03.14 · Pytest-Tests standardmäßig einzeln verteilen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Scheduler behandelt jeden ausgewählten Test standardmäßig als einzeln verteilbar. Das gilt auch bei Gruppen für andere Tests desselben Batches. Eine Gruppenangabe für diesen Test oder die Wahl von --single-session für die gesamte Auswahl bindet ihn an seine Gruppe. Ein gesonderter Unabhängigkeitsnachweis ist für die Einzelverteilung nicht erforderlich. Erkennt der Adapter eine zwingende gemeinsame Ausführung, hält er den betroffenen Verbund zusammen. Ohne ausdrückliche Gruppenvorgabe läuft die gesamte Auswahl gemeinsam, wenn dieser konkrete Befund keine engere Abgrenzung zulässt. Der Adapter meldet den Grund.</p>
 <p class="trace">Abnahme <a href="#ak-84">AK-84</a> · <a href="#ak-85">AK-85</a> · <a href="#ak-94">AK-94</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-10">10</a></p></div>
 <a id="artifact-53502d424c4f434b2d3137505a4643523750504441584e50594b5335484b5156315831"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-15" class="requirement"><a id="artifact-53502d5245512d30433734384d4b4e375a394151463354584241584a3256514b5a"></a><h4>SP-03.15 · Versionierte Nachrichten zwischen Server und Pytest-Adapter</h4>
-<p class="meta">Muss</p>
-<p>Rust-Server und Pytest-Adapter übertragen UTF-8-kodierte JSON Lines über den bestätigten SSH-Kanal. Jede vollständige Nachricht besteht aus einem JSON-Objekt und einem abschließenden LF und trägt Version (anfangs `version: 1`) und Typ. Start, Versuchsabschluss und dessen ACK tragen Batch-, Test- und Versuchs-ID. Eine Collection-Diagnose vor der Annahme verwendet ihre Collection-ID und den Snapshot gemäß SP-03.16. Eine unvollständige Zeile löst keine Zustandsänderung aus. Eine unbekannte Version wird vor Verarbeitung gemeldet.</p>
-<p class="trace">Abnahme <a href="#ak-87">AK-87</a> · <a href="#ak-93">AK-93</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-01">01</a></p><p class="trace">Zuständigkeit <a href="#sp-s-01">SP-S-01</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-4NZ26K829GQ2JH1XP21DWPSQCV.json">SP-DEC-05</a></p></div>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
+<p>Der Rust-Server und der Testadapter übertragen UTF-8-kodierte JSON Lines über den bestätigten SSH-Kanal. In V1 ist der Endpunkt auf dem Runner der Pytest-Adapter. Jede vollständige Nachricht besteht aus einem JSON-Objekt und einem abschließenden LF und trägt Version (anfangs `version: 1`) und Typ. Start, Versuchsabschluss und dessen ACK tragen Batch-, Test- und Versuchs-ID. Eine Collection-Diagnose vor der Annahme verwendet ihre Collection-ID und den Snapshot gemäß SP-03.16. Eine unvollständige Zeile löst keine Zustandsänderung aus. Eine unbekannte Version wird vor Verarbeitung gemeldet.</p>
+<p class="trace">Abnahme <a href="#ak-87">AK-87</a> · <a href="#ak-93">AK-93</a> · <a href="#ak-99">AK-99</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-01">01</a></p><p class="trace">Zuständigkeit <a href="#sp-s-01">SP-S-01</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-0DSCBX8TPN05HN62YWHQJ9PP3N.json">SP-DEC-06</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-4NZ26K829GQ2JH1XP21DWPSQCV.json">SP-DEC-05</a></p></div>
 <a id="artifact-53502d424c4f434b2d3133335a515043393847395a385346305839323932424d57524b"></a>
 
 <div dir="auto" lang="de-DE" id="sp-03-16" class="requirement"><a id="artifact-53502d5245512d32385a44594a3358473347504a595433354432544a334b315154"></a><h4>SP-03.16 · Fehler bei der Ermittlung der Testauswahl melden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Scheitert die Collection vor der Batchannahme, meldet der Adapter einen eigenen Fehler zur Collection-ID und zum aufgelösten Snapshot mit betroffenem Modul oder Plugin und der Pytest-Diagnose. Eine schon teilweise ermittelte Auswahl wird vollständig abgewiesen. Es entstehen weder Teststarts noch ein angenommener Batch.</p>
 <p class="trace">Abnahme <a href="#ak-93">AK-93</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-02">02</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p><p class="trace">Zuständigkeit <a href="#sp-s-01">SP-S-01</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-4NZ26K829GQ2JH1XP21DWPSQCV.json">SP-DEC-05</a></p></div>
+<a id="artifact-53502d424c4f434b2d373734504141583834424451363331335038414e31474d443939"></a>
+
+<div dir="auto" lang="de-DE" id="sp-03-17" class="requirement"><a id="artifact-53502d5245512d35393535415053435a42384435564a5159525742365436414d4d"></a><h4>SP-03.17 · Testwerkzeuge über einen gemeinsamen Adaptervertrag anbinden</h4>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
+<p>Der Rust-Scheduler verwendet für Zuteilungen die vom Adapter gelieferten Testidentitäten, Ausführungseinheiten, Gruppengrenzen, Eignung und Angaben zur sicheren Wiederholung oder parallelen Ausführung. Auswahlkennungen behandelt er als undurchsichtige Werte. Der Adapter übernimmt Vorbereitung, Ermittlung der Tests und Ausführung und meldet Ausgang, Zeiten und Artefaktverweise in der gemeinsamen Form. Ein weiterer lokal auf Linux ausführbarer Testadapter lässt sich anbinden, ohne die fachliche Logik für Batchpriorität, Slotvergabe, Laufzeitlernen oder dauerhafte Einzelbestätigung zu ändern.</p>
+<p class="trace">Abnahme <a href="#ak-99">AK-99</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-01">01</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-10">10</a></p><p class="trace">Zuständigkeit <a href="#sp-s-01">SP-S-01</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-0DSCBX8TPN05HN62YWHQJ9PP3N.json">SP-DEC-06</a></p></div>
+<a id="artifact-53502d424c4f434b2d34434e4248525632424548574132565746574453315a4b5a4441"></a>
+
+<div dir="auto" lang="de-DE" id="sp-03-18" class="requirement"><a id="artifact-53502d5245512d3158573753353030374331535042574d565a5130394841343432"></a><h4>SP-03.18 · Rust-Tests mit Cargo auf Linux ausführen (V2)</h4>
+<p class="meta">Muss · <a href="#sp-v-02">Version 2</a></p>
+<p>Version 2 führt zusätzlich Rust-Unit- und Integrationstests aus gewöhnlichen Cargo-Projekten mit dem Standard-Testharness auf Linux aus. Der Cargo-Adapter bereitet die Testprogramme für den eingereichten Snapshot und die gewählte Buildkonfiguration vor, ermittelt Tests je Paket und Testziel und kann sie einzeln auswählen. Er meldet Ergebnisse und Pflichtartefakte über den bestehenden Adaptervertrag. Vorhandene Cargo-Projekte benötigen dafür keine ShardPacer-Datei.</p>
+<p class="trace">Abnahme <a href="#ak-100">AK-100</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-16">16</a></p><p class="trace">Zuständigkeit <a href="#sp-s-01">SP-S-01</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-0DSCBX8TPN05HN62YWHQJ9PP3N.json">SP-DEC-06</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d335354574d515434325157485a43383138344131564d50465657"></a><h3>Vollständige Isolation und Bereinigung der Testumgebung (verbindlich)</h3>
 </div>
 <div dir="auto"><a id="artifact-53502d424c4f434b2d33394b58414a354b3837304a363854503231333645535a484148"></a>
@@ -642,55 +676,55 @@ shardpacer --json batch results "$batch_id"
 <a id="artifact-53502d424c4f434b2d375447334643474d4241543856373248463243505a5344325833"></a>
 
 <div dir="auto" lang="de-DE" id="sp-07" class="requirement"><a id="artifact-53502d5245512d344a37325a39334246324a464732563230423742395250305630"></a><h4>SP-07 · Isolierte Schreibumgebung je Versuch</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Jeder Versuch erhält auf Disk eigene Schreibpfade für Arbeitsverzeichnis, temporäre Daten, Test-Home, Caches, Artefakte und erzeugte Konfiguration. Diese Zuordnung gilt auch bei einem System-Temp im RAM sowie für Kindprozesse.</p>
 <p class="trace">Abnahme <a href="#ak-11">AK-11</a> · <a href="#ak-13">AK-13</a> · <a href="#ak-16">AK-16</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a></p></div>
 <a id="artifact-53502d424c4f434b2d363237375057374e31335a30504b32364e5a4d51315a42454745"></a>
 
 <div dir="auto" lang="de-DE" id="sp-07-01" class="requirement"><a id="artifact-53502d5245512d324d595a5a354642485a594d51364b50584a564b534447335456"></a><h4>SP-07.01 · Schreibisolation vor Start nachweisen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Ein Test mit Zugriff auf dauerhafte Hostpfade darf nur bei nachgewiesener vollständiger Isolation oder sicherer Rücksetzung laufen. Fehlt der Nachweis, meldet der Runner die fehlende Eignung vor dem Start.</p>
 <p class="trace">Abnahme <a href="#ak-16">AK-16</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a></p></div>
 <a id="artifact-53502d424c4f434b2d35324a44543434533246524a5253445641355050504e58424558"></a>
 
 <div dir="auto" lang="de-DE" id="sp-07-02" class="requirement"><a id="artifact-53502d5245512d3643324d3858443835344d4e3931445054585854395745484e52"></a><h4>SP-07.02 · Versuchsschreibdaten zurücksetzen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Nach dem Einzel-ACK entfernt und prüft der Runner die ausschließlich dem Versuch zugehörigen Schreibdaten. Gemeinsamen Fixture- und Sitzungszustand einschließlich noch benötigter Dateien erhält er bis zur sicheren Gruppengrenze. Restprozesse beendet er an der für den Einzelversuch oder die Gruppe zulässigen Grenze und prüft die Bereinigung.</p>
 <p class="trace">Abnahme <a href="#ak-13">AK-13</a> · <a href="#ak-14">AK-14</a> · <a href="#ak-25">AK-25</a> · <a href="#ak-46">AK-46</a> · <a href="#ak-85">AK-85</a> · <a href="#ak-88">AK-88</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-15">15</a></p></div>
 <a id="artifact-53502d424c4f434b2d35315746504d4e46434545514547333053574b4a33315a394a42"></a>
 
 <div dir="auto" lang="de-DE" id="sp-07-03" class="requirement"><a id="artifact-53502d5245512d30433539355739415442314e52363033584e45534a3748484636"></a><h4>SP-07.03 · Slot erst nach ACK und Cleanup freigeben</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die Freigabe vergleicht die gemeldete Belegungs-ID atomar mit der aktuellen. Alle in dieser Belegung gestarteten Versuche müssen einzeln bestätigt und die Rücksetzung geprüft sein. Doppelte und verspätete Freigaben lassen spätere Belegungen bestehen.</p>
 <p class="trace">Abnahme <a href="#ak-15">AK-15</a> · <a href="#ak-23">AK-23</a> · <a href="#ak-53">AK-53</a> · <a href="#ak-88">AK-88</a> · <a href="#ak-92">AK-92</a> · <a href="#ak-95">AK-95</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-05">05</a></p><p class="trace">Umsetzungsrisiko <a href="#sp-r-02">SP-R-02</a></p></div>
 <a id="artifact-53502d424c4f434b2d32414750434747374d4737433530513246323434333253465a51"></a>
 
 <div dir="auto" lang="de-DE" id="sp-07-04" class="requirement"><a id="artifact-53502d5245512d30575356344e473339375a5a535a4232324b4b38443237324a30"></a><h4>SP-07.04 · Wiederanlauf des Runners</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Nach einer Unterbrechung gleicht der Runner eigene Starts, Prozesse und Versuchsverzeichnisse mit dem Server ab. Unbestätigte Pflichtdaten stellt er erneut zu. Verwaiste Bereiche bereinigt er erst nach Prozessende und Bestätigung.</p>
 <p class="trace">Abnahme <a href="#ak-15">AK-15</a> · <a href="#ak-18">AK-18</a> · <a href="#ak-92">AK-92</a> · <a href="#ak-95">AK-95</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-05">05</a></p></div>
 <a id="artifact-53502d424c4f434b2d374a51335853484d5a304757303858474e4a42334a34484a5a59"></a>
 
 <div dir="auto" lang="de-DE" id="sp-07-05" class="requirement"><a id="artifact-53502d5245512d323330414d3754443453394534563537524b5044594635525a42"></a><h4>SP-07.05 · Fehlgeschlagene Bereinigung sperrt den Worker</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei unvollständiger Rücksetzung meldet der Runner cleanup_failed an Server und Monitor. Der betroffene Worker bleibt bis zur geprüften Wiederherstellung für neue Starts gesperrt.</p>
 <p class="trace">Abnahme <a href="#ak-13">AK-13</a> · <a href="#ak-15">AK-15</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a></p></div>
 <a id="artifact-53502d424c4f434b2d31365a5453564e424e4657573357455950464d544e57445a5254"></a>
 
 <div dir="auto" lang="de-DE" id="sp-07-06" class="requirement"><a id="artifact-53502d5245512d365839574734354d505a355338384d424d4a4633424633504437"></a><h4>SP-07.06 · Mindestfreiraum vor neuen Starts prüfen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Runner prüft den freien Platz vor jedem Start gegen die je Host einstellbare Schwelle. Eine Einstellung von 10 GB muss möglich sein. Bleibt der Platz nach zulässigem Aufräumen zu knapp, warten neue Starts mit sichtbarem Grund.</p>
 <p class="trace">Abnahme <a href="#ak-12">AK-12</a> · <a href="#ak-39">AK-39</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a></p></div>
 <a id="artifact-53502d424c4f434b2d35435a4e394b5a584b594a365832383453385752424b534b4832"></a>
 
 <div dir="auto" lang="de-DE" id="sp-07-07" class="requirement"><a id="artifact-53502d5245512d343852524d38504245394e475a57545441505747503739394559"></a><h4>SP-07.07 · Aktive Arbeitsbereiche bei Platzmangel schützen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Beim Freiräumen löscht der Runner nur freigegebene verwaiste oder unvollständig bereinigte Umgebungen, die ältesten zuerst. Er schützt aktive Bereiche und Daten mit ausstehender Bestätigung.</p>
 <p class="trace">Abnahme <a href="#ak-12">AK-12</a> · <a href="#ak-39">AK-39</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a></p></div>
 <a id="artifact-53502d424c4f434b2d3350434d41463133505a414431564b544e4e3951334b4b4a5234"></a>
 
 <div dir="auto" lang="de-DE" id="sp-07-08" class="requirement"><a id="artifact-53502d5245512d3742584752534232595141434d37573744454243474643385059"></a><h4>SP-07.08 · Tatsächlichen Platzmangel melden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Scheitert ein Schreibzugriff an Platzmangel, meldet der Runner den Dateisystemfehler mit Versuchs-ID und Phase. Ein sicherer Neuversuch setzt ausreichend freien Platz voraus.</p>
 <p class="trace">Abnahme <a href="#ak-12">AK-12</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-03">03</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d334a4442454158384e39484733465a32565a3846524b57334841"></a><h2>Übertragung und Caches</h2>
@@ -740,43 +774,43 @@ shardpacer --json batch results "$batch_id"
 <a id="artifact-53502d424c4f434b2d3457524e46464644324139304d39504a53374647445457475730"></a>
 
 <div dir="auto" lang="de-DE" id="sp-04" class="requirement"><a id="artifact-53502d5245512d3751573632544e4d503137345a3431424d5a435839324d345432"></a><h4>SP-04 · Manifest je Transportblock</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Jeder Transportblock bindet Block-ID, Repository und Snapshot, ausgewählte Node-IDs und Umgebung an ein Manifest mit Dateipfaden, Inhaltsprüfsummen und Größen.</p>
 <p class="trace">Abnahme <a href="#ak-22">AK-22</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d314d3242445059563032345a3641544a5842523447594b44584e"></a>
 
 <div dir="auto" lang="de-DE" id="sp-04-01" class="requirement"><a id="artifact-53502d5245512d34534e533441414d344139544d564b46363134435134354b3750"></a><h4>SP-04.01 · SSH-Datenstrom sicher bereitstellen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Runner verarbeitet den Transport stückweise mit Flusskontrolle. Arbeitspfad, Archivpfad und Symlink dürfen beim Entpacken nur Schreibziele im zugewiesenen Bereich erreichen.</p>
 <p class="trace">Abnahme <a href="#ak-19">AK-19</a> · <a href="#ak-27">AK-27</a> · <a href="#ak-45">AK-45</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d3653515751535939344a41374e434e59335432305a5133564639"></a>
 
 <div dir="auto" lang="de-DE" id="sp-04-02" class="requirement"><a id="artifact-53502d5245512d353048374e5252424258414e31393643414b3236334b314e4e59"></a><h4>SP-04.02 · Teilbare Blöcke begrenzen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Dispatcher begrenzt jede Transportlieferung nach konfigurierter Testzahl, Nutzbytes und verfügbarem Platz. Eine Transportblockgrenze allein beendet keine kompatible Pytest-Session. Vorgegebene Gruppen und zwingende Fixture-Verbünde bleiben auch über mehrere Lieferungen je ein Pytest-Aufruf. Ein konfigurierter Richtwert für die Paketlaufzeit ergänzt die Transportgrenzen.</p>
 <p class="trace">Abnahme <a href="#ak-24">AK-24</a> · <a href="#ak-39">AK-39</a> · <a href="#ak-84">AK-84</a> · <a href="#ak-88">AK-88</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d374441374b5738305458485a473747584d343837463543335748"></a>
 
 <div dir="auto" lang="de-DE" id="sp-04-03" class="requirement"><a id="artifact-53502d5245512d3537375a54364e575a58413238325743484158503347584e3559"></a><h4>SP-04.03 · Einzelresultate im Block erhalten</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Auch in einem Transportblock bleiben Status, Ergebnis und Zeiten jedes Versuchs einzeln zugeordnet. Transport- und Gruppenzeiten werden getrennt von den individuellen Testlaufzeiten gemessen.</p>
 <p class="trace">Abnahme <a href="#ak-22">AK-22</a> · <a href="#ak-23">AK-23</a> · <a href="#ak-26">AK-26</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d364b4747324238393831545341303951435953365246445a3959"></a>
 
 <div dir="auto" lang="de-DE" id="sp-04-04" class="requirement"><a id="artifact-53502d5245512d324a364b305643424558314a4d4e325139344e3147344632364b"></a><h4>SP-04.04 · Teilbearbeitete Blöcke fortsetzen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Nach einem Abbruch übernimmt der Server bestätigte Einzelresultate und klärt den tatsächlichen Stand der offenen Versuche vor einer erneuten Zuteilung.</p>
 <p class="trace">Abnahme <a href="#ak-23">AK-23</a> · <a href="#ak-58">AK-58</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d3656474b56514430524e46445a573832425a5934504e4732384d"></a>
 
 <div dir="auto" lang="de-DE" id="sp-04-05" class="requirement"><a id="artifact-53502d5245512d31523047424e59344731584e324537415457324659534a423844"></a><h4>SP-04.05 · Startgrenze gruppierter Arbeit</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Ein vor dem Fokuswechsel übertragener Block darf danach nur seine bereits begonnene, nachgewiesen nicht unterbrechbare Gruppe bis zur sicheren Grenze fortsetzen. Die Verzögerung des Fokuswechsels ist messbar.</p>
 <p class="trace">Abnahme <a href="#ak-25">AK-25</a> · <a href="#ak-58">AK-58</a> · <a href="#ak-89">AK-89</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d30504343485034335152514d37315246305a36455a42454b4453"></a>
 
 <div dir="auto" lang="de-DE" id="sp-06-03" class="requirement"><a id="artifact-53502d5245512d323258314352474e32565a39385132544b514d3642464143375a"></a><h4>SP-06.03 · Nur fehlende Inhaltsobjekte übertragen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Über SSH werden für einen Snapshot nur fehlende verifizierbare Inhaltsobjekte übertragen. Identische unveränderliche Objekte dürfen über Revisionen und Repositories gemeinsam genutzt werden.</p>
 <p class="trace">Abnahme <a href="#ak-32">AK-32</a> · <a href="#ak-36">AK-36</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-06">06</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d334a504e535432475743354551585145524453303744544a464b"></a><h3>Asynchrones Vorausladen von Testblöcken</h3>
@@ -798,31 +832,31 @@ shardpacer --json batch results "$batch_id"
 <a id="artifact-53502d424c4f434b2d3634475735344a504330444a5857574d30353130594559375954"></a>
 
 <div dir="auto" lang="de-DE" id="sp-05" class="requirement"><a id="artifact-53502d5245512d314d4b514b454e464e42425746515a5436344646503950543054"></a><h4>SP-05 · Ein SSH-Vorpuffer je Runner-Host</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Alle Slots eines Hosts teilen höchstens einen kommenden Block aus Nutzbytes und Manifest im Prozess-RAM. Die Reservierung zählt vom Transferbeginn bis zur Übergabe an einen zugeteilten Worker oder zum sicheren Verwerfen.</p>
 <p class="trace">Abnahme <a href="#ak-28">AK-28</a> · <a href="#ak-30">AK-30</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d36305237435932525944364e364a574145354e46373846305859"></a>
 
 <div dir="auto" lang="de-DE" id="sp-05-01" class="requirement"><a id="artifact-53502d5245512d3445334b45463442344d435144334848354d564e474d5036445a"></a><h4>SP-05.01 · Bereitstellung erst nach Worker-Zuteilung</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Prüfung, Veröffentlichung und Entpacken fehlender Inhalte beginnen mit der Zuteilung an einen freien, bereinigten Worker oder mit der vom Server bestätigten Übergabe einer Folgelieferung an die bereits gebundene Session an einer sicheren Grenze. Der Vorpuffer enthält bis dahin nur Transportbytes und Manifest. Der erste Aufruf durchläuft die Python-Vorbereitung. Eine fortgeführte Session verwendet die für denselben Snapshot geprüften Inhalte und gültigen Collection-Ergebnisse weiter. Für neu benötigte Module führt der Adapter die reguläre Pytest-Collection aus. Kann er deren Semantik in der laufenden Session nicht erhalten, startet er für diese Auswahl einen frischen Aufruf.</p>
 <p class="trace">Abnahme <a href="#ak-29">AK-29</a> · <a href="#ak-45">AK-45</a> · <a href="#ak-49">AK-49</a> · <a href="#ak-88">AK-88</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d37483145564a5750543332475841433959305033545654545744"></a>
 
 <div dir="auto" lang="de-DE" id="sp-05-02" class="requirement"><a id="artifact-53502d5245512d3656524541544746515a544657503048474d473834574d5a5a34"></a><h4>SP-05.02 · Hostweites RAM-Budget beim Vorladen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei belegtem Puffer oder überschrittenem Budget wartet der nächste Vortransport. Ein freier Worker kann direkt über SSH beliefert werden. Steuerdaten, laufende Versuche und Ergebnisrücktransport haben Vorrang.</p>
 <p class="trace">Abnahme <a href="#ak-28">AK-28</a> · <a href="#ak-30">AK-30</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d3438574348523347313352454b37343942385a33414141414534"></a>
 
 <div dir="auto" lang="de-DE" id="sp-05-03" class="requirement"><a id="artifact-53502d5245512d3539534836325a32594257563034524e54305341484b384e3756"></a><h4>SP-05.03 · Vorpuffer vor Verwendung prüfen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Runner prüft Batch, Fokus- und Plangeneration, Block und Snapshot vor Verwendung eines Puffers. Überholte oder unvollständige Puffer verwirft er. Erneute Zustellung löst keinen zweiten Start aus.</p>
 <p class="trace">Abnahme <a href="#ak-31">AK-31</a> · <a href="#ak-58">AK-58</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <a id="artifact-53502d424c4f434b2d33523037314d545137354445534344304b3153595031534e3243"></a>
 
 <div dir="auto" lang="de-DE" id="sp-05-04" class="requirement"><a id="artifact-53502d5245512d34355148543344334b59385951394d3348453434443753573845"></a><h4>SP-05.04 · Transport und Vorbereitung getrennt messen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Runner erfasst Vorladebeginn, fertigen Puffer, bereitgestellten Arbeitsbereich, Beginn und Ende der Python-Vorbereitung sowie Teststart getrennt. Zur Vorladung gehören Dauer, Nutzbytes und Belegung.</p>
 <p class="trace">Abnahme <a href="#ak-26">AK-26</a> · <a href="#ak-45">AK-45</a> · <a href="#ak-49">AK-49</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-08">08</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d363057345141384252464a46545356545a524a48593153415058"></a><h3>Gemeinsamer Disk-Code-Cache und isolierte Arbeitsbereiche</h3>
@@ -847,31 +881,31 @@ shardpacer --json batch results "$batch_id"
 <a id="artifact-53502d424c4f434b2d314438524b574439304556594b3239544a46314a57505a574843"></a>
 
 <div dir="auto" lang="de-DE" id="sp-06" class="requirement"><a id="artifact-53502d5245512d363332383630463053584d53434251584e47524e345a30313850"></a><h4>SP-06 · Gemeinsamer schreibgeschützter Disk-Snapshot</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Alle Worker eines Hosts lesen denselben verifizierten Disk-Snapshot aus Produktcode, Testcode und Konfiguration schreibgeschützt.</p>
 <p class="trace">Abnahme <a href="#ak-32">AK-32</a> · <a href="#ak-36">AK-36</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-06">06</a></p></div>
 <a id="artifact-53502d424c4f434b2d3544345a354b3336345a585a354a453642384d4e505730573935"></a>
 
 <div dir="auto" lang="de-DE" id="sp-06-01" class="requirement"><a id="artifact-53502d5245512d304837425057594d4441383553454741594e444a435641543051"></a><h4>SP-06.01 · Keine ShardPacer-Größenobergrenze auf Disk</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>ShardPacer setzt weder dem Disk-Code-Cache noch einem Arbeitsbereich eine Größenobergrenze. Ein Versuch kann den tatsächlich verfügbaren Platz seines Dateisystems nutzen.</p>
 <p class="trace">Abnahme <a href="#ak-77">AK-77</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-06">06</a></p></div>
 <a id="artifact-53502d424c4f434b2d324e4534504a4258363259364139304346355752563159503145"></a>
 
 <div dir="auto" lang="de-DE" id="sp-06-02" class="requirement"><a id="artifact-53502d5245512d334458594132485652535648515948413653423354485a413554"></a><h4>SP-06.02 · Snapshots atomar veröffentlichen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Jeder Snapshot ist an Codequelle, Revision und Inhaltsmanifest gebunden. Der Runner veröffentlicht nur vollständig geprüfte Objekte atomar, sodass auch konkurrierende Leser eine vollständige Version sehen.</p>
 <p class="trace">Abnahme <a href="#ak-33">AK-33</a> · <a href="#ak-35">AK-35</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-06">06</a></p></div>
 <a id="artifact-53502d424c4f434b2d363733315232534346354556485457334d45325357444b58354d"></a>
 
 <div dir="auto" lang="de-DE" id="sp-06-04" class="requirement"><a id="artifact-53502d5245512d325253344d454e4d44355841423759395a4e324a344853334e52"></a><h4>SP-06.04 · Aktive Referenzen vor Löschung schützen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Für laufende oder reservierte Arbeit benötigte Cache-Objekte und verwendete Umgebungen bleiben auch bei konkurrierender Pflege und nach Wiederanlauf geschützt.</p>
 <p class="trace">Abnahme <a href="#ak-34">AK-34</a> · <a href="#ak-37">AK-37</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-06">06</a></p></div>
 <a id="artifact-53502d424c4f434b2d3453345741504b3731385a4d5857424a365133564b4833433644"></a>
 
 <div dir="auto" lang="de-DE" id="sp-06-05" class="requirement"><a id="artifact-53502d5245512d3739583451533558415658455a4a4e5250323948483546444151"></a><h4>SP-06.05 · Unbenutzte Cache-Inhalte verdrängen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei Platzmangel entfernt der Runner ausschließlich ungenutzte, rekonstruierbare ShardPacer-Objekte, die am längsten ungenutzten zuerst. Er prüft den freien Platz nach jeder Löschung und lässt eine weiterhin unmögliche Aufnahme warten.</p>
 <p class="trace">Abnahme <a href="#ak-34">AK-34</a> · <a href="#ak-39">AK-39</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-06">06</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d3336354a3258393248484d54383750574d444230394542465844"></a><h3>Gezielte Wiederverwendung von Python-Bytecode</h3>
@@ -891,25 +925,25 @@ shardpacer --json batch results "$batch_id"
 <a id="artifact-53502d424c4f434b2d314851455154414e37324552364d394a50514a41354157373351"></a>
 
 <div dir="auto" lang="de-DE" id="sp-08" class="requirement"><a id="artifact-53502d5245512d355456515244324141543653483237534739585158454b535a41"></a><h4>SP-08 · Snapshot-Bytecode an seinen Ursprung binden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Ein Treffer für Snapshot-Bytecode setzt übereinstimmenden Quellinhalt, Snapshot, Pfadzuordnung, Python-Implementierung, Cache-Tag, Optimierungsmodus und relevante Umgebung voraus. Bei unklarer Bindung oder Beschädigung lädt Python die Quelle.</p>
 <p class="trace">Abnahme <a href="#ak-40">AK-40</a> · <a href="#ak-42">AK-42</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-07">07</a></p></div>
 <a id="artifact-53502d424c4f434b2d34355633415a5a4132535a33344b5037385a4e46534d3634305a"></a>
 
 <div dir="auto" lang="de-DE" id="sp-08-01" class="requirement"><a id="artifact-53502d5245512d37303535565459353032415a3054454351333435395356354751"></a><h4>SP-08.01 · Bytecode-Schreibregeln des Snapshots einhalten</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die zusätzliche Cache-Verwaltung gilt nur für freigegebene Produkt- und Testmodule und beachtet die Schreibverbote des Snapshots. Standardbibliothek und installierte Pakete verwenden die normalen Pfade der geprüften Python-Umgebung.</p>
 <p class="trace">Abnahme <a href="#ak-40">AK-40</a> · <a href="#ak-44">AK-44</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-07">07</a></p></div>
 <a id="artifact-53502d424c4f434b2d354230504b303644455356505847334a3357505a3548464d4739"></a>
 
 <div dir="auto" lang="de-DE" id="sp-08-02" class="requirement"><a id="artifact-53502d5245512d3147354d5230303445513843444d564230593231424e4b345144"></a><h4>SP-08.02 · Bytecode atomar veröffentlichen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei erlaubtem Schreiben entstehen neue Bytecode-Dateien zuerst im isolierten Versuch. Ausschließlich der Runner darf ein geprüftes Objekt atomar veröffentlichen. Parallele Leser erhalten vollständige Objekte.</p>
 <p class="trace">Abnahme <a href="#ak-41">AK-41</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-07">07</a></p></div>
 <a id="artifact-53502d424c4f434b2d3159335336564e48474a325244364b4656434637534a31444b42"></a>
 
 <div dir="auto" lang="de-DE" id="sp-08-03" class="requirement"><a id="artifact-53502d5245512d3659324b334e464b415838385a31303245584751484d56564851"></a><h4>SP-08.03 · Assertion-Rewriting korrekt wiederverwenden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei Wiederverwendung von Assertion-Rewriting-Bytecode gehören Pytest-Version, Rewriting-Konfiguration und erforderliche Plugins zum Schlüssel. Die Optimierung setzt einen nachgewiesenen Treffer mit korrekter Assertion-Ausgabe voraus.</p>
 <p class="trace">Abnahme <a href="#ak-43">AK-43</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-07">07</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d374a37585033535353395a475648444456513348564d57394a4a"></a><h2>Lernen und Scheduling</h2>
@@ -938,31 +972,31 @@ shardpacer --json batch results "$batch_id"
 <a id="artifact-53502d424c4f434b2d343352414e37533854505a453351314231444a45513045345a4a"></a>
 
 <div dir="auto" lang="de-DE" id="sp-09" class="requirement"><a id="artifact-53502d5245512d305657585430503644314b5130574b47304450385a573459344d"></a><h4>SP-09 · Lernabdeckung je Test und geeignetem Host</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Scheduler führt Laufzeitmessungen derselben nachgewiesenen Test-ID über wiederkehrende Batches zusammen und bevorzugt geeignete Runner mit offenem Lernvorrang und ohne vergleichbaren Messwert für die nächste erforderliche Ausführung. Schätzungen bleiben von vollständigen Hostmessungen unterscheidbar.</p>
 <p class="trace">Abnahme <a href="#ak-01">AK-01</a> · <a href="#ak-62">AK-62</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-09">09</a></p><p class="trace">Produktziel <a href="#sp-z-02">SP-Z-02</a></p></div>
 <a id="artifact-53502d424c4f434b2d36324a303631303346593954415358574b4257594a3959414a4a"></a>
 
 <div dir="auto" lang="de-DE" id="sp-09-01" class="requirement"><a id="artifact-53502d5245512d3756514a3946543456303536534e475456315348525a4d345343"></a><h4>SP-09.01 · Fehlende Runner-Messungen bei der Zuteilung bevorzugen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei jedem erforderlichen Erstlauf bevorzugt der Scheduler einen freien geeigneten Runner mit fehlendem vergleichbarem Messwert und offenem Lernvorrang. Reservierungen zeitgleicher Batches zählen bei der Wahl mit. Fehlt ein solcher Runner, kann ein regulär geeigneter Host übernehmen. Für einen kontrolliert abgebrochenen Lernlauf gilt SP-09.08.</p>
 <p class="trace">Abnahme <a href="#ak-01">AK-01</a> · <a href="#ak-02">AK-02</a> · <a href="#ak-69">AK-69</a> · <a href="#ak-96">AK-96</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-09">09</a></p><p class="trace">Produktziel <a href="#sp-z-02">SP-Z-02</a></p></div>
 <a id="artifact-53502d424c4f434b2d32583931334a484456593244474641374e5445484d574d375a44"></a>
 
 <div dir="auto" lang="de-DE" id="sp-09-02" class="requirement"><a id="artifact-53502d5245512d31344d353931454554565743305150434633315a5a3534533746"></a><h4>SP-09.02 · Ein Erstlauf je Test und Batch</h4>
-<p class="meta">Darf</p>
+<p class="meta">Darf · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Server verwendet den erforderlichen Erstlauf zugleich zur Laufzeitmessung. Zum alleinigen Zweck der Lernabdeckung darf derselbe Test innerhalb eines Batches weder parallel noch nacheinander zusätzlich gestartet werden. Ein regulär eingereichter weiterer Batch erhält seinen eigenen Lauf.</p>
 <p class="trace">Abnahme <a href="#ak-01">AK-01</a> · <a href="#ak-69">AK-69</a> · <a href="#ak-96">AK-96</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-09">09</a></p><p class="trace">Produktziel <a href="#sp-z-02">SP-Z-02</a></p></div>
 <a id="artifact-53502d424c4f434b2d315147344a415a435a533545593444514d4b454b444148443538"></a>
 
 <div dir="auto" lang="de-DE" id="sp-09-03" class="requirement"><a id="artifact-53502d5245512d3333584b5834344a59504a4a444337445a345151304835484343"></a><h4>SP-09.03 · Reguläre Arbeit während des Lernens</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Hat ein freier Worker keine vorrangige geeignete Lernarbeit des auf diesem Slot zugelassenen Batches, darf er dessen reguläre Tests ausführen, während andere Lernversuche laufen.</p>
 <p class="trace">Abnahme <a href="#ak-02">AK-02</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-09">09</a></p></div>
 <a id="artifact-53502d424c4f434b2d354434504d35424d594e54594735503144544d4b303243503453"></a>
 
 <div dir="auto" lang="de-DE" id="sp-09-04" class="requirement"><a id="artifact-53502d5245512d30414b474e57474843413253564a5357304b4a5735415058304a"></a><h4>SP-09.04 · Messung und Ergebnis dem richtigen Lauf zuordnen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Jeder vollständige vergleichbare Lauf kann die Historie der exakten Test-ID auf seinem Runner ergänzen. Das Ergebnis gilt für den ausführenden Batch. Ein Ergebnis eines anderen Batches kann den aktuellen Erstlauf weder erfüllen noch abbrechen.</p>
 <p class="trace">Abnahme <a href="#ak-01">AK-01</a> · <a href="#ak-02">AK-02</a> · <a href="#ak-69">AK-69</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-09">09</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d355457504e4a5930463139353044483654573151445a3745414d"></a><h3>Sonderregel: extrem langsame Lernversuche abbrechen und schätzen</h3>
@@ -991,25 +1025,25 @@ shardpacer --json batch results "$batch_id"
 <a id="artifact-53502d424c4f434b2d3359345054353130444741505a4e483737583953515035435759"></a>
 
 <div dir="auto" lang="de-DE" id="sp-09-05" class="requirement"><a id="artifact-53502d5245512d3744315058515148414e5236525945394b395430314452384352"></a><h4>SP-09.05 · Zeitgrenze für extrem langsame Lernversuche</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei einem Lernversuch mit tatsächlich gemessener schneller Referenz prüft der Scheduler einen Abbruch, sobald die verstrichene Zeit mindestens die Referenzlaufzeit plus learning_excess_timeout erreicht. Der konfigurierbare Zuschlag beträgt standardmäßig 30 Minuten.</p>
 <p class="trace">Abnahme <a href="#ak-03">AK-03</a> · <a href="#ak-04">AK-04</a> · <a href="#ak-96">AK-96</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-09">09</a></p></div>
 <a id="artifact-53502d424c4f434b2d36534e4557585a534e4644513035535637503548365859483935"></a>
 
 <div dir="auto" lang="de-DE" id="sp-09-06" class="requirement"><a id="artifact-53502d5245512d334856343436454e36423236374848333158513133445a595941"></a><h4>SP-09.06 · Schätzung aus vergleichbaren Hostmessungen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Für zwei Runner genügt ein anderer Test mit identischer Test-ID und vollständigen, vergleichbaren Messungen auf beiden Runnern. Für jeden solchen Test teilt der Scheduler die mittlere gemessene Laufzeit auf dem Zielrunner durch die mittlere gemessene Laufzeit auf dem Referenzrunner. In den Hostfaktor geht jeder definierte Quotient genau einmal und gleichgewichtet ein. Der Hostfaktor ist das arithmetische Mittel dieser Quotienten. Die Streuung bleibt unberücksichtigt. Die geschätzte Gesamtlaufzeit ist das Maximum aus verstrichener Laufzeit und Referenzlaufzeit mal Hostfaktor.</p>
 <p class="trace">Abnahme <a href="#ak-03">AK-03</a> · <a href="#ak-08">AK-08</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-09">09</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-4YMP7RGS7S3BZB8XYZ7EA15F82.json">SP-DEC-02</a></p></div>
 <a id="artifact-53502d424c4f434b2d33333356475248444d573148354b335332353631314b46443930"></a>
 
 <div dir="auto" lang="de-DE" id="sp-09-07" class="requirement"><a id="artifact-53502d5245512d335a3656484b3446383848524b36314345344836415638365346"></a><h4>SP-09.07 · Abbruch ohne belastbaren Hostfaktor</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Ohne einen gültigen Quotienten bleibt ein zulässig abgebrochener Versuch mit der verstrichenen Laufzeit als Untergrenze im Zustand incomplete/censored. Erst ein gültiges Vergleichspaar erlaubt eine Schätzung. Das erforderliche logische Ergebnis bleibt abgesichert.</p>
 <p class="trace">Abnahme <a href="#ak-03">AK-03</a> · <a href="#ak-04">AK-04</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-09">09</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-4YMP7RGS7S3BZB8XYZ7EA15F82.json">SP-DEC-02</a></p></div>
 <a id="artifact-53502d424c4f434b2d3637413557504b304733584233525733484d5453304151444856"></a>
 
 <div dir="auto" lang="de-DE" id="sp-09-08" class="requirement"><a id="artifact-53502d5245512d3545524e4e3531355043574259364353564e4a44525859574a4e"></a><h4>SP-09.08 · Lernvorrang nach einem Zeitabbruch aussetzen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Nach dem bestätigten Zeitabbruch eines Lernversuchs speichert der Server für Test-ID, Runner-Leistungsidentität und Umgebungsfingerprint, dass der automatische Lernvorrang ausgesetzt ist. Das gilt auch nach Neustart. Der Host bleibt regulär einsetzbar. Eine neue Test-ID, Runner-Leistungsidentität oder Umgebung eröffnet einen eigenen Lernzustand. Eine ausdrücklich angeforderte Nachmessung öffnet den Vorrang für genau einen ohnehin erforderlichen Erstlauf auf diesem Host.</p>
 <p class="trace">Abnahme <a href="#ak-96">AK-96</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-09">09</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-14">14</a></p><p class="trace">Produktziel <a href="#sp-z-02">SP-Z-02</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d3330363553393131475433355835475141573558465248433033"></a><h3>Optimierungsziel nach der Lernplanung</h3>
@@ -1031,7 +1065,7 @@ subject to:
 <a id="artifact-53502d424c4f434b2d32424b3943525445363647435435335959573958573459505036"></a>
 
 <div dir="auto" lang="de-DE" id="sp-10" class="requirement"><a id="artifact-53502d5245512d3251335054354b5657434233394d42435a304535474145435732"></a><h4>SP-10 · Früheste dauerhafte Fertigstellung anstreben</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Scheduler optimiert die Restzuteilung des aktiven Batches auf die früheste dauerhafte Bestätigung des letzten Pflichtresultats. Bei vergleichbar schnellen Plänen bevorzugt er nützliche Auslastung und ausgeglichene Restlasten.</p>
 <p class="trace">Abnahme <a href="#ak-05">AK-05</a> · <a href="#ak-07">AK-07</a> · <a href="#ak-60">AK-60</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-10">10</a></p><p class="trace">Produktziel <a href="#sp-z-03">SP-Z-03</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d3041434e435145485247444b4b43314638385957475a4536564a"></a><h3>Scheduling mit hostbewusster Zuordnung und Ready-Queue</h3>
@@ -1146,43 +1180,43 @@ on_learning_attempt_progress(attempt):
 <a id="artifact-53502d424c4f434b2d36313138374230503638505a3538575857584b33343543534354"></a>
 
 <div dir="auto" lang="de-DE" id="sp-10-01" class="requirement"><a id="artifact-53502d5245512d325337343452374e4e5347533148303938464131485438363044"></a><h4>SP-10.01 · Tatsächliche freie Kapazität bestimmen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Laufende Versuche aller Batches, gültige Reservierungen, ausstehender Rücktransport und Cleanup belegen ihre tatsächlichen Ressourcen. Der Scheduler plant nur mit geeigneter verfügbarer Kapazität.</p>
 <p class="trace">Abnahme <a href="#ak-09">AK-09</a> · <a href="#ak-59">AK-59</a> · <a href="#ak-61">AK-61</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-10">10</a></p></div>
 <a id="artifact-53502d424c4f434b2d37393535565746363943574d4b3254594a314d36583451584242"></a>
 
 <div dir="auto" lang="de-DE" id="sp-10-02" class="requirement"><a id="artifact-53502d5245512d353252505752435a535a36563142305853484e48505153544534"></a><h4>SP-10.02 · Hostbewusste Greedy-Zuordnung</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Scheduler plant bei vergleichbaren Laufzeitdaten jeden verbleibenden Test auf geeigneten Slots vor und wählt die Zuordnung mit dem frühesten erwarteten Abschluss des Batches. Er berücksichtigt Bereitstellung, Prozessstart, Importe, Collection, Ausführung, Nachforderung und dauerhafte Bestätigung. Tests eines Moduls dürfen bevorzugt auf demselben Slot laufen, wenn der erwartete Batchabschluss mindestens gleich früh bleibt und Eignung, Priorität und Lernabdeckung gewahrt sind. Die Modulzugehörigkeit allein bindet die Tests nicht aneinander.</p>
 <p class="trace">Abnahme <a href="#ak-05">AK-05</a> · <a href="#ak-59">AK-59</a> · <a href="#ak-60">AK-60</a> · <a href="#ak-89">AK-89</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-10">10</a></p></div>
 <a id="artifact-53502d424c4f434b2d3546335735413150344553364b30454a4a33394e374b34393752"></a>
 
 <div dir="auto" lang="de-DE" id="sp-10-03" class="requirement"><a id="artifact-53502d5245512d34514a413352303946593246394142394b484154534d4b564656"></a><h4>SP-10.03 · Cache bei vergleichbaren Laufzeiten berücksichtigen</h4>
-<p class="meta">Darf</p>
+<p class="meta">Darf · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei vergleichbaren Laufzeiten dürfen vorhandene Cache-Inhalte und fehlende Transferbytes die Hostwahl beeinflussen. Eignung, Fokus und Lernpflicht haben Vorrang.</p>
 <p class="trace">Abnahme <a href="#ak-05">AK-05</a> · <a href="#ak-62">AK-62</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-10">10</a></p></div>
 <a id="artifact-53502d424c4f434b2d365646414e5a35314e33314856363830593043535a3357385459"></a>
 
 <div dir="auto" lang="de-DE" id="sp-10-04" class="requirement"><a id="artifact-53502d5245512d3032503039573348594839443251565650375439574432525a4a"></a><h4>SP-10.04 · Restplan in begrenzter Zeit verbessern</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Jede Runde der lokalen Planverbesserung für noch nicht begonnene Tests verwendet das einstellbare Zeitbudget `optimizer_time_budget`. Der Standardwert beträgt 10 ms pro Hintergrundrunde. Ein konfigurierter Wert, etwa 100 ms, ersetzt den Standard. Die Suche darf früher enden. Bei Ablauf beendet sie die Suche und übernimmt die beste gefundene Verbesserung nur bei weiterhin gültigem Planstand.</p>
 <p class="trace">Abnahme <a href="#ak-50">AK-50</a> · <a href="#ak-59">AK-59</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-10">10</a></p><p class="trace">Produktziel <a href="#sp-z-03">SP-Z-03</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-38ABJ068RGSX1KQ54BZFB8MFNE.json">SP-DEC-04</a></p></div>
 <a id="artifact-53502d424c4f434b2d345654524152543658383451485330395159344d3854335a4b53"></a>
 
 <div dir="auto" lang="de-DE" id="sp-10-05" class="requirement"><a id="artifact-53502d5245512d3150344645433730393350525756354641535652595836463048"></a><h4>SP-10.05 · Freie Slots aus gültiger Ready-Queue belegen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Vor der Freigabe aus der priorisierten Ready-Queue prüft der Scheduler die Freigabe des Batches für den Slot einschließlich Rangfolge und Endphase vorrangiger Batches, Plangeneration, Eignung, Slot- und RAM-Kapazität sowie Cleanup. Aufwendige Verbesserungen laufen außerhalb des Startpfads und gelten nur für den weiterhin aktuellen Zustand.</p>
 <p class="trace">Abnahme <a href="#ak-50">AK-50</a> · <a href="#ak-58">AK-58</a> · <a href="#ak-59">AK-59</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-10">10</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-38ABJ068RGSX1KQ54BZFB8MFNE.json">SP-DEC-04</a></p></div>
 <a id="artifact-53502d424c4f434b2d315132355a34364b4b3336335048575742373334515a41315135"></a>
 
 <div dir="auto" lang="de-DE" id="sp-10-06" class="requirement"><a id="artifact-53502d5245512d324457315a585031425838374254325a35504534353933413437"></a><h4>SP-10.06 · Restplan ereignisgesteuert neu bewerten</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Neue Ergebnisse, Abweichungen von erwarteten Laufzeiten, geänderte Limits, Fokuswechsel und freie Slots lösen eine inkrementelle Neubewertung aus. Erwartet der Server durch eine Nachforderung einen früheren dauerhaften Abschluss, teilt er noch nicht begonnene zulässige Arbeit einem geeigneten Slot zu, auch wenn sie bereits anderswo vorgemerkt oder übertragen wurde. Die neue Zuordnung entzieht dem bisherigen Ziel atomar seine Startberechtigung. Begonnene Versuche und Gruppen behalten ihre Belegung bis zur sicheren Grenze.</p>
 <p class="trace">Abnahme <a href="#ak-07">AK-07</a> · <a href="#ak-59">AK-59</a> · <a href="#ak-89">AK-89</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-10">10</a></p></div>
 <a id="artifact-53502d424c4f434b2d37443246424a34415a335132424254563647465350474d4e4b34"></a>
 
 <div dir="auto" lang="de-DE" id="sp-10-07" class="requirement"><a id="artifact-53502d5245512d37304a52454b3739343751564556354454323343423947503256"></a><h4>SP-10.07 · Nachschub nach erwarteter Laufzeit bemessen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei vergleichbaren Laufzeitdaten bemisst der Scheduler den Nachschub anhand der erwarteten Restdauer, der verfügbaren geeigneten Slots und der Kosten für Nachforderung, Prozessstart und Collection. Er bindet nur so viel im Voraus, dass andere geeignete Slots noch unbegonnene Arbeit übernehmen können, wenn das den Batch früher beendet. Fehlen vergleichbare Zeiten, vergibt er kleine nachforderbare Einheiten, sodass freie Slots vorhandene teilbare Arbeit sofort übernehmen können. Eine vorgegebene oder zwingende Gruppe zählt als eine Ausführungseinheit.</p>
 <p class="trace">Abnahme <a href="#ak-60">AK-60</a> · <a href="#ak-85">AK-85</a> · <a href="#ak-89">AK-89</a> · <a href="#ak-91">AK-91</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-10">10</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d364e4e39464b41583832515159314d414b524532384e375a5839"></a><h3>Beschleunigungskopien für den letzten offenen Test</h3>
@@ -1200,49 +1234,49 @@ on_learning_attempt_progress(attempt):
 <a id="artifact-53502d424c4f434b2d325138574842565339354a514532565747335346564357595631"></a>
 
 <div dir="auto" lang="de-DE" id="sp-12" class="requirement"><a id="artifact-53502d5245512d36523936353544335044414e34473937484e56323738585a3553"></a><h4>SP-12 · Höchstens eine zusätzliche Kopie je anderem Host</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Für den letzten noch laufenden Test darf jeder andere geeignete Host während des gesamten Batches höchstens eine zusätzliche Beschleunigungskopie starten. Das Recht gilt über alle Slots und Verbindungen des Hosts.</p>
 <p class="trace">Abnahme <a href="#ak-65">AK-65</a> · <a href="#ak-66">AK-66</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-11">11</a></p></div>
 <a id="artifact-53502d424c4f434b2d37484a42594b47584653484d3253304a4656393947384b354d54"></a>
 
 <div dir="auto" lang="de-DE" id="sp-12-01" class="requirement"><a id="artifact-53502d5245512d33384754323353585a34574242313246325051475a565658414a"></a><h4>SP-12.01 · Kopien nur für den letzten noch laufenden Test</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Eine Beschleunigungskopie setzt einen auf dem Zielslot zulässigen Batch mit genau einem fehlenden logischen Ergebnis voraus. Alle anderen Pflichtresultate sind dauerhaft bestätigt, und das Original läuft noch auf dem Ursprungshost.</p>
 <p class="trace">Abnahme <a href="#ak-64">AK-64</a> · <a href="#ak-90">AK-90</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-11">11</a></p><p class="trace">Produktziel <a href="#sp-z-03">SP-Z-03</a></p></div>
 <a id="artifact-53502d424c4f434b2d3048374d3742565a50384746584d44445a443541343650453259"></a>
 
 <div dir="auto" lang="de-DE" id="sp-12-02" class="requirement"><a id="artifact-53502d5245512d3459464b32413851413034525037544e51424447303348415847"></a><h4>SP-12.02 · Zielhost für eine Kopie zulassen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Zielhost benötigt einen freien bereinigten Slot, geeignete Ressourcen und Umgebung sowie eine Freigabe für parallele Einzelausführung. Bereits reservierte oder laufende Versuche desselben Tests und vorrangige geeignete Lernarbeit werden berücksichtigt.</p>
 <p class="trace">Abnahme <a href="#ak-67">AK-67</a> · <a href="#ak-69">AK-69</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-11">11</a></p></div>
 <a id="artifact-53502d424c4f434b2d354444474e57435254534854535644564d4356434a575453394a"></a>
 
 <div dir="auto" lang="de-DE" id="sp-12-03" class="requirement"><a id="artifact-53502d5245512d3646434834513148324e41374b583457544848315a3446565256"></a><h4>SP-12.03 · Früheres dauerhaftes Ergebnis prognostizieren</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Scheduler startet eine Kopie nur bei vergleichbaren Laufzeitdaten und einer ab jetzt erwarteten früheren dauerhaften Fertigstellung als beim Original. Die Prognose umfasst Bereitstellung, Transfer, Start, Ausführung und Ergebnisbestätigung.</p>
 <p class="trace">Abnahme <a href="#ak-67">AK-67</a> · <a href="#ak-90">AK-90</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-11">11</a></p></div>
 <a id="artifact-53502d424c4f434b2d374d51573243344653415356425136365731544451594e47364a"></a>
 
 <div dir="auto" lang="de-DE" id="sp-12-04" class="requirement"><a id="artifact-53502d5245512d35505944374657383231535a5257364a344e4b3135325a434d51"></a><h4>SP-12.04 · Kopienrecht atomar reservieren</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Server reserviert Slot und Kopienrecht gemeinsam unter Batch-, Test- und Host-ID mit einer eindeutigen Versuchs-ID. Die Freigabe prüft die Voraussetzungen im selben geordneten Ablauf wie Fokuswechsel und Ergebnisübernahme. Bevor der erste SSH-Start gesendet wird, speichert der Server diese gemeinsame Reservierung dauerhaft. Der Runner führt wiederholte Zustellungen derselben Startfreigabe idempotent aus.</p>
 <p class="trace">Abnahme <a href="#ak-66">AK-66</a> · <a href="#ak-90">AK-90</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-11">11</a></p><p class="trace">Umsetzungsrisiko <a href="#sp-r-01">SP-R-01</a></p></div>
 <a id="artifact-53502d424c4f434b2d364353533635393956414b593533354b58333653503356385a34"></a>
 
 <div dir="auto" lang="de-DE" id="sp-12-05" class="requirement"><a id="artifact-53502d5245512d304a35374a434e464b4842484e43534a354b4245374451314d33"></a><h4>SP-12.05 · Kopienrecht über Wiederanläufe erhalten</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Eine gestartete, auch fehlgeschlagene Kopie verbraucht das Recht des Zielhosts. Eine unklare Ausführung wird unter derselben Versuchs-ID abgeglichen. Nur ein nachweislich vor dem Start verworfener Auftrag kann das Recht freigeben.</p>
 <p class="trace">Abnahme <a href="#ak-66">AK-66</a> · <a href="#ak-69">AK-69</a> · <a href="#ak-90">AK-90</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-11">11</a></p><p class="trace">Umsetzungsrisiko <a href="#sp-r-01">SP-R-01</a></p></div>
 <a id="artifact-53502d424c4f434b2d335a444e383052594a5a56564a4230544d335a5143504d575842"></a>
 
 <div dir="auto" lang="de-DE" id="sp-12-06" class="requirement"><a id="artifact-53502d5245512d3157504a50384345395059355330424651484e4b59584b425132"></a><h4>SP-12.06 · Original und Kopien logisch einmal zählen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Das erste verwertbare, dauerhaft bestätigte Ergebnis schließt den logischen Test einmal ab. Ein regulärer Testfehler zählt als Ergebnis. Infrastrukturabbrüche und unvollständige Übertragungen erfüllen den Test nicht.</p>
 <p class="trace">Abnahme <a href="#ak-68">AK-68</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-11">11</a></p></div>
 <a id="artifact-53502d424c4f434b2d37535834525742364d3258333759475053305748373135584a4e"></a>
 
 <div dir="auto" lang="de-DE" id="sp-12-07" class="requirement"><a id="artifact-53502d5245512d363736464b42394b4a3358394b354b5257475343303241584d53"></a><h4>SP-12.07 · Verbleibende Kopien sicher beenden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Nach logischem Abschluss hebt der Server offene Kopieraufträge auf. Laufende redundante Versuche enden an einer sicheren Grenze oder laufen geordnet aus. Vollständige Ergebnisse und Teilmessungen bleiben je Versuch nachvollziehbar.</p>
 <p class="trace">Abnahme <a href="#ak-68">AK-68</a> · <a href="#ak-69">AK-69</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-11">11</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d32574436315730384647343754475a3047344841524d514a3843"></a><h2>Ergebnisse, Messdaten und Monitor</h2>
@@ -1279,49 +1313,49 @@ on_learning_attempt_progress(attempt):
 <a id="artifact-53502d424c4f434b2d374b564d4d505a50474a50574750445a38534630394d34305a47"></a>
 
 <div dir="auto" lang="de-DE" id="sp-17" class="requirement"><a id="artifact-53502d5245512d344b4533475a4e47564559444234505937415645474147423637"></a><h4>SP-17 · Jeden Versuch eindeutig protokollieren</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Jeder Versuch erhält eine eigene Versuchs-ID und bleibt Batch, Snapshot, logischem Test, Host, Worker und Zweck zugeordnet. Die Historie erhält Ergebnis, Phasenzeiten und gegebenenfalls den Abbruchgrund.</p>
 <p class="trace">Abnahme <a href="#ak-08">AK-08</a> · <a href="#ak-17">AK-17</a> · <a href="#ak-26">AK-26</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-01">01</a></p></div>
 <a id="artifact-53502d424c4f434b2d33415031414b314242463448574d463238503941585738465a46"></a>
 
 <div dir="auto" lang="de-DE" id="sp-17-01" class="requirement"><a id="artifact-53502d5245512d345a4150413536514e304456534342564b4d513839444b484339"></a><h4>SP-17.01 · Batch und Codequelle unterscheiden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Jeder Batch hat eine eigene ID und eine feste serverseitige Eingangsfolge. Codequelle und aufgelöster Snapshot bezeichnen den getesteten Stand. Mehrere Batches können denselben Stand verwenden.</p>
 <p class="trace">Abnahme <a href="#ak-54">AK-54</a> · <a href="#ak-71">AK-71</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-01">01</a></p></div>
 <a id="artifact-53502d424c4f434b2d3658333652345943385345503252504b51573236465243325037"></a>
 
 <div dir="auto" lang="de-DE" id="sp-17-02" class="requirement"><a id="artifact-53502d5245512d363239363030524547415854394a5353505a583631574d454753"></a><h4>SP-17.02 · Messqualitäten unterscheiden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Vollständig gemessene, geschätzte und abgebrochene Laufzeiten werden ausdrücklich als measured, estimated bzw. incomplete/censored geführt. Eine Teilmessung liefert eine untere Grenze.</p>
 <p class="trace">Abnahme <a href="#ak-08">AK-08</a> · <a href="#ak-17">AK-17</a> · <a href="#ak-47">AK-47</a> · <a href="#ak-96">AK-96</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-01">01</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-15">15</a></p></div>
 <a id="artifact-53502d424c4f434b2d3751424d424b36383130544d454a5938305836565636354a5a50"></a>
 
 <div dir="auto" lang="de-DE" id="sp-17-03" class="requirement"><a id="artifact-53502d5245512d3352415239374b3143513532433659535031393942595758354b"></a><h4>SP-17.03 · Herkunft von Schätzungen erhalten</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Ein Schätzwert dokumentiert Referenzhost, Referenzwert, Hostfaktor, Stichprobengrundlage und bekannte Untergrenze. Ersetzt ihn ein vollständiger Messwert, bleibt die Herkunft in der Historie nachvollziehbar.</p>
 <p class="trace">Abnahme <a href="#ak-03">AK-03</a> · <a href="#ak-04">AK-04</a> · <a href="#ak-08">AK-08</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-09">09</a></p></div>
 <a id="artifact-53502d424c4f434b2d3553434335395148535254525a4450545a504858345844454139"></a>
 
 <div dir="auto" lang="de-DE" id="sp-17-04" class="requirement"><a id="artifact-53502d5245512d35344b58445a5a324d4156583541503839574a565942384b4335"></a><h4>SP-17.04 · Vergleichbarkeit historischer Messungen prüfen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Innerhalb derselben Test-ID werden Hostmessungen nur bei vergleichbarer Runner-Hardware, Leistungsidentität und relevanter Laufzeitumgebung gemeinsam ausgewertet. Änderungen am eingereichten Produkt- oder Testcode erzeugen gemäß SP-17.06 eine eigene Test-ID und Hostabdeckung. Alte Daten bleiben dem bisherigen Stand zugeordnet.</p>
 <p class="trace">Abnahme <a href="#ak-08">AK-08</a> · <a href="#ak-51">AK-51</a> · <a href="#ak-78">AK-78</a> · <a href="#ak-96">AK-96</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-09">09</a></p></div>
 <a id="artifact-53502d424c4f434b2d3458374259384357464242543658453057544431583050465a48"></a>
 
 <div dir="auto" lang="de-DE" id="sp-17-05" class="requirement"><a id="artifact-53502d5245512d315345534133535a43474244573237454a304132314b59594851"></a><h4>SP-17.05 · Planungswerte im Arbeitsspeicher führen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Rust-Scheduler hält die aktuell benötigten Laufzeitschätzungen je Aufgabe und Runner im Arbeitsspeicher.</p>
 <p class="trace">Abnahme <a href="#ak-50">AK-50</a> · <a href="#ak-79">AK-79</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-10">10</a></p></div>
 <a id="artifact-53502d424c4f434b2d32434e54304a315a3254375944454b39514250503354384b4a48"></a>
 
 <div dir="auto" lang="de-DE" id="sp-17-06" class="requirement"><a id="artifact-53502d5245512d32534559435639364a4d5748324e57444a364145544152485358"></a><h4>SP-17.06 · Testidentität über Batches und Codestände sichern</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Zwei Testvorkommen erhalten nur dann dieselbe test_id, wenn Codequelle, vollständiger Produkt- und Testcodestand, Adapterkennung, logischer Testpfad und typisierte Parameter eindeutig übereinstimmen. Jede Änderung am eingereichten Produkt- oder Testcode erzeugt eine neue Testidentität, auch bei gleicher Node-ID. Ein neuer Codestand beginnt mit eigener Hostabdeckung.</p>
-<p class="trace">Abnahme <a href="#ak-78">AK-78</a> · <a href="#ak-81">AK-81</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p><p class="trace">Produktziel <a href="#sp-z-02">SP-Z-02</a></p></div>
+<p class="trace">Abnahme <a href="#ak-78">AK-78</a> · <a href="#ak-81">AK-81</a> · <a href="#ak-99">AK-99</a> · <a href="#ak-100">AK-100</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-04">04</a></p><p class="trace">Produktziel <a href="#sp-z-02">SP-Z-02</a></p></div>
 <a id="artifact-53502d424c4f434b2d37594458503931595850455359564d3137484350545338474d4a"></a>
 
 <div dir="auto" lang="de-DE" id="sp-17-07" class="requirement"><a id="artifact-53502d5245512d344d5952533334584254423436573556473656314b4245434845"></a><h4>SP-17.07 · Phasen eines Versuchs korrelieren</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>ShardPacer ordnet die Phasen seiner Ablaufspur über die Kennungen von Batch, Snapshot, Test, Versuch, Host, Worker und Block zu. Es misst lokale Intervalle mit monotonen Zeitstempeln. Für die Batchdauer zählt auf der Serveruhr die Zeit vom Eingang bis zur dauerhaften Bestätigung des letzten Pflichtresultats samt Pflichtartefakten. Überlappende Intervalle gehen einmal in die verstrichene Zeit ein.</p>
 <p class="trace">Abnahme <a href="#ak-26">AK-26</a> · <a href="#ak-47">AK-47</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-01">01</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-15">15</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d31424139514337433238564a3036303431394430384154314659"></a><h3>Ergebnisübertragung und dauerhafte Einzelbestätigung</h3>
@@ -1335,49 +1369,49 @@ on_learning_attempt_progress(attempt):
 <a id="artifact-53502d424c4f434b2d34475637465139524e394b52324247505a46364a415341544452"></a>
 
 <div dir="auto" lang="de-DE" id="sp-11" class="requirement"><a id="artifact-53502d5245512d3441335035464438373142325a31504a4b48424b46363438395a"></a><h4>SP-11 · Dauerhafte Einzelbestätigung</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Server quittiert jeden Versuchsabschluss einzeln und dauerhaft, sobald die zum gemeldeten Status gehörenden Pflichtdaten vollständig und inhaltsgebunden gespeichert sind. Bei einem Testergebnis gehören alle geforderten Ergebnisartefakte dazu. Bei Abbruch oder Infrastrukturfehler gehören Status, Grund, Phase und die dafür vereinbarten Nachweise dazu. Andere ausstehende Versuche verzögern dieses ACK nicht.</p>
-<p class="trace">Abnahme <a href="#ak-17">AK-17</a> · <a href="#ak-18">AK-18</a> · <a href="#ak-46">AK-46</a> · <a href="#ak-47">AK-47</a> · <a href="#ak-52">AK-52</a> · <a href="#ak-53">AK-53</a> · <a href="#ak-92">AK-92</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-05">05</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-15">15</a></p><p class="trace">Produktziel <a href="#sp-z-03">SP-Z-03</a></p><p class="trace">Umsetzungsrisiko <a href="#sp-r-02">SP-R-02</a></p><p class="trace">Zuständigkeit <a href="#sp-s-01">SP-S-01</a></p></div>
+<p class="trace">Abnahme <a href="#ak-17">AK-17</a> · <a href="#ak-18">AK-18</a> · <a href="#ak-46">AK-46</a> · <a href="#ak-47">AK-47</a> · <a href="#ak-52">AK-52</a> · <a href="#ak-53">AK-53</a> · <a href="#ak-92">AK-92</a> · <a href="#ak-100">AK-100</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-05">05</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-15">15</a></p><p class="trace">Produktziel <a href="#sp-z-03">SP-Z-03</a></p><p class="trace">Umsetzungsrisiko <a href="#sp-r-02">SP-R-02</a></p><p class="trace">Zuständigkeit <a href="#sp-s-01">SP-S-01</a></p></div>
 <a id="artifact-53502d424c4f434b2d31533641565351374d474e35464e383639395941375944414d45"></a>
 
 <div dir="auto" lang="de-DE" id="sp-11-01" class="requirement"><a id="artifact-53502d5245512d3256424851373656415a394e333942484541574854455a484a4a"></a><h4>SP-11.01 · Ergebnisrücktransport begrenzen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Ergebnisse, Logs und Pflichtartefakte werden asynchron über bestehende SSH-Verbindungen übertragen. Das konfigurierte Limit begrenzt die gleichzeitig ausstehenden Transfers. Bei Rückstau bleiben die betroffenen Daten geschützt.</p>
 <p class="trace">Abnahme <a href="#ak-06">AK-06</a> · <a href="#ak-52">AK-52</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-05">05</a></p></div>
 <a id="artifact-53502d424c4f434b2d353030523132504a5934324e535151543134334a544e38435141"></a>
 
 <div dir="auto" lang="de-DE" id="sp-11-02" class="requirement"><a id="artifact-53502d5245512d33434d374144345841454d433835333953345741435234533050"></a><h4>SP-11.02 · Inhaltsbindung vor Ergebnisübernahme prüfen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Server prüft Versuchsidentität, Abschlussstatus, Vollständigkeit der statusabhängigen Pflichtdaten und deren Inhaltsprüfsummen. Er speichert die Zuordnung zum Versuch atomar. Für ein verwertbares Testergebnis übernimmt er zugleich die einmalige Zuordnung zum logischen Test.</p>
 <p class="trace">Abnahme <a href="#ak-18">AK-18</a> · <a href="#ak-46">AK-46</a> · <a href="#ak-52">AK-52</a> · <a href="#ak-53">AK-53</a> · <a href="#ak-92">AK-92</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-05">05</a> · <a href="ShardPacer-Implementierungsplan.html#schritt-15">15</a></p><p class="trace">Umsetzungsrisiko <a href="#sp-r-02">SP-R-02</a></p><p class="trace">Zuständigkeit <a href="#sp-s-01">SP-S-01</a></p></div>
 <a id="artifact-53502d424c4f434b2d335851584a4156485633504e5a4e34374d545838443347485154"></a>
 
 <div dir="auto" lang="de-DE" id="sp-11-03" class="requirement"><a id="artifact-53502d5245512d36364d544e3234484b4b395a44365a323154544e4d365a325237"></a><h4>SP-11.03 · Ausstehende Pflichtartefakte kennzeichnen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Vorab sichtbare Metadaten kennzeichnen ausstehende Pflichtdaten. Ausdrücklich optionale Artefakte dürfen separat eintreffen.</p>
 <p class="trace">Abnahme <a href="#ak-52">AK-52</a> · <a href="#ak-53">AK-53</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-05">05</a></p></div>
 <a id="artifact-53502d424c4f434b2d3257384639585a57354d443335374d5742425251413058383953"></a>
 
 <div dir="auto" lang="de-DE" id="sp-11-04" class="requirement"><a id="artifact-53502d5245512d3056503758525a5958533357414445414b5847515857524d3339"></a><h4>SP-11.04 · Identische Wiederanlieferung bestätigen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei erneuter Zustellung derselben Versuchs-ID mit derselben Inhaltsbindung bestätigt der Server die bereits gespeicherte Lieferung auch nach einem Neustart.</p>
 <p class="trace">Abnahme <a href="#ak-18">AK-18</a> · <a href="#ak-52">AK-52</a> · <a href="#ak-92">AK-92</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-05">05</a></p></div>
 <a id="artifact-53502d424c4f434b2d3342545336564848324132353434473158394435304e44424a4d"></a>
 
 <div dir="auto" lang="de-DE" id="sp-11-05" class="requirement"><a id="artifact-53502d5245512d3248344a365132593435505a3853525238504851364356373456"></a><h4>SP-11.05 · Abweichende Wiederanlieferung als Konflikt behandeln</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Abweichende Ergebnisse oder Pflichtartefakt-Hashes unter derselben Versuchs-ID erzeugen einen Konflikt. Maßgeblich bleibt die erste gespeicherte Lieferung.</p>
 <p class="trace">Abnahme <a href="#ak-18">AK-18</a> · <a href="#ak-52">AK-52</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-05">05</a></p></div>
 <a id="artifact-53502d424c4f434b2d36463630304e44313443335037524157544539395358524a5053"></a>
 
 <div dir="auto" lang="de-DE" id="sp-11-06" class="requirement"><a id="artifact-53502d5245512d35384d3956315a30454a44545347305845384b4450384a533356"></a><h4>SP-11.06 · Späte Versuchsdaten zuordnen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Nach einem Batch-Endzustand eingehende Versuchsdaten bleiben ihrer ursprünglichen Belegung und Historie zugeordnet. Ihre Bestätigung lässt den festgeschriebenen Batch-Ausgang bestehen.</p>
 <p class="trace">Abnahme <a href="#ak-68">AK-68</a> · <a href="#ak-74">AK-74</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-05">05</a></p></div>
 <a id="artifact-53502d424c4f434b2d343433473136304743455a33425a4d584e4e4351324430314245"></a>
 
 <div dir="auto" lang="de-DE" id="sp-11-07" class="requirement"><a id="artifact-53502d5245512d3330304d43474e4e3638523142475a4d524b524d483358384e4e"></a><h4>SP-11.07 · Versuchsbestätigung und logischen Testabschluss unterscheiden</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Nur ein verwertbares Testergebnis mit seinen dauerhaften Pflichtartefakten erfüllt den logischen Test. Ein quittierter Abbruch oder Infrastrukturfehler beendet diesen Versuch. Der Server hält den logischen Test offen, solange das erforderliche Ergebnis noch aussteht und der Batch weiterläuft. Eine Wiederzustellung unter derselben Versuchs-ID ändert die Zählung nicht.</p>
 <p class="trace">Abnahme <a href="#ak-92">AK-92</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-05">05</a></p><p class="trace">Umsetzungsrisiko <a href="#sp-r-02">SP-R-02</a></p><p class="trace">Zuständigkeit <a href="#sp-s-01">SP-S-01</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d31323657374746314d51513654463958505a5059345157465433"></a><h3>Endzeitprognose und Monitor</h3>
@@ -1403,55 +1437,55 @@ on_learning_attempt_progress(attempt):
 <a id="artifact-53502d424c4f434b2d343443344d4844484536465036464543425156435a4251344d45"></a>
 
 <div dir="auto" lang="de-DE" id="sp-13" class="requirement"><a id="artifact-53502d5245512d354a5856524746533357515a3346364159533153583953595235"></a><h4>SP-13 · Endzeit und Restdauer anzeigen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Für jeden offenen Batch mit berechenbarer Prognose zeigt ShardPacer eine voraussichtliche Fertigstellungsuhrzeit und eine erwartete Restdauer.</p>
 <p class="trace">Abnahme <a href="#ak-07">AK-07</a> · <a href="#ak-63">AK-63</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-12">12</a></p></div>
 <a id="artifact-53502d424c4f434b2d353243305a433647374b3545564656394a345842475452434458"></a>
 
 <div dir="auto" lang="de-DE" id="sp-13-01" class="requirement"><a id="artifact-53502d5245512d343941534a59344158534248314230444133395a423834464648"></a><h4>SP-13.01 · Prognose bei Zustandsänderung aktualisieren</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Zuteilung, Messung, Abschluss, Versuchsstart und -abbruch, Prioritäts- und Kapazitätsänderungen sowie neu bewertete Wartezeiten aktualisieren die Prognose. Die Prognose berücksichtigt schon vor dem Abschluss eines vorrangigen Batches frei werdende Ressourcen und bereits begonnene Arbeit des Nachfolgers.</p>
 <p class="trace">Abnahme <a href="#ak-07">AK-07</a> · <a href="#ak-56">AK-56</a> · <a href="#ak-63">AK-63</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-12">12</a></p></div>
 <a id="artifact-53502d424c4f434b2d34595246595447304657444e544b453659464d5233394345594d"></a>
 
 <div dir="auto" lang="de-DE" id="sp-13-02" class="requirement"><a id="artifact-53502d5245512d344a31424637435337303657503833333032474a414a594a4348"></a><h4>SP-13.02 · ETA bis zum letzten Pflichtresultat berechnen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die ETA reicht bis zur dauerhaften Übernahme des letzten logischen Ergebnisses samt Pflichtartefakten. Lernarbeit, Transfer, Fixture-Abbau und Cleanup gehen ein, soweit sie diesen Zeitpunkt verzögern. Späterer Nachlauf erscheint separat.</p>
 <p class="trace">Abnahme <a href="#ak-07">AK-07</a> · <a href="#ak-53">AK-53</a> · <a href="#ak-60">AK-60</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-12">12</a></p></div>
 <a id="artifact-53502d424c4f434b2d31545a525a32344b5a53315032515a53394852394658455a4657"></a>
 
 <div dir="auto" lang="de-DE" id="sp-13-03" class="requirement"><a id="artifact-53502d5245512d3238373452595032484a4e3653594b484e385a57545731523441"></a><h4>SP-13.03 · Unbestimmte ETA erklären</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Bei nicht abschätzbarer Restdauer liefert die Dienstabfrage null für Uhrzeit und Restdauer sowie einen Wartegrund. Der Monitor zeigt den Grund und nach Wiederherstellung der Prognose wieder beide Zeitwerte.</p>
 <p class="trace">Abnahme <a href="#ak-63">AK-63</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-12">12</a></p></div>
 <a id="artifact-53502d424c4f434b2d364b5435374b3254375732524439344b32444d44324e37363435"></a>
 
 <div dir="auto" lang="de-DE" id="sp-13-04" class="requirement"><a id="artifact-53502d5245512d35575956465831574d4550534a4452485751514b4734524d5959"></a><h4>SP-13.04 · Fokus im Monitor sichtbar machen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die Hauptansicht zeigt ID, aktuelle Priorität, Status und Fortschritt jedes Batches. Sie markiert den vorrangigen Auftrag und zeigt schon laufende Nachfolger, zurückgestellte Arbeit und auslaufende Versuche mit ihren Batch-IDs.</p>
 <p class="trace">Abnahme <a href="#ak-54">AK-54</a> · <a href="#ak-56">AK-56</a> · <a href="#ak-63">AK-63</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-12">12</a></p></div>
 <a id="artifact-53502d424c4f434b2d3445345142525a424a32364751474638574d4156434a35505146"></a>
 
 <div dir="auto" lang="de-DE" id="sp-13-05" class="requirement"><a id="artifact-53502d5245512d36503331535135463746443651344330504454574e4e51523856"></a><h4>SP-13.05 · Nützliche Auslastung und Leerlauf erklären</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Monitor zeigt nützliche Worker-Auslastung, Wartegründe und erwartete letzte Abschlüsse. Er berücksichtigt die belegte Kapazität auslaufender Arbeit anderer Batches.</p>
 <p class="trace">Abnahme <a href="#ak-60">AK-60</a> · <a href="#ak-61">AK-61</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-12">12</a></p></div>
 <a id="artifact-53502d424c4f434b2d364b595135434a484a3338485951385944585a43435131573450"></a>
 
 <div dir="auto" lang="de-DE" id="sp-13-06" class="requirement"><a id="artifact-53502d5245512d35445845475a485933504230454452415a4d3256305156353130"></a><h4>SP-13.06 · Versuchs- und Lernfortschritt anzeigen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die Versuchsansicht trennt Lernabdeckung und logischen Fortschritt. Beim letzten Test zeigt sie Ursprung, mögliche Ziel-ETA, Kopienstatus je Zielhost und Herkunft des übernommenen Ergebnisses.</p>
 <p class="trace">Abnahme <a href="#ak-63">AK-63</a> · <a href="#ak-69">AK-69</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-12">12</a></p></div>
 <a id="artifact-53502d424c4f434b2d324a4647374135394d5641593941304e37484747504b4238455a"></a>
 
 <div dir="auto" lang="de-DE" id="sp-13-07" class="requirement"><a id="artifact-53502d5245512d3439574a565846514441533842313730534d303544524d4e4a35"></a><h4>SP-13.07 · Runner-Ressourcen im Monitor darstellen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Die Runner-Ansicht unterscheidet Slots, RAM-Budget, freien Disk-Platz, Disk-Code-Cache, Snapshot-Bytecode, SSH-Vorpuffer, Arbeitsbereiche und tatsächlichen Rückstau. Für jeden Cache erscheinen die vorgesehenen Belegungs- und Trefferwerte.</p>
 <p class="trace">Abnahme <a href="#ak-38">AK-38</a> · <a href="#ak-40">AK-40</a> · <a href="#ak-63">AK-63</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-12">12</a></p></div>
 <a id="artifact-53502d424c4f434b2d33453335483737395851485433344e4b4d525959483845423944"></a>
 
 <div dir="auto" lang="de-DE" id="sp-13-08" class="requirement"><a id="artifact-53502d5245512d354246483453504734313452344e4735454a584d4a4630574d4a"></a><h4>SP-13.08 · Prognoseunsicherheit kennzeichnen</h4>
-<p class="meta">Muss</p>
+<p class="meta">Muss · <a href="#sp-v-01">Version 1</a></p>
 <p>Der Monitor kennzeichnet die berechenbare Endzeit jedes Batches bei dünner wie bei dichter Messhistorie mit „voraussichtlich gegen“ und nennt genau eine Uhrzeit ohne Prognosespanne. Dazu zeigt er die geschätzte Restdauer. Bei unbestimmbarer ETA zeigt er den Wartegrund und lässt beide Zeitfelder leer.</p>
 <p class="trace">Abnahme <a href="#ak-08">AK-08</a> · <a href="#ak-63">AK-63</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan.html#schritt-12">12</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-16713SYX1DSRSBVT5FHYHGF3T4.json">SP-DEC-03</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d345a374539485130353234415336384543504458463139503738"></a><h2>Konfiguration</h2>
@@ -1682,6 +1716,12 @@ on_learning_attempt_progress(attempt):
 </li>
 <li id="ak-97" class="testcase"><p><strong>Hostreservierung, Kandidatenlimit und Abbruch der Kalibrierung.</strong> Das Dauerlimit von H1 beträgt vier. Bei der Kalibrieranforderung läuft dort noch reguläre Arbeit. Weitere reguläre Starts auf H1 warten während der Reservierung. Die Reihe beginnt erst, wenn der bereits belegte Slot nach Upload und Cleanup frei ist. Im reservierten Lauf sind nacheinander vier, sechs und acht zulässige Worker wirksam. Die Gesamtzeiten umfassen dieselbe vollständige Auswahl bis zum letzten Pflicht-ACK. H2 führt währenddessen reguläre Batches aus. Beim Abbruch während des Acht-Worker-Laufs, auch mit Dienstneustart, bleibt das Dauerlimit vier und die Reservierung endet erst nach dem Auslaufen. Eine zweite, erfolgreiche Reihe übernimmt genau einmal den gültigen Gewinner. Eine konkurrierende Änderung des Dauerlimits oder eine zweite Reihe für H1 überschreibt den laufenden Versuch nicht.</p>
 </li>
+<li id="ak-98" class="testcase"><p><strong>V1 mit Pytest auf Linux abnehmen.</strong> Ein Linux-Steuerungshost nimmt über die reguläre CLI einen Batch für einen Linux-Runner an. Das unveränderte Beispielrepository enthält Python-Tests und zusätzliche C-Quelldateien. Der Batch benötigt keine ShardPacer-Datei und keine Adapteroption. Auswahl und Ausgänge stimmen mit dem direkten Pytest-Lauf auf demselben Stand überein. Die V1-Auslieferung führt genau einen produktiv verfügbaren Testadapter, Pytest.</p>
+</li>
+<li id="ak-99" class="testcase"><p><strong>Adaptergrenze mit frameworkfremden Auswahlkennungen prüfen.</strong> Der Prüfaufbau speist dieselbe Linux-Scheduler-Implementierung einmal mit den Einheiten des Pytest-Adapters und einmal mit einem Testdouble. Beide melden dieselben Laufzeiten, Gruppengrenzen und geeigneten Slots. Das Testdouble verwendet Auswahlkennungen wie fall+7 und satz@2 und liefert über den gemeinsamen Vertrag ein Versuchsergebnis mit Pflichtartefakt zurück. In beiden Durchläufen stimmen Rangfolge, Belegung der Gruppe und Einzelbestätigung überein. Eine gleichlautende Auswahl auf demselben Codestand unter zwei verschiedenen Adapterkennungen ergibt zwei Testidentitäten. Die Abhängigkeitsprüfung des Scheduling-Moduls bestätigt, dass es weder Pytest-Node-IDs zerlegt noch Python zur Verteilungsentscheidung lädt. Das Testdouble gehört ausschließlich zum Prüfaufbau.</p>
+</li>
+<li id="ak-100" class="testcase"><p><strong>Rust mit Cargo auf Linux ausführen und Pytest weiter bedienen (V2).</strong> Ein unverändertes Cargo-Beispiel enthält einen Unit-Test und zwei gleichnamige Tests in unterschiedlichen Integrationstestzielen. Auf Linux listet test list --adapter cargo die drei Tests unterscheidbar auf. Ein Batch führt die gewählte Teilmenge auf geeigneten Runnern aus. Ein erfolgreicher und ein absichtlich fehlschlagender Rust-Test ergeben dieselben Ausgänge wie die entsprechende direkte Cargo-Ausführung und erhalten je eine dauerhafte Bestätigung. Nach Änderung am Quellcode entstehen neue Testidentitäten. Ein Fehler beim Erstellen der Testprogramme liefert eine Diagnose zum Snapshot und erzeugt keinen erfolgreich gemeldeten Test. In einem gemischten Repository führt eine Einreichung ohne Adapteroption weiterhin dessen Pytest-Auswahl aus. Ein Wechsel des Adapters bei sonst identischer Einreichung mit bereits gebundener Request-ID wird abgewiesen.</p>
+</li>
 </ol>
 </div>
 <div dir="auto" id="fachregister"><a id="artifact-53502d5345432d3041424737304152383259504e344539514d3636473241433830"></a><h2>Ziele, Begriffe, Schnittstelle und Umsetzungsrisiken</h2>
@@ -1697,16 +1737,16 @@ on_learning_attempt_progress(attempt):
 
 <table class="register"><caption>Fachbegriffe</caption><thead><tr><th scope="col">ID</th><th scope="col">Begriff</th><th scope="col">Bedeutung</th><th scope="col">Abnahmefälle</th></tr></thead><tbody>
 <tr id="sp-b-01"><td data-label="ID"><a id="artifact-53502d5445524d2d355a4d564a335a373941545a3134584d4e4847445646324b4141"></a><a href="../spec/terms/SP-TERM-5ZMVJ3Z79ATZ14XMNHGDVF2KAA.json">SP-B-01</a></td><td data-label="Begriff"><span dir="auto" lang="de-DE">Batch</span></td><td data-label="Bedeutung"><span dir="auto" lang="de-DE">Ein angenommener Testauftrag mit eigener Kennung, aufgelöstem Codestand, Umgebung, Auswahl und live änderbarer Priorität. Eine neue Einreichung mit neuer Request-ID ergibt einen eigenen Auftrag.</span></td><td data-label="Abnahmefälle"><a href="#ak-80">AK-80</a> · <a href="#ak-81">AK-81</a></td></tr>
-<tr id="sp-b-02"><td data-label="ID"><a id="artifact-53502d5445524d2d3432334e445735463539364e413838365a41573652413351334b"></a><a href="../spec/terms/SP-TERM-423NDW5F596NA886ZAW6RA3Q3K.json">SP-B-02</a></td><td data-label="Begriff"><span dir="auto" lang="de-DE">Ausführungseinheit</span></td><td data-label="Bedeutung"><span dir="auto" lang="de-DE">Ein unabhängig zuteilbarer Test oder ein unteilbarer Verbund von Tests, den ein Runner in einem Pytest-Aufruf in der festgelegten Reihenfolge ausführt.</span></td><td data-label="Abnahmefälle"><a href="#ak-91">AK-91</a> · <a href="#ak-94">AK-94</a></td></tr>
+<tr id="sp-b-02"><td data-label="ID"><a id="artifact-53502d5445524d2d3432334e445735463539364e413838365a41573652413351334b"></a><a href="../spec/terms/SP-TERM-423NDW5F596NA886ZAW6RA3Q3K.json">SP-B-02</a></td><td data-label="Begriff"><span dir="auto" lang="de-DE">Ausführungseinheit</span></td><td data-label="Bedeutung"><span dir="auto" lang="de-DE">Ein unabhängig zuteilbarer Test oder ein unteilbarer Verbund, den der Adapter auf einem Runner in der festgelegten Reihenfolge ausführt. Bei Pytest bleibt der Verbund in demselben Pytest-Aufruf.</span></td><td data-label="Abnahmefälle"><a href="#ak-91">AK-91</a> · <a href="#ak-94">AK-94</a></td></tr>
 <tr id="sp-b-03"><td data-label="ID"><a id="artifact-53502d5445524d2d3754323256543644455a35464535445835313454525a30335958"></a><a href="../spec/terms/SP-TERM-7T22VT6DEZ5FE5DX514TRZ03YX.json">SP-B-03</a></td><td data-label="Begriff"><span dir="auto" lang="de-DE">Endphase</span></td><td data-label="Bedeutung"><span dir="auto" lang="de-DE">Phase eines offenen Batches, in der jede noch benötigte selbstständig zuteilbare Einheit bereits läuft oder ihre Pflichtdaten zur dauerhaften Übernahme vorliegen.</span></td><td data-label="Abnahmefälle"><a href="#ak-80">AK-80</a> · <a href="#ak-90">AK-90</a> · <a href="#ak-91">AK-91</a></td></tr>
 <tr id="sp-b-04"><td data-label="ID"><a id="artifact-53502d5445524d2d344d54434654454b564d5058345950354e574551424d335a3553"></a><a href="../spec/terms/SP-TERM-4MTCFTEKVMPX4YP5NWEQBM3Z5S.json">SP-B-04</a></td><td data-label="Begriff"><span dir="auto" lang="de-DE">Versuchsbestätigung (ACK)</span></td><td data-label="Bedeutung"><span dir="auto" lang="de-DE">Dauerhafte Bestätigung des Servers für die inhaltsgleiche, vollständige Übernahme der zum Abschlussstatus eines einzelnen Versuchs gehörenden Daten.</span></td><td data-label="Abnahmefälle"><a href="#ak-87">AK-87</a> · <a href="#ak-92">AK-92</a> · <a href="#ak-95">AK-95</a></td></tr>
-<tr id="sp-b-05"><td data-label="ID"><a id="artifact-53502d5445524d2d354b423845375731423359395044415a3835354142324b474632"></a><a href="../spec/terms/SP-TERM-5KB8E7W1B3Y9PDAZ855AB2KGF2.json">SP-B-05</a></td><td data-label="Begriff"><span dir="auto" lang="de-DE">Logisches Testergebnis</span></td><td data-label="Bedeutung"><span dir="auto" lang="de-DE">Einmalig übernommener verwertbarer Pytest-Ausgang mit seinen Pflichtartefakten für genau einen Test in einem Batch. Mehrere Versuche können zu demselben logischen Test gehören.</span></td><td data-label="Abnahmefälle"><a href="#ak-90">AK-90</a> · <a href="#ak-92">AK-92</a></td></tr>
+<tr id="sp-b-05"><td data-label="ID"><a id="artifact-53502d5445524d2d354b423845375731423359395044415a3835354142324b474632"></a><a href="../spec/terms/SP-TERM-5KB8E7W1B3Y9PDAZ855AB2KGF2.json">SP-B-05</a></td><td data-label="Begriff"><span dir="auto" lang="de-DE">Logisches Testergebnis</span></td><td data-label="Bedeutung"><span dir="auto" lang="de-DE">Einmalig übernommener verwertbarer Ausgang mit seinen Pflichtartefakten für genau einen Test in einem Batch. In Version 1 liefert ihn der Pytest-Adapter. Mehrere Versuche können zu demselben logischen Test gehören.</span></td><td data-label="Abnahmefälle"><a href="#ak-90">AK-90</a> · <a href="#ak-92">AK-92</a></td></tr>
 <tr id="sp-b-06"><td data-label="ID"><a id="artifact-53502d5445524d2d31365041565746524d365956513333504d513642513234545a34"></a><a href="../spec/terms/SP-TERM-16PAVWFRM6YVQ33PMQ6BQ24TZ4.json">SP-B-06</a></td><td data-label="Begriff"><span dir="auto" lang="de-DE">Lernvorrang</span></td><td data-label="Bedeutung"><span dir="auto" lang="de-DE">Bevorzugung eines geeigneten Runners für einen ohnehin erforderlichen Erstlauf, um einen fehlenden vergleichbaren Laufzeitwert zu gewinnen.</span></td><td data-label="Abnahmefälle"><a href="#ak-01">AK-01</a> · <a href="#ak-96">AK-96</a></td></tr>
 </tbody></table>
 <a id="artifact-53502d424c4f434b2d314b585058534e3643573150374d31364b504134454e35514352"></a>
 
 <table class="register"><caption>Schnittstellenvertrag</caption><thead><tr><th scope="col">ID</th><th scope="col">Verbindung</th><th scope="col">Vertrag</th><th scope="col">Anforderungen</th></tr></thead><tbody>
-<tr id="sp-s-01"><td data-label="ID"><a id="artifact-53502d4946432d31435057325437574a46573738375253364d43423147545a5431"></a><a href="../spec/interfaces/SP-IFC-1CPW2T7WJFW787RS6MCB1GTZT1.json">SP-S-01</a></td><td data-label="Verbindung"><span dir="auto">Rust-Steuerungsserver ↔ Pytest-Adapter</span><p class="trace"><a href="../spec/components/SP-COMP-2JJT74GM0GTAYHKDYHYV5NDN6V.json">Rust-Steuerungsserver</a> · <a href="../spec/components/SP-COMP-4E8XR8KXBE8PMKSSTCQ0BQZ2VS.json">Pytest-Adapter</a></p></td><td data-label="Vertrag"><span dir="auto">Version 1, UTF-8-JSON Lines über bestätigtes SSH. Start, Versuchsabschluss und ACK verwenden Batch-, Test- und Versuchs-ID. Ein collection_error vor Annahme trägt Collection-ID, Snapshot, Ursprung und Diagnose.</span></td><td data-label="Anforderungen"><a href="#sp-03-06">SP-03.06</a> · <a href="#sp-03-15">SP-03.15</a> · <a href="#sp-03-16">SP-03.16</a> · <a href="#sp-11">SP-11</a> · <a href="#sp-11-02">SP-11.02</a> · <a href="#sp-11-07">SP-11.07</a></td></tr>
+<tr id="sp-s-01"><td data-label="ID"><a id="artifact-53502d4946432d31435057325437574a46573738375253364d43423147545a5431"></a><a href="../spec/interfaces/SP-IFC-1CPW2T7WJFW787RS6MCB1GTZT1.json">SP-S-01</a></td><td data-label="Verbindung"><span dir="auto">Rust-Steuerungsserver ↔ Testadapter</span><p class="trace"><a href="../spec/components/SP-COMP-2JJT74GM0GTAYHKDYHYV5NDN6V.json">Rust-Steuerungsserver</a> · <a href="../spec/components/SP-COMP-4E8XR8KXBE8PMKSSTCQ0BQZ2VS.json">Pytest-Adapter</a></p></td><td data-label="Vertrag"><span dir="auto">Version 1, UTF-8-JSON Lines über bestätigtes SSH. Start, Versuchsabschluss und ACK verwenden Batch-, Test- und Versuchs-ID. Ein collection_error vor Annahme trägt Collection-ID, Snapshot, Ursprung und Diagnose.</span></td><td data-label="Anforderungen"><a href="#sp-03-06">SP-03.06</a> · <a href="#sp-03-15">SP-03.15</a> · <a href="#sp-03-16">SP-03.16</a> · <a href="#sp-03-17">SP-03.17</a> · <a href="#sp-03-18">SP-03.18</a> · <a href="#sp-11">SP-11</a> · <a href="#sp-11-02">SP-11.02</a> · <a href="#sp-11-07">SP-11.07</a></td></tr>
 </tbody></table>
 <a id="artifact-53502d424c4f434b2d324a3646354a5731354441315650415035384841395451504745"></a>
 
@@ -1725,6 +1765,7 @@ on_learning_attempt_progress(attempt):
 <p>Die Monitoranzeige ist entschieden (SP-ISS-05, SP-DEC-03). Sie zeigt bei berechenbarer ETA zum Beispiel „voraussichtlich gegen 15:10 Uhr“ und „noch 12 Minuten“, ohne Prognosespanne. (<a class="key" href="#sp-13-08">SP-13.08</a>)</p>
 <p>Das Rechenbudget der lokalen Planverbesserung ist entschieden (SP-ISS-04, SP-DEC-04). Jede Hintergrundrunde hat standardmäßig 10 ms. Der Betreiber kann den Wert über <code>optimizer_time_budget</code> ändern. Freie Worker entnehmen zulässige Arbeit sofort aus dem gültigen Plan. (<a class="key" href="#sp-10-04">SP-10.04</a> · <a class="key" href="#sp-10-05">SP-10.05</a>)</p>
 <p>Alle fünf erfassten Fragen sind entschieden. Der Nachrichtenvertrag ist festgelegt (SP-ISS-01, SP-DEC-05). Start, Versuchsabschluss und dauerhafte Einzelbestätigung verwenden versionierte JSON Lines über SSH. Bei einer fehlgeschlagenen Collection vor der Annahme identifizieren Collection-ID und Snapshot die Diagnose. Schritt 01.R prüft den Vertrag am Server, Schritt 05.R die Wiederzustellung mit dem Pytest-Adapter. (<a class="key" href="#sp-03-15">SP-03.15</a>)</p>
+<p><strong>SP-DEC-06 · Linux-Produktumfang und Reihenfolge der Testadapter.</strong> Version 1 unterstützt Python-Tests mit Pytest auf Linux und legt den gemeinsamen Adaptervertrag fest. In Version 2 kommt Rust über Cargo auf Linux als weiterer produktiver Adapter hinzu. Android- und macOS-Integrationstests, Geräte- und Simulatorverwaltung und eine plattformübergreifende Testmatrix sind für diese beiden Versionen nicht eingeplant. Damit lässt sich die Verteilung mit vorhandenen Pytest-Projekten abnehmen. Spätere Testwerkzeuge können dieselben Regeln zur Verteilung und Ergebnisübernahme verwenden. (<a class="key" href="#sp-02-11">SP-02.11</a> · <a class="key" href="#sp-03">SP-03</a> · <a class="key" href="#sp-03-17">SP-03.17</a> · <a class="key" href="#sp-03-18">SP-03.18</a> · <a class="key" href="#sp-15-19">SP-15.19</a>)</p>
 <p>Der Bearbeitungsstand jeder Implementierungsentscheidung steht in ihrem SpecRoad-Issue. Die offene Liste zeigt Issues mit Status <code>open</code> oder <code>in_progress</code>. Jeder Eintrag hat eine verantwortliche Rolle und Abschlusskriterien. Der zugehörige Arbeitsschritt verweist auf das Issue.</p>
 </div>
 <a id="artifact-53502d424c4f434b2d365757364548304d37364d534243374b5a5a4a57525241433839"></a>
@@ -1784,6 +1825,8 @@ on_learning_attempt_progress(attempt):
 </li>
 <li><p><a class="key" href="#sp-02-10">SP-02.10</a> · Runner geordnet aus der Verteilung nehmen</p>
 </li>
+<li><p><a class="key" href="#sp-02-11">SP-02.11</a> · Linux als Plattform für Steuerung und Runner</p>
+</li>
 <li><p><a class="key" href="#sp-14">SP-14</a> · Kalibrierung ausdrücklich starten</p>
 </li>
 <li><p><a class="key" href="#sp-14-01">SP-14.01</a> · Vergleichbare Kalibrierläufe</p>
@@ -1834,6 +1877,8 @@ on_learning_attempt_progress(attempt):
 </li>
 <li><p><a class="key" href="#sp-15-18">SP-15.18</a> · Gesamte Testauswahl als einen Pytest-Aufruf einreichen</p>
 </li>
+<li><p><a class="key" href="#sp-15-19">SP-15.19</a> · Testadapter beim Einreichen auswählen (V2)</p>
+</li>
 </ul>
 </div>
 <div dir="auto"><a id="artifact-53502d5345432d30325a4d4b4546483241324a4631544536324547375632464d54"></a><h3>Testausführung und Isolation</h3>
@@ -1873,6 +1918,10 @@ on_learning_attempt_progress(attempt):
 <li><p><a class="key" href="#sp-03-15">SP-03.15</a> · Versionierte Nachrichten zwischen Server und Pytest-Adapter</p>
 </li>
 <li><p><a class="key" href="#sp-03-16">SP-03.16</a> · Fehler bei der Ermittlung der Testauswahl melden</p>
+</li>
+<li><p><a class="key" href="#sp-03-17">SP-03.17</a> · Testwerkzeuge über einen gemeinsamen Adaptervertrag anbinden</p>
+</li>
+<li><p><a class="key" href="#sp-03-18">SP-03.18</a> · Rust-Tests mit Cargo auf Linux ausführen (V2)</p>
 </li>
 <li><p><a class="key" href="#sp-07">SP-07</a> · Isolierte Schreibumgebung je Versuch</p>
 </li>
@@ -2055,7 +2104,7 @@ on_learning_attempt_progress(attempt):
 </ul>
 </div>
 </main></div><footer><details><summary>SpecRoad-Exportdaten</summary><p>GENERATED — DO NOT EDIT</p>
-<p>model_root_sha256: 03a482f9fa8c06d3169afc5502a99e415f9a99cbf33a87a38e48a70f29fd362f</p>
+<p>model_root_sha256: 71572caab11788efeb7ba48a48ab31df68b4cacdb5a2b4f629244731dadc1a6a</p>
 <p>tool_version: 0.2.0</p>
 <p>schema_version: 0.2.0</p>
 <p>profiles: ["core@0.2.0", "software-de@0.2.0"]</p>

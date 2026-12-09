@@ -1,14 +1,24 @@
 # ShardPacer – Spezifikation
 
-**Stand 08.12.2026.** ShardPacer verteilt Pytest-Batches nach ihrer live änderbaren Priorität auf geeignete Runner. Diese Spezifikation legt Ausführung, Laufzeitmessung, Ergebnisbestätigung und Produktabnahme fest.
+**Stand 09.12.2026.** ShardPacer verteilt in Version 1 Batches mit Python-Tests nach ihrer live änderbaren Batch-Priorität auf geeignete Linux-Runner. Die Tests laufen mit Pytest. Diese Spezifikation legt Ausführung, Laufzeitmessung, Ergebnisbestätigung und Produktabnahme fest.
 
-**Erste Version.** Rust verteilt die Tests der zur Ausführung zugelassenen Batches über bestehende SSH-Verbindungen. Je Host dienen ein verifizierter Disk-Code-Cache und passende Python-Umgebungen mehreren Workern. Der Runner kann einen Transportblock in den Prozess-RAM vorladen. Jeder Versuch schreibt seine Testdateien in einen isolierten Disk-Arbeitsbereich ohne Größenbegrenzung durch ShardPacer. Für den letzten offenen Test auf einem langsamen Host ist höchstens eine zusätzliche Beschleunigungskopie je anderem geeigneten Host zulässig. ([SP-02.08](#sp-02-08) · [SP-06.01](#sp-06-01) · [SP-07](#sp-07) · [SP-12](#sp-12))
+**Erste Version.** Steuerungshost und Runner verwenden Linux. Der in Rust implementierte Scheduler verteilt die Tests der zur Ausführung zugelassenen Batches über bestehende SSH-Verbindungen. Je Host dienen ein verifizierter Disk-Code-Cache und passende Python-Umgebungen mehreren Workern. Der Runner kann einen Transportblock in den Prozess-RAM vorladen. Jeder Versuch schreibt seine Testdateien in einen isolierten Disk-Arbeitsbereich ohne Größenbegrenzung durch ShardPacer. Für den letzten offenen Test auf einem langsamen Host ist höchstens eine zusätzliche Beschleunigungskopie je anderem geeigneten Host zulässig. ([SP-02.08](#sp-02-08) · [SP-06.01](#sp-06-01) · [SP-07](#sp-07) · [SP-12](#sp-12) · [SP-02.11](#sp-02-11) · [SP-03.17](#sp-03-17))
+
+Der unterstützte Testaufruf in V1 ist Pytest. Auch ein gemischtes Repository kann seine vorhandenen Python-Tests einreichen. Android- und macOS-Integrationstests, Geräte, Emulatoren und eine Testmatrix für mehrere Zielplattformen liegen außerhalb des V1-Umfangs. ([SP-03](#sp-03) · [SP-02.11](#sp-02-11))
 
 Zur ersten Version gehört die vollständige Kommandozeile `shardpacer` für Bedienung, Verwaltung und CI-Betrieb. [CLI-Befehle und Beispiele](#kommandozeile-cli) ([SP-15](#sp-15))
 
+**Produktversionen.** Version 1 umfasst Linux und Pytest. In Version 2 kommt mit Cargo der zweite produktive Testadapter hinzu. Ein gemischtes Repository kann ab V2 je Batch mit dem gewählten Adapter getestet werden. Die Werkzeuge zum Bauen und Ausführen stammen aus der jeweiligen Linux-Umgebung. ([SP-02.11](#sp-02-11) · [SP-03.17](#sp-03-17) · [SP-03.18](#sp-03-18) · [SP-15.19](#sp-15-19))
+
+<a id="sp-v-01"></a>
+**SP-V-01 · Version 1.** Python-Tests mit Pytest auf Linux verteilen und den gemeinsamen Adaptervertrag abnehmen.
+
+<a id="sp-v-02"></a>
+**SP-V-02 · Version 2.** Python-Tests weiterhin unterstützen und zusätzlich Rust-Unit- und Integrationstests mit Cargo auf Linux verteilen.
+
 ## Ziel
 
-ShardPacer ist ein eigenständiger Scheduler für verteilte Aufgaben. Ein **Batch** ist ein einzelner Testauftrag mit einer Sammlung von Tests für einen bestimmten Codestand und eine Laufzeitumgebung. **Jeder Batch hat eine eigene, während des Betriebs änderbare Priorität.** Der zentrale Server verteilt die Tests des vorrangigen Batches so, dass sein letztes erforderliches Ergebnis möglichst früh dauerhaft vorliegt. In seiner Endphase beginnen bereits frei werdende geeignete Worker mit dem nächsten Batch. Bereits laufende Versuche eines zuvor aktiven Batches dürfen beim Fokuswechsel geordnet auslaufen. Der erste Adapter unterstützt **Pytest ab Version 9.0.0** (unterstützte Hauptversion 9.x). ShardPacer erhält Produktcode, Testcode und die auszuführende Testauswahl und führt die Python-Tests auf geeigneten Hosts aus. **Rust übernimmt das Scheduling und die gesamte Verteilung; pytest-xdist ist keine Abhängigkeit.** Der Kern arbeitet mit generischen Aufgaben, sodass weitere Testframeworks und beliebige Rechenprozesse später ergänzt werden können. ([SP-01](#sp-01) · [SP-01.09](#sp-01-09) · [SP-02](#sp-02) · [SP-03](#sp-03) · [SP-03.05](#sp-03-05))
+ShardPacer ist ein eigenständiger Scheduler für verteilte Aufgaben. Ein **Batch** ist ein einzelner Testauftrag mit einer Sammlung von Tests für einen bestimmten Codestand und eine Laufzeitumgebung. **Jeder Batch hat eine eigene, während des Betriebs änderbare Priorität.** Der zentrale Server verteilt die Tests des vorrangigen Batches so, dass sein letztes erforderliches Ergebnis möglichst früh dauerhaft vorliegt. In seiner Endphase beginnen bereits frei werdende geeignete Worker mit dem nächsten Batch. Bereits laufende Versuche eines zuvor aktiven Batches dürfen beim Fokuswechsel geordnet auslaufen. Der einzige Produktadapter in Version 1 unterstützt **Pytest ab Version 9.0.0** (unterstützte Hauptversion 9.x). ShardPacer erhält Produktcode, Testcode und die auszuführende Testauswahl und führt die Python-Tests auf geeigneten Hosts aus. **Rust übernimmt das Scheduling und die gesamte Verteilung; pytest-xdist ist keine Abhängigkeit.** Der Kern arbeitet mit generischen Aufgaben, sodass weitere Testframeworks und beliebige Rechenprozesse später ergänzt werden können. ([SP-01](#sp-01) · [SP-01.09](#sp-01-09) · [SP-02](#sp-02) · [SP-03](#sp-03) · [SP-03.05](#sp-03-05))
 
 ShardPacer verfolgt drei aufeinander aufbauende Ziele:
 
@@ -48,7 +58,7 @@ Für die erste Version gelten vier Entscheidungen.
 
 - Der zentrale Steuerungsserver verwendet **SQLite 3** auf dem Steuerungshost. Dort speichert er Versuche, Ergebnisse, Artefaktzuordnungen, Bestätigungszustände und Laufzeitmessungen dauerhaft. ([SP-02.01](#sp-02-01))
 - Der Server nimmt jeden Batch direkt an, speichert dessen Priorität und bestimmt die Rangfolge für Zuteilungen einschließlich des vorgezogenen Starts in der Endphase. Er berücksichtigt die belegten Slots aller Aufträge und speichert Ergebnisse und Messwerte dauerhaft. ([SP-01](#sp-01) · [SP-01.02](#sp-01-02) · [SP-02](#sp-02))
-- Ein geeigneter Rechner kann unabhängig vom Hardwaremodell als Runner registriert werden. Sein SSH-Ziel muss erreichbar sein und das Zielkonto den öffentlichen Schlüssel des Steuerungsservers zulassen. Der Server initiiert jede Verbindung per SSH-Public-Key-Authentifizierung ohne interaktive Eingabe und prüft den registrierten Hostschlüssel. Passwort- und interaktive Anmeldung sind ausgeschlossen. ([SP-02.02](#sp-02-02) · [SP-02.03](#sp-02-03))
+- Ein geeigneter Linux-Rechner kann unabhängig vom Hardwaremodell als Runner registriert werden. Sein SSH-Ziel muss erreichbar sein und das Zielkonto den öffentlichen Schlüssel des Steuerungsservers zulassen. Der Server initiiert jede Verbindung per SSH-Public-Key-Authentifizierung ohne interaktive Eingabe und prüft den registrierten Hostschlüssel. Passwort- und interaktive Anmeldung sind ausgeschlossen. ([SP-02.02](#sp-02-02) · [SP-02.03](#sp-02-03) · [SP-02.11](#sp-02-11))
 - Ein während des Betriebs neu registrierter Runner kann sofort am laufenden Batch mitarbeiten. Nach erfolgreicher SSH-Anmeldung und Hostschlüsselprüfung berücksichtigt der Scheduler seine freien, geeigneten Slots bei der nächsten Zuteilung. Bestehende Versuche laufen weiter. ([SP-02.09](#sp-02-09))
 
 Bei bestätigtem `runner remove` geht der bisherige Host in den Zustand `draining`. Seine laufende Sitzung darf einen begonnenen Verbund zu Ende führen. Neue unabhängige Starts bleiben gesperrt. Der Host behält die Rechte zur Nachlieferung und Bereinigung unter seinen bisherigen Kennungen, auch bei Wiederverbindung. `runner show` meldet den Übergang zu `abgemeldet` nach der letzten geprüften Freigabe. Ein wiederholtes Abmelden bestätigt den aktuellen Zustand. ([SP-02.10](#sp-02-10) · [SP-15.03](#sp-15-03))
@@ -80,6 +90,8 @@ Alle Bedien- und Verwaltungsaufgaben müssen mit `shardpacer` aus einer Shell od
 ### Einreichen und im Skript auf den Abschluss warten
 
 `batch submit` erwartet eine von drei Auswahlformen. `--all` wählt die vollständige Testsuite des Snapshots. Mit dem wiederholbaren `--test NODE-ID` lassen sich einzelne Tests angeben. `--tests-from DATEI` liest eine UTF-8-Liste mit einer vollständigen Node-ID pro Zeile. `--tests-from -` liest dasselbe Format von der Standardeingabe. Die Textausgabe von `test list` liefert dieses Zeilenformat. So lassen sich auch Aufrufe mit Zehntausenden Tests ohne einzelne Shell-Argumente pro Test einreichen. Der Server gibt den Batch erst frei, wenn Auswahl und optionale Gruppenvorgaben vollständig übermittelt und geprüft sind. Ergibt die vollständig eingelesene oder per Collection aufgelöste Auswahl null Tests, weist der Server den Aufruf mit Exitcode 2 ab. Es entsteht kein startbarer Batch. ([SP-15.04](#sp-15-04) · [SP-15.05](#sp-15-05))
+
+**Adapterwahl ab Version 2.** Für ein Cargo-Projekt wählen `shardpacer test list --adapter cargo` und `shardpacer batch submit --adapter cargo` den Rust-Adapter mit den üblichen Angaben zu Codequelle, Snapshot und Umgebung. Der Aufrufer kann die gelisteten Auswahlkennungen weiterreichen. Paket, Testziel und vollständiger Testname unterscheiden gleichnamige Tests. Für die Vorbereitung und Laufzeitmessungen zählt die passende Kombination aus Codestand, Toolchain, Zielarchitektur und Buildkonfiguration. Ohne Adapteroption gilt auch in V2 Pytest. ([SP-03.18](#sp-03-18) · [SP-15.19](#sp-15-19) · [SP-17.06](#sp-17-06))
 
 Bei `--all` erhält die Ermittlung eine `collection_id`. Scheitert ein Modul oder Plugin vor der Batchannahme, liefert `submit` für die abgewiesene Auswahl Exitcode 2 und die Collection-Diagnose. Auch bereits gefundene Tests werden verworfen. Ein angegebener Request-Schlüssel bleibt für einen korrigierten Auftrag frei. Eine bereits gebundene identische Einreichung liefert weiterhin den zuvor angenommenen Batch. ([SP-03.16](#sp-03-16) · [SP-15.05](#sp-15-05) · [SP-15.06](#sp-15-06))
 
@@ -121,6 +133,8 @@ shardpacer --json batch results "$batch_id"
 ## Pytest-Unterstützung und Ausführungsarchitektur (verbindlich)
 
 Der Adapter liefert stabile Aufgabenidentitäten, übernimmt Vorbereitung, Ausführung und Abbau und meldet Ergebnisse mit Phasenzeiten. Je Aufgabe gibt er zulässige Runner, sichere Wiederholbarkeit und Zulässigkeit paralleler Ausführungen an. Diese Angaben steuern Lernversuche, die Beschleunigung des letzten offenen Tests und erforderliche Wiederholungen nach bestätigten Infrastrukturfehlern. ([SP-03.06](#sp-03-06) · [SP-03.11](#sp-03-11))
+
+**Grenze zwischen Planung und Testwerkzeug.** Der Scheduler plant mit den Einheiten und Eigenschaften des Adapters. Auswahlkennungen bleiben für ihn undurchsichtig. Der Pytest-Adapter interpretiert Node-IDs, Fixture-Lebensdauern und Pytest-spezifische Ausgänge. Der Runner darf für ihn Python-Umgebungen und Bytecode bereitstellen. Er übergibt die für Gruppen, sichere Wiederholung und Einzelbestätigung benötigten Informationen in gemeinsamer Form. Ein späterer Adapter für ein lokal auf Linux ausführbares Werkzeug kann sein Testprogramm selbst vorbereiten und denselben Vertrag verwenden. Die V1-Abnahme prüft diese Grenze mit einem Testdouble. V2 nutzt sie für den produktiven Cargo-Adapter. CTest für C/C++ oder lokal auf Linux laufende JVM- und Flutter-Tests sind mögliche spätere Erweiterungen. ([SP-03.17](#sp-03-17) · [SP-03.11](#sp-03-11) · [SP-03.15](#sp-03-15))
 
 **Unveränderter Checkout.** Ein regulär auf einem geeigneten Runner ausführbares Pytest-Repository kann unmittelbar aus seinem Snapshot eingereicht werden. Für die erste Version gelten Python ab 3.10 und Pytest ab 9.0.0 bis ausschließlich 10.0.0. Vorhandene Konfiguration, Plugins, Fixtures und normale Laufzeitvoraussetzungen wie eine benötigte Datenbank gelten wie beim direkten Pytest-Aufruf. Der Adapter wird durch die Runner-Umgebung bereitgestellt. Testautoren müssen weder ShardPacer-Dateien einchecken noch Tests markieren, umschreiben oder zu Gruppen erklären. ([SP-03](#sp-03) · [SP-03.12](#sp-03-12))
 
@@ -594,6 +608,9 @@ Zwei Obergrenzen gelten unabhängig von der Anzahl der Worker-Slots. Ein Host ha
 95. **Runner während Session und Rückübertragung abmelden.** H1 hält eine offene Pytest-Session mit einem noch vorgemerkten unabhängigen Test. Der Bediener meldet H1 mit runner remove ab. Ein begonnener Test oder unteilbarer Verbund erreicht seine sichere Grenze, der vorgemerkte unabhängige Test startet auf H2. Zwischen Upload und ACK unterbricht der Treiber die Verbindung und startet den Steuerungsdienst neu. H1 darf unter seinen alten Kennungen nachliefern und aufräumen. Ein zweites remove ist idempotent. Der Status wechselt erst nach allen Einzel-ACKs und geprüftem Cleanup von draining auf abgemeldet. Keine spätere Freigabe oder Wiederverbindung löst auf H1 einen weiteren Start aus.
 96. **Ausgesetzter Lernvorrang und ausdrückliche Nachmessung.** Ein erforderlicher Lernversuch auf H2 überschreitet mit sicherem Ersatzweg die Zeitschwelle. Nach bestätigtem Abbruch und Neustart wird bei erneutem identischen Batch ein freier noch ungemessener H3 vor H2 gewählt. Sind H1 und H3 bereits vermessen und schneller, erhält H2 keinen automatischen Lernvorrang. Ist allein H2 frei und geeignet, bleibt ein regulärer Start möglich. In unabhängigen Gegenproben mit demselben Ausgangsstand gilt Folgendes. Mit neuer Leistungsidentität wird H2 neu bewertet. Eine ausdrückliche Nachmessung für denselben Stand erzeugt bis zur nächsten passenden Einreichung null Starts und verbraucht die Freigabe bei genau einem erforderlichen Erstlauf. Geschätzte und unvollständige Werte bleiben getrennt von echten Messungen.
 97. **Hostreservierung, Kandidatenlimit und Abbruch der Kalibrierung.** Das Dauerlimit von H1 beträgt vier. Bei der Kalibrieranforderung läuft dort noch reguläre Arbeit. Weitere reguläre Starts auf H1 warten während der Reservierung. Die Reihe beginnt erst, wenn der bereits belegte Slot nach Upload und Cleanup frei ist. Im reservierten Lauf sind nacheinander vier, sechs und acht zulässige Worker wirksam. Die Gesamtzeiten umfassen dieselbe vollständige Auswahl bis zum letzten Pflicht-ACK. H2 führt währenddessen reguläre Batches aus. Beim Abbruch während des Acht-Worker-Laufs, auch mit Dienstneustart, bleibt das Dauerlimit vier und die Reservierung endet erst nach dem Auslaufen. Eine zweite, erfolgreiche Reihe übernimmt genau einmal den gültigen Gewinner. Eine konkurrierende Änderung des Dauerlimits oder eine zweite Reihe für H1 überschreibt den laufenden Versuch nicht.
+98. **V1 mit Pytest auf Linux abnehmen.** Ein Linux-Steuerungshost nimmt über die reguläre CLI einen Batch für einen Linux-Runner an. Das unveränderte Beispielrepository enthält Python-Tests und zusätzliche C-Quelldateien. Der Batch benötigt keine ShardPacer-Datei und keine Adapteroption. Auswahl und Ausgänge stimmen mit dem direkten Pytest-Lauf auf demselben Stand überein. Die V1-Auslieferung führt genau einen produktiv verfügbaren Testadapter, Pytest.
+99. **Adaptergrenze mit frameworkfremden Auswahlkennungen prüfen.** Der Prüfaufbau speist dieselbe Linux-Scheduler-Implementierung einmal mit den Einheiten des Pytest-Adapters und einmal mit einem Testdouble. Beide melden dieselben Laufzeiten, Gruppengrenzen und geeigneten Slots. Das Testdouble verwendet Auswahlkennungen wie fall+7 und satz@2 und liefert über den gemeinsamen Vertrag ein Versuchsergebnis mit Pflichtartefakt zurück. In beiden Durchläufen stimmen Rangfolge, Belegung der Gruppe und Einzelbestätigung überein. Eine gleichlautende Auswahl auf demselben Codestand unter zwei verschiedenen Adapterkennungen ergibt zwei Testidentitäten. Die Abhängigkeitsprüfung des Scheduling-Moduls bestätigt, dass es weder Pytest-Node-IDs zerlegt noch Python zur Verteilungsentscheidung lädt. Das Testdouble gehört ausschließlich zum Prüfaufbau.
+100. **Rust mit Cargo auf Linux ausführen und Pytest weiter bedienen (V2).** Ein unverändertes Cargo-Beispiel enthält einen Unit-Test und zwei gleichnamige Tests in unterschiedlichen Integrationstestzielen. Auf Linux listet test list --adapter cargo die drei Tests unterscheidbar auf. Ein Batch führt die gewählte Teilmenge auf geeigneten Runnern aus. Ein erfolgreicher und ein absichtlich fehlschlagender Rust-Test ergeben dieselben Ausgänge wie die entsprechende direkte Cargo-Ausführung und erhalten je eine dauerhafte Bestätigung. Nach Änderung am Quellcode entstehen neue Testidentitäten. Ein Fehler beim Erstellen der Testprogramme liefert eine Diagnose zum Snapshot und erzeugt keinen erfolgreich gemeldeten Test. In einem gemischten Repository führt eine Einreichung ohne Adapteroption weiterhin dessen Pytest-Auswahl aus. Ein Wechsel des Adapters bei sonst identischer Einreichung mit bereits gebundener Request-ID wird abgewiesen.
 
 ## Ziele, Begriffe, Schnittstelle und Umsetzungsrisiken
 
@@ -616,7 +633,7 @@ Die Register verbinden die Produktziele mit ihren Regeln, erläutern Fachbegriff
 **SP-B-01 · Batch.** Ein angenommener Testauftrag mit eigener Kennung, aufgelöstem Codestand, Umgebung, Auswahl und live änderbarer Priorität. Eine neue Einreichung mit neuer Request-ID ergibt einen eigenen Auftrag.
 
 <a id="sp-b-02"></a>
-**SP-B-02 · Ausführungseinheit.** Ein unabhängig zuteilbarer Test oder ein unteilbarer Verbund von Tests, den ein Runner in einem Pytest-Aufruf in der festgelegten Reihenfolge ausführt.
+**SP-B-02 · Ausführungseinheit.** Ein unabhängig zuteilbarer Test oder ein unteilbarer Verbund, den der Adapter auf einem Runner in der festgelegten Reihenfolge ausführt. Bei Pytest bleibt der Verbund in demselben Pytest-Aufruf.
 
 <a id="sp-b-03"></a>
 **SP-B-03 · Endphase.** Phase eines offenen Batches, in der jede noch benötigte selbstständig zuteilbare Einheit bereits läuft oder ihre Pflichtdaten zur dauerhaften Übernahme vorliegen.
@@ -625,7 +642,7 @@ Die Register verbinden die Produktziele mit ihren Regeln, erläutern Fachbegriff
 **SP-B-04 · Versuchsbestätigung (ACK).** Dauerhafte Bestätigung des Servers für die inhaltsgleiche, vollständige Übernahme der zum Abschlussstatus eines einzelnen Versuchs gehörenden Daten.
 
 <a id="sp-b-05"></a>
-**SP-B-05 · Logisches Testergebnis.** Einmalig übernommener verwertbarer Pytest-Ausgang mit seinen Pflichtartefakten für genau einen Test in einem Batch. Mehrere Versuche können zu demselben logischen Test gehören.
+**SP-B-05 · Logisches Testergebnis.** Einmalig übernommener verwertbarer Ausgang mit seinen Pflichtartefakten für genau einen Test in einem Batch. In Version 1 liefert ihn der Pytest-Adapter. Mehrere Versuche können zu demselben logischen Test gehören.
 
 <a id="sp-b-06"></a>
 **SP-B-06 · Lernvorrang.** Bevorzugung eines geeigneten Runners für einen ohnehin erforderlichen Erstlauf, um einen fehlenden vergleichbaren Laufzeitwert zu gewinnen.
@@ -633,11 +650,11 @@ Die Register verbinden die Produktziele mit ihren Regeln, erläutern Fachbegriff
 ### Schnittstellenvertrag
 
 <a id="sp-s-01"></a>
-**SP-S-01 · Rust-Steuerungsserver ↔ Pytest-Adapter.** Bidirektionaler Nachrichtenvertrag zwischen Steuerungsdienst und Pytest-Adapter. Version 1, UTF-8-JSON Lines über bestätigtes SSH. Start, Versuchsabschluss und ACK verwenden Batch-, Test- und Versuchs-ID. Ein collection_error vor Annahme trägt Collection-ID, Snapshot, Ursprung und Diagnose.
+**SP-S-01 · Rust-Steuerungsserver ↔ Testadapter.** Gemeinsamer Nachrichtenvertrag zwischen dem Rust-Steuerungsserver und dem Testadapter auf Linux. In Version 1 ist der konkrete Endpunkt der Pytest-Adapter. Version 1, UTF-8-JSON Lines über bestätigtes SSH. Start, Versuchsabschluss und ACK verwenden Batch-, Test- und Versuchs-ID. Ein collection_error vor Annahme trägt Collection-ID, Snapshot, Ursprung und Diagnose.
 
 **SP-K-01 · Rust-Steuerungsserver.** Verwaltet die Batch-Rangfolge, Startrechte, Laufzeitdaten und dauerhaften Bestätigungen. Vergibt und protokolliert Aufträge und verarbeitet Versuchsabschlüsse.
 
-**SP-K-02 · Pytest-Adapter.** Führt die Collection und zugewiesene Tests mit dem aufgelösten Snapshot auf einem geeigneten Runner aus. Meldet Collection-Diagnosen und Versuchsdaten und verarbeitet Einzelbestätigungen.
+**SP-K-02 · Pytest-Adapter.** Führt in Version 1 als einziger produktiver Adapter die Collection und zugewiesene Python-Tests mit dem aufgelösten Snapshot auf einem geeigneten Linux-Runner aus. Löst Pytest-Node-IDs auf, erhält die Fixture- und Sessiongrenzen, meldet Collection-Diagnosen und Versuchsdaten und verarbeitet Einzelbestätigungen.
 
 ### Risiken der Umsetzung
 
@@ -663,6 +680,8 @@ Die Monitoranzeige ist entschieden (SP-ISS-05, SP-DEC-03). Sie zeigt bei bereche
 Das Rechenbudget der lokalen Planverbesserung ist entschieden (SP-ISS-04, SP-DEC-04). Jede Hintergrundrunde hat standardmäßig 10 ms. Der Betreiber kann den Wert über `optimizer_time_budget` ändern. Freie Worker entnehmen zulässige Arbeit sofort aus dem gültigen Plan. ([SP-10.04](#sp-10-04) · [SP-10.05](#sp-10-05))
 
 Alle fünf erfassten Fragen sind entschieden. Der Nachrichtenvertrag ist festgelegt (SP-ISS-01, SP-DEC-05). Start, Versuchsabschluss und dauerhafte Einzelbestätigung verwenden versionierte JSON Lines über SSH. Bei einer fehlgeschlagenen Collection vor der Annahme identifizieren Collection-ID und Snapshot die Diagnose. Schritt 01.R prüft den Vertrag am Server, Schritt 05.R die Wiederzustellung mit dem Pytest-Adapter. ([SP-03.15](#sp-03-15))
+
+**SP-DEC-06 · Linux-Produktumfang und Reihenfolge der Testadapter.** Version 1 unterstützt Python-Tests mit Pytest auf Linux und legt den gemeinsamen Adaptervertrag fest. In Version 2 kommt Rust über Cargo auf Linux als weiterer produktiver Adapter hinzu. Android- und macOS-Integrationstests, Geräte- und Simulatorverwaltung und eine plattformübergreifende Testmatrix sind für diese beiden Versionen nicht eingeplant. Damit lässt sich die Verteilung mit vorhandenen Pytest-Projekten abnehmen. Spätere Testwerkzeuge können dieselben Regeln zur Verteilung und Ergebnisübernahme verwenden. ([SP-02.11](#sp-02-11) · [SP-03](#sp-03) · [SP-03.17](#sp-03-17) · [SP-03.18](#sp-03-18) · [SP-15.19](#sp-15-19))
 
 Der Bearbeitungsstand jeder Implementierungsentscheidung steht in ihrem SpecRoad-Issue. Die offene Liste zeigt Issues mit Status `open` oder `in_progress`. Jeder Eintrag hat eine verantwortliche Rolle und Abschlusskriterien. Der zugehörige Arbeitsschritt verweist auf das Issue.
 
@@ -745,6 +764,9 @@ Die Tabelle verbindet jede Entscheidung mit ihrem Issue und ihrem Prüfschritt. 
 <a id="sp-02-10"></a>
 **SP-02.10 · Runner geordnet aus der Verteilung nehmen.** Mit der bestätigten Abmeldung speichert der Server den Zustand draining und entzieht dem Host alle unbegonnenen Startrechte. Auch eine offene Session erhält keine weitere Freigabe für einen unabhängigen Test. Ein begonnener unteilbarer Verbund erreicht seine sichere Grenze. Ergebnisse, Einzelbestätigungen und Bereinigung werden unter den bisherigen Kennungen auch nach Wiederverbindung abgeschlossen. Erst nach Freigabe aller Belegungen endet die Abmeldung.
 
+<a id="sp-02-11"></a>
+**SP-02.11 · Linux als Plattform für Steuerung und Runner.** Version 1 unterstützt Linux als Betriebssystem für den Steuerungsserver und die Runner. Jeder produktive Testaufruf wird auf einem geeigneten Linux-Runner ausgeführt.
+
 <a id="sp-14"></a>
 **SP-14 · Kalibrierung ausdrücklich starten.** Die Kalibrierung der Workerzahl eines ausgewählten Hosts wird ausdrücklich gestartet. Reguläre Batches verändern die Workerzahl nicht selbsttätig.
 
@@ -820,10 +842,13 @@ Die Tabelle verbindet jede Entscheidung mit ihrem Issue und ihrem Prüfschritt. 
 <a id="sp-15-18"></a>
 **SP-15.18 · Gesamte Testauswahl als einen Pytest-Aufruf einreichen.** Bei jeder Auswahlform kann der Aufrufer mit --single-session alle ausgewählten Tests zu einer verbindlichen Ausführungseinheit zusammenfassen. Ein geeigneter Runner führt sie in der regulären Collection-Reihenfolge in einem Pytest-Aufruf mit gemeinsamem Fixture-Zustand aus. Die Vorgabe gehört zu den ursprünglichen Daten der Request-ID. Jeder Test behält seine eigenen Ergebnisse und Zeiten.
 
+<a id="sp-15-19"></a>
+**SP-15.19 · Testadapter beim Einreichen auswählen (V2).** In Version 2 können test list und batch submit mit --adapter cargo die Rust-Tests des gewählten Stands adressieren. Ohne Adapteroption gilt weiterhin Pytest. Der Server bindet die gewählte Adapterkennung an den Batch und seine Request-ID, auch wenn dieselbe Codequelle Python- und Rust-Tests enthält.
+
 ### Testausführung und Isolation
 
 <a id="sp-03"></a>
-**SP-03 · Unterstützte Pytest-Versionen.** Der erste Adapter unterstützt Pytest ab 9.0.0 bis ausschließlich 10.0.0 unter einer kompatiblen Python-Umgebung ab 3.10. Die Integration wird an der unteren Grenze und der vorgesehenen Referenzversion geprüft.
+**SP-03 · Unterstützte Pytest-Versionen.** In Version 1 liefert ShardPacer ausschließlich den Pytest-Adapter aus. Er führt Python-Tests mit Pytest ab 9.0.0 bis ausschließlich 10.0.0 unter einer kompatiblen Python-Umgebung ab 3.10 aus. Die Integration wird an der unteren Grenze und der vorgesehenen Referenzversion geprüft.
 
 <a id="sp-03-01"></a>
 **SP-03.01 · Python-Umgebung an Fingerprint binden.** Vor dem Start prüft der Runner Interpreter, ABI, Plattform, Pytest, erforderliche Plugins und Abhängigkeiten anhand des Umgebungsfingerprints. Der Versuch enthält den tatsächlich verwendeten Fingerprint.
@@ -868,10 +893,16 @@ Die Tabelle verbindet jede Entscheidung mit ihrem Issue und ihrem Prüfschritt. 
 **SP-03.14 · Pytest-Tests standardmäßig einzeln verteilen.** Der Scheduler behandelt jeden ausgewählten Test standardmäßig als einzeln verteilbar. Das gilt auch bei Gruppen für andere Tests desselben Batches. Eine Gruppenangabe für diesen Test oder die Wahl von --single-session für die gesamte Auswahl bindet ihn an seine Gruppe. Ein gesonderter Unabhängigkeitsnachweis ist für die Einzelverteilung nicht erforderlich. Erkennt der Adapter eine zwingende gemeinsame Ausführung, hält er den betroffenen Verbund zusammen. Ohne ausdrückliche Gruppenvorgabe läuft die gesamte Auswahl gemeinsam, wenn dieser konkrete Befund keine engere Abgrenzung zulässt. Der Adapter meldet den Grund.
 
 <a id="sp-03-15"></a>
-**SP-03.15 · Versionierte Nachrichten zwischen Server und Pytest-Adapter.** Rust-Server und Pytest-Adapter übertragen UTF-8-kodierte JSON Lines über den bestätigten SSH-Kanal. Jede vollständige Nachricht besteht aus einem JSON-Objekt und einem abschließenden LF und trägt Version (anfangs `version: 1`) und Typ. Start, Versuchsabschluss und dessen ACK tragen Batch-, Test- und Versuchs-ID. Eine Collection-Diagnose vor der Annahme verwendet ihre Collection-ID und den Snapshot gemäß SP-03.16. Eine unvollständige Zeile löst keine Zustandsänderung aus. Eine unbekannte Version wird vor Verarbeitung gemeldet.
+**SP-03.15 · Versionierte Nachrichten zwischen Server und Pytest-Adapter.** Der Rust-Server und der Testadapter übertragen UTF-8-kodierte JSON Lines über den bestätigten SSH-Kanal. In V1 ist der Endpunkt auf dem Runner der Pytest-Adapter. Jede vollständige Nachricht besteht aus einem JSON-Objekt und einem abschließenden LF und trägt Version (anfangs `version: 1`) und Typ. Start, Versuchsabschluss und dessen ACK tragen Batch-, Test- und Versuchs-ID. Eine Collection-Diagnose vor der Annahme verwendet ihre Collection-ID und den Snapshot gemäß SP-03.16. Eine unvollständige Zeile löst keine Zustandsänderung aus. Eine unbekannte Version wird vor Verarbeitung gemeldet.
 
 <a id="sp-03-16"></a>
 **SP-03.16 · Fehler bei der Ermittlung der Testauswahl melden.** Scheitert die Collection vor der Batchannahme, meldet der Adapter einen eigenen Fehler zur Collection-ID und zum aufgelösten Snapshot mit betroffenem Modul oder Plugin und der Pytest-Diagnose. Eine schon teilweise ermittelte Auswahl wird vollständig abgewiesen. Es entstehen weder Teststarts noch ein angenommener Batch.
+
+<a id="sp-03-17"></a>
+**SP-03.17 · Testwerkzeuge über einen gemeinsamen Adaptervertrag anbinden.** Der Rust-Scheduler verwendet für Zuteilungen die vom Adapter gelieferten Testidentitäten, Ausführungseinheiten, Gruppengrenzen, Eignung und Angaben zur sicheren Wiederholung oder parallelen Ausführung. Auswahlkennungen behandelt er als undurchsichtige Werte. Der Adapter übernimmt Vorbereitung, Ermittlung der Tests und Ausführung und meldet Ausgang, Zeiten und Artefaktverweise in der gemeinsamen Form. Ein weiterer lokal auf Linux ausführbarer Testadapter lässt sich anbinden, ohne die fachliche Logik für Batchpriorität, Slotvergabe, Laufzeitlernen oder dauerhafte Einzelbestätigung zu ändern.
+
+<a id="sp-03-18"></a>
+**SP-03.18 · Rust-Tests mit Cargo auf Linux ausführen (V2).** Version 2 führt zusätzlich Rust-Unit- und Integrationstests aus gewöhnlichen Cargo-Projekten mit dem Standard-Testharness auf Linux aus. Der Cargo-Adapter bereitet die Testprogramme für den eingereichten Snapshot und die gewählte Buildkonfiguration vor, ermittelt Tests je Paket und Testziel und kann sie einzeln auswählen. Er meldet Ergebnisse und Pflichtartefakte über den bestehenden Adaptervertrag. Vorhandene Cargo-Projekte benötigen dafür keine ShardPacer-Datei.
 
 <a id="sp-07"></a>
 **SP-07 · Isolierte Schreibumgebung je Versuch.** Jeder Versuch erhält auf Disk eigene Schreibpfade für Arbeitsverzeichnis, temporäre Daten, Test-Home, Caches, Artefakte und erzeugte Konfiguration. Diese Zuordnung gilt auch bei einem System-Temp im RAM sowie für Kindprozesse.

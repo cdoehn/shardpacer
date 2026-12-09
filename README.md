@@ -1,6 +1,6 @@
 # ShardPacer
 
-ShardPacer verteilt Pytest-Testaufträge auf registrierte Runner. Die Produktspezifikation und der Implementierungsplan werden mit SpecRoad direkt in diesem Repository gepflegt. Der Entwicklungsbranch heißt `dev`.
+ShardPacer verteilt in Version 1 Python-Testaufträge mit Pytest auf registrierte Linux-Runner. Auch der Steuerungsserver läuft auf Linux. Der Scheduler verwendet eine gemeinsame Adapterschnittstelle für lokale Linux-Testwerkzeuge. Version 2 ergänzt Rust-Tests mit Cargo. Die Produktspezifikation und der Implementierungsplan werden mit SpecRoad direkt in diesem Repository gepflegt. Der Entwicklungsbranch heißt `dev`.
 
 - [Produktspezifikation als HTML](specroad/generated/ShardPacer.html)
 - [Implementierungsplan als HTML](specroad/generated/ShardPacer-Implementierungsplan.html)

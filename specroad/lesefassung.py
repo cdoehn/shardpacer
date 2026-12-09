@@ -23,6 +23,10 @@ def short_anchor(label):
     return label.lower().replace('.', '-')
 
 
+def display_order(label):
+    return [int(part) if part.isdecimal() else part for part in re.split(r'(\d+)', label)]
+
+
 def native_anchor(identifier):
     return 'artifact-' + identifier.encode().hex()
 
@@ -131,7 +135,7 @@ def register_table(table, query, records, incoming):
     if not fields or fields[0] != '/display_id':
         return
     entries = [records.get(''.join(row[0].itertext())) for row in rows]
-    folders = {'goal':'goals', 'term':'terms', 'risk':'risks', 'interface':'interfaces', 'issue':'issues'}
+    folders = {'goal':'goals', 'term':'terms', 'risk':'risks', 'interface':'interfaces', 'issue':'issues', 'release':'releases'}
     if not all(entry and entry['artifact_type'] in folders for entry in entries):
         return
     table.set('class', 'register')
@@ -162,7 +166,7 @@ def register_table(table, query, records, incoming):
         row.set('id', short_anchor(short))
         link(cell, short, '../spec/'+folders[entry['artifact_type']]+'/'+entry['id']+'.json')
         if kinds:
-            links(node(row, 'td'), [(key, '#'+short_anchor(key)) for key in sorted(neighbours)])
+            links(node(row, 'td'), [(key, '#'+short_anchor(key)) for key in sorted(neighbours,key=display_order)])
         if entry['artifact_type'] == 'interface':
             endpoints = [records[entry[key]] for key in ('source_component', 'target_component')]
             endpoints_cell = node(row[1], 'p', **{'class':'trace'})
@@ -240,10 +244,15 @@ def document_view(root, records, plan):
                 elif p.text and p.text.startswith('normative_force:'):
                     p.text=p.text.split(':',1)[1].strip()
                     p.set('class','meta')
+                    releases = [records[e['target']] for e in r['relations']
+                                if e['type']=='scheduled_for' and records[e['target']]['artifact_type']=='release']
+                    if releases:
+                        p.text += ' · '
+                        links(p,[(release['name'],'#'+short_anchor(release['display_id'])) for release in releases])
             evidence=[tests[e['target']]['display_id'] for e in r['relations'] if e['type']=='verified_by']
             trace=node(block,'p', **{'class':'trace'})
             trace.text='Abnahme '
-            links(trace,[(k,'#'+short_anchor(k)) for k in sorted(evidence)])
+            links(trace,[(k,'#'+short_anchor(k)) for k in sorted(evidence,key=display_order)])
             step_links=node(block,'p', **{'class':'trace'});step_links.text='Umsetzung '
             links(step_links,[(s,'ShardPacer-Implementierungsplan.html#schritt-'+s) for s in steps[r['id']]])
             for relation, label_text in trace_labels.items():
@@ -357,7 +366,7 @@ def plan_view(records, data):
             links(trace,dest)
     appendix=node(main,'section',id='abnahmekriterien');node(appendix,'h2','Abnahmekriterien und verantwortliche Schritte')
     link(node(menu,'li'),'Abnahmekriterien','#abnahmekriterien')
-    for test in sorted((r for r in records.values() if r['artifact_type']=='test'),key=lambda x:x['display_id']):
+    for test in sorted((r for r in records.values() if r['artifact_type']=='test'),key=lambda x:display_order(x['display_id'])):
         k=test['display_id'];s=node(appendix,'section',id=short_anchor(k));node(s,'h3',test['title']);node(s,'p',test['oracle'])
         par=node(s,'p',**{'class':'trace'});par.text='Verantwortlich ';link(par,owners[k]['display_id'],'#'+phase_id(owners[k]))
         sources=[r['display_id'] for r in request_records.values() if any(e['type']=='verified_by' and e['target']==test['id'] for e in r['relations'])]
