@@ -2,6 +2,8 @@
 
 Die [Studienspezifikation](specroad/generated/Machbarkeitsstudie.html) enthält die Anforderungen an den Versuchsaufbau und seine Auswertung. Der [Ergebnisbericht](ShardPacer_Machbarkeitsstudie_Ergebnisse.md) beschreibt den Lauf vom 5. Dezember 2026. Die [lokale Ergebnisablage](ergebnisse/20261205-4e31b7/) enthält die Rohdaten aller drei Rechner, Prüfsummen, Listen der Testidentitäten sowie aus den Quittungen berechnete Tabellen.
 
+Die [Vorabmessungen vom 9. Dezember](ergebnisse/20261209-vorabmessungen/Auswertung.html) vergleichen Aries für die Gesamtplanung und CP-SAT für die lokale Planverbesserung. Sie enthalten auch die gemessenen Startlatenzen, Batchzeiten, Monitor- und SQLite-Versuche sowie verifizierte 5-GiB-Übertragungen auf einem einzelnen Studienhost.
+
 ## Voraussetzungen und Start
 
 Die vorhandenen SSH-Aliase `elitedesk`, `elitedesk1` und `elitedesk2` müssen mit dem normalen Benutzerkonto erreichbar sein. Der erste EliteDesk führt auch den Rust-Server aus. Der Arbeitsplatz sendet Skripte und Git-Archive und holt die Belege ab. Der Runner benötigt Linux, Python mit venv, OpenSSH, rsync, tar, setpriv mit Landlock und die im Bericht genannten delegierten systemd-Controller. Das Skript richtet Compiler, Wheels und einen öffentlichen Ubuntu-Kernel für den Gast im privaten Laufverzeichnis ein. Die Paketquellen müssen für die Erstinstallation erreichbar sein. Der Verzeichnispfad unter `/var/tmp` muss auf Disk und `/dev/shm` auf tmpfs liegen.

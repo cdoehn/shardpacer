@@ -1,0 +1,552 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ShardPacer · Vorabmessungen</title><style>*{box-sizing:border-box}html{font-family:system-ui,sans-serif;line-height:1.55;color:#172c35;background:#edf2f2}body{margin:0}main{max-width:69rem;margin:1.3rem auto;background:#fff;padding:clamp(1.05rem,4vw,3.8rem);border:1px solid #d6e0df}h1,h2,h3{line-height:1.2;color:#12333c;text-wrap:balance}h1{font-size:clamp(1.75rem,4vw,3rem);margin:.1rem 0}h2{font-size:1.55rem;margin:2.1rem 0 .6rem;border-top:2px solid #d7e4e3;padding-top:1.3rem}h3{font-size:1.15rem;margin:1.5rem 0 .5rem}p{max-width:84ch}a{color:#075b70;text-underline-offset:.14em}.scroll{overflow-x:auto;margin:1rem 0}table{border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums;width:100%;text-align:right}td,th{padding:.51rem .69rem;border-bottom:1px solid #d8e1e2;white-space:nowrap}th{background:#e8f0ef;white-space:normal}td:first-child,th:first-child{text-align:left}tr:nth-child(even){background:#f7f9f9}img{max-width:100%;height:auto}pre{overflow-x:auto;background:#edf4f3;padding:1rem}code{font: .92em ui-monospace,monospace}@media(max-width:45rem){main{margin:0;border:0}}@media print{main{margin:0;border:0;padding:0}.scroll{overflow:visible}table{font-size:8pt}h2,h3{break-after:avoid}}</style></head><body><main><h1 id="shardpacer-vorabmessungen-auf-elitedesk1">ShardPacer · Vorabmessungen auf elitedesk1</h1>
+<p>Messung vom 9. Dezember 2026 · Phase 0 · Drei Runner-Prozesse auf einem Linux-Rechner</p>
+<p><a href="#gesamtplanung-auf-dem-steuerungsserver">Gesamtplanung</a> · <a href="#lokale-verbesserung-eines-vorhandenen-plans">Lokale Optimierung</a> · <a href="#freier-slot-bis-startfreigabe">Startfreigaben</a> · <a href="#monitor-mit-500-ms-aktualisierung">Monitor</a> · <a href="#5-gib-eingabe-und-5-gib-ergebnis-uber-ssh">Dateitransfer</a></p>
+<p><strong>Für die erste Version empfehle ich die hostbewusste Greedy-Verteilung auf dem Steuerungsserver.</strong> Die günstigste Verbesserung im Versuch war, für eine lokale Runde gezielt wenige ungestartete Tests auszuwählen. Aries lohnt sich auf ausgewählten kleinen, heterogenen Matrizen als Referenz für die Planqualität. CP-SAT half in einzelnen lokalen Runden. Bei der realen Ausführung der Vergleichspläne ergab sich kein verlässlicher Zeitgewinn durch einen Solver.</p>
+<p><strong>Für kurze Tests brachte ein eigener SQLite-Schreibthread den größten belegten Gewinn im Startpfad.</strong> Bei 1.500 Tests und unveränderter dauerhafter Bestätigung sank die Verzögerung bis zur Startfreigabe bei p99 von 4,801 auf 0,025 ms. Der Median der realen Batchdauer fiel von 2,594 auf 2,102 s.</p>
+<p>Beim Transport brachte SHA-256 während des Lesens und Schreibens einen größeren, direkt messbaren Gewinn. Der vollständige Auftrag mit 5 GiB Eingabe und 5 GiB Ergebnis dauerte im Median <strong>75,8 s</strong>. Getrennte Prüfläufe benötigten <strong>113,0 s</strong>. Das entspricht <strong>33,0 %</strong> kürzerer Dauer auf diesem Host.</p>
+<h2 id="gesamtplanung-auf-dem-steuerungsserver">Gesamtplanung auf dem Steuerungsserver</h2>
+<p>Aries durfte jeden noch ungestarteten Test des betrachteten Batches einem von drei geeigneten Slots zuweisen. Ein gemeinsames Modell minimierte die späteste Fertigstellung bei additiven Hostlaufzeiten in ganzen Millisekunden. Für neue Aufträge berechnete Greedy zuerst eine gültige Zuteilung unter Berücksichtigung der bereits belegten Kapazität. Aries erhielt deren Endzeit als obere Schranke. Ein startbereiter Worker konnte diesen ersten Plan sofort verwenden.</p>
+<p>Hier war ein Runner zu Beginn um 10 % der ursprünglichen Greedy-Dauer zusätzlich belegt. Die Tabellenwerte sind prognostizierte Sekunden bis zum letzten Abschluss. Je Zelle stehen die Mediane von drei Reihenfolgen. Die 1- und 5-Sekunden-Versuche geben der Gesamtplanung ausdrücklich mehr Rechenzeit als einer lokalen Standardrunde.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Auftrag</th>
+<th>Greedy</th>
+<th>Aries 10 ms</th>
+<th>100 ms</th>
+<th>1 s</th>
+<th>5 s</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>8 gemessene CPU-Aufgaben</td>
+<td>1,112</td>
+<td>1,112</td>
+<td>1,112</td>
+<td>1,112</td>
+<td>1,112</td>
+</tr>
+<tr>
+<td>10 gemessene Aufgaben</td>
+<td>1,279</td>
+<td>1,190</td>
+<td>1,190</td>
+<td>1,190</td>
+<td>1,190</td>
+</tr>
+<tr>
+<td>100 SpecRoad-Tests</td>
+<td>4,146</td>
+<td>4,133</td>
+<td>4,132</td>
+<td>4,106</td>
+<td>4,074</td>
+</tr>
+<tr>
+<td>1.000 SpecRoad-Tests</td>
+<td>46,277</td>
+<td>46,277</td>
+<td>46,277</td>
+<td>46,277</td>
+<td>46,277</td>
+</tr>
+<tr>
+<td>5.570 SpecRoad-Tests</td>
+<td>258,005</td>
+<td>258,005</td>
+<td>258,005</td>
+<td>258,005</td>
+<td>258,005</td>
+</tr>
+<tr>
+<td>30.000 modellierte Tests</td>
+<td>1.389,095</td>
+<td>1.389,095</td>
+<td>1.389,095</td>
+<td>1.389,095</td>
+<td>1.389,095</td>
+</tr>
+</tbody>
+</table></div>
+<p>Bei den zehn gemessenen Aufgaben verkürzte Aries bei belegtem Runner den Plan von 1,279 auf 1,190 s. Eine vollständige Aufzählung aller Zuteilungen bestätigte das Optimum. Bei den acht CPU-Aufgaben erreichte Greedy ohne Zusatzlast bereits das Optimum von 1,044 s. Im 30.000er-Modell lieferte Aries bei fünf Sekunden Budget in 0 von 6 Läufen rechtzeitig einen besseren Plan. Die längste Rückkehrzeit betrug 7,70 s.</p>
+<p>Bei den 100 SpecRoad-Tests sparte die globale Suche mit zusätzlicher Belegung gepaart 72 ms prognostizierte Restdauer. Die Entscheidung kam nach median 2,66 s zurück. Das spricht dafür, freie Worker sofort aus Greedy zu bedienen, selbst wenn der Server parallel eine genauere Planung prüft.</p>
+<p>Bei 30.000 modellierten Tests und bereits bekannter Zusatzbelegung stellte die kapazitätsbewusste Greedy-Variante median nach 1,98 ms einen vollständigen gültigen Plan bereit.</p>
+<p>Eingabematrix und native Bibliothek lagen zu Beginn der Entscheidungsuhr im Prozessspeicher. Die Uhr umfasste Modellaufbau, Suche, Rückgabe und Zuteilungsprüfung. Ein verspätetes Ergebnis ließ den vorhandenen Plan in Kraft. In 12 globalen Läufen gab es intern eine Verbesserung, deren Rückgabe die Frist verfehlte. Die Rohdaten halten intern gefundenen und fristgerecht nutzbaren Wert getrennt fest. Für eine Integration ist diese Unterscheidung relevant, weil Solver-Aufräumen nach Ablauf der Suchfrist dauern kann.</p>
+<h2 id="lokale-verbesserung-eines-vorhandenen-plans">Lokale Verbesserung eines vorhandenen Plans</h2>
+<p>Der zweite Versuch ließ die zusätzliche Belegung erst nach der Erstplanung auftreten. Verglichen wurden die bisherige Suche über den Restplan und zwei Verfahren mit identischer Auswahl von höchstens 18 Tests. Pro Runner enthielt die Auswahl bis zu vier lange und zwei mittellange Tests. Alle übrigen Zuteilungen blieben gültig. Ein Verfahren verschob oder tauschte einzelne Tests. Das andere verwendete natives Google OR-Tools CP-SAT mit einer Suchspur und dem bestehenden Plan als Startvorschlag.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Auftrag</th>
+<th>Gesamter Restplan, Tauschen (s)</th>
+<th>Auswahl, Tauschen (s)</th>
+<th>Auswahl, CP-SAT (s)</th>
+<th>CP-Gewinn gepaart (ms)</th>
+<th>Rechenzeit Auswahl Tausch / CP (ms)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>8 gemessene CPU-Aufgaben</td>
+<td>1,112</td>
+<td>1,112</td>
+<td>1,112</td>
+<td>0</td>
+<td>0,005 / 3,495</td>
+</tr>
+<tr>
+<td>10 gemessene Aufgaben</td>
+<td>1,190</td>
+<td>1,190</td>
+<td>1,202</td>
+<td>-12</td>
+<td>0,008 / 9,681</td>
+</tr>
+<tr>
+<td>100 SpecRoad-Tests</td>
+<td>4,106</td>
+<td>4,099</td>
+<td>4,119</td>
+<td>1</td>
+<td>0,031 / 9,592</td>
+</tr>
+<tr>
+<td>1.000 SpecRoad-Tests</td>
+<td>46,900</td>
+<td>46,432</td>
+<td>46,394</td>
+<td>38</td>
+<td>0,072 / 9,694</td>
+</tr>
+<tr>
+<td>5.570 SpecRoad-Tests</td>
+<td>267,183</td>
+<td>262,741</td>
+<td>262,741</td>
+<td>0</td>
+<td>0,275 / 2,072</td>
+</tr>
+<tr>
+<td>30.000 modellierte Tests</td>
+<td>1.469,261</td>
+<td>1.450,406</td>
+<td>1.450,406</td>
+<td>0</td>
+<td>1,412 / 1,801</td>
+</tr>
+</tbody>
+</table></div>
+<p>Angegeben sind Mediane aus sieben Wiederholungen mit 10 ms Gesamtbudget. Ein positiver gepaarter Gewinn bedeutet einen kürzeren Plan durch CP-SAT für dieselbe Eingabereihenfolge. Der Median der Einzeldifferenzen kann von der Differenz der beiden Spaltenmediane abweichen. Die Zeit für Auswahl und Modellaufbau zählt mit. Geprüft wurden auch 100 ms sowie freie Runner ohne Zusatzbelegung.</p>
+<p>Bei 1.000 SpecRoad-Tests sparte die gezielte Auswahl mit einfachem Tauschen gegenüber der Suche über den ganzen Restplan gepaart 0,469 prognostizierte Sekunden. CP-SAT gewann auf derselben Auswahl zusätzlich 38 ms im Median und war in 6 von sieben Runden besser.</p>
+<p>Bei 5.570 SpecRoad-Tests sparte die gezielte Auswahl mit einfachem Tauschen gegenüber der Suche über den ganzen Restplan gepaart 4,441 prognostizierte Sekunden. CP-SAT gewann auf derselben Auswahl zusätzlich 0 ms im Median und war in 0 von sieben Runden besser.</p>
+<p>Für den 1.000er-Fall mit Zusatzbelegung brachte CP-SAT bei 100 ms gegenüber der einfachen Suche auf derselben Auswahl gepaart 120 ms prognostizierten Gewinn. Ein längeres Budget senkt die reale Batchdauer nur dann, wenn die Verbesserung rechtzeitig nutzbar ist und die Laufzeitschätzung trägt.</p>
+<h2 id="dieselben-plane-tatsachlich-ausfuhren">Dieselben Pläne tatsächlich ausführen</h2>
+<p>Zwölf unterschiedliche Pytest-Aufgaben erzeugten CPU-Arbeit mit einem festgelegten Profil je logischem Runner. Fünf Kalibrierungen je Aufgabe und Runner lieferten die Kostenmatrix. Danach wurden pro Verfahren neun vollständige Batches in wechselnder Reihenfolge ausgeführt. Die letzte SQLite-Bestätigung schloss die Zeitmessung ab. Die angegebenen Batchzeiten beginnen bei der Annahme mit bereitstehenden, bereits gestarteten Runnern und separat vorliegendem Plan.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Verfahren</th>
+<th>Prognose (ms)</th>
+<th>Planrechnung (ms)</th>
+<th>Reale Batchdauer (ms)</th>
+<th>Min.–Max. (ms)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Greedy</td>
+<td>150</td>
+<td>0,003</td>
+<td>270,0</td>
+<td>164,9–481,7</td>
+</tr>
+<tr>
+<td>Aries, Gesamtplan</td>
+<td>123</td>
+<td>5,635</td>
+<td>327,3</td>
+<td>290,2–366,3</td>
+</tr>
+<tr>
+<td>Tauschen, Restplan</td>
+<td>136</td>
+<td>0,013</td>
+<td>347,8</td>
+<td>238,4–396,2</td>
+</tr>
+<tr>
+<td>Tauschen, Auswahl</td>
+<td>136</td>
+<td>0,017</td>
+<td>329,7</td>
+<td>148,4–370,2</td>
+</tr>
+<tr>
+<td>CP-SAT, Auswahl</td>
+<td>123</td>
+<td>7,607</td>
+<td>323,1</td>
+<td>138,1–365,8</td>
+</tr>
+</tbody>
+</table></div>
+<p>Eine unabhängige Aufzählung aller 531.441 Zuteilungen ergab für die gemessene 12er-Matrix ein eindeutiges rechnerisches Optimum von 123 ms. Dieses Optimum erreichten beide Solver. Die kürzeste gemessene mediane Batchdauer erzielte Greedy.</p>
+<p>Aries und CP-SAT wählten in allen neun Wiederholungen dieselbe Zuteilung. Die tatsächlichen Zeiten schwankten selbst bei identischem Plan. Die kleine Matrix erfasste die Laufzeit im Pytest-Protokoll. Der reale Batch umfasste zusätzlich Prozesskommunikation, konkurrierende Arbeit und synchrone Bestätigungen. Diese 45 Batches begründen keine allgemeine Rangfolge der Solver nach realer Laufzeit.</p>
+<h2 id="freier-slot-bis-startfreigabe">Freier Slot bis Startfreigabe</h2>
+<p>Drei getrennte Pytest-Prozesse meldeten einen freien Slot nach der Bestätigung des vorigen Ergebnisses. Ein Rust-Thread erfasste die Zeit unmittelbar beim Dekodieren der Meldung. Die Latenz begann, sobald freie Kapazität und passende Arbeit beide bekannt waren, und endete nach dem Schreiben der Startfreigabe. Der Server prüfte alle 32 Artefaktbytes und bestätigte jeden Test nach einem SQLite-WAL-Commit mit synchronous=FULL. Für jeden Lauf wurden alle gespeicherten Ergebnisse aus der wieder geöffneten Datenbank geprüft.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Tests</th>
+<th>Suche (ms)</th>
+<th>Runner bei Annahme</th>
+<th>Batches</th>
+<th>p50 (ms)</th>
+<th>p95 (ms)</th>
+<th>p99 (ms)</th>
+<th>Batch bis ACK (s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.500</td>
+<td>0</td>
+<td>vorbereitet</td>
+<td>7</td>
+<td>0,719</td>
+<td>4,104</td>
+<td>5,478</td>
+<td>3,236</td>
+</tr>
+<tr>
+<td>1.500</td>
+<td>10</td>
+<td>vorbereitet</td>
+<td>7</td>
+<td>0,674</td>
+<td>3,951</td>
+<td>4,643</td>
+<td>2,560</td>
+</tr>
+<tr>
+<td>1.500</td>
+<td>100</td>
+<td>vorbereitet</td>
+<td>7</td>
+<td>0,706</td>
+<td>3,893</td>
+<td>4,705</td>
+<td>2,597</td>
+</tr>
+<tr>
+<td>1.500</td>
+<td>10</td>
+<td>Prozessstart eingeschlossen</td>
+<td>3</td>
+<td>0,635</td>
+<td>3,817</td>
+<td>4,646</td>
+<td>2,747</td>
+</tr>
+<tr>
+<td>6.000</td>
+<td>10</td>
+<td>vorbereitet</td>
+<td>3</td>
+<td>0,608</td>
+<td>2,946</td>
+<td>4,386</td>
+<td>7,089</td>
+</tr>
+<tr>
+<td>30.000</td>
+<td>10</td>
+<td>vorbereitet</td>
+<td>1</td>
+<td>0,607</td>
+<td>1,471</td>
+<td>3,006</td>
+<td>28,486</td>
+</tr>
+</tbody>
+</table></div>
+<p>Bei vorbereiteten Runnern war die Collection der konkreten Items bereits abgeschlossen. Die Kaltmessung erfasst zusätzlich den Start und die Collection der drei Prozesse. Die Perzentile beziehen sich auf alle Einzelstarts innerhalb eines Batches. Jede Zelle mit Wiederholungen zeigt den Median dieser Batch-Kennzahlen. Beim 30.000er-Lauf sind die Werte eines einzelnen Skalierungsversuchs angegeben. Die Arbeit pro Test wurde für die Größenklassen variiert. Wandzeiten verschiedener Größenklassen sind daher kein reiner Skalierungsvergleich.</p>
+<p>In 14 gezielten Weckversuchen warteten alle drei Worker bereits. Während einer laufenden 10- oder 100-ms-Suche wurde neue Arbeit über einen separaten Ereigniskanal gemeldet. 42 von 42 ersten Freigaben trafen noch in derselben Suchrunde ein. Alle 42 erfolgten vor dem nächsten 500-ms-Termin. Die längste dieser Freigaben dauerte 0,045 ms. Bei den regulären 1.500er-Batches mit 10 ms Hintergrundsuche lagen 8.662 von 10.500 Paaren aus Freimeldung und Start vollständig innerhalb derselben laufenden Suche.</p>
+<h3 id="einfluss-des-sqlite-schreibens">Einfluss des SQLite-Schreibens</h3>
+<p>Ein zusätzlicher gepaarter Vergleich verwendete pro Ergebnis denselben dauerhaften Commit und dieselbe Bestätigungsregel. Eine Variante erledigte den Commit im Zuteilungsthread, die andere auf einem eigenen Thread mit eigener SQLite-Verbindung. Jede Variante lief siebenmal mit 1.500 Tests und einer 10-ms-Hintergrundsuche.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Speicherpfad</th>
+<th>p50 (ms)</th>
+<th>p95 (ms)</th>
+<th>p99 (ms)</th>
+<th>Batch bis ACK (s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Commit im Zuteilungsthread</td>
+<td>0,641</td>
+<td>3,942</td>
+<td>4,801</td>
+<td>2,594</td>
+</tr>
+<tr>
+<td>Eigener Schreibthread</td>
+<td>0,009</td>
+<td>0,013</td>
+<td>0,025</td>
+<td>2,102</td>
+</tr>
+</tbody>
+</table></div>
+<p>Der eigene Schreibthread änderte p99 gepaart um -4,788 ms und die Batchdauer um -0,508 s. Es gab weder ein zeitgesteuertes Sammeln noch mehrere Ergebnisse je Transaktion. Diese Referenz ermöglicht es, den Produktserver mit derselben Messgrenze zu prüfen.</p>
+<p>Die p99-Latenz sank in 7 von sieben Paaren, die reale Batchdauer in 6. Bei einzelnen Läufen war die Batchdauer deutlich länger. Alle Messungen sind enthalten. Über die sieben Läufe mit Schreibthread lag p99 zwischen 0,013 und 0,047 ms. Als erstes Vergleichsziel für den späteren Produktserver bietet sich p99 unter 1 ms mit demselben lokalen Profil an. Ein Grenzwert über reale SSH-Hosts erfordert eine Messung mit dem Produkttransport.</p>
+<h2 id="monitor-mit-500-ms-aktualisierung">Monitor mit 500 ms Aktualisierung</h2>
+<p>Der Publisher las wenige Zähler aus dem Serverspeicher und sendete alle 500 ms einen 4-KiB-Schnappschuss über einen nichtblockierenden Unix-Datagramm-Socket. Ein normaler Leser las alle 500 ms. Der langsame las alle zwei Sekunden. Bei vollem Socket verwarf der Publisher eine Zwischenansicht. Die Darstellung auf einem Terminal war außerhalb dieser Messgrenze.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Tests</th>
+<th>Monitor</th>
+<th>Batches</th>
+<th>Start p99 (ms)</th>
+<th>Batch bis ACK (s)</th>
+<th>Bilder gesendet / verworfen</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.500</td>
+<td>Aus</td>
+<td>7</td>
+<td>4,643</td>
+<td>2,560</td>
+<td>0 / 0</td>
+</tr>
+<tr>
+<td>1.500</td>
+<td>500-ms-Leser</td>
+<td>7</td>
+<td>4,656</td>
+<td>2,595</td>
+<td>42 / 0</td>
+</tr>
+<tr>
+<td>1.500</td>
+<td>Langsamer Leser</td>
+<td>7</td>
+<td>4,635</td>
+<td>2,565</td>
+<td>32 / 27</td>
+</tr>
+<tr>
+<td>6.000</td>
+<td>Aus</td>
+<td>3</td>
+<td>4,386</td>
+<td>7,089</td>
+<td>0 / 0</td>
+</tr>
+<tr>
+<td>6.000</td>
+<td>500-ms-Leser</td>
+<td>3</td>
+<td>4,417</td>
+<td>7,094</td>
+<td>45 / 0</td>
+</tr>
+<tr>
+<td>6.000</td>
+<td>Langsamer Leser</td>
+<td>3</td>
+<td>4,425</td>
+<td>7,104</td>
+<td>18 / 27</td>
+</tr>
+</tbody>
+</table></div>
+<p>Bei 1.500 Tests mit normalem Leser änderte sich die Batchdauer gegenüber ausgeschaltetem Monitor innerhalb derselben Wiederholung um median 0,000 s (Spannweite -0,012 bis 0,054 s).</p>
+<p>Bei 1.500 Tests mit langsamem Leser änderte sich die Batchdauer gegenüber ausgeschaltetem Monitor innerhalb derselben Wiederholung um median -0,001 s (Spannweite -0,032 bis 8,488 s).</p>
+<h2 id="sha-256-fur-eine-tatsachlich-belegte-5-gib-datei">SHA-256 für eine tatsächlich belegte 5-GiB-Datei</h2>
+<p>Deterministische AES-CTR-Daten belegten 5.368.709.120 Byte auf ext4. Vor jeder der fünf Messungen je Kombination prüfte mincore die Anteile residenter Dateiseiten. Für einen kalten Linux-Dateicache wurden Seiten der eigenen Datei per posix_fadvise freigegeben. Ein warmer Lauf las die Datei vorab und hielt die Abbildung während der Messung. Die Prüfungen verwendeten denselben CPU-Kern. Ein Vorlauf brach ab, als nur 86,1 % der Seiten warm waren. Nach einer zusätzlichen seitenweisen Vorwärmung begann die vollständige 30er-Serie erneut. Die zwei abgeschlossenen Vorlaufzeilen liegen gesondert im Rohdatenarchiv. Der SSD-interne Cache war nicht steuerbar.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Pfad</th>
+<th>Dateicache</th>
+<th>Resident (%)</th>
+<th>Wandzeit (s)</th>
+<th>CPU-Zeit (s)</th>
+<th>MiB/s</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Lesen</td>
+<td>kalt</td>
+<td>0,0</td>
+<td>2,325</td>
+<td>0,787</td>
+<td>2.201,9</td>
+</tr>
+<tr>
+<td>Lesen</td>
+<td>warm</td>
+<td>100,0</td>
+<td>0,347</td>
+<td>0,346</td>
+<td>14.769,5</td>
+</tr>
+<tr>
+<td>GNU sha256sum</td>
+<td>kalt</td>
+<td>0,0</td>
+<td>23,910</td>
+<td>23,837</td>
+<td>214,1</td>
+</tr>
+<tr>
+<td>GNU sha256sum</td>
+<td>warm</td>
+<td>100,0</td>
+<td>23,634</td>
+<td>23,551</td>
+<td>216,6</td>
+</tr>
+<tr>
+<td>RustCrypto sha2</td>
+<td>kalt</td>
+<td>0,0</td>
+<td>22,073</td>
+<td>19,832</td>
+<td>232,0</td>
+</tr>
+<tr>
+<td>RustCrypto sha2</td>
+<td>warm</td>
+<td>100,0</td>
+<td>19,409</td>
+<td>19,336</td>
+<td>263,8</td>
+</tr>
+</tbody>
+</table></div>
+<p>Die beiden Hashpfade wurden für diesen Vergleich jeweils als frischer Prozess gestartet. Der Rust-Pfad verwendete genau die in den Transfer integrierte SHA-256-Funktion. Beide lieferten denselben unabhängig bestimmten SHA-256. Die Kontrollvariante las alle Bytes und verwarf sie. Der i7-8700 meldete keine SHA-NI-Instruktionen.</p>
+<h2 id="5-gib-eingabe-und-5-gib-ergebnis-uber-ssh">5 GiB Eingabe und 5 GiB Ergebnis über SSH</h2>
+<p>Ein Skript auf dem logischen Runner erzeugte aus jeder Eingabe erneut ein anderes 5-GiB-Objekt. Eine unabhängige Referenz legte den erwarteten Ergebnis-Hash vorab fest. Verglichen wurden vollständige gesonderte Prüfdurchläufe bei Sender und Empfänger sowie die identische Prüffunktion während des Sendens und Empfangens. Die Ergebnisversiegelung beim Erzeuger ist in beiden Varianten enthalten. Die Serveruhr endete erst nach dauerhafter Bestätigung des Auftrags. Vier Wiederholungen wechselten die Reihenfolge der beiden Verfahren.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Inhaltscache</th>
+<th>Prüfung</th>
+<th>Hin / zurück (GiB)</th>
+<th>Eingabe (s)</th>
+<th>Skript + Versiegelung (s)¹</th>
+<th>Rückgabe (s)</th>
+<th>Bis ACK (s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Beide Objekte fehlen</td>
+<td>Im Datenstrom</td>
+<td>5 / 5</td>
+<td>26,0</td>
+<td>23,9</td>
+<td>26,0</td>
+<td>75,8</td>
+</tr>
+<tr>
+<td>Beide Objekte fehlen</td>
+<td>Getrennte Prüfläufe</td>
+<td>5 / 5</td>
+<td>44,5</td>
+<td>23,9</td>
+<td>44,7</td>
+<td>113,0</td>
+</tr>
+<tr>
+<td>Eingabe vorhanden</td>
+<td>Im Datenstrom</td>
+<td>0 / 5</td>
+<td>0,0</td>
+<td>26,0</td>
+<td>26,3</td>
+<td>52,5</td>
+</tr>
+<tr>
+<td>Eingabe vorhanden</td>
+<td>Getrennte Prüfläufe</td>
+<td>0 / 5</td>
+<td>0,0</td>
+<td>25,5</td>
+<td>44,8</td>
+<td>70,3</td>
+</tr>
+<tr>
+<td>Beide Objekte vorhanden</td>
+<td>Im Datenstrom</td>
+<td>0 / 0</td>
+<td>0,0</td>
+<td>28,2</td>
+<td>0,0</td>
+<td>28,3</td>
+</tr>
+<tr>
+<td>Beide Objekte vorhanden</td>
+<td>Getrennte Prüfläufe</td>
+<td>0 / 0</td>
+<td>0,0</td>
+<td>28,3</td>
+<td>0,0</td>
+<td>28,4</td>
+</tr>
+</tbody>
+</table></div>
+<p>¹ Die Spalte addiert die Einzelmediane von Skript und Versiegelung. Der letzte Wert ist der Median der gemessenen Gesamtzeiten. Ein Cachetreffer setzt ein bereits vollständig verifiziertes Objekt mit passender Inhalts-ID und Länge voraus. Die Linux-Seiten der Quelldatei wurden vor jeder Transfermessung vorgewärmt. Die Nutzbytezahlen schließen SSH-Rahmen und kurze Protokollantworten aus. Die Abbildung zeigt die arithmetischen Mittel der vier Datenphasen. Der abschließende SQLite-Commit ist in der Gesamtzeit der Tabelle enthalten.</p>
+<p>Über die 24 Aufträge wurden insgesamt 120 GiB Nutzdaten per SSH gesendet. Bei fehlenden Objekten war die Prüfung im Datenstrom in 4 von vier Paaren schneller. Die je Paar eingesparte Zeit lag zwischen 37,0 und 37,5 s.</p>
+<p><img alt="Zeitanteile eines Auftrags mit fehlendem Eingabe- und Ergebnisobjekt" src="data:image/png;base64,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//23goODderUKc2ZM0cFChTQ8OHD9e6779oc36RJE8uozhIlSsRYr71+FJumTZta/dtkMqlJkyYyDMPqcXakvpgWAXlyLkezp++7eSRgo0aN4jz23LlzCg8P1+rVq+2Okjt+/Ljd14Sn+465bsMwbEa01qtnvUpzlixZlClTJstroz2enp767rvv9PXXX6thw4YaO3asVqxYodDQUMsxS5YssYnX3vyUv/32m9223Lt3r91zh4eH6/PPP1elSpXk7e1tqXv8+PGSZJlmIT4xJrUdkLLatm1r9Uh3Qp05c0aS1KFDh3gd/+uvv2rs2LF688039fXXX8vJyfqjZEzvE5ycnGzmH5akAwcOqGvXrsqXL59cXV1lMpnk5uamhw8f2n2fUKdOHZupJ+rVqyc3Nzeb9wkNGza0+f1q166dJN4nAHh+kQAEAMjd3d1mm/nRH/McQ+b/xvRI0JPMc3L98ssvunDhgiIjI632h4eHJypOcwyxiYiISFTdSDgXFxeVKFFCffv21aZNm1SuXDlNnTrVJoHQs2dP3blzR//5z39irS9r1qwpGS6eUU/f94S81qTGa0JMr49xnXvgwIG6cOGCBg0apNDQUH3++efKkydPii9C07dvX33wwQeWKR2e9uTrb0JiTGw7IHmYVwGOiopSQECA+vXrp7lz59o8tm5Oytm7L08vlpHQe1e7dm0VKlRIv/32mw4fPmyzPyH1nThxwrLYyJUrV/To0SOr/bxPAIDkRwIQABAvRYoUkfR43rWnPb3t999/1507dzRq1CidP39eYWFhllErhQsXtlv/kSNHdOPGDattZ86c0YULFyzn9vPzk/T4MaOYRjxOmTIlydeKhHN2dlbmzJkVHR1tM/puypQpGjVqlKZOnao333wz2RIG69evt/q3YRjasGGDTCaTZQSr+cPwk4vG4Nnm6+srJyeneL3W+Pr6ytXVVV27do3xNcHeqMOn+470eF5ASTG+RiVG1qxZ1b17d02ZMkX//POP3nnnHb3++us6d+6cunTpYhNrUuenDA4O1uLFi1W1alUdOHBA9+7dU1RUlAzDsJr/L74x4tljXozpp59+Up06dTR9+nSrx7DNI+mffh02DMNmTuAn/6bGh6+vr7Zs2aJMmTKpcePG2r9/v9V+89/qTZs2WW2Pjo62eex2/vz5CgsL0xdffKHLly8rPDxchmEoPDw8xkVNduzYYZPE3LZtm8LDw23eJ+zfvz/G14ShQ4fG63oBwNGQAAQAxEurVq3k7OysMWPGaMGCBQoODtbly5c1atQorV271m4ZLy8vy+qbJ06c0EsvvRTjghGhoaHq3LmzZdSKeRLy6Ohoy+NJ7du3V6ZMmfTyyy9rzpw5unLliiIiInThwgX99ddfat26tU6cOJEi14/HKlWqpIkTJ2rfvn26deuWwsLC5O/vrxEjRmj79u3KkCGDChQoYFNu4sSJ+vDDDzV9+nQNHjw4WZKA7777rhYvXqx79+7p/PnzGjx4sPbu3atGjRpZJqXPkiWLJGnVqlU2I1HxbMqYMaMaNmyoXbt26c0339SFCxd07949/f777zajnby8vNSpUyctXrxYw4YN0/HjxxUaGqqgoCDt2bNHw4cPt7sy+OjRo7Vw4UIFBwfrwoULev3117Vz507Vr18/WUai7tq1Sx07dtTKlSt1+fJlRUZGyt/fXzt27FB0dLTVyqfJyTxq0s3NTRkzZpS7u7tu3rypmTNn6ssvv3wmYkTycHJysszD+OTUC97e3sqbN6/mz5+vlStX6sGDBwoICNBrr72mPXv2WNXx4osvysnJSaNHj9bUqVN18eJFy0Jg3bp10+XLl23OW6hQIW3ZskXZsmVT06ZNreo0P2L7+uuva+XKlbp//74CAgL08ssvxzhXpLe3t7y9vRUVFaWDBw+qW7duMT6GfuXKFXXv3l2nT5/W/fv3tX79eg0YMEDS/x5j7tGjh1xcXNSlSxctWbJEN27cUEREhM6dO6dFixapQYMGzBEL4LnlktYBAACSzrwKsD0vvviiFixYkORzFChQQCNHjtSECRPUo0cPy3aTyaSOHTvq999/l6urqyTphRdekKenpz766CN99NFHlmNLlSqlChUq2DzqIz1+tOjs2bOqVKmS1fZq1aqpf//+kh6PVJk1a5Z69uxp2fa0SZMmJfFKEZujR4/q0KFDeu+99+zuf//995UpUya7+z799FNlyJBBH330kSIjIzVz5kybOaQSolGjRurWrZvVNg8PD6tRoOY5MAcMGGD5oPj999+zEnAKW7hwoRYuXGh33+LFi9WlS5dYy//nP/9R3bp1NX36dE2fPt2yvVOnTlq2bJnltUaSvv76a+3fv19Tp07V1KlTbeoaNWqUzbbGjRure/fuVtvc3d1tFhlJrEePHmn58uWWhQmeVKhQIdWoUSNZzvO0TJkyqUmTJlq/fr2KFy9u2e7s7KzOnTtr0aJFaR4jkk+FChXUp08fzZkzR2vXrlXz5s0lSW+//bZGjRql1q1bW4719PS0/P6Y+fn5afz48Xrvvfc0bNgwDRs2zKr+p5PGZvnz59eWLVvUuHFjNWvWTKtWrVLt2rVVrVo19enTR3PnzrU6t6urq9q0aaMVK1ZYfnfbt2+vSZMm6bXXXtNrr71mObZBgwbKkyeP3fO2aNFCGzdutFmlum3btmrZsqUkqVixYvrqq6/01ltvqWvXrnbr4bF1AM8rRgACAOJt/PjxmjJliooUKSI3NzeVLVtWixYtsqzuZ16JsHDhwlq5cqVq165tWYWyZ8+e2rRpk915pKTHI7U2btyopk2bysvLS9myZdPLL7+sNWvWWH3Y79Kli3bu3KmuXbsqV65cypAhg3x9fS0jWcqUKZPi7fA8O3z4sD744ANVr15d2bNnl4uLi3LmzKmWLVtq6dKlGjt2bKzlx4wZo4kTJ+qnn37SgAEDkvRo7g8//KC3335bOXPmlLu7u+rXr69NmzZZJZHr1aunSZMmydfXV87Ozok+F1JXlSpVtHHjRtWrV0/u7u7KmTOnhg4dqnHjxkmS1aqnuXLl0t69e/Xee++pRIkScnNzU/bs2VWrVi199dVXdpPV3333nYYNG6ZcuXLJ3d1ddevW1caNG1W1atVkib927dr6448/1K5dO+XLl08eHh4qWrSo3nzzTf3zzz/y9PRMlvPY8+uvv6p///7KnTu3ZVX3lStX2izikZYxIvl89tln8vDw0LvvvmtZhX348OEaPXq0cufOLXd3d9WuXVubNm1SqVKlbMqPHj1ay5cvV4MGDZQxY0ZlypTJMjdf/vz5Yzxvnjx5tHnzZhUoUEAtWrTQtm3bJEmzZs3Shx9+qHz58snNzU1Vq1bV6tWrlSNHDkmyjM6uXr26li5dqsqVK8vDw0O5cuXSa6+9pr/++ivGL4Z8fX21fv161a5dW+7u7sqdO7eGDx9u82XDG2+8oQ0bNqh169bKli2bMmTIoGLFiqlnz57aunVroldNBoD0zmTwFQgAIAkMw1DVqlV1/PhxhYSEWCXrgJTwxhtv6Ntvv1VISIjlEXM8H6ZMmaJ3331Xv/76q9VIZADProcPH6pEiRIymUw8Wg4AaYgRgACAeFuyZIk+//xznT59Wg8fPtSJEyfUp08fHThwQK1atSL5ByBZREVFqXPnztqxY4dCQkJ05coVff/99/r444/l5uamFi1apHWIAOyYMWOGpk+frnPnzunBgwc6ePCgOnfurIsXL6p9+/ZpHR4APNeYAxAAEG/379/XBx98oA8++MBqe8aMGTV+/Pg0igqAozEMQ8uWLbOar8xs4sSJybJQB4Dkd+vWLY0ZM0Zvvvmm1fbcuXPr/fffT6OoAAASIwABAAnQtWtXjR07VuXKlZOnp6eyZs2q9u3ba8eOHXbnFgKAxHBxcdHy5cvVqFEjZc+eXR4eHqpcubJ++uknu4t6AHg2DBkyRO+8845Kliwpd3d35ciRQz179tTOnTuVO3futA4PAJ5rzAEIAAAAAAAAODBGAAIAAAAAAAAOjAQgAAAAAAAA4MBIAAIAAAAAAAAOjAQgAAAAAAAA4MBIAAIAAAAAAAAOjAQgAAAAAAAA4MBIAAIAAAAAAAAOjAQgAAAAAAAA4MBIAAIAAAAAAAAOjAQgAAAAAAAA4MBIAAIAAAAAAAAOjAQgAAAAAAAA4MBIAAIAAAAAAAAOjAQgAAAAAAAA4MBIAAIAAAAAAAAOjAQgAAAAAAAA4MBIAAIAAAAAAAAOjAQgkM6FhoamdQh4ToSGhtLfkKroc0hN9DekJvobUhP9DamJ/vbsIgEIAAAAAAAAODASgAAAAAAAAIADIwEIAAAAAAAAODASgAAAAAAAAIADIwEIAAAAAAAAODASgAAAAAAAAIADIwEIAAAAAAAAODASgAAAAAAAAIADIwEIAAAAAAAAODCXtA4AQNJUGjg1rUMA0oXmXbOndQgW/c7NS+sQ4MBW76iR1iEA6cKY5VPSOgQAAFINIwABAAAAAAAAB0YCEAAAAAAAAHBgJAABAAAAAAAAB0YCEAAAAAAAAHBgJAABAAAAAAAAB0YCEAAAAAAAAHBgJAABAAAAAAAAB0YCEAAAAAAAAHBgJAABAAAAAAAAB0YCEAAAAAAAAHBgJAABAAAAAAAAB0YCEAAAAAAAAHBgJAABAAAAAAAAB0YCEAAAAAAAAHBgJAABAAAAAAAAB0YCEAAAAAAAAHBgJAABAAAAAAAAB0YCEAAAAAAAAHBgJAABAAAAAAAAB0YCEAAAAAAAAHBgJAABAAAAAAAAB+aS1gEgdtu2bdPHH3+sggUL6qefftL169fVq1cvSdKKFSvk7u6exhECAAAAz58LFy7om2++ifO4UaNGKUeOHJZ///TTTzp8+LAkydXV1eb4zz//XBkyZIh3HFFRUVq3bp3279+vsLAwFS5cWO3bt1e2bNniXQcAwPGRAHzGXb9+XRs2bFCJEiUkSQ8fPtSGDRskSY8ePUrL0AAAAIDn1pUrV/TFF1/Eeoyzs7NGjx5ttW3ZsmX6+++/Yywzbty4eCcA/f391alTJx0/ftxq+7Bhw/Tzzz+rU6dO8aoHAOD4SAA+4+rXr69169bJy8tLkpQ7d26tW7dOkuTh4ZGWoQEAAADPrUKFCmny5Ml29x09elS//PKLmjdvruzZs9s9ZuTIkVYjA83c3Nzidf6wsDC98MILCggIUN68edW1a1dlyZJFBw8e1J9//qkePXpo165dqlSpUvwvCgDgsEgAPsH8eK35cdtnQc6cOdW0aVPLv93d3a3+bY+/v7+GDBmi0qVLx+uxBAAAAAAJkydPHo0YMcLuvgEDBkiS+vfvH2P5gQMHys/PL9HnX7RokQICAlSiRAnt3btXGTNmtOybM2eO+vfvr7Fjx+rPP/9M9DkAAI7jmU0AhoWFqU2bNjbbnZyc5OPjo/Lly6tHjx4qWrRosp3T/Hit+XHbtLJ792598MEHypEjh3777bcYjzt79qxee+01OTs7a82aNZbt9+7d04YNG3T//v3UCBcAAADA/7t//74WL16sLFmyqH379il2nkOHDkmS+vXrZ5X8k6S+ffvqrbfe0urVqxUcHKzMmTPHq85//vlH+/bt082bN5U3b15VrlxZNWrUSO7QAQBp4JlNAD569Mgy1509ixcv1ieffKIvvvhCb775ZipGlvJu3rypDRs2KF++fLEeFxISog0bNsjZ2TmVIku8ixcvasCAASpcuLBmzpyZ1uEAAAAAKWLhwoUKDQ1V3759Y32cd82aNZo/f76cnZ1VunRpvfDCC/L29o73eUwmkyT784IbhqGoqChFRkbq0KFDatCgQax13bt3T+3bt9fmzZtt9tWqVUv//PNPvOMCADybntkE4JPmzZunXLlySZIiIiJ04cIF/fjjj9q/f7/efvtt1axZU9WqVUvyeczz65nn20PyCQ0N1YYNG1SmTJm0DgUAAABIMbNmzZIU++O/kvTWW29Z/Ttr1qyaOXNmvBfuqFixoiRp5syZeuWVV5Q7d27Lvi+++EKhoaGSpICAgDgTgFOmTNHmzZuVI0cOde3aVfny5dO1a9e0b98+7dy5M17xAACebekiAVinTh35+vpabevfv78qVaqkU6dOacGCBcmSAIzP/HoAAAAAYM/p06e1c+dOlSpVStWrV4/xuGLFiqlOnToqWrSorly5ohUrVujSpUvq1q2b1q1bp0aNGsV5rq5du2rs2LGWeQBbtWqlLFmy6MCBA9q9e7eKFy+uM2fOKCQkJM66Tp48KUlav369ypcvb7Vv165dcZYHADz70kUC0B5zsu7UqVO6fv263WMMw9DKlSu1atUqXbhwQS4uLipbtqz69etnd+7AmBYBeXpRjY0bN2rRokW6dOmScubMqe7du6t58+aSpKioKC1dulSrVq3SjRs3VKhQIb366quWb+jSwpPxZs2aVW3atFHXrl0tjw08LaHt9nT7bNu2TYsWLVJgYKBy5cql0qVLa8mSJZKkwMBAqyTrk/McxlXPjz/+KOlxG2/cuFEbNmxQYGCgQkJClDdvXjVq1EhdunRRhgwZ7F7XpUuXNHPmTB0+fFguLi6qWLGiXn75ZQUFBenNN99UuXLl9NVXXyV7e+zatUvz589XQECAMmbMqKZNm6pv375ydXWN484BAAAgPYnP6L/PP//c8h7S/OTRV199pT59+mjJkiX64IMP4vXIrbu7u1avXq1u3brp8OHDWrBggaTHjwa/9957unHjhs6cOROv6YJKly4t6fG8gk8nAGvWrBlneQDAs89kGIaR1kHYc//+fctktgEBATYjACWpZ8+e+u233zRixAhNnjzZat+1a9fUqVMnu0PWXV1d9f3332vgwIFW2wMDA1W4cGGVKFFCp06dsmzft2+fqlWrpho1aqhu3br64osvbOr87LPPNGzYMLVv317r16+3Od+KFSssScK4rFixQm3btlW+fPl06dKlGI87dOiQKlWqJGdnZ6u5P56Mt1atWpo6dapN2ZYtW2rZsmVyd3e32p6YdoutfUqVKqXatWtb3gw97clrjKueEydOSJLy5s2rq1ev2q2vXLlyWrt2rdUjEJK0YcMGdejQwWZhlGzZsunjjz/WG2+8oTp16mj79u3J2h4tWrTQp59+qqd/zRo3bqw1a9bIxSXuHHz+/Plj3e9Zd3CcdQCQmnfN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dOjQQefOndO2bdu0bds2y3YvLy+NGDFCnTt3jlc9AIBnV7pIAMakbdu2cnJy0t27d3X48GHVq1dPkpQ9e3ZdvHhRP/zwg4oUKRJrHeZh7c8S86TBwcHBunHjht357qTHjxBIj1fFtef8+fMxniMgIEDS47YySw/tZl745aefflKPHj1s9tt7nDdbtmy6fPmyzp8/bxmN+aSY2ik9tAcAAADSVkhIiF566SW5ubnFOVKuVKlS2r59u44fP64jR47o1q1b8vT0VLly5VStWrUYE3bmx3OffuLo1Vdf1YsvvqitW7da3us2atQoxs8PMRk9erSGDx+u3bt368yZMwoPD1f+/PlVr169GL9EBwCkL+k6AXj79m1FR0dLktXcF/Xq1dOvv/6q69ev69VXX02r8BKtZMmSypYtm27fvq1FixbFOEfdwoULJSnGlYzv3bunFStWWH1LKEk3b960LFrx5AIqKdlurq6ukmR3sY2EML/5sffY7oEDB6weaTarWrWqLl++rIULF6pq1ao2+3/99Ve750rv/QgAAAApL2PGjBoxYkSCyvj6+srX11deXl7xOn7r1q0qWLCg+vbta7Mvc+bMatu2bYLOb4+rq6vq1q2runXrJrkuAMCzJ10sAmLP7du3NWTIEEmSi4uLqlSpYtk3dOhQmUwmffzxx5o6darNxLgRERH6448/NG3atFSNOb5MJpNeeeUVSY8XrlixYoXV/vDwcH300Udau3atTCZTrMmpt956y+rxgrt37+qll15SSEiIihYtqvr161v2pWS7mUfeXbx4UTdu3EhwebNChQpJkr766itFRkZatu/du1fdu3e3JISfZH6jNH36dP3111+W7YZh6Msvv9T69evtniu99yMAAACkfzdv3tTJkyf13nvvWb5UBwAgodJFArB3795q2rSpmjZtqiZNmqh8+fLKly+fZa6LDz/80OrRzmrVqunLL79UdHS0hg0bppw5c6ps2bKqV6+eihUrpkyZMqlDhw6WUXDPojFjxqhKlSq6d++e2rZtq3z58ql+/fqqVauWsmfPrk8//VTS42t/chTfkwoXLqz79++rbNmyqly5surUqaP8+fNrxYoVcnV11cyZM+Xk9L8ukJLtlilTJlWuXFnh4eHy8/NT3bp11bRpU7uP8cZm0KBBkqQffvhB+fLlU926dVWkSBHVqFFDN2/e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3Xp37dolHx8ftWnTxrKte/fu8vHxsUweam5HHx8fff/993HGev78eU2YMEFNmzZVsWLFlCtXLlWqVEnvvPOOLl68aHN8Ssd4584dffzxx6pZs6by5s2rggULqlWrVvr999/jvBYAAAAAAJ41LVu2VKNGjdSxY0dNmjRJjRs31oEDB1SoUKF4lQ8KCpIkZc+e3e7+bNmySVK85thfuXKlpMeLipw5c0Y7d+7UxYsXde7cOb388svxiud5EucIwOXLl0uSevfuHeMNio9Vq1apW7duNo/znj9/XsuWLdPkyZM1YsQIy/b79+9bRlk9evTIKrH15AIS5kUlrl27plq1auno0aM2x4WHh6tbt276888/rc5948YNHThwQPPnz9emTZuUP39+q/3mR3J/++03TZgwwerR3KtXr2rDhg1avHixOnfunKRyT1/f020UGRlp+f/EXktSZMiQQZIsC2uY4w0KClLLli21fv16y7FZsmSR9L/7Yr6HTzPX8eS13r9/P8Z2CA8PjzPOwoUL28wTcOPGDR06dEg///yzNm7cqEqVKln2pWSM+/btU5s2bWzmBbx48aJWrVqlN954wzIvIgAAAAAA6UG9evX04MED3bx5U2fPntWKFSvUr18/LViwQFmzZo2zvDk/8vTjv2bm6buezIPEJHv27HJ3d1eFChWstvv6+mr06NFxln/exDkC0LwghXkUWGL4+/ura9euun//vtq1a6cNGzbo4sWLOnr0qD755BO5u7tr5MiR+ueffyxl/vjjDy1ZskSS1KJFC6uFIFavXm1zjpUrVyowMFBff/21jh07pqCgIC1evFiSNGzYMP3555/Knj27vvrqKx05ckSXLl3S2rVrVbNmTf3777/q379/jPF/+umnat68ubZs2aLLly9r9+7daty4sQzD0MiRI5Ncrlq1agoKClLNmjUlSevWrbO63qZNm1qOTeq1JNTDhw+1fft2SVKRIkWs9u3fv19bt27VuHHjdPDgQd25c0e7d+9O9LkWLlyooKAglS1bVtLjLL65DQYPHhxn+aJFi2rixInaunWrLly4oPPnz2v9+vVq166d7t69G+NIv+SO8fbt22rbtq2uX7+uevXqacWKFQoMDNSpU6f0zTffyMfHR9OnT9eCBQuSHA8AAAAAAKll1apV2rJli06cOKELFy6oY8eOWrdunV5//fV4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" /></p>
+<h3 id="wiederaufnahme-nach-einem-verbindungsabbruch">Wiederaufnahme nach einem Verbindungsabbruch</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Richtung</th>
+<th>Vor Abbruch bestätigt (GiB)</th>
+<th>Intakt übernommen (GiB)</th>
+<th>Neu gesendet (GiB)</th>
+<th>Prüfen (s)</th>
+<th>Fortsetzen (s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Eingabe</td>
+<td>4,0625</td>
+<td>4</td>
+<td>1</td>
+<td>9,4</td>
+<td>14,9</td>
+</tr>
+<tr>
+<td>Ergebnis</td>
+<td>4,0625</td>
+<td>4</td>
+<td>1</td>
+<td>9,1</td>
+<td>14,0</td>
+</tr>
+</tbody>
+</table></div>
+<p>Je Richtung wurde ein echter SSH-Kanal nach 65 bestätigten Blöcken zu 64 MiB mitten im nächsten Block geschlossen. Der Empfänger verwarf 1 MiB unbestätigte Daten. Ein bereits bestätigter Block wurde gezielt beschädigt. Vor der Veröffentlichung prüfte der Empfänger erneut Gesamtlänge und SHA-256. Beide Dateien waren byteidentisch mit der jeweiligen Referenz. Eine verlorene Abschlussbestätigung war nach erneutem Öffnen der Datenbank unter derselben Versuchskennung abrufbar. Das Ausführungsskript lief einmal.</p>
+<h2 id="aussagebereich-und-wiederholung">Aussagebereich und Wiederholung</h2>
+<p>Alle Messprogramme liefen ohne sudo auf elitedesk1 (Intel Core i7-8700, sechs Kerne und zwölf logische CPUs, rund 30,6 GiB RAM, NVMe/ext4). Der Rust-Controller, drei getrennte Pytest-Prozesse und die Hintergrundsuche nutzten fest zugewiesene Kerne. Steuerung und Runner teilten sich dieselbe Hardware. SSH verwendete einen bestehenden, nur auf Loopback erreichbaren Kanal mit fest geprüftem Hostschlüssel, AES-GCM und deaktivierter Kompression. Das isoliert die Kosten von Verifikation und Datenbewegung. Die Übertragungszeiten eines physischen LANs müssen dort gemessen werden.</p>
+<p>Es wurden Phase-0-Prototypen ausgeführt. Der Startpfad nutzte lokale Prozesskanäle, SQLite mit dauerhaften Einzeltransaktionen und echte Pytest-Protokollaufrufe. Der Monitorversuch umfasste Socket und Abonnent. Der Planvergleich modellierte unabhängige, für alle drei Slots zulässige Aufgaben. Die beiden kleinsten Matrizen enthalten Messungen auf allen drei historischen Runnern. Für größere Matrizen stammt eine Hostzeit je Test aus SpecRoad-Lauf 798. Die beiden anderen wurden mit Kalibrierfaktoren geschätzt. Die 30.000er-Planungsmatrix wiederholt die 5.570 historischen Zeilen. Der reale 30.000er-Dispatchversuch verwendete separat 30.000 verschiedene kurze Pytest-Fälle.</p>
+<p>Die Zeitbudgets gelten pro Hintergrundrunde für die lokale Verbesserung. Für die globale Aries-Untersuchung wurden zusätzliche Budgets bis fünf Sekunden als Versuchsparameter gewählt. Bibliotheken und Werkzeuge sind im Versuchsarchiv auf Version oder Commit und im Maschinenprotokoll auf Prüfsummen festgelegt. <a href="https://github.com/plaans/aries/tree/128e3285154a5d5ff12350a8f5aa0ec20cffb111">Aries-Quellstand</a> · <a href="https://github.com/google/or-tools/releases/tag/v9.15">Google OR-Tools 9.15</a> · <a href="https://developers.google.com/optimization/cp/cp_solver">CP-SAT-Modellierung</a></p>
+<p>Der Versuchscode enthält die Eingabematrizen, Cargo.lock, den privaten Werkzeugaufbau und den unabhängigen Prüflauf. Das Rohdatenarchiv enthält alle Pläne, Ereignisse und Prüfnachweise. Die 5-GiB-Objekte werden bei der Wiederholung deterministisch neu erzeugt. <a href="versuchscode.tar.gz">Versuchscode</a> · <a href="messbelege.tar.gz">Rohdaten</a> · <a href="../20261208-planbudget/Vergleich.md">Bisheriger Planvergleich</a> · <a href="../../../specroad/generated/ShardPacer.html#sp-10-04">Scheduling-Anforderungen</a></p>
+<p>Auf einem passenden Ubuntu-amd64-Runner das Versuchsarchiv in einen neuen, benutzereigenen Ordner unmittelbar unter /var/tmp entpacken. Die Version mit allen Wiederholungen benötigt Platz für mehrere vollständige Eingabe- und Ergebnisobjekte. Die folgenden Befehle erfolgen aus dem entpackten Verzeichnis.</p>
+<pre><code class="language-bash">bash src/reproduce.sh
+python3 -B src/validate.py out matrices
+</code></pre></main></body></html>
