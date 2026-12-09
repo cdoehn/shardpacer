@@ -4,6 +4,14 @@ Arbeite direkt für den Branch `dev` dieses Repositories mit Git und SpecRoad. P
 
 Die fachliche Grundlage bilden die [Produktspezifikation](specroad/quellen/SPECIFICATION.md), der [native Implementierungsplan](specroad/spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md) und die [Anleitung zum SpecRoad-Projekt](specroad/README.md). Unter `phase0/` liegen die gesonderte Machbarkeitsstudie und ihre Ergebnisse.
 
+## Live-Status in Turn-Antworten
+
+- Lege zu Beginn eine lesbare `Status.md` an, wenn der Auftraggeber den Verlauf sinnvoll verfolgen kann. Das gilt insbesondere für längere oder mehrstufige Arbeiten im Turn, Test- und Reparaturschleifen, Builds, Messreihen und SpecRoad-Prüfungen. Jeder an einen Hintergrundworker übergebene Lauf erhält eine solche Datei.
+- Verwende einen festen Pfad im privaten Laufverzeichnis, den der Auftraggeber öffnen kann. **Verlinke die Datei anklickbar in der ersten Statusmeldung nach dem Start und in der abschließenden Turn-Antwort**, auch bei Übergabe, Stopp oder Fehler. Nenne neben dem Link kurz den aktuellen Stand. Bei mehreren parallelen Läufen kann eine verlinkte Übersicht zu den einzelnen Statusdateien führen.
+- Schreibe beim Start, bei Phasenwechseln, bei Fehlern und beim Abschluss sofort. **Solange der Lauf aktiv ist, aktualisiert der ausführende Prozess die Datei spätestens alle fünf Minuten.** Das gilt auch während eines langen Einzelbefehls ohne neue Ausgabe und nach Ende des Turns. Bei einem entfernten Runner sorgt der Worker dafür, dass die Aktualisierungen am verlinkten Pfad ankommen.
+- Zeige Laufkennung, aktuellen Schritt, Laufzeit und den Zeitpunkt des letzten Lebenszeichens mit Zeitzone. Halte den letzten tatsächlich beobachteten Fortschritt separat fest. Meldet eine Prüfung lediglich, dass sie läuft, aktualisiere Lebenszeichen und Laufzeit. Testzahlen und Teilergebnisse stammen aus der tatsächlichen Ausgabe. Verlinke das zugehörige Protokoll, sobald es vorliegt.
+- Schreibe den Endzustand mit Ergebnis, Fehler- oder Stoppgrund und gegebenenfalls Commit-ID. Beende dann die periodischen Aktualisierungen. Derselbe Link bleibt für das Nachlesen und die Wiederaufnahme nutzbar.
+
 ## 1. Auftrag und vorhandenen Arbeitsstand aufnehmen
 
 1. Lies den Auftrag, die betroffenen Anforderungen, Entscheidungen, Abnahmefälle und Planabhängigkeiten. Prüfe den Stand von `dev`, den Arbeitsbaum und den privaten Status eines früheren Prüflaufs. Bewahre fremde Änderungen. Kläre zuerst, ob bereits ein Worker dieselbe Serie bearbeitet.
@@ -40,7 +48,7 @@ Speichere die Reihenfolge, die erwartete Git-Basis, den exakten Dateistand jedes
 
 ## 5. Vollprüfung übergeben und den Turn beenden
 
-Übergebe die eingefrorene Serie an ein unabhängig vom Turn weiterlaufendes Skript. Verwende für die Prüfung einen isolierten Arbeitsbaum, den die weitere Entwicklung nicht verändert. Der Worker bestätigt die Übernahme mit Laufkennung, Basis, erstem gestarteten Prüfschritt und dauerhaftem Status- und Protokollpfad. **Sobald der erste Volltest läuft und die Übergabe bestätigt ist, melde Kennung und Pfad und beende den Entwicklungsturn.** Scheitert schon der Start, bleibt die Übergabe Aufgabe des aktuellen Turns.
+Übergebe die eingefrorene Serie an ein unabhängig vom Turn weiterlaufendes Skript. Verwende für die Prüfung einen isolierten Arbeitsbaum, den die weitere Entwicklung nicht verändert. Der Worker bestätigt die Übernahme mit Laufkennung, Basis, erstem gestarteten Prüfschritt und dauerhaftem Status- und Protokollpfad. **Sobald der erste Volltest läuft und die Übergabe bestätigt ist, nenne Laufkennung und aktuellen Prüfschritt, verlinke die Live-Statusdatei in der Turn-Antwort und beende den Entwicklungsturn.** Scheitert schon der Start, bleibt die Übergabe Aufgabe des aktuellen Turns.
 
 Der Worker führt die folgenden Schritte **für jeden Kandidaten einzeln und in Reihenfolge** aus.
 
