@@ -1,0 +1,181 @@
+{
+  "art": "Unabhängige Referenzproben zur Spezifikation. SQLite und lokale Pytest-Prozesse liefen auf dem Prüfhost. Die Auswahl-, Grenzwert- und ETA-Beispiele sind isolierte Referenzrechnungen. ShardPacer-Produktabnahmen stehen im Implementierungsplan aus.",
+  "host": "elitedesk1",
+  "sqlite_version": "3.46.1",
+  "lernen": {
+    "gleiche_identitaet_nach_umzug": true,
+    "andere_identitaet_nach_codeaenderung": true,
+    "quotienten_vor_und_nach_vollmessung": [
+      {},
+      {
+        "w": 3
+      },
+      {
+        "w": 3.0,
+        "z": 1.0
+      }
+    ],
+    "abbruchentscheidungen": [
+      false,
+      true,
+      false,
+      true,
+      true,
+      false
+    ],
+    "freigabeverbrauch_nach_neustart": [
+      false,
+      false,
+      true,
+      false,
+      false
+    ],
+    "eigene_erstlaeufe": 4,
+    "historie": [
+      [
+        "incomplete/censored",
+        150.0,
+        {
+          "untergrenze_min": 150
+        }
+      ],
+      [
+        "estimated",
+        240.0,
+        {
+          "referenz": "H1",
+          "referenz_min": 120,
+          "faktor": 2.0,
+          "stichprobe": {
+            "w": 3.0,
+            "z": 1.0
+          },
+          "untergrenze_min": 150
+        }
+      ],
+      [
+        "measured",
+        245.0,
+        {
+          "host": "H2"
+        }
+      ]
+    ],
+    "untergrenze_vor_hochrechnung_min": 270
+  },
+  "endkopien": {
+    "gleichzeitige_slots": 4,
+    "gestartete_kopien_auf_H2": 1,
+    "neue_starts_wiederverbindung_anderer_host_anderer_batch": [
+      0,
+      1,
+      1
+    ],
+    "logische_uebernahmen": [
+      1,
+      0
+    ],
+    "original_rest_min": 12,
+    "ziel_gesamt_min": [
+      11,
+      12,
+      13
+    ],
+    "kopie_zulaessig": [
+      true,
+      false,
+      false
+    ],
+    "zwei_offen_original_beendet_parallelfreigabe_slot_oder_messung_fehlt": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "vorpuffer": {
+    "nutzbytes": 352,
+    "sha256": "fc2b79a729681aed74230b232fb87e03b99b34c06c108445f855492b511d2a4d",
+    "transfer_ns": 66911,
+    "kanal_im_empfang_und_im_vollen_puffer_gesperrt": true,
+    "kontrollantwort": "ACK",
+    "direktlieferung_bei_belegtem_vorpuffer_bytes": 6,
+    "arbeitsbereich_beim_puffern_leer": true,
+    "pytest": "pytest 9.2.0",
+    "ein_direkter_aufruf": [
+      "import",
+      "setup",
+      "A",
+      "B",
+      "teardown"
+    ],
+    "zwei_direkte_aufrufe": [
+      "import",
+      "setup",
+      "A",
+      "teardown",
+      "import",
+      "setup",
+      "B",
+      "teardown"
+    ]
+  },
+  "eta": {
+    "ueberlappung": {
+      "A": {
+        "batch": "A",
+        "erste_arbeit": "14:58",
+        "ende": "15:10",
+        "rest_min": 12,
+        "slot_bereinigt": "15:13",
+        "wartegrund": null
+      },
+      "B": {
+        "batch": "B",
+        "erste_arbeit": "14:58",
+        "ende": "15:02",
+        "rest_min": 4,
+        "slot_bereinigt": "15:02",
+        "wartegrund": null
+      }
+    },
+    "unbestimmbar": {
+      "A": {
+        "batch": "A",
+        "erste_arbeit": "14:58",
+        "ende": "15:10",
+        "rest_min": 12,
+        "slot_bereinigt": "15:13",
+        "wartegrund": null
+      },
+      "B": {
+        "batch": "B",
+        "erste_arbeit": null,
+        "ende": null,
+        "rest_min": null,
+        "slot_bereinigt": null,
+        "wartegrund": "keine abschätzbare geeignete Kapazität"
+      }
+    },
+    "rueckkehr_slot": {
+      "A": {
+        "batch": "A",
+        "erste_arbeit": "14:58",
+        "ende": "15:10",
+        "rest_min": 12,
+        "slot_bereinigt": "15:13",
+        "wartegrund": null
+      },
+      "B": {
+        "batch": "B",
+        "erste_arbeit": "15:00",
+        "ende": "15:04",
+        "rest_min": 6,
+        "slot_bereinigt": "15:04",
+        "wartegrund": null
+      }
+    },
+    "bezugszeit": "2026-01-01T14:58:00+01:00"
+  }
+}
