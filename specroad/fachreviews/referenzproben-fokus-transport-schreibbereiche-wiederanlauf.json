@@ -1,0 +1,263 @@
+{
+  "verfahren": {
+    "rangfolge": "Echte SQLite-Speicherung der Rangfolge, isolierte Berechnung der erlaubten Zuteilungen.",
+    "auswahl": "Zwei lokale Python-Leseprozesse lesen Datei und Standardeingabe. SQLite speichert die Listen. Die geprüfte Mengenidentität ist unabhängig von der Ausführungsreihenfolge.",
+    "transport": "Direkte Pytest-Aufrufe und tatsächliche Fixture- und Testereignisse. Liefergrenzen und Nutzbytezählung beruhen auf einem separaten Referenzmodell.",
+    "disk": "Private Arbeitsbereiche auf Disk und echte Kindprozesszugriffe. Linux /dev/full liefert errno ENOSPC. Die Schwellenfälle verwenden vorgegebene Freiraumwerte.",
+    "dauerhaft": "Zwei SQLite-Schreibprozesse beenden sich vor oder nach dem Commit. Eine neue Verbindung liest die bestätigten Bytes. Die Entscheidung über einen regulären Neuversuch wird separat modelliert."
+  },
+  "art": "Unabhängige Referenzproben zur Spezifikation. Echte Pytest-Prozesse auf dem Prüfhost, lokale Disk-Dateien und SQLite mit Prozessabbrüchen. Rangfolge, Lieferplanung und Freiraumschwelle sind kontrollierte Referenzmodelle. Die Produktabnahmen stehen im Plan aus.",
+  "host": "elitedesk1",
+  "rangfolge": {
+    "fokus_bei_liveaenderung": [
+      "A",
+      "B",
+      "A"
+    ],
+    "prioritaet_nach_neuoeffnen": {
+      "A": 0,
+      "B": -1,
+      "C": 0
+    },
+    "gleicher_aktiver_C_bleibt": true,
+    "dritter_bei_vorgemerktem_oder_gebundenem_vorgaenger": [
+      null,
+      "A"
+    ],
+    "slotempfaenger_arbeit_vormerkung_eigennutzen_frei": [
+      "B",
+      null,
+      "B",
+      "C"
+    ],
+    "nach_B_wenn_C_offen_fertig_alle_fertig": [
+      "C",
+      "A",
+      null
+    ]
+  },
+  "auswahl": {
+    "kanal": [
+      "Datei",
+      "Standardeingabe"
+    ],
+    "eintraege": [
+      30000,
+      30000
+    ],
+    "gemeinsame_node_ids": 15000,
+    "sha256_der_sortierten_auswahl": {
+      "A": "26de4723acd2b52234c4fec04a7d3b698cb2201ef083ccf35c01ced85a60ed84",
+      "B": "88a2f8ec8c8613c394d858bec5c17ce8abb39a0cbea208e369c9c813bee0d256"
+    },
+    "sichtbare_eintraege_nach_abbruch": 0,
+    "serverseitige_eingangsfolge": [
+      "A",
+      "B"
+    ]
+  },
+  "transport": {
+    "pytest": "pytest 9.2.0",
+    "gemeinsame_gruppe_ein_aufruf": {
+      "exitcodes": [
+        0
+      ],
+      "setups": 1,
+      "teardowns": 1,
+      "verschiedene_node_ids": 20,
+      "laengen_beim_setup_der_tests": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ]
+    },
+    "pflichtgruppe_falsch_an_paketgrenzen_getrennt": {
+      "exitcodes": [
+        0,
+        1,
+        1
+      ],
+      "setups": 3,
+      "teardowns": 3,
+      "verschiedene_node_ids": 20,
+      "laengen_beim_setup_der_tests": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "unabhaengige_zwoelf_ein_aufruf": {
+      "exitcodes": [
+        0
+      ],
+      "setups": 1,
+      "teardowns": 1,
+      "verschiedene_node_ids": 12,
+      "laengen_beim_setup_der_tests": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ]
+    },
+    "unabhaengige_zwoelf_drei_aufrufe": {
+      "exitcodes": [
+        0,
+        0,
+        0
+      ],
+      "setups": 3,
+      "teardowns": 3,
+      "verschiedene_node_ids": 12,
+      "laengen_beim_setup_der_tests": [
+        0,
+        1,
+        2,
+        3,
+        0,
+        1,
+        2,
+        3,
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "modell_lieferungen_nach_achtergrenze": [
+      8,
+      8,
+      4
+    ],
+    "inhaltsobjekt": {
+      "sha256": "9e9346d96c7aa7f059bc74aa79852ec59db15a9a549485d1bf9312fcf22a45c9",
+      "bytes": 557,
+      "modellierte_nutzbytes_fuer_drei_lieferungen": 557
+    }
+  },
+  "disk": {
+    "dateisystem": "ext4",
+    "blocklimit_der_probe_bytes": 65536,
+    "geschriebene_datei_bytes": 163840,
+    "aufgeraeumte_versuche": 100,
+    "restbereiche": 0,
+    "fixture_bis_gruppengrenze_erhalten": true,
+    "snapshot_nach_einzelbereinigung_erhalten": true,
+    "reale_fehlerquelle": "Linux /dev/full",
+    "beobachteter_schreibfehler": "ENOSPC",
+    "kontrollierte_freiwerte_relativ_zur_schwelle": [
+      -1,
+      0,
+      1
+    ],
+    "start_nach_freiraumpruefung": [
+      false,
+      true,
+      true
+    ],
+    "freigegebene_bereiche_in_loeschfolge": [
+      "alt",
+      "jung"
+    ],
+    "geschuetzte_bereiche": [
+      "aktiv",
+      "ungesendet"
+    ]
+  },
+  "dauerhaft": {
+    "wiederaufnahmefaelle": [
+      "bekanntes ACK",
+      "gebunden",
+      "gebunden",
+      "kein regulärer Neuversuch",
+      "kein regulärer Neuversuch",
+      "neuer Versuch"
+    ],
+    "gelesenes_zentrales_log": "setup call teardown",
+    "sqlite_version": "3.46.1",
+    "datenbankkopf": "SQLite format 3",
+    "abbruch_vor_commit_versuche_und_artefakte": [
+      0,
+      0
+    ],
+    "abbruch_nach_commit_versuche_und_artefakte": [
+      1,
+      1
+    ],
+    "ack_bei_identischer_wiederanlieferung": "ack1",
+    "runner_arbeitsbereich_entfernt": true,
+    "lesbare_versuche": [
+      [
+        "v1",
+        "A",
+        "test_x",
+        "passed",
+        17,
+        "measured",
+        "ack1"
+      ],
+      [
+        "v2",
+        "B",
+        "test_x",
+        "failed",
+        18,
+        "measured",
+        "ack2"
+      ],
+      [
+        "v3",
+        "B",
+        "test_y",
+        "aborted",
+        17,
+        "incomplete/censored",
+        "ack3"
+      ]
+    ],
+    "sha256_nach_entfernung_runner": "7ab6356790cc58e8b7f0b128ddd51b65abc4bb0bf992171780c8ad80750f9ba8",
+    "speicherung_der_pflichtbytes": "BLOB im selben Commit"
+  }
+}
