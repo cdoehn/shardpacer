@@ -21,6 +21,28 @@ def main():
         if html.count(original) != 1:
             raise ValueError(f"Beleg fehlt im SpecRoad-Export: {name}")
         html = html.replace(original, f'<p><a href="{url}">{label}</a></p>')
+    for path in sorted((project / "spec/evidence").glob("*.json")):
+        record = json.loads(path.read_bytes())
+        context = record.get("run_context") or {}
+        case_id = context.get("check_id", "")
+        if not re.fullmatch(r"MS-AK-[0-9]{2}", case_id):
+            continue
+        contract, = [b["artifact_id"] for b in record["subjects"] if b["artifact_id"].startswith("MS-VER-")]
+        marker = "<p><strong>" + case_id + " · "
+        if html.count(marker) != 1:
+            raise ValueError(f"Abnahmefall fehlt im Export: {case_id}")
+        html = html.replace(marker, '<p id="' + case_id.lower() + '"><strong>' + case_id + ' · ', 1)
+        end = html.index("</p>", html.index('id="' + case_id.lower() + '"')) + 4
+        outcome = "belegt" if record["result"] == "passed" else "teilweise belegt"
+        anchors = [
+            ("Messnachweis · " + outcome, "../spec/evidence/" + path.name),
+            ("Verifikationsvertrag", "../spec/verifications/" + contract + ".json"),
+            ("Lauf- und Eingabemanifest", "../messauswertung.json"),
+        ]
+        for name in record["environment"]["quellen"]:
+            anchors.append((name, "../../" + name))
+        links = " · ".join(f'<a href="{escape(href, quote=True)}">{escape(label)}</a>' for label, href in anchors)
+        html = html[:end] + "<p>" + links + "</p>" + html[end:]
     html = html.replace(
         "</head>",
         '<meta name="viewport" content="width=device-width, initial-scale=1">'

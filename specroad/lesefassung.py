@@ -175,6 +175,25 @@ def register_table(table, query, records, incoming):
             value.set('data-label', ''.join(heading.itertext()))
 
 
+def show_review(parent, record, records):
+    for evidence in records.values():
+        if evidence['artifact_type'] != 'evidence' or evidence.get('producer', {}).get('producer_type') != 'ai':
+            continue
+        bindings = {binding['artifact_id']: binding for binding in evidence['subjects']}
+        if record['id'] not in bindings:
+            continue
+        if not any(records[key].get('method') == 'review' for key in bindings):
+            continue
+        info = evidence['environment']
+        current = all(records[key]['revision'] == bound['revision'] for key, bound in bindings.items())
+        paragraph = node(parent, 'p', **{'class': 'trace'})
+        label = info['urteil'] if current else 'KI-Fachreview einer früheren Fassung'
+        link(paragraph, label, '../spec/evidence/' + evidence['id'] + '.json').tail = (
+            ' · ' + evidence['producer']['producer_id'] + '. ' + info['begruendung']
+            + ' Menschliche Beziehungsbestätigung bei Erfassung offen.'
+        )
+
+
 def document_view(root, records, plan):
     reqs = {k:v for k,v in records.items() if v['artifact_type']=='requirement'}
     tests = {k:v for k,v in records.items() if v['artifact_type']=='test'}
@@ -234,10 +253,13 @@ def document_view(root, records, plan):
                     assert d not in cases_seen
                     cases_seen.add(d)
                     li.set('id',short_anchor(d));li.set('class','testcase')
+                    case = next(test for test in tests.values() if test['display_id'] == d)
+                    show_review(li, case, records)
         elif typ=='requirement':
             label=r['display_id']; block.set('id',short_anchor(label));block.set('class','requirement')
             heading=next(c for c in block if re.fullmatch('h[1-6]',c.tag))
             heading.text=label+' · '+r['title']
+            show_review(block, r, records)
             for p in list(block.findall('p')):
                 if p.text and p.text.startswith(('artifact_type:', 'revision:')):
                     block.remove(p)
@@ -267,6 +289,12 @@ def document_view(root, records, plan):
                     audit=node(block,'p', **{'class':'trace'})
                     audit.text='Entscheidung '
                     link(audit,decision['display_id'],'../spec/decisions/'+decision['id']+'.json')
+            later = [test for test in tests.values() if any(e['type']=='references' and e['target']==r['id']
+                      for e in test['relations'])]
+            if later:
+                paragraph = node(block, 'p', **{'class': 'trace'})
+                paragraph.text = 'Ergänzende Regression in einer späteren Produktversion '
+                links(paragraph, [(test['display_id'], '#'+short_anchor(test['display_id'])) for test in later])
             continue
         if typ=='content_block' and r.get('block_kind')=='query':
             for table in block.iter('table'):
@@ -368,6 +396,7 @@ def plan_view(records, data):
     link(node(menu,'li'),'Abnahmekriterien','#abnahmekriterien')
     for test in sorted((r for r in records.values() if r['artifact_type']=='test'),key=lambda x:display_order(x['display_id'])):
         k=test['display_id'];s=node(appendix,'section',id=short_anchor(k));node(s,'h3',test['title']);node(s,'p',test['oracle'])
+        show_review(s, test, records)
         par=node(s,'p',**{'class':'trace'});par.text='Verantwortlich ';link(par,owners[k]['display_id'],'#'+phase_id(owners[k]))
         sources=[r['display_id'] for r in request_records.values() if any(e['type']=='verified_by' and e['target']==test['id'] for e in r['relations'])]
         par=node(s,'p',**{'class':'trace'});par.text='Anforderungen '

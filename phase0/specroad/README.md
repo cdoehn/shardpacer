@@ -12,6 +12,12 @@ MS-AK-01 bis MS-AK-05 beschreiben, wie sich die Studienbelege prüfen lassen. De
 | MS-04 | Phasenprofile und Kennzahlen | SP-16.03 | MS-AK-04 |
 | MS-05 | Messpunkte und Korrelation | SP-16.04 | MS-AK-05 |
 
+## Zuordnung der Messwerte
+
+Jeder Studienfall verlinkt in der [Leseansicht](generated/Machbarkeitsstudie.html) seine eigene Verifikation, den datierten Messnachweis und die Originaldateien. Die übergeordnete Studienabnahme fasst dieselben fünf Nachweise zusammen und bleibt wegen MS-AK-05 offen. Die [Auswahl der Läufe mit SHA-256-Eingabemanifest](messauswertung.json) gehört zur nachträglichen Archivprüfung. Vier Fälle sind durch die zugeordneten Belege gedeckt. Bei MS-AK-05 sind das Messende und die Dauer belegt. Für die vollständige Korrelation über alle Kennungen und die Trennung später Lernbestätigungen fehlt ein durchgehender Nachweis.
+
+Mit `python3 phase0/messzuordnung.py` aus dem Repository-Stamm lässt sich die Auswertung der gespeicherten Messreihen wiederholen. Die Ausgabe enthält je Abnahme Kennzahlen, Laufkennungen, Quellen und Aussagegrenzen.
+
 ## Mit SpecRoad prüfen und exportieren
 
 Im Verzeichnis `phase0/specroad` ausführen. Die Leseansicht ergänzt den nativen HTML-Export um anklickbare Verweise auf den Ergebnisbericht und die Messdaten.

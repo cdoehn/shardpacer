@@ -18,7 +18,7 @@ Ein Batch ist ein einzelner Test- oder ab V3 auch Rechenauftrag mit eigener, liv
 
 177 Anforderungen sind sechs fachlichen Bereichen zugeordnet. Die Kurznummern SP-01 bis SP-15 sowie SP-17 bis SP-19 bezeichnen jeweils eine Kernregel ihres Themas. Weitere eigenständig prüfbare Regeln tragen Nummern wie SP-02.01. Die sechs Bereiche sind native SpecRoad-Fähigkeiten und Dokumentabschnitte. Jede Anforderung verweist über `refines` auf ihren Bereich. Bei einer fachlichen Verfeinerung verweist sie zusätzlich auf die übergeordnete Anforderung.
 
-Das Dokument enthält 45 Abschnitte. Der erzählende Text, Beispiele, Tabellen und Pseudocode bleiben neben den verbindlichen Regeln lesbar. Die 120 geplanten Abnahmefälle sind über 425 Beziehungen vom Typ `verified_by` zugeordnet. Ein Abnahmefall kann mehrere Regeln prüfen. AK-80 prüft den vorgezogenen Start des nächsten Batches. AK-81 prüft die Identität über Batches und bei Codeänderungen. [AK-82](generated/ShardPacer.html#ak-82) prüft, dass ein über die CLI neu aufgenommener Runner einen wartenden Test des laufenden Batches übernimmt. [AK-83 bis AK-86](generated/ShardPacer.html#ak-83) prüfen unveränderte Pytest-Repositories, Standardverteilung, gemeinsame Aufrufe und die optionale Gruppeneingabe. AK-75 bis AK-79 prüfen SSH, SQLite, Disk, Laufzeitdaten und die Planungswerte im Speicher.
+Das Dokument enthält 45 Abschnitte. Der erzählende Text, Beispiele, Tabellen und Pseudocode bleiben neben den verbindlichen Regeln lesbar. Die 120 geplanten Abnahmefälle sind über 419 Beziehungen vom Typ `verified_by` zugeordnet. Ein Abnahmefall kann mehrere Regeln prüfen. AK-80 prüft den vorgezogenen Start des nächsten Batches. AK-81 prüft die Identität über Batches und bei Codeänderungen. [AK-82](generated/ShardPacer.html#ak-82) prüft, dass ein über die CLI neu aufgenommener Runner einen wartenden Test des laufenden Batches übernimmt. [AK-83 bis AK-86](generated/ShardPacer.html#ak-83) prüfen unveränderte Pytest-Repositories, Standardverteilung, gemeinsame Aufrufe und die optionale Gruppeneingabe. AK-75 bis AK-79 prüfen SSH, SQLite, Disk, Laufzeitdaten und die Planungswerte im Speicher.
 
 [AK-87](generated/ShardPacer.html#ak-87) prüft den JSON-Lines-Austausch mit dem Pytest-Adapter nach einer unterbrochenen Nachricht oder einem verlorenen ACK. [AK-88](generated/ShardPacer.html#ak-88) prüft eine Pytest-Sitzung über mehrere Transportblöcke. [AK-89](generated/ShardPacer.html#ak-89) prüft die Nachforderung bei einer Verlangsamung und die nächste Startfreigabe nach einem Prioritätswechsel. [Messbericht zur Batchlaufzeit](../phase0/ergebnisse/20261208-batchlaufzeit/Auswertung.html)
 
@@ -80,3 +80,9 @@ for receipt, target in [
 PYEXPORT
 python3 lesefassung.py "$sr_export/dokument.html" "$sr_export/plan.json"
 ```
+
+## Fachreview und V1-Freigabe
+
+Codex hat die Zuordnungen [SP-01.10 zu AK-120](generated/ShardPacer.html#ak-120) und [SP-11.02 zu AK-110](generated/ShardPacer.html#ak-110) fachlich freigegeben. Die verlinkten SpecRoad-Nachweise binden Urteil, Prüfer und Begründung an die geprüften Fassungen. Die menschliche Beziehungsbestätigung bleibt separat nachvollziehbar.
+
+[Version 1](generated/ShardPacer.html#sp-v-01) verlangt 164 umgesetzte Anforderungen und 112 bestandene Produktabnahmen. Die R-Schritte 01 bis 15 bestimmen den Abnahmeumfang. Sechs ergänzende Verweise auf spätere Adapterprüfungen bleiben als Regressionen nachvollziehbar. Der Worker hinterlegt die Lauf- und Eingabeauswahl des tatsächlichen Kandidaten und führt vor Veröffentlichung `specroad release readiness SP-REL-1N56DRVHWMC3XPQHPPD3BAF5CK --project specroad` aus dem Repository-Stamm aus. Messungen aus Phase 0 und die KI-Fachreviews belegen ihre jeweiligen Fragestellungen. Produktläufe haben eigene Belege.
