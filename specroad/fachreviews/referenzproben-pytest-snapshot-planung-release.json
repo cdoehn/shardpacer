@@ -1,0 +1,778 @@
+{
+  "build": {
+    "bibliothek_synthetische_messpaare": [
+      [
+        true,
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      [
+        false,
+        [
+          2,
+          1
+        ],
+        [
+          -6,
+          3
+        ]
+      ],
+      [
+        false,
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          1
+        ]
+      ]
+    ],
+    "cargo": "cargo 1.97.1 (c980f4866 2026-06-30)",
+    "digest_bau_paket_ausgefuehrt": [
+      "d337efa405e9d0afbf4fd546698b5dd44e6e6013996ad8ffd648cd11e0a18890",
+      "d337efa405e9d0afbf4fd546698b5dd44e6e6013996ad8ffd648cd11e0a18890",
+      "d337efa405e9d0afbf4fd546698b5dd44e6e6013996ad8ffd648cd11e0a18890"
+    ],
+    "fremde_bytes_digest": "14cde393298172fa6fbd32a1b8ca9e7cff81698fb2b760de4a926174fe8a9098",
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+    "wahlprofil_nur_gelesen": {
+      "codegen-units": 1,
+      "inherits": "release",
+      "lto": "fat"
+    },
+    "wirksam_gleichnamiger_gegenlauf": {
+      "codegen-units": "1",
+      "incremental": false,
+      "lto": "thin",
+      "opt-level": "3"
+    },
+    "wirksam_standard": {
+      "codegen-units": "16",
+      "incremental": false,
+      "lto": "thin",
+      "opt-level": "3"
+    }
+  },
+  "cache": {
+    "abgelehnte_laengen": [
+      1024,
+      2048
+    ],
+    "bytes_je_strom_sender_empfaenger": [
+      [
+        4096,
+        4096
+      ],
+      [
+        2048,
+        2048
+      ],
+      [
+        2048,
+        2048
+      ]
+    ],
+    "fremde_snapshotbindung_verworfen": true,
+    "manifestanzahl": 3,
+    "neue_modellversuche": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "nutzbytes": [
+      6144,
+      0,
+      2048,
+      0
+    ],
+    "private_schreibdaten": [
+      "A",
+      "B"
+    ],
+    "snapshotbindungen": [
+      "215e8e386ad646edb7595497478b3b3dc15c0c03f4a12cab4bffa211a86fa246",
+      "215e8e386ad646edb7595497478b3b3dc15c0c03f4a12cab4bffa211a86fa246",
+      "c8632d72a892dfbb059a14b812c6dfcd7d7abe22c9b1ab4a944f8228d208e770",
+      "2e06aaf70c02ba65faa5abf9b3e1e110f2649ea16ae23927049c4b6f2a0a7a1e"
+    ],
+    "soll_laenge": 2048,
+    "testidentitaeten": [
+      "7241d6fb2702d2761b0f5fd9939098e9560b0cbf6e5280cd898b4d03bf7ef6f7",
+      "7241d6fb2702d2761b0f5fd9939098e9560b0cbf6e5280cd898b4d03bf7ef6f7",
+      "7763e18bf17574514add9de6b9c61eb9e4dc9d61ae8e13c5543b57675dd6b633",
+      "bd534bfb301bd0b9cbe1d3bfe543ca675049aac9c7efe866b4cbb10d16df7a7c"
+    ]
+  },
+  "host": "elitedesk1",
+  "planung": {
+    "abschluss_alt_frei_belegt": [
+      11,
+      5,
+      12
+    ],
+    "aufgaben": 30000,
+    "frist_und_generation": [
+      [
+        9,
+        10,
+        1,
+        1
+      ],
+      [
+        11,
+        10,
+        1,
+        1
+      ],
+      [
+        11,
+        100,
+        1,
+        1
+      ],
+      [
+        9,
+        100,
+        1,
+        2
+      ]
+    ],
+    "plan_select_kalt": 1,
+    "sql_im_startpfad": 0,
+    "starts": [
+      17,
+      29998
+    ],
+    "verbesserung_uebernommen": [
+      true,
+      false,
+      true,
+      false
+    ],
+    "vormerkung_langsamer_unbestaetigt_gezaeunt_laufend": [
+      "neuer Slot",
+      "bisheriger Slot",
+      "gebunden",
+      "neuer Slot",
+      "gebunden"
+    ],
+    "wahl_lernen_cache_fokus_endphase": [
+      [
+        "A",
+        "H1"
+      ],
+      [
+        "A",
+        "H2"
+      ],
+      null,
+      [
+        "B",
+        "H2"
+      ]
+    ]
+  },
+  "programm_sha256": "f300c77ff984f851280f954cc954516395232fefa0fa87a731ae9e2dcc2de33b",
+  "pytest": {
+    "folge_umgebungsfingerprints": [
+      "6934e3678816253ba575756abf969138bb6a1eec36a0c48c5a0a5aedbbc085e6",
+      "01eeb7166553ae3c6e59bad79b273433c5b0e1d8703430bbd512270c388965a0",
+      "6934e3678816253ba575756abf969138bb6a1eec36a0c48c5a0a5aedbbc085e6"
+    ],
+    "pyc_soll_und_manipuliert": [
+      "adb25cbb13f0e3e6e3b3af30dccba204560359d0b2b20b736073d1e00e8115bf",
+      "2d5f6f1ce6a093b3b40a220ec720e98b583ffa0d9a1c9d4e49f82f584ae721fd"
+    ],
+    "repo_unveraendert_waehrend_pytest": true,
+    "snapshot_nach_quellaenderung": {
+      "anderes.c": "29b2f85f3e68266530097bf2a59896b7056e80dc393f4389f6bc1e72f98f4c88",
+      "pytest.ini": "aaabed120d2fb059160bb38bf8843dc0bbb6abca5f013dffb5228bfffb9a3404",
+      "test_beispiel.py": "ca8f88e2b2a92ef4927f4c6b2dac9aebac3c94c63c75ecb315d898fd935d3f14"
+    },
+    "snapshot_vorher": {
+      "anderes.c": "29b2f85f3e68266530097bf2a59896b7056e80dc393f4389f6bc1e72f98f4c88",
+      "pytest.ini": "aaabed120d2fb059160bb38bf8843dc0bbb6abca5f013dffb5228bfffb9a3404",
+      "test_beispiel.py": "e386545477e13221d672c435ca2f49403dca1622a76a16d223bd366cff0272f8"
+    },
+    "versionen": {
+      "pytest 9.0.0": {
+        "auswahl": [
+          "test_beispiel.py::test_typ[Ganzzahl 1]",
+          "test_beispiel.py::test_typ[Zeichen 1]",
+          "test_beispiel.py::test_skip",
+          "test_beispiel.py::test_xfail",
+          "test_beispiel.py::test_xpass",
+          "test_beispiel.py::test_xpass_streng",
+          "test_beispiel.py::test_setup",
+          "test_beispiel.py::test_teardown",
+          "test_beispiel.py::test_unterfaelle"
+        ],
+        "autoload_und_explizit_gleich": true,
+        "einzelauswahl": "test_beispiel.py::test_typ[Zeichen 1]",
+        "fixture_im_gemeinsamen_aufruf": [
+          "aufbau",
+          "abbau"
+        ],
+        "parameter": [
+          [
+            "test_beispiel.py::test_typ[Ganzzahl 1]",
+            "int",
+            1
+          ],
+          [
+            "test_beispiel.py::test_typ[Zeichen 1]",
+            "str",
+            "1"
+          ]
+        ],
+        "phasen": [
+          [
+            "test_beispiel.py::test_typ[Ganzzahl 1]",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_typ[Ganzzahl 1]",
+            "call",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_typ[Ganzzahl 1]",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_typ[Zeichen 1]",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_typ[Zeichen 1]",
+            "call",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_typ[Zeichen 1]",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_skip",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_skip",
+            "call",
+            "skipped",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_skip",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xfail",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xfail",
+            "call",
+            "skipped",
+            "erwartet",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xfail",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xpass",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xpass",
+            "call",
+            "passed",
+            "erwartet",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xpass",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xpass_streng",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xpass_streng",
+            "call",
+            "failed",
+            "",
+            true,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xpass_streng",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_setup",
+            "setup",
+            "failed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_setup",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_teardown",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_teardown",
+            "call",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_teardown",
+            "teardown",
+            "failed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_unterfaelle",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_unterfaelle",
+            "call",
+            "passed",
+            "",
+            false,
+            true
+          ],
+          [
+            "test_beispiel.py::test_unterfaelle",
+            "call",
+            "failed",
+            "",
+            false,
+            true
+          ],
+          [
+            "test_beispiel.py::test_unterfaelle",
+            "call",
+            "failed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_unterfaelle",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ]
+        ],
+        "plugin_fehlt": [
+          [
+            "test_beispiel.py::test_typ[Zeichen 1]",
+            "setup",
+            "failed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_typ[Zeichen 1]",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ]
+        ],
+        "versionsorakel": {
+          "10.0.0": false,
+          "8.4.0": false,
+          "9.0.0": true,
+          "9.2.0": true
+        }
+      },
+      "pytest 9.2.0": {
+        "auswahl": [
+          "test_beispiel.py::test_typ[Ganzzahl 1]",
+          "test_beispiel.py::test_typ[Zeichen 1]",
+          "test_beispiel.py::test_skip",
+          "test_beispiel.py::test_xfail",
+          "test_beispiel.py::test_xpass",
+          "test_beispiel.py::test_xpass_streng",
+          "test_beispiel.py::test_setup",
+          "test_beispiel.py::test_teardown",
+          "test_beispiel.py::test_unterfaelle"
+        ],
+        "autoload_und_explizit_gleich": true,
+        "einzelauswahl": "test_beispiel.py::test_typ[Zeichen 1]",
+        "fixture_im_gemeinsamen_aufruf": [
+          "aufbau",
+          "abbau"
+        ],
+        "parameter": [
+          [
+            "test_beispiel.py::test_typ[Ganzzahl 1]",
+            "int",
+            1
+          ],
+          [
+            "test_beispiel.py::test_typ[Zeichen 1]",
+            "str",
+            "1"
+          ]
+        ],
+        "phasen": [
+          [
+            "test_beispiel.py::test_typ[Ganzzahl 1]",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_typ[Ganzzahl 1]",
+            "call",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_typ[Ganzzahl 1]",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_typ[Zeichen 1]",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_typ[Zeichen 1]",
+            "call",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_typ[Zeichen 1]",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_skip",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_skip",
+            "call",
+            "skipped",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_skip",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xfail",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xfail",
+            "call",
+            "skipped",
+            "erwartet",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xfail",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xpass",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xpass",
+            "call",
+            "passed",
+            "erwartet",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xpass",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xpass_streng",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xpass_streng",
+            "call",
+            "failed",
+            "",
+            true,
+            false
+          ],
+          [
+            "test_beispiel.py::test_xpass_streng",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_setup",
+            "setup",
+            "failed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_setup",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_teardown",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_teardown",
+            "call",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_teardown",
+            "teardown",
+            "failed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_unterfaelle",
+            "setup",
+            "passed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_unterfaelle",
+            "call",
+            "passed",
+            "",
+            false,
+            true
+          ],
+          [
+            "test_beispiel.py::test_unterfaelle",
+            "call",
+            "failed",
+            "",
+            false,
+            true
+          ],
+          [
+            "test_beispiel.py::test_unterfaelle",
+            "call",
+            "failed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_unterfaelle",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ]
+        ],
+        "plugin_fehlt": [
+          [
+            "test_beispiel.py::test_typ[Zeichen 1]",
+            "setup",
+            "failed",
+            "",
+            false,
+            false
+          ],
+          [
+            "test_beispiel.py::test_typ[Zeichen 1]",
+            "teardown",
+            "passed",
+            "",
+            false,
+            false
+          ]
+        ],
+        "versionsorakel": {
+          "10.0.0": false,
+          "8.4.0": false,
+          "9.0.0": true,
+          "9.2.0": true
+        }
+      }
+    }
+  },
+  "python": "3.14.4",
+  "verfahren": {
+    "build": "Echter Cargo-Standardbuild einer kleinen Rust-Referenz und Negativkontrolle mit einem wirksamen Override. Entscheidungsgrenzen für Leistung anhand synthetischer Zahlen.",
+    "cache": "Dateisystemmodell mit echten Inhaltsbytes und atomarem Rename. Nutzbytes ohne SSH-Protokollkosten. Keine Zeitmessung.",
+    "planung": "Kontrolliertes Orakel mit SQLite und RAM-Heap. Rechenbeispiele für Regeln und Fristen.",
+    "pytest": "Echte direkte Referenzläufe mit zwei installierten Pytest-Versionen und einem externen Fixture-Plugin."
+  }
+}
