@@ -240,8 +240,10 @@ def show_review(parent, record, reviews):
                  'ShardPacer.html#' + short_anchor(gate['display_id']))
             link(paragraph, ' · Schritt ' + gate['planschritt'],
                  'ShardPacer-Implementierungsplan.html#phase-' + short_anchor(gate['planschritt']))
-        if info.get('referenzprobe'):
-            link(paragraph, ' Technische Referenzprobe', '../fachreviews/referenzproben-v1.json')
+        if probe := info.get('referenzprobe'):
+            path = Path(probe['pfad'])
+            if path.parent == Path('fachreviews') and path.suffix == '.json':
+                link(paragraph, ' Technische Referenzprobe', '../' + path.as_posix())
         for older in history:
             date = older['produced_at'].replace('T', ' ').replace('Z', ' UTC')
             link(paragraph, ' Früherer Nachweis vom ' + date, '../spec/evidence/' + older['id'] + '.json')

@@ -83,7 +83,7 @@ python3 lesefassung.py "$sr_export/dokument.html" "$sr_export/plan.json"
 
 ## Fachreview und V1-Freigabe
 
-Die aktuelle Fassung enthält 50 von Codex fachlich geprüfte Zuordnungen. In der dritten Runde kamen 27 Zuordnungen in sieben Themen hinzu. Die bisherigen 23 wurden mit ihren aktuellen Anforderungen, Prüforakeln und Planschritten abgeglichen. Die Nachweise enthalten Urteil, Gegenprobe und genauen Prüfstand. Die menschliche Beziehungsbestätigung bleibt offen. Die R-Schritte erbringen die Produktabnahmen, 15.C prüft die Veröffentlichung des tatsächlichen Kandidaten. [Alle Fachreviews](generated/ShardPacer.html#fachreviews) · [Aktueller Prüflauf](fachreview-auswertung.json) · [Technische Referenzproben](fachreviews/referenzproben-v1.json) · [Vorheriger Prüflauf](fachreviews/auswertung-69a2305d28ba.json)
+Codex hat 64 Zuordnungen zwischen V1-Anforderungen und Abnahmefällen fachlich geprüft. Die vierte Runde ergänzt 14 Zuordnungen in vier Themen. Für die bisherigen 50 wurden der Anforderungswortlaut, die Abnahme und der zuständige Planschritt mit dem neuen Stand abgeglichen. Die Nachweise enthalten Urteil, Gegenprobe und Prüfstand. Die menschliche Beziehungsbestätigung ist offen. Die R-Schritte erbringen die Produktabnahmen, 15.C prüft die Veröffentlichung des tatsächlichen Kandidaten. [Alle Fachreviews](generated/ShardPacer.html#fachreviews) · [Aktueller Prüflauf](fachreview-auswertung.json) · [Gegenproben der vierten Runde](fachreviews/referenzproben-fokus-protokoll-planung-monitor.json) · [Pytest- und Freigabeproben der dritten Runde](fachreviews/referenzproben-v1.json) · [Prüflauf der dritten Runde](fachreviews/auswertung-6b5386a9f710.json) · [Prüflauf der zweiten Runde](fachreviews/auswertung-69a2305d28ba.json)
 
 | Thema | Begutachtete Abnahmefälle | Verantwortliche R-Schritte |
 |---|---|---|
@@ -102,6 +102,10 @@ Die aktuelle Fassung enthält 50 von Codex fachlich geprüfte Zuordnungen. In de
 | Unveränderte Pytest-Projekte und optionale Gruppen | [AK-83](generated/ShardPacer.html#ak-83), [AK-84](generated/ShardPacer.html#ak-84), [AK-94](generated/ShardPacer.html#ak-94) | 14.R |
 | Disk-Cache unter Platzdruck | [AK-34](generated/ShardPacer.html#ak-34), [AK-35](generated/ShardPacer.html#ak-35), [AK-37](generated/ShardPacer.html#ak-37), [AK-39](generated/ShardPacer.html#ak-39) | 06.R, 08.R, 12.R |
 | V1-Freigabe und Veröffentlichung | [AK-118](generated/ShardPacer.html#ak-118), [AK-119](generated/ShardPacer.html#ak-119) | 15.R, 15.C |
+| Gleichstand und veraltete Startfreigaben | [AK-55](generated/ShardPacer.html#ak-55), [AK-58](generated/ShardPacer.html#ak-58) | 02.R, 10.R |
+| Nachrichtengrenzen und abschließender Versuchsstatus | [AK-87](generated/ShardPacer.html#ak-87), [AK-92](generated/ShardPacer.html#ak-92) | 05.R |
+| Greedy-Plan und befristete Planverbesserung | [AK-05](generated/ShardPacer.html#ak-05), [AK-111](generated/ShardPacer.html#ak-111) | 10.R |
+| Konsistenter Monitor bei Rückstau | [AK-112](generated/ShardPacer.html#ak-112) | 12.R |
 
 Für das Messende verfolgt die Produktabnahme die vollständige Ereigniskette samt späterer Lernbestätigung und Slotfreigabe. In der Machbarkeitsstudie ist dieser Teil von MS-AK-05 weiterhin offen. [Messbefund der Phase 0](../phase0/specroad/generated/Machbarkeitsstudie.html#ms-ak-05)
 

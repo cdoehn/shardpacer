@@ -1,0 +1,284 @@
+{
+  "gegenstand": "Unabhängige Referenzbeispiele für die Fachprüfung der Spezifikation. Die Produktmessungen und Abnahmen gehören in die angegebenen R-Schritte.",
+  "fokus": {
+    "reihenfolge": [
+      "A",
+      "B",
+      "C"
+    ],
+    "prioritaeten": {
+      "A": 8,
+      "B": 8,
+      "C": 0
+    },
+    "fokus_bei_aktivem_B": "B",
+    "fokus_bei_aktivem_C": "A",
+    "fokusgenerationen": [
+      [
+        "A",
+        1
+      ],
+      [
+        "B",
+        2
+      ],
+      [
+        "A",
+        3
+      ]
+    ],
+    "zugestellte_blockbindungen": [
+      [
+        "A",
+        1
+      ],
+      [
+        "A",
+        1
+      ],
+      [
+        "A",
+        3
+      ]
+    ],
+    "startberechtigung_am_ende": [
+      false,
+      false,
+      true
+    ]
+  },
+  "planung": {
+    "AK-05": {
+      "laufzeiten": [
+        [
+          8,
+          9
+        ],
+        [
+          7,
+          100
+        ],
+        [
+          7,
+          100
+        ]
+      ],
+      "anzahl_zuteilungen": 8,
+      "minuten_je_zuordnung_in_reihenfolge_111_bis_222": [
+        22,
+        100,
+        100,
+        200,
+        14,
+        109,
+        109,
+        209
+      ],
+      "optimum": 14,
+      "optimale_hostfolgen": [
+        [
+          2,
+          1,
+          1
+        ]
+      ]
+    },
+    "AK-111": {
+      "laufzeiten": [
+        [
+          2,
+          4
+        ],
+        [
+          3,
+          6
+        ],
+        [
+          4,
+          5
+        ]
+      ],
+      "anzahl_zuteilungen": 8,
+      "minuten_je_zuordnung_in_reihenfolge_111_bis_222": [
+        9,
+        5,
+        6,
+        11,
+        7,
+        9,
+        10,
+        15
+      ],
+      "optimum": 5,
+      "optimale_hostfolgen": [
+        [
+          1,
+          1,
+          2
+        ]
+      ]
+    },
+    "uebernahmen_spalten": [
+      "gültiger Plan",
+      "angebotener Plan",
+      "bereit nach ms",
+      "Budget ms",
+      "gleiche Generation",
+      "übernehmen"
+    ],
+    "uebernahmen": [
+      [
+        7,
+        5,
+        11,
+        10,
+        true,
+        false
+      ],
+      [
+        7,
+        5,
+        11,
+        100,
+        true,
+        true
+      ],
+      [
+        7,
+        5,
+        3,
+        10,
+        false,
+        false
+      ],
+      [
+        5,
+        7,
+        3,
+        10,
+        true,
+        false
+      ]
+    ]
+  },
+  "zeilengrenzen": {
+    "gueltige_zeile": {
+      "version": 1,
+      "type": "start",
+      "batch_id": "A",
+      "test_id": "test_grün",
+      "attempt_id": "v1",
+      "host_id": "H1",
+      "occupancy_id": "S1"
+    },
+    "getestete_trennpositionen_vor_LF_einschliesslich": 120,
+    "trennung_im_utf8_zeichen": 62,
+    "zustandsereignisse_ohne_LF": 0,
+    "versionen_im_gemeinsamen_lesevorgang": [
+      1,
+      2,
+      1
+    ],
+    "gueltige_zeilen": 2,
+    "versionsfehler": 1
+  },
+  "versuchsausgang": {
+    "pytest": "pytest 9.2.0",
+    "exitcode": 1,
+    "junit": "failure",
+    "sqlite": "3.46.1",
+    "zustellfolge": [
+      "v1",
+      "v1",
+      "v2",
+      "v2",
+      "v1"
+    ],
+    "spalten": [
+      "Versuche",
+      "logische Ergebnisse"
+    ],
+    "zaehler_in_getrennten_sqlite_verbindungen": {
+      "abgebrochen": [
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "infrastrukturfehler": [
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          2,
+          1
+        ]
+      ]
+    }
+  },
+  "monitor": {
+    "pruefmittel": "Zwei lokale Unix-Stream-Socketpaare, ein gefüllter nichtblockierender Ausgabepuffer, zwei vorgegebene logische Ausgabetakte.",
+    "aenderungen_zeit_ms_und_version": [
+      [
+        10,
+        1
+      ],
+      [
+        200,
+        2
+      ],
+      [
+        450,
+        3
+      ],
+      [
+        520,
+        4
+      ],
+      [
+        999,
+        5
+      ]
+    ],
+    "regulaerer_leser_zeit_ms_und_version": [
+      [
+        500,
+        3
+      ],
+      [
+        1000,
+        5
+      ]
+    ],
+    "langsamer_leser_blieb_bei_beiden_ausgaben_blockiert": true
+  }
+}
