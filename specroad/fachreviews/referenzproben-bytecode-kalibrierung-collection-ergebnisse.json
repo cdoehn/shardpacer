@@ -1,0 +1,193 @@
+{
+  "gegenstand": "Isolierte Gegenproben auf Linux für die V1-Fachreviews. Pytest- und CPython-Ausgänge, Dateisystem- und SQLite-Beobachtungen sowie kontrollierte Zahlenbeispiele dienen als Referenz für die späteren Produktabnahmen.",
+  "python": "3.14.4",
+  "bytecode": {
+    "spalten": [
+      "Modulwert",
+      "Quelle kompiliert",
+      "vorhandene pyc-Datei zum Lesen geöffnet"
+    ],
+    "leer_mit_schreibsperre": [
+      "alt",
+      true,
+      false
+    ],
+    "gueltiger_treffer_mit_schreibsperre": [
+      "alt",
+      false,
+      true
+    ],
+    "gleiche_groesse_und_mtime_geaenderter_inhalt": [
+      "neu",
+      true,
+      true
+    ],
+    "abgeschnittener_eintrag": [
+      "neu",
+      true,
+      true
+    ],
+    "pyc_bei_den_importen_mit_schreibsperre_unveraendert": true
+  },
+  "veroeffentlichung": {
+    "abbruch_vor_veroeffentlichung": "kein sichtbarer Eintrag",
+    "paralleler_leser_vor_freigabe": "kein Teilobjekt",
+    "leser_nach_freigabe": "vollständige geprüfte pyc-Datei"
+  },
+  "pytest": [
+    {
+      "version": "pytest 9.0.0",
+      "assertion": {
+        "kalt": {
+          "kompiliert": true,
+          "pyc_gelesen": false
+        },
+        "warm": {
+          "kompiliert": false,
+          "pyc_gelesen": true
+        },
+        "identische_expandierte_operanden": true,
+        "direkte_plain_ausgabe_abweichend": true,
+        "direkter_pluginlauf_mit_eigener_meldung": true
+      },
+      "native_pytest_exitcodes": {
+        "teilcollection": 2,
+        "fehler_vor_erster_node_id": 2,
+        "collector_fehler": 2,
+        "leere_auswahl": 5,
+        "korrigierte_collection": 0,
+        "ausgefuehrter_testfehler": 1
+      },
+      "tatsaechliche_teststarts_waehrend_collection": 0
+    },
+    {
+      "version": "pytest 9.2.0",
+      "assertion": {
+        "kalt": {
+          "kompiliert": true,
+          "pyc_gelesen": false
+        },
+        "warm": {
+          "kompiliert": false,
+          "pyc_gelesen": true
+        },
+        "identische_expandierte_operanden": true,
+        "direkte_plain_ausgabe_abweichend": true,
+        "direkter_pluginlauf_mit_eigener_meldung": true
+      },
+      "native_pytest_exitcodes": {
+        "teilcollection": 2,
+        "fehler_vor_erster_node_id": 2,
+        "collector_fehler": 2,
+        "leere_auswahl": 5,
+        "korrigierte_collection": 0,
+        "ausgefuehrter_testfehler": 1
+      },
+      "tatsaechliche_teststarts_waehrend_collection": 0
+    }
+  ],
+  "slots_und_kalibrierung": {
+    "kandidaten_worker_gesamt_ms_gueltig": [
+      [
+        [
+          4,
+          32000,
+          true
+        ],
+        [
+          6,
+          24000,
+          true
+        ],
+        [
+          8,
+          16000,
+          false
+        ]
+      ],
+      [
+        [
+          4,
+          24000,
+          true
+        ],
+        [
+          6,
+          24000,
+          true
+        ],
+        [
+          8,
+          30000,
+          true
+        ]
+      ],
+      [
+        [
+          4,
+          24004,
+          true
+        ],
+        [
+          6,
+          24001,
+          true
+        ],
+        [
+          8,
+          30000,
+          true
+        ]
+      ],
+      [
+        [
+          4,
+          32000,
+          false
+        ],
+        [
+          6,
+          24000,
+          false
+        ],
+        [
+          8,
+          16000,
+          false
+        ]
+      ]
+    ],
+    "bisheriges_limit": 3,
+    "resultierende_dauerlimits": [
+      6,
+      4,
+      6,
+      3
+    ],
+    "belegte_slots": [
+      3,
+      3,
+      2,
+      1
+    ],
+    "neubelegung_zulaessig_bei_limit_2": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "zustellung": {
+    "sqlite": "3.46.1",
+    "ereignisse": [
+      "Pflichtdaten ausstehend",
+      "ACK",
+      "ACK",
+      "Konflikt",
+      "Konflikt",
+      "ACK"
+    ],
+    "endstand_versuche": 2,
+    "pruefung": "Je Lieferung eine neu geöffnete SQLite-Verbindung, identische und abweichende Wiederzustellungen mit getrennt variierter Datei bzw. Status. Zwei unabhängig gebundene Abschlusszeilen."
+  }
+}

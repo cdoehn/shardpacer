@@ -83,7 +83,7 @@ python3 lesefassung.py "$sr_export/dokument.html" "$sr_export/plan.json"
 
 ## Fachreview und V1-Freigabe
 
-Codex hat 64 Zuordnungen zwischen V1-Anforderungen und Abnahmefällen fachlich geprüft. Die vierte Runde ergänzt 14 Zuordnungen in vier Themen. Für die bisherigen 50 wurden der Anforderungswortlaut, die Abnahme und der zuständige Planschritt mit dem neuen Stand abgeglichen. Die Nachweise enthalten Urteil, Gegenprobe und Prüfstand. Die menschliche Beziehungsbestätigung ist offen. Die R-Schritte erbringen die Produktabnahmen, 15.C prüft die Veröffentlichung des tatsächlichen Kandidaten. [Alle Fachreviews](generated/ShardPacer.html#fachreviews) · [Aktueller Prüflauf](fachreview-auswertung.json) · [Gegenproben der vierten Runde](fachreviews/referenzproben-fokus-protokoll-planung-monitor.json) · [Pytest- und Freigabeproben der dritten Runde](fachreviews/referenzproben-v1.json) · [Prüflauf der dritten Runde](fachreviews/auswertung-6b5386a9f710.json) · [Prüflauf der zweiten Runde](fachreviews/auswertung-69a2305d28ba.json)
+Die fünfte Runde ergänzt 29 fachlich begutachtete Zuordnungen in vier Themen. Die bisherigen 64 Zuordnungen wurden gegen die aktuellen Eingabefassungen, Abnahmen und zuständigen R-Schritte abgeglichen. Die HTML-Ansicht berechnet die Abdeckung aus den direkten V1-Beziehungen, den Abnahmefällen des Plans und den im aktuellen Lauf ausgewählten bestandenen KI-Nachweisen. Sie weist auch vollständig begutachtete Anforderungen und die offenen Zuordnungen je Fachbereich aus. Die formale menschliche Beziehungsbestätigung ist offen. Die R-Schritte erbringen die Produktabnahmen. [Reviewabdeckung für V1](generated/ShardPacer.html#reviewabdeckung-v1) · [Gegenproben der fünften Runde](fachreviews/referenzproben-bytecode-kalibrierung-collection-ergebnisse.json) · [Alle Fachreviews](generated/ShardPacer.html#fachreviews) · [Aktueller Prüflauf](fachreview-auswertung.json) · [Prüflauf der vierten Runde](fachreviews/auswertung-7c20792c2250.json) · [Gegenproben der vierten Runde](fachreviews/referenzproben-fokus-protokoll-planung-monitor.json) · [Pytest- und Freigabeproben der dritten Runde](fachreviews/referenzproben-v1.json) · [Prüflauf der dritten Runde](fachreviews/auswertung-6b5386a9f710.json) · [Prüflauf der zweiten Runde](fachreviews/auswertung-69a2305d28ba.json)
 
 | Thema | Begutachtete Abnahmefälle | Verantwortliche R-Schritte |
 |---|---|---|
@@ -106,6 +106,10 @@ Codex hat 64 Zuordnungen zwischen V1-Anforderungen und Abnahmefällen fachlich g
 | Nachrichtengrenzen und abschließender Versuchsstatus | [AK-87](generated/ShardPacer.html#ak-87), [AK-92](generated/ShardPacer.html#ak-92) | 05.R |
 | Greedy-Plan und befristete Planverbesserung | [AK-05](generated/ShardPacer.html#ak-05), [AK-111](generated/ShardPacer.html#ak-111) | 10.R |
 | Konsistenter Monitor bei Rückstau | [AK-112](generated/ShardPacer.html#ak-112) | 12.R |
+| Snapshot-Bytecode und Pytest-Assertion-Rewriting | [AK-40](generated/ShardPacer.html#ak-40), [AK-41](generated/ShardPacer.html#ak-41), [AK-42](generated/ShardPacer.html#ak-42), [AK-43](generated/ShardPacer.html#ak-43), [AK-44](generated/ShardPacer.html#ak-44) | 07.R |
+| Live-Slotlimit und Auswahl der kalibrierten Workerzahl | [AK-09](generated/ShardPacer.html#ak-09), [AK-10](generated/ShardPacer.html#ak-10) | 11.R, 13.R |
+| Fehlgeschlagene Collection vor der Batchannahme | [AK-93](generated/ShardPacer.html#ak-93) | 14.R |
+| Rückstau und widersprüchliche Ergebnislieferungen | [AK-06](generated/ShardPacer.html#ak-06), [AK-18](generated/ShardPacer.html#ak-18), [AK-52](generated/ShardPacer.html#ak-52) | 05.R, 10.R |
 
 Für das Messende verfolgt die Produktabnahme die vollständige Ereigniskette samt späterer Lernbestätigung und Slotfreigabe. In der Machbarkeitsstudie ist dieser Teil von MS-AK-05 weiterhin offen. [Messbefund der Phase 0](../phase0/specroad/generated/Machbarkeitsstudie.html#ms-ak-05)
 

@@ -177,7 +177,7 @@ def register_table(table, query, records, incoming, reviews):
             value.set('data-label', ''.join(heading.itertext()))
 
 
-def review_index(records, hashes):
+def review_index(records, hashes, selected_evidence=None):
     pairs = defaultdict(list)
     for evidence in records.values():
         if evidence['artifact_type'] != 'evidence' or evidence.get('producer', {}).get('producer_type') != 'ai':
@@ -192,7 +192,8 @@ def review_index(records, hashes):
         contract = contracts[0]
         req = records[contract['subjects'][0]]
         test = records[evidence['run_context']['test_id']]
-        current = all(b['revision'] == records[b['artifact_id']]['revision']
+        current = evidence.get('result') == 'passed' and (selected_evidence is None or evidence['id'] in selected_evidence)
+        current = current and all(b['revision'] == records[b['artifact_id']]['revision']
                       and b['artifact_sha256'] == hashes[b['artifact_id']] for b in bindings)
         current = current and any(edge['relation_id'] == info['relation_id'] and edge['type'] == 'verified_by'
                                   and edge['target'] == test['id'] for edge in req['relations'])
@@ -255,14 +256,15 @@ def review_overview(main, menu, tests, reviews):
         for req, case, evidence, current, _ in reviews.get(test['id'], ()):
             if current:
                 groups[evidence['environment'].get('thema', 'Weitere Fachreviews')].append((req, case))
-    if not groups:
-        return
     title = 'Fachreviews zur V1-Spezifikation'
     link(node(menu, 'li'), title, '#fachreviews')
     section = node(main, 'section', id='fachreviews')
     node(section, 'h2', title)
     node(section, 'p', 'Codex hat geprüft, was die Abnahmefälle für die jeweilige Anforderung belegen. '
          'Die Produktabnahmen folgen in den R-Schritten. Schritt 15.C entscheidet über die Veröffentlichung des V1-Kandidaten.')
+    if not groups:
+        node(section, 'p', 'Für den aktuellen Stand liegt noch kein bestandenes Fachreview vor.')
+        return
     table = node(section, 'table')
     head = node(node(table, 'thead'), 'tr')
     node(head, 'th', 'Thema', scope='col')
@@ -276,7 +278,128 @@ def review_overview(main, menu, tests, reviews):
     link(node(section, 'p'), 'Geprüfte Fassungen und Laufkennungen', '../fachreview-auswertung.json')
 
 
-def document_view(root, records, plan, reviews):
+def current_review_evidence(project, records):
+    result_path = project / 'fachreview-auswertung.json'
+    if not result_path.is_file():
+        return None
+    evaluation = json.loads(result_path.read_bytes())
+    subject = evaluation['evaluated_subject']
+    # Für diese SpecRoad-Projektion bestehen alle Werte aus Texten und ganzzahligen Dateigrößen.
+    projection = {key: subject[key] for key in ('subject_id', 'manifest')}
+    encoded = json.dumps(projection, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    if sha256(encoded).hexdigest() != subject['state_sha256']:
+        return None
+    project_root = project.resolve()
+    for entry in subject['manifest']:
+        path = (project_root / entry['logical_path']).resolve()
+        if not path.is_relative_to(project_root) or not path.is_file():
+            return None
+        raw = path.read_bytes()
+        if len(raw) != entry['size'] or sha256(raw).hexdigest() != entry['sha256']:
+            return None
+
+    selected = {
+        (run['subject_artifact_id'], run['contract_id'], run['test_id'], run['check_id'], run_id)
+        for run in evaluation['required_runs'] for run_id in run['run_ids']
+    }
+    evidence_ids = set()
+    for evidence in records.values():
+        if evidence['artifact_type'] != 'evidence' or evidence.get('result') != 'passed':
+            continue
+        context = evidence.get('run_context', {})
+        if (context.get('subject_state_sha256') != subject['state_sha256']
+                or context.get('subject_id') != subject['subject_id']):
+            continue
+        for binding in evidence['subjects']:
+            contract = records[binding['artifact_id']]
+            if contract.get('method') == 'review' and any(
+                (req, contract['id'], context['test_id'], context['check_id'], context['run_id']) in selected
+                for req in contract['subjects']
+            ):
+                evidence_ids.add(evidence['id'])
+    return evidence_ids
+
+
+def review_coverage(main, menu, records, plan, reviews, evidence_ids):
+    release = next((r for r in records.values() if r.get('display_id') == 'SP-V-01'), None)
+    if release is None:
+        return
+    title = 'Fachreview-Abdeckung für Version 1'
+    link(node(menu, 'li'), title, '#reviewabdeckung-v1')
+    section = node(main, 'section', id='reviewabdeckung-v1')
+    node(section, 'h2', title)
+    if evidence_ids is None:
+        node(section, 'p', 'Für diesen Quellenstand ist keine passende Fachreview-Auswertung verfügbar.')
+        return
+
+    def links_to(record, kind, target):
+        return any(e['type'] == kind and e['target'] == target for e in record['relations'])
+
+    requirements = {
+        r['id']: r for r in records.values()
+        if r['artifact_type'] == 'requirement' and links_to(r, 'scheduled_for', release['id'])
+    }
+    steps = {r['id'] for r in plan['records'] if r.get('entry_kind') == 'step'
+             and links_to(r, 'references', release['id'])}
+    cases = {
+        e['target'] for r in plan['records'] if r.get('phase') == 'R' and r['parent_id'] in steps
+        for e in r['relations'] if e['type'] == 'references' and e['target'] in records
+        and records[e['target']]['artifact_type'] == 'test'
+    }
+    direct = {(req, e['target']) for req, r in requirements.items() for e in r['relations']
+              if e['type'] == 'verified_by' and e['target'] in cases}
+    reviewed = {
+        (req, evidence['run_context']['test_id'])
+        for req in requirements for _, _, evidence, current, _ in reviews.get(req, ())
+        if current and evidence['id'] in evidence_ids
+    } & direct
+    missing = direct - reviewed
+    seen_requirements = {req for req, _ in reviewed}
+    seen_cases = {case for _, case in reviewed}
+    measures = [
+        ('Direkte Zuordnungen von Anforderung zu Abnahmefall', len(reviewed), len(direct)),
+        ('Anforderungen mit mindestens einer begutachteten Zuordnung', len(seen_requirements), len(requirements)),
+        ('Anforderungen mit allen Zuordnungen begutachtet', len(seen_requirements - {req for req, _ in missing}), len(requirements)),
+        ('Abnahmefälle mit mindestens einer begutachteten Zuordnung', len(seen_cases), len(cases)),
+        ('Abnahmefälle mit allen Zuordnungen begutachtet', len(seen_cases - {case for _, case in missing}), len(cases)),
+    ]
+    node(section, 'p', 'Eine Zuordnung zählt einmal, wenn für die direkte verified_by-Beziehung ein '
+         'bestandener KI-Fachnachweis zur aktuellen Fassung im ausgewählten SpecRoad-Lauf vorliegt. '
+         'Der Umfang folgt den für V1 eingeplanten Anforderungen und den Abnahmen ihrer R-Schritte. '
+         'Die Produktabnahmen erfolgen bei der Implementierung.')
+    def table_for(columns):
+        table = node(section, 'table')
+        head = node(node(table, 'thead'), 'tr')
+        for label in columns:
+            node(head, 'th', label, scope='col')
+        return node(table, 'tbody')
+
+    def percent(count, total):
+        return (f'{100 * count / total:.1f}'.replace('.', ',') + ' %') if total else '–'
+
+    body = table_for(['Umfang', 'Begutachtet', 'Gesamt', 'Offen', 'Anteil'])
+    for label, count, total in measures:
+        row = node(body, 'tr')
+        node(row, 'th', label, scope='row')
+        for value in (str(count), str(total), str(total - count), percent(count, total)):
+            node(row, 'td', value)
+
+    node(section, 'h3', 'Direkte Zuordnungen je Fachbereich')
+    body = table_for(['Fachbereich', 'Begutachtet', 'Gesamt', 'Offen', 'Anteil'])
+    for group in sorted((r for r in records.values() if r['artifact_type'] == 'capability'), key=lambda r: r['title']):
+        subjects = {req for req, r in requirements.items() if links_to(r, 'refines', group['id'])}
+        if not subjects:
+            continue
+        total = sum(req in subjects for req, _ in direct)
+        count = sum(req in subjects for req, _ in reviewed)
+        row = node(body, 'tr')
+        node(row, 'th', group['title'], scope='row')
+        for value in (str(count), str(total), str(total - count), percent(count, total)):
+            node(row, 'td', value)
+    link(node(section, 'p'), 'Einzelne Reviewurteile und Nachweise', '#fachreviews')
+
+
+def document_view(root, records, plan, reviews, evidence_ids=None):
     reqs = {k:v for k,v in records.items() if v['artifact_type']=='requirement'}
     tests = {k:v for k,v in records.items() if v['artifact_type']=='test'}
     steps = defaultdict(list)
@@ -383,6 +506,7 @@ def document_view(root, records, plan, reviews):
                 register_table(table,r,records,incoming,reviews)
         add_key_links(block,known)
     assert cases_seen=={r['display_id'] for r in tests.values()}
+    review_coverage(main, menu, records, plan, reviews, evidence_ids)
     review_overview(main, menu, tests, reviews)
     return root
 
@@ -510,11 +634,13 @@ def main():
         raw = path.read_bytes()
         records[path.stem] = json.loads(raw)
         hashes[path.stem] = sha256(raw).hexdigest()
-    reviews = review_index(records, hashes)
+    evidence_ids = current_review_evidence(project, records)
+    reviews = review_index(records, hashes, selected_evidence=evidence_ids or set())
     data=json.loads(args.planexport.read_bytes())
     if sha256((project/data['source']).read_bytes()).hexdigest()!=data['source_sha256']:
         raise ValueError('Planexport und native Planquelle unterscheiden sich')
-    document=document_view(Page(args.dokumentexport.read_text()).root,records,data,reviews)
+    document=document_view(Page(args.dokumentexport.read_text()).root,records,data,reviews,
+                           evidence_ids)
     dest=project/'generated'
     write_page(document,dest/'ShardPacer.html')
     write_page(plan_view(records,data,reviews),dest/'ShardPacer-Implementierungsplan.html')
