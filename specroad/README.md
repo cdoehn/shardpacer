@@ -83,6 +83,18 @@ python3 lesefassung.py "$sr_export/dokument.html" "$sr_export/plan.json"
 
 ## Fachreview und V1-Freigabe
 
-Codex hat die Zuordnungen [SP-01.10 zu AK-120](generated/ShardPacer.html#ak-120) und [SP-11.02 zu AK-110](generated/ShardPacer.html#ak-110) fachlich freigegeben. Die verlinkten SpecRoad-Nachweise binden Urteil, Prüfer und Begründung an die geprüften Fassungen. Die menschliche Beziehungsbestätigung bleibt separat nachvollziehbar.
+Codex hat für V1 sieben Themen mit 21 Anforderungszuordnungen fachlich geprüft. Die beiden bisherigen Zuordnungen zu AK-110 und AK-120 wurden am neuen Quellenstand erneut geprüft. Bei den Abnahmefällen stehen die Begründungen und die gebundenen Nachweise. Die menschliche Beziehungsbestätigung bleibt offen. Der jeweilige R-Schritt erbringt die Produktabnahme. [Alle Fachreviews in der Leseansicht](generated/ShardPacer.html#fachreviews) · [Eingaben und Laufkennungen des Reviews](fachreview-auswertung.json)
+
+| Thema | Begutachtete Abnahmefälle | Verantwortliche R-Schritte |
+|---|---|---|
+| Dynamischer Nachschub | [AK-60](generated/ShardPacer.html#ak-60), [AK-85](generated/ShardPacer.html#ak-85), [AK-89](generated/ShardPacer.html#ak-89) | 10.R |
+| Hostfaktor | [AK-03](generated/ShardPacer.html#ak-03) | 09.R |
+| Batch-Endphase und Kopien | [AK-66](generated/ShardPacer.html#ak-66), [AK-68](generated/ShardPacer.html#ak-68), [AK-80](generated/ShardPacer.html#ak-80), [AK-90](generated/ShardPacer.html#ak-90), [AK-91](generated/ShardPacer.html#ak-91) | 10.R, 11.R |
+| Pytest-Gruppen und Fixture-Abbau | [AK-25](generated/ShardPacer.html#ak-25), [AK-53](generated/ShardPacer.html#ak-53) | 05.R, 08.R |
+| Testidentität und Lernen | [AK-01](generated/ShardPacer.html#ak-01), [AK-81](generated/ShardPacer.html#ak-81) | 04.R, 09.R |
+| Messung der Batchdauer | [AK-26](generated/ShardPacer.html#ak-26), [AK-47](generated/ShardPacer.html#ak-47), [AK-113](generated/ShardPacer.html#ak-113) | 08.R, 15.R |
+| Hostkalibrierung | [AK-97](generated/ShardPacer.html#ak-97) | 13.R |
+
+Für das Messende verfolgt die Produktabnahme die vollständige Ereigniskette samt späterer Lernbestätigung und Slotfreigabe. In der Machbarkeitsstudie ist dieser Teil von MS-AK-05 weiterhin offen. [Messbefund der Phase 0](../phase0/specroad/generated/Machbarkeitsstudie.html#ms-ak-05)
 
 [Version 1](generated/ShardPacer.html#sp-v-01) verlangt 164 umgesetzte Anforderungen und 112 bestandene Produktabnahmen. Die R-Schritte 01 bis 15 bestimmen den Abnahmeumfang. Sechs ergänzende Verweise auf spätere Adapterprüfungen bleiben als Regressionen nachvollziehbar. Der Worker hinterlegt die Lauf- und Eingabeauswahl des tatsächlichen Kandidaten und führt vor Veröffentlichung `specroad release readiness SP-REL-1N56DRVHWMC3XPQHPPD3BAF5CK --project specroad` aus dem Repository-Stamm aus. Messungen aus Phase 0 und die KI-Fachreviews belegen ihre jeweiligen Fragestellungen. Produktläufe haben eigene Belege.

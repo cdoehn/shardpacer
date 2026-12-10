@@ -175,26 +175,86 @@ def register_table(table, query, records, incoming):
             value.set('data-label', ''.join(heading.itertext()))
 
 
-def show_review(parent, record, records):
+def review_index(records, hashes):
+    pairs = defaultdict(list)
     for evidence in records.values():
         if evidence['artifact_type'] != 'evidence' or evidence.get('producer', {}).get('producer_type') != 'ai':
             continue
-        bindings = {binding['artifact_id']: binding for binding in evidence['subjects']}
-        if record['id'] not in bindings:
-            continue
-        if not any(records[key].get('method') == 'review' for key in bindings):
-            continue
         info = evidence['environment']
-        current = all(records[key]['revision'] == bound['revision'] for key, bound in bindings.items())
+        if 'relation_id' not in info:
+            continue
+        bindings = evidence['subjects']
+        contracts = [records[b['artifact_id']] for b in bindings if records[b['artifact_id']].get('method') == 'review']
+        if len(contracts) != 1:
+            continue
+        contract = contracts[0]
+        req = records[contract['subjects'][0]]
+        test = records[evidence['run_context']['test_id']]
+        current = all(b['revision'] == records[b['artifact_id']]['revision']
+                      and b['artifact_sha256'] == hashes[b['artifact_id']] for b in bindings)
+        current = current and any(edge['relation_id'] == info['relation_id'] and edge['type'] == 'verified_by'
+                                  and edge['target'] == test['id'] for edge in req['relations'])
+        pairs[req['id'], test['id']].append((current, evidence))
+    by_record = defaultdict(list)
+    for (req, test), entries in pairs.items():
+        entries.sort(key=lambda item: (item[0], item[1]['produced_at'], item[1]['id']), reverse=True)
+        current, evidence = entries[0]
+        review = (records[req]['display_id'], records[test]['display_id'], evidence, current,
+                  [older for _, older in entries[1:]])
+        by_record[req].append(review)
+        by_record[test].append(review)
+    for group in by_record.values():
+        group.sort(key=lambda row: (display_order(row[0]), display_order(row[1])))
+    return by_record
+
+
+def review_anchor(req, test):
+    return 'fachreview-' + short_anchor(req) + '-' + short_anchor(test)
+
+
+def show_review(parent, record, reviews):
+    for req, test, evidence, current, history in reviews.get(record['id'], ()):
         paragraph = node(parent, 'p', **{'class': 'trace'})
+        if record['artifact_type'] == 'test':
+            paragraph.set('id', review_anchor(req, test))
+        info = evidence['environment']
         label = info['urteil'] if current else 'KI-Fachreview einer früheren Fassung'
-        link(paragraph, label, '../spec/evidence/' + evidence['id'] + '.json').tail = (
+        link(paragraph, label + ' · ' + req + ' / ' + test, '../spec/evidence/' + evidence['id'] + '.json').tail = (
             ' · ' + evidence['producer']['producer_id'] + '. ' + info['begruendung']
             + ' Menschliche Beziehungsbestätigung bei Erfassung offen.'
         )
+        for older in history:
+            link(paragraph, ' Früherer Nachweis', '../spec/evidence/' + older['id'] + '.json')
 
 
-def document_view(root, records, plan):
+def review_overview(main, menu, tests, reviews):
+    groups = defaultdict(list)
+    for test in tests.values():
+        for req, case, evidence, current, _ in reviews.get(test['id'], ()):
+            if current:
+                groups[evidence['environment'].get('thema', 'Weitere Fachreviews')].append((req, case))
+    if not groups:
+        return
+    title = 'Fachreviews zur V1-Spezifikation'
+    link(node(menu, 'li'), title, '#fachreviews')
+    section = node(main, 'section', id='fachreviews')
+    node(section, 'h2', title)
+    node(section, 'p', 'Codex hat geprüft, was die Abnahmefälle für die jeweilige Anforderung belegen. '
+         'Die Produktabnahme folgt im zuständigen R-Schritt.')
+    table = node(section, 'table')
+    head = node(node(table, 'thead'), 'tr')
+    node(head, 'th', 'Thema', scope='col')
+    node(head, 'th', 'Anforderung und Abnahmefall', scope='col')
+    body = node(table, 'tbody')
+    for topic, pairs in sorted(groups.items()):
+        row = node(body, 'tr')
+        node(row, 'th', topic, scope='row')
+        links(node(row, 'td'), [(req + ' / ' + case, '#' + review_anchor(req, case)) for req, case
+                                in sorted(pairs, key=lambda pair: (display_order(pair[0]), display_order(pair[1])))])
+    link(node(section, 'p'), 'Geprüfte Fassungen und Laufkennungen', '../fachreview-auswertung.json')
+
+
+def document_view(root, records, plan, reviews):
     reqs = {k:v for k,v in records.items() if v['artifact_type']=='requirement'}
     tests = {k:v for k,v in records.items() if v['artifact_type']=='test'}
     steps = defaultdict(list)
@@ -254,12 +314,12 @@ def document_view(root, records, plan):
                     cases_seen.add(d)
                     li.set('id',short_anchor(d));li.set('class','testcase')
                     case = next(test for test in tests.values() if test['display_id'] == d)
-                    show_review(li, case, records)
+                    show_review(li, case, reviews)
         elif typ=='requirement':
             label=r['display_id']; block.set('id',short_anchor(label));block.set('class','requirement')
             heading=next(c for c in block if re.fullmatch('h[1-6]',c.tag))
             heading.text=label+' · '+r['title']
-            show_review(block, r, records)
+            show_review(block, r, reviews)
             for p in list(block.findall('p')):
                 if p.text and p.text.startswith(('artifact_type:', 'revision:')):
                     block.remove(p)
@@ -301,10 +361,11 @@ def document_view(root, records, plan):
                 register_table(table,r,records,incoming)
         add_key_links(block,known)
     assert cases_seen=={r['display_id'] for r in tests.values()}
+    review_overview(main, menu, tests, reviews)
     return root
 
 
-def plan_view(records, data):
+def plan_view(records, data, reviews):
     root=ET.Element('html');head=node(root,'head');node(head,'meta',charset='utf-8')
     node(head,'meta',**{'http-equiv':'Content-Security-Policy','content':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"})
     node(head,'meta',name='specroad-plan-id',content=data['plan_id'])
@@ -396,7 +457,7 @@ def plan_view(records, data):
     link(node(menu,'li'),'Abnahmekriterien','#abnahmekriterien')
     for test in sorted((r for r in records.values() if r['artifact_type']=='test'),key=lambda x:display_order(x['display_id'])):
         k=test['display_id'];s=node(appendix,'section',id=short_anchor(k));node(s,'h3',test['title']);node(s,'p',test['oracle'])
-        show_review(s, test, records)
+        show_review(s, test, reviews)
         par=node(s,'p',**{'class':'trace'});par.text='Verantwortlich ';link(par,owners[k]['display_id'],'#'+phase_id(owners[k]))
         sources=[r['display_id'] for r in request_records.values() if any(e['type']=='verified_by' and e['target']==test['id'] for e in r['relations'])]
         par=node(s,'p',**{'class':'trace'});par.text='Anforderungen '
@@ -422,14 +483,19 @@ def main():
     parser.add_argument('planexport',type=Path,help='JSON aus specroad render --plan')
     args=parser.parse_args()
     project=Path(__file__).resolve().parent
-    records={p.stem:json.loads(p.read_bytes()) for p in (project/'spec').glob('*/*.json')}
+    records, hashes = {}, {}
+    for path in (project/'spec').glob('*/*.json'):
+        raw = path.read_bytes()
+        records[path.stem] = json.loads(raw)
+        hashes[path.stem] = sha256(raw).hexdigest()
+    reviews = review_index(records, hashes)
     data=json.loads(args.planexport.read_bytes())
     if sha256((project/data['source']).read_bytes()).hexdigest()!=data['source_sha256']:
         raise ValueError('Planexport und native Planquelle unterscheiden sich')
-    document=document_view(Page(args.dokumentexport.read_text()).root,records,data)
+    document=document_view(Page(args.dokumentexport.read_text()).root,records,data,reviews)
     dest=project/'generated'
     write_page(document,dest/'ShardPacer.html')
-    write_page(plan_view(records,data),dest/'ShardPacer-Implementierungsplan.html')
+    write_page(plan_view(records,data,reviews),dest/'ShardPacer-Implementierungsplan.html')
 
 
 if __name__=='__main__':
