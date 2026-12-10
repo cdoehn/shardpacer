@@ -127,7 +127,7 @@ def add_key_links(parent, known):
             split(element, child, child.tail)
 
 
-def register_table(table, query, records, incoming):
+def register_table(table, query, records, incoming, reviews):
     rows = table.findall('./tbody/tr')
     if not rows:
         return
@@ -171,6 +171,8 @@ def register_table(table, query, records, incoming):
             endpoints = [records[entry[key]] for key in ('source_component', 'target_component')]
             endpoints_cell = node(row[1], 'p', **{'class':'trace'})
             links(endpoints_cell, [(r['title'], '../spec/components/'+r['id']+'.json') for r in endpoints])
+        elif entry['artifact_type'] == 'release':
+            show_review(row[1], entry, reviews)
         for heading, value in zip(header, row):
             value.set('data-label', ''.join(heading.itertext()))
 
@@ -194,6 +196,14 @@ def review_index(records, hashes):
                       and b['artifact_sha256'] == hashes[b['artifact_id']] for b in bindings)
         current = current and any(edge['relation_id'] == info['relation_id'] and edge['type'] == 'verified_by'
                                   and edge['target'] == test['id'] for edge in req['relations'])
+        gate = info.get('freigaberegel')
+        if gate:
+            current = (current and hashes.get(gate['id']) == gate['sha256']
+                       and records[gate['id']]['revision'] == gate['revision']
+                       and hashes.get(gate['konfiguration']) == gate['konfiguration_sha256']
+                       and all(hashes.get(k) == v for k, v in gate.get('fachbereiche_sha256', {}).items())
+                       and any(edge['relation_id'] == gate['relation_id'] and edge['type'] == 'references'
+                               and edge['target'] == gate['id'] for edge in test['relations']))
         pairs[req['id'], test['id']].append((current, evidence))
     by_record = defaultdict(list)
     for (req, test), entries in pairs.items():
@@ -203,6 +213,8 @@ def review_index(records, hashes):
                   [older for _, older in entries[1:]])
         by_record[req].append(review)
         by_record[test].append(review)
+        if gate := evidence['environment'].get('freigaberegel'):
+            by_record[gate['id']].append(review)
     for group in by_record.values():
         group.sort(key=lambda row: (display_order(row[0]), display_order(row[1])))
     return by_record
@@ -223,8 +235,16 @@ def show_review(parent, record, reviews):
             ' · ' + evidence['producer']['producer_id'] + '. ' + info['begruendung']
             + ' Menschliche Beziehungsbestätigung bei Erfassung offen.'
         )
+        if gate := info.get('freigaberegel'):
+            link(paragraph, ' Freigaberegel ' + gate['display_id'],
+                 'ShardPacer.html#' + short_anchor(gate['display_id']))
+            link(paragraph, ' · Schritt ' + gate['planschritt'],
+                 'ShardPacer-Implementierungsplan.html#phase-' + short_anchor(gate['planschritt']))
+        if info.get('referenzprobe'):
+            link(paragraph, ' Technische Referenzprobe', '../fachreviews/referenzproben-v1.json')
         for older in history:
-            link(paragraph, ' Früherer Nachweis', '../spec/evidence/' + older['id'] + '.json')
+            date = older['produced_at'].replace('T', ' ').replace('Z', ' UTC')
+            link(paragraph, ' Früherer Nachweis vom ' + date, '../spec/evidence/' + older['id'] + '.json')
 
 
 def review_overview(main, menu, tests, reviews):
@@ -240,7 +260,7 @@ def review_overview(main, menu, tests, reviews):
     section = node(main, 'section', id='fachreviews')
     node(section, 'h2', title)
     node(section, 'p', 'Codex hat geprüft, was die Abnahmefälle für die jeweilige Anforderung belegen. '
-         'Die Produktabnahme folgt im zuständigen R-Schritt.')
+         'Die Produktabnahmen folgen in den R-Schritten. Schritt 15.C entscheidet über die Veröffentlichung des V1-Kandidaten.')
     table = node(section, 'table')
     head = node(node(table, 'thead'), 'tr')
     node(head, 'th', 'Thema', scope='col')
@@ -358,7 +378,7 @@ def document_view(root, records, plan, reviews):
             continue
         if typ=='content_block' and r.get('block_kind')=='query':
             for table in block.iter('table'):
-                register_table(table,r,records,incoming)
+                register_table(table,r,records,incoming,reviews)
         add_key_links(block,known)
     assert cases_seen=={r['display_id'] for r in tests.values()}
     review_overview(main, menu, tests, reviews)

@@ -1,0 +1,56 @@
+{
+  "datum": "2026-12-10",
+  "gegenstand": "Technische Referenzproben der fachlichen V1-Reviews vor der Implementierung. Die Referenzläufe prüfen Pytest und SpecRoad in isolierten Testumgebungen. Die Produktabnahmen stehen aus.",
+  "plattform": "Linux",
+  "pytest": {
+    "abnahmefaelle": [
+      "AK-83",
+      "AK-84",
+      "AK-94"
+    ],
+    "beobachtung": [
+      "Pytest 9.0.0: sechs Node-IDs, erwartete einzelne Ausgänge (fünf bestanden, ein absichtlicher Testfehler), einfacher Checkout erfolgreich. A/B/D in einem Prozess in Referenzreihenfolge, einmaliger Fixture-Auf- und Abbau. Beide Eingabebäume bytegleich.",
+      "Pytest 9.2.0: sechs Node-IDs, erwartete einzelne Ausgänge (fünf bestanden, ein absichtlicher Testfehler), einfacher Checkout erfolgreich. A/B/D in einem Prozess in Referenzreihenfolge, einmaliger Fixture-Auf- und Abbau. Beide Eingabebäume bytegleich."
+    ]
+  },
+  "specroad": {
+    "version": "0.2.0",
+    "build": "dev-33aede19d4e5",
+    "testquellen_commit": "d1160d1d653bc4e6065362ba08f9e64112b66a8f",
+    "testauswahl": [
+      "test_release_readiness.py::test_complete_release_with_native_capability_task_done_and_evidence_is_ready",
+      "test_release_readiness.py::test_native_evidence_failures_block_verification_and_coverage",
+      "test_verification_run_selection.py::test_other_product_or_slot_never_becomes_a_candidate"
+    ],
+    "pytest_ergebnis": "10 passed in 12.33s",
+    "vollstaendiger_freigabebericht_im_kleinen_referenzmodell": [
+      "passend ready=true Exitcode 0 Verifikation passed",
+      "Fremdbuild ready=false Exitcode 3 Verifikation incomplete",
+      "Kollision derselben Laufkennung zwischen zwei Buildständen vor der Freigabe abgewiesen."
+    ],
+    "laufwahl_mit_den_112_v1_faellen": {
+      "aufbau": "Kontrollierte Nachweise mit 399 Anforderungs- und 184 Fachbereichszuordnungen zu denselben 112 Fällen. AK-119 dient als einzeln veränderter Fall. Alle übrigen Nachweise bleiben gleich. Die beiden Kandidaten unterscheiden sich in den Eingabebytes. Fallkennung, Laufkennung und Ergebnis des ausgetauschten Nachweises bleiben identisch.",
+      "beobachtungen": [
+        "passend: 112/112 Fälle mit passenden bestandenen Beobachtungen. Betroffene Fall-IDs:",
+        "fremd: 111/112 Fälle mit passenden bestandenen Beobachtungen. Betroffene Fall-IDs: AK-119",
+        "fehlend: 111/112 Fälle mit passenden bestandenen Beobachtungen. Betroffene Fall-IDs: AK-119",
+        "fehlgeschlagen: 111/112 Fälle mit passenden bestandenen Beobachtungen. Betroffene Fall-IDs: AK-119",
+        "andere Konfiguration: 111/112 Fälle mit passenden bestandenen Beobachtungen. Betroffene Fall-IDs: AK-119"
+      ],
+      "eingabedateien": "Die native Prüfung der Originalbytes erkennt abweichende Bytes und fehlende Eingaben."
+    },
+    "freigabeumfang_am_echten_projekt": {
+      "vorher": "15 direkt für V1 eingeplante Plangruppen banden den gemeinsamen Markdown-Plan als Ganzes. Der native Freigabeumfang enthielt dadurch 177 Anforderungen und 120 Fälle einschließlich V2 und V3. Für sechs Fachbereiche fehlten direkte Abnahmen.",
+      "nachher": [
+        "Nativer V1-Freigabeumfang aufgelöst. Genau 164 Anforderungen, 112 verschiedene Produktabnahmen und sechs Fachbereiche. Keine Anforderung, kein Release und kein Abnahmefall einer späteren Version im Umfang.",
+        "Der native Prüfbericht verlangt Verifikation für 170 Subjekte. 399 Anforderungs- und 184 Fachbereichszuordnungen verwenden dieselben 112 Produktläufe. Native direkte Prüfverträge für eine Anforderung und einen Fachbereich bestätigt."
+      ]
+    }
+  },
+  "pruefskript_sha256": {
+    "pytest_gegenprobe.py": "8aab256f67b2e8e99c031e11c04c2c141372aa72c45853e79c200bd1b884810b",
+    "freigabeprobe.py": "24fe2b67e0a7c94ea8e04aa564f4df07cf0f0e91895d235aa6fe8ed15128e591",
+    "freigabebericht_probe.py": "77807f3ec63cb46f0cc22b5ed9b0be0315903e60a79f1402dd61c8cab357cb71",
+    "freigabeumfang.py": "5964b480be0cf2b6b3e9898b10f05889c69ab599e2f3e3ac48ea27694cdf0bdc"
+  }
+}
