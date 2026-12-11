@@ -1,0 +1,366 @@
+{
+  "beobachtungen": [
+    {
+      "beobachtungen": {
+        "antwortbytes_bei_abweisung": 0,
+        "falscher_hostschluessel_exit": 255,
+        "verschiedene_master": true,
+        "zweimal_zwei_kanalhashes": [
+          [
+            "b2db54ad2a319dc0cc5b6d336b81181dc6dcf8578a73b28216f0e18c7c68f237",
+            "bbf43b5651218009adbb4ece67b6cf4574998a09bc726352b784913c1aafb914"
+          ],
+          [
+            "a0f67afd8edc75cd8b7fcbc015fd1f6d4a430980dc46b748c5c57b2d6888f711",
+            "6260bbccf5a239f76b3d3bc45b17af3c22f2a1d3ce9d4c88fa798d2e0e180cfd"
+          ]
+        ]
+      },
+      "host": "Blade-15",
+      "modus": "ssh",
+      "programm_sha256": "e950f9002fdd601483ae3191280ba62b94c7b2172e76538f970d671edb8eee92"
+    },
+    {
+      "beobachtungen": {
+        "fixturedatei_sha256": "fc59124a27ef8cc56507dbddb39ca98e4f91224b439295e3de50f742e334b47c",
+        "laeufe": [
+          {
+            "auswahl": [
+              "test_group.py"
+            ],
+            "exit": 0,
+            "spur": [
+              [
+                "session",
+                "setup"
+              ],
+              [
+                "module",
+                "setup"
+              ],
+              [
+                "test_group.py::test_a",
+                "setup",
+                "passed"
+              ],
+              [
+                "test_group.py::test_a",
+                "call",
+                "passed"
+              ],
+              [
+                "test_group.py::test_a",
+                "teardown",
+                "passed"
+              ],
+              [
+                "test_group.py::test_b",
+                "setup",
+                "passed"
+              ],
+              [
+                "test_group.py::test_b",
+                "call",
+                "passed"
+              ],
+              [
+                "module",
+                "teardown"
+              ],
+              [
+                "session",
+                "teardown"
+              ],
+              [
+                "test_group.py::test_b",
+                "teardown",
+                "passed"
+              ]
+            ]
+          },
+          {
+            "auswahl": [
+              "test_group.py"
+            ],
+            "exit": 1,
+            "spur": [
+              [
+                "session",
+                "setup"
+              ],
+              [
+                "module",
+                "setup"
+              ],
+              [
+                "test_group.py::test_a",
+                "setup",
+                "passed"
+              ],
+              [
+                "test_group.py::test_a",
+                "call",
+                "passed"
+              ],
+              [
+                "test_group.py::test_a",
+                "teardown",
+                "passed"
+              ],
+              [
+                "test_group.py::test_b",
+                "setup",
+                "passed"
+              ],
+              [
+                "test_group.py::test_b",
+                "call",
+                "passed"
+              ],
+              [
+                "module",
+                "teardown"
+              ],
+              [
+                "session",
+                "teardown"
+              ],
+              [
+                "test_group.py::test_b",
+                "teardown",
+                "failed"
+              ]
+            ]
+          },
+          {
+            "auswahl": [
+              "test_group.py::test_a"
+            ],
+            "exit": 0,
+            "spur": [
+              [
+                "session",
+                "setup"
+              ],
+              [
+                "module",
+                "setup"
+              ],
+              [
+                "test_group.py::test_a",
+                "setup",
+                "passed"
+              ],
+              [
+                "test_group.py::test_a",
+                "call",
+                "passed"
+              ],
+              [
+                "module",
+                "teardown"
+              ],
+              [
+                "session",
+                "teardown"
+              ],
+              [
+                "test_group.py::test_a",
+                "teardown",
+                "passed"
+              ]
+            ]
+          },
+          {
+            "auswahl": [
+              "test_group.py::test_b"
+            ],
+            "exit": 0,
+            "spur": [
+              [
+                "session",
+                "setup"
+              ],
+              [
+                "module",
+                "setup"
+              ],
+              [
+                "test_group.py::test_b",
+                "setup",
+                "passed"
+              ],
+              [
+                "test_group.py::test_b",
+                "call",
+                "passed"
+              ],
+              [
+                "module",
+                "teardown"
+              ],
+              [
+                "session",
+                "teardown"
+              ],
+              [
+                "test_group.py::test_b",
+                "teardown",
+                "passed"
+              ]
+            ]
+          }
+        ],
+        "testdatei_sha256": "e2da76a988e657ce4c82a6e80674e1962b44df352e1751b65ac1acf7efc0d080",
+        "version": "pytest 9.2.0"
+      },
+      "host": "elitedesk1",
+      "modus": "pytest",
+      "programm_sha256": "e950f9002fdd601483ae3191280ba62b94c7b2172e76538f970d671edb8eee92"
+    },
+    {
+      "beobachtungen": {
+        "messung": {
+          "batch_ms_mit_spaetem_ack": 55,
+          "beide_innerhalb": true,
+          "eine_ueberschreitung": false,
+          "mediandifferenzen": {
+            "batch_ms": 1,
+            "p99_us": 1
+          },
+          "prozessende_ms": 30,
+          "quantile_us": [
+            50,
+            95,
+            99
+          ],
+          "spaeteres_ereignis_bis_freigabe": [
+            4,
+            4
+          ],
+          "toleranzen": {
+            "batch_ms": 2,
+            "p99_us": 1
+          }
+        },
+        "monitor": {
+          "folgebild": [
+            0,
+            2
+          ],
+          "geblockter_leser": true,
+          "scroll_vor_naechstem_bild": [
+            1
+          ],
+          "wiederholung": [],
+          "zweiter_leser": {
+            "anzahl": 1,
+            "fokus": "B",
+            "sichtbar": "B"
+          }
+        },
+        "pfade": {
+          "fremdbestand": "vorher",
+          "kind_getrennt": true,
+          "positiver_inhalt": "790f8441b604f84510fe10cb2011124d48b46160bbcb4e83ab6bd14c3e616e22",
+          "schreibpfade_pro_versuch": 6,
+          "ziel_im_bereich": [
+            true,
+            false,
+            false,
+            false,
+            false
+          ],
+          "zweiter_versuch_vollstaendig": true
+        },
+        "planung": {
+          "alles_auf_host_eins": 22,
+          "cache_kosten_zulaessig": [
+            [
+              8,
+              12
+            ],
+            [
+              12,
+              8
+            ],
+            [
+              null,
+              12
+            ],
+            [
+              null,
+              12
+            ],
+            [
+              null,
+              null
+            ]
+          ],
+          "eindeutig": true,
+          "kleine_zuordnungen": 8,
+          "optimum_und_belegung": [
+            14,
+            [
+              1,
+              0,
+              0
+            ]
+          ],
+          "zweites_optimum": [
+            5,
+            [
+              0,
+              0,
+              1
+            ]
+          ]
+        },
+        "sqlite": {
+          "einzeln_dauerhaft_nach_lieferung": [
+            [],
+            [
+              "fertig"
+            ],
+            [
+              "fertig",
+              "wartend"
+            ]
+          ],
+          "folge": [
+            "transaktion_offen",
+            "unabhaengige_freigabe_im_referenzaufbau",
+            "dauerhafter_commit",
+            "wiederzustellung"
+          ],
+          "gespeichert": [
+            [
+              "v1",
+              "70666c6963687400ff"
+            ]
+          ],
+          "lesbar_vor_commit": 0,
+          "nach_wiederzustellung": [
+            "ACK",
+            "Konflikt"
+          ]
+        }
+      },
+      "host": "elitedesk2",
+      "modus": "lokal",
+      "programm_sha256": "e950f9002fdd601483ae3191280ba62b94c7b2172e76538f970d671edb8eee92"
+    }
+  ],
+  "erstellt_am": "2026-12-11T12:07:09+01:00",
+  "programm_sha256": "e950f9002fdd601483ae3191280ba62b94c7b2172e76538f970d671edb8eee92",
+  "ssh_ziel": "elitedesk",
+  "titel": "Unabhängige Referenzbeobachtungen zur zehnten Fachreviewrunde",
+  "verfahren": {
+    "monitor": "Ein blockierter und ein weiter lesbarer Unix-Socket sowie kontrollierte Zelländerungen. Der Bedienversuch mit dem echten Rust-Monitor bleibt im Plan.",
+    "pfade": "Schreibversuche gutartiger Kindprozesse in zwei privaten Testverzeichnissen, Zielauflösung und positive Nutzbytes. Die Produktisolation bleibt Gegenstand von AK-16 und AK-19.",
+    "planung_und_messung": "Vollständige kleine Matrizen, vorgegebene Transferkosten und kontrollierte Zahlenreihen. Die Produktleistung wird mit AK-111 und AK-113 gemessen.",
+    "pytest": "Vier direkte Aufrufe von Pytest 9.2.0 mit einer Modul- und einer Sitzungsfixture. Im zweiten Lauf ist ein Fehler im Modulabbau vorgegeben.",
+    "sqlite": "Echte SQLite-Transaktion bei angehaltener Bestätigung, erneute Öffnung und getrennter Einzelfall mit ausstehender Pflichtlieferung. Die unabhängige Freigabe ist ein Kontrollereignis des Referenzaufbaus.",
+    "ssh": "Zwei echte SSH-Verbindungen mit je zwei Nutzübertragungen und eine separate Abweisung mit privater Prüfdatei."
+  }
+}
