@@ -1,0 +1,293 @@
+{
+  "cli": {
+    "anderer_batch": {
+      "auswahl": [
+        "tests/test_fall.py::test_fall[Gruppe A]",
+        "tests/test_fall.py::test_fall[Größe]"
+      ],
+      "batch_id": "2",
+      "batch_priority": 2,
+      "ende": null
+    },
+    "artefakt_nach_testfehler": "0045726765626e69730d0aff17",
+    "dauerhafte_wait_codes": {
+      "0": "3",
+      "1": "1",
+      "3": "2",
+      "4": "4"
+    },
+    "falscher_batch_liefert_keine_bytes": true,
+    "json_wiederholung": {
+      "batch_id": "1"
+    },
+    "lokaler_verbindungsfehler": 3,
+    "nach_verbindungsabbruch": {
+      "auswahl": [
+        "tests/test_fall.py::test_fall[Gruppe A]",
+        "tests/test_fall.py::test_fall[Größe]"
+      ],
+      "batch_id": "1",
+      "batch_priority": 8,
+      "ende": null
+    },
+    "text_id": "1"
+  },
+  "host": "elitedesk1",
+  "hostlaeufe": [
+    {
+      "host": "elitedesk",
+      "lauf": "A",
+      "phasen": [
+        [
+          "test_identisch.py::test_wert[sieben]",
+          "setup",
+          "passed"
+        ],
+        [
+          "test_identisch.py::test_wert[sieben]",
+          "call",
+          "passed"
+        ],
+        [
+          "test_identisch.py::test_wert[sieben]",
+          "teardown",
+          "passed"
+        ]
+      ],
+      "pytest": "pytest 9.2.0",
+      "quelle_sha256": "b8af00a2a9a84e01ff957b1cb456aadf56e782e2b246c7b27ec961eac41aaa8d"
+    },
+    {
+      "host": "elitedesk1",
+      "lauf": "B",
+      "phasen": [
+        [
+          "test_identisch.py::test_wert[sieben]",
+          "setup",
+          "passed"
+        ],
+        [
+          "test_identisch.py::test_wert[sieben]",
+          "call",
+          "passed"
+        ],
+        [
+          "test_identisch.py::test_wert[sieben]",
+          "teardown",
+          "passed"
+        ]
+      ],
+      "pytest": "pytest 9.2.0",
+      "quelle_sha256": "b8af00a2a9a84e01ff957b1cb456aadf56e782e2b246c7b27ec961eac41aaa8d"
+    },
+    {
+      "host": "elitedesk2",
+      "lauf": "C",
+      "phasen": [
+        [
+          "test_identisch.py::test_wert[sieben]",
+          "setup",
+          "passed"
+        ],
+        [
+          "test_identisch.py::test_wert[sieben]",
+          "call",
+          "passed"
+        ],
+        [
+          "test_identisch.py::test_wert[sieben]",
+          "teardown",
+          "passed"
+        ]
+      ],
+      "pytest": "pytest 9.2.0",
+      "quelle_sha256": "b8af00a2a9a84e01ff957b1cb456aadf56e782e2b246c7b27ec961eac41aaa8d"
+    },
+    {
+      "host": "elitedesk",
+      "lauf": "D",
+      "phasen": [
+        [
+          "test_identisch.py::test_wert[sieben]",
+          "setup",
+          "passed"
+        ],
+        [
+          "test_identisch.py::test_wert[sieben]",
+          "call",
+          "passed"
+        ],
+        [
+          "test_identisch.py::test_wert[sieben]",
+          "teardown",
+          "passed"
+        ]
+      ],
+      "pytest": "pytest 9.2.0",
+      "quelle_sha256": "b8af00a2a9a84e01ff957b1cb456aadf56e782e2b246c7b27ec961eac41aaa8d"
+    }
+  ],
+  "kalibrierung": {
+    "alle_ungueltig_bisheriges_limit": 2,
+    "dauer_bis_letztem_ack": [
+      35,
+      40,
+      13
+    ],
+    "gewinner_mit_ungueltigem_schnellsten": 4,
+    "gleichstand": 4,
+    "kandidaten": [
+      [
+        4,
+        100,
+        130,
+        135,
+        true,
+        true
+      ],
+      [
+        6,
+        200,
+        220,
+        240,
+        true,
+        true
+      ],
+      [
+        8,
+        300,
+        310,
+        313,
+        false,
+        true
+      ]
+    ],
+    "nur_gerundet_gleich": 6,
+    "slots_nach_senkung_drei_auf_eins": [
+      0,
+      0,
+      0,
+      1
+    ]
+  },
+  "kopien": [
+    {
+      "bestaetigte_versuche": {
+        "kopie": "passed",
+        "original": "failed"
+      },
+      "gewinner_und_ausgang": [
+        "original",
+        "failed"
+      ],
+      "laufender_gegenversuch": "kopie",
+      "vorgemerkter_nach_erstem": "aufgehoben"
+    },
+    {
+      "bestaetigte_versuche": {
+        "kopie": "passed",
+        "original": "failed"
+      },
+      "gewinner_und_ausgang": [
+        "kopie",
+        "passed"
+      ],
+      "laufender_gegenversuch": "original",
+      "vorgemerkter_nach_erstem": "aufgehoben"
+    }
+  ],
+  "lernen": {
+    "B_bereits_erfuellt": false,
+    "abbruch_an_der_schwelle": [
+      false,
+      true,
+      false,
+      true,
+      false
+    ],
+    "gleichgewichtete_schaetzung": [
+      "estimated",
+      180.0,
+      1.5,
+      [
+        "A",
+        "B"
+      ]
+    ],
+    "lernvorrang_alt_neue_leistung_neue_umgebung_nachmessung": [
+      false,
+      true,
+      true,
+      true
+    ],
+    "ohne_definierten_quotienten": [
+      "incomplete/censored",
+      150,
+      null,
+      []
+    ],
+    "ueberlappende_erstlaeufe": [
+      "H1",
+      "H2"
+    ],
+    "untergrenze": [
+      "estimated",
+      150.0,
+      0.5,
+      [
+        "C"
+      ]
+    ],
+    "zuordnung_modell_drei": [
+      0,
+      1,
+      2
+    ],
+    "zuordnung_modell_fuenf": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  "programm_sha256": "52ac86f664dd13eaeb463f2227abb8797ffc729f186d80421eed3e0c859e5c75",
+  "pufferrechte": [
+    true,
+    false,
+    true,
+    false,
+    false,
+    true
+  ],
+  "python": "3.14.4",
+  "verfahren": {
+    "cli": "Private Referenzprozesse mit SQLite, getrennten Ausgabekanälen und unterbrochenem Unix-Socket.",
+    "kalibrierung": "Deterministisches Orakel mit kontrollierten Abschlusszeiten.",
+    "lernen": "Vier direkte Pytest-Läufe mit vorgegebener Hostfolge auf drei realen Runnern. Zahlenbeispiele und Hostwahl des Schedulers werden im Modell geprüft.",
+    "vorpuffer": "RAM-Bytestrom über einen lokalen Socket, danach echte Pytest-Phasen eines temporären Moduls."
+  },
+  "vorpuffer": {
+    "abweichende_bindungen_uebernommen": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    "dateien_vor_bestaetigung": 0,
+    "nutzbytes": 289,
+    "phasen_nach_bestaetigung": [
+      "import",
+      "setup",
+      "call",
+      "teardown"
+    ],
+    "phasen_vor_bestaetigung": [],
+    "pytest": "pytest 9.2.0",
+    "sha256": "611b7bad2d5357d6633db00ad0097983f6112e41c6d9b67a5baa53adb6b82bae",
+    "ssh_produktlauf": false,
+    "teilbytes": 19
+  }
+}

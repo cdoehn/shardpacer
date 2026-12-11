@@ -4,6 +4,8 @@ Arbeite direkt für den Branch `dev` dieses Repositories mit Git und SpecRoad. P
 
 Die fachliche Grundlage bilden die [Produktspezifikation](specroad/quellen/SPECIFICATION.md), der [native Implementierungsplan](specroad/spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md) und die [Anleitung zum SpecRoad-Projekt](specroad/README.md). Unter `phase0/` liegen die gesonderte Machbarkeitsstudie und ihre Ergebnisse.
 
+Für diese und alle künftigen SpecRoad-Reviews zu ShardPacer dürfen die drei Rechner `elitedesk`, `elitedesk1` und `elitedesk2` sowie `Blade-15` für Gegenproben, Exporte und Prüfungen verwendet werden.
+
 ## Live-Status in Turn-Antworten
 
 - Lege zu Beginn eine lesbare `Status.md` an, wenn der Auftraggeber den Verlauf sinnvoll verfolgen kann. Das gilt insbesondere für längere oder mehrstufige Arbeiten im Turn, Test- und Reparaturschleifen, Builds, Messreihen und SpecRoad-Prüfungen. Jeder an einen Hintergrundworker übergebene Lauf erhält eine solche Datei.
