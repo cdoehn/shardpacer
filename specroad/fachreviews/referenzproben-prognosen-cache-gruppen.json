@@ -1,0 +1,317 @@
+{
+  "modell_blade": {
+    "datentraeger": {
+      "entfernt": [
+        "evict"
+      ],
+      "erhalten_sha256": {
+        "environment": "30d6bc164ea54188aa9df0c14f20c4fbc8a155c5644bcc9ef9eb05901cb07d70",
+        "new-reservation": "39c080da1146fced48615c5577196a128f716fdb0ff952a615c0707989574eb3",
+        "reserved": "4539cc1fbc3c22bb131672c62f20ff87f3f587ba2d3d4c5b161c271c98c07b38",
+        "snapshot": "3431383721510cf1c211de027cf958c183e16db5fabb6b230eb284c85e196aa9",
+        "younger": "300149a02cb87df26610b2e874637411f567bba9b586c90f47dc126ff203c0e8"
+      },
+      "freiraum": [
+        9999995904,
+        10000000000
+      ],
+      "lieferungen": [
+        6,
+        6
+      ],
+      "paketbudget": 10,
+      "start_zulaessig": [
+        false,
+        true
+      ],
+      "vorauswahl": [
+        "new-reservation",
+        "evict",
+        "younger"
+      ]
+    },
+    "prognosen": {
+      "abschlussvergleich": [
+        {
+          "pflicht_ack": 11,
+          "testkoerper": 3
+        },
+        {
+          "pflicht_ack": 8,
+          "testkoerper": 5
+        }
+      ],
+      "beste_zeit": 9,
+      "faktor": "5/4",
+      "laufender_versuch": 12,
+      "nachforderung": [
+        9,
+        6
+      ],
+      "ohne_paar": null,
+      "plaene": [
+        {
+          "ende": [
+            17,
+            3
+          ],
+          "hosts": [
+            "H1",
+            "H1",
+            "H1"
+          ],
+          "letzte_bestaetigung": 17
+        },
+        {
+          "ende": [
+            9,
+            7
+          ],
+          "hosts": [
+            "H1",
+            "H1",
+            "H2"
+          ],
+          "letzte_bestaetigung": 9
+        },
+        {
+          "ende": [
+            14,
+            17
+          ],
+          "hosts": [
+            "H1",
+            "H2",
+            "H1"
+          ],
+          "letzte_bestaetigung": 17
+        },
+        {
+          "ende": [
+            6,
+            21
+          ],
+          "hosts": [
+            "H1",
+            "H2",
+            "H2"
+          ],
+          "letzte_bestaetigung": 21
+        }
+      ],
+      "prioritaet": [
+        {
+          "A": 5,
+          "B": 10
+        },
+        {
+          "A": 10,
+          "B": 7
+        }
+      ],
+      "quotienten": [
+        "2",
+        "1/2"
+      ],
+      "vor_untergrenze": 10
+    }
+  },
+  "modell_elitedesk": {
+    "datentraeger": {
+      "entfernt": [
+        "evict"
+      ],
+      "erhalten_sha256": {
+        "environment": "30d6bc164ea54188aa9df0c14f20c4fbc8a155c5644bcc9ef9eb05901cb07d70",
+        "new-reservation": "39c080da1146fced48615c5577196a128f716fdb0ff952a615c0707989574eb3",
+        "reserved": "4539cc1fbc3c22bb131672c62f20ff87f3f587ba2d3d4c5b161c271c98c07b38",
+        "snapshot": "3431383721510cf1c211de027cf958c183e16db5fabb6b230eb284c85e196aa9",
+        "younger": "300149a02cb87df26610b2e874637411f567bba9b586c90f47dc126ff203c0e8"
+      },
+      "freiraum": [
+        9999995904,
+        10000000000
+      ],
+      "lieferungen": [
+        6,
+        6
+      ],
+      "paketbudget": 10,
+      "start_zulaessig": [
+        false,
+        true
+      ],
+      "vorauswahl": [
+        "new-reservation",
+        "evict",
+        "younger"
+      ]
+    },
+    "prognosen": {
+      "abschlussvergleich": [
+        {
+          "pflicht_ack": 11,
+          "testkoerper": 3
+        },
+        {
+          "pflicht_ack": 8,
+          "testkoerper": 5
+        }
+      ],
+      "beste_zeit": 9,
+      "faktor": "5/4",
+      "laufender_versuch": 12,
+      "nachforderung": [
+        9,
+        6
+      ],
+      "ohne_paar": null,
+      "plaene": [
+        {
+          "ende": [
+            17,
+            3
+          ],
+          "hosts": [
+            "H1",
+            "H1",
+            "H1"
+          ],
+          "letzte_bestaetigung": 17
+        },
+        {
+          "ende": [
+            9,
+            7
+          ],
+          "hosts": [
+            "H1",
+            "H1",
+            "H2"
+          ],
+          "letzte_bestaetigung": 9
+        },
+        {
+          "ende": [
+            14,
+            17
+          ],
+          "hosts": [
+            "H1",
+            "H2",
+            "H1"
+          ],
+          "letzte_bestaetigung": 17
+        },
+        {
+          "ende": [
+            6,
+            21
+          ],
+          "hosts": [
+            "H1",
+            "H2",
+            "H2"
+          ],
+          "letzte_bestaetigung": 21
+        }
+      ],
+      "prioritaet": [
+        {
+          "A": 5,
+          "B": 10
+        },
+        {
+          "A": 10,
+          "B": 7
+        }
+      ],
+      "quotienten": [
+        "2",
+        "1/2"
+      ],
+      "vor_untergrenze": 10
+    }
+  },
+  "programm_sha256": "812231c5be90de236f2f6afac167de5ce08922109263c4556657a87bab15ea14",
+  "pytest_blade": {
+    "auswahl": [
+      30000,
+      30000
+    ],
+    "checkout_nach_laeufen_unveraendert": true,
+    "collection": 45000,
+    "datei_und_pipe": [
+      true,
+      true
+    ],
+    "exitcodes": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    "geaenderte_dateien": [
+      "tests/test_typed.py"
+    ],
+    "gemeinsam": 15000,
+    "gleiche_nodeids_nach_codeaenderung": true,
+    "gruppen": [
+      {
+        "ereignisse": [
+          "setup",
+          "create",
+          "database-visible",
+          "read",
+          "teardown"
+        ],
+        "prozesse": 1,
+        "tests": [
+          "tests/test_group.py::test_create",
+          "tests/test_group.py::test_read"
+        ]
+      },
+      {
+        "ereignisse": [
+          "setup",
+          "create",
+          "database-visible",
+          "read",
+          "teardown"
+        ],
+        "prozesse": 1,
+        "tests": [
+          "tests/test_group.py::test_create",
+          "tests/test_group.py::test_read"
+        ]
+      },
+      {
+        "ereignisse": [
+          "setup",
+          "database-visible",
+          "teardown"
+        ],
+        "prozesse": 1,
+        "tests": [
+          "tests/test_group.py::test_read"
+        ]
+      }
+    ],
+    "parameter": [
+      {
+        "id": "tests/test_typed.py::test_type[gleich0]",
+        "typ": "int"
+      },
+      {
+        "id": "tests/test_typed.py::test_type[gleich1]",
+        "typ": "str"
+      }
+    ],
+    "pytest": "9.0.2",
+    "sonderzeichen": "tests/test_bulk.py::test_bulk[Fall 00000,[v]]",
+    "typisierte_in_beiden": true
+  },
+  "umfang": "Referenzwerte für die fachlichen Orakel. Der Rust-Dienst, das SSH-Backend und der Monitor werden in den zugeordneten R-Schritten geprüft. Der Freiraum ist in dieser Probe kontrolliert vorgegeben."
+}
