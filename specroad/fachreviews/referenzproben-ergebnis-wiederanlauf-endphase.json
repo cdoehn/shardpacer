@@ -1,0 +1,421 @@
+{
+  "proben": [
+    {
+      "beobachtungen": {
+        "bereinigung": {
+          "belegter_bereich_erhalten": true,
+          "kind_lebte": true,
+          "ruecksetzung_nach_ende": true
+        },
+        "ergebnisse": {
+          "endbestand": [
+            [
+              "A",
+              "bestandener Test",
+              "f6a14c7be0b501dff9b42b1ca5e5dcb44389259bb099b7f568c564b3b7d41e3a"
+            ],
+            [
+              "B",
+              "benoetigtes Ergebnis",
+              "8d7e23f686ea8cf4e2aff1c115432d21ba910a6ffe9e8e55d6d3914857b0ab9a"
+            ],
+            [
+              "X",
+              "Abbruch",
+              "f6a14c7be0b501dff9b42b1ca5e5dcb44389259bb099b7f568c564b3b7d41e3a"
+            ],
+            [
+              "Y",
+              "Infrastrukturfehler",
+              "f6a14c7be0b501dff9b42b1ca5e5dcb44389259bb099b7f568c564b3b7d41e3a"
+            ]
+          ],
+          "lieferantworten": [
+            "unvollstaendig",
+            "unvollstaendig",
+            "quittiert",
+            "konflikt",
+            "konflikt",
+            "quittiert",
+            "unvollstaendig",
+            "unvollstaendig",
+            "unvollstaendig",
+            "unvollstaendig",
+            "quittiert",
+            "quittiert",
+            "unvollstaendig",
+            "unvollstaendig",
+            "unvollstaendig",
+            "unvollstaendig",
+            "quittiert",
+            "quittiert"
+          ],
+          "sichtbar_nach_absturz_nach_commit": [
+            [
+              "A",
+              "f6a14c7be0b501dff9b42b1ca5e5dcb44389259bb099b7f568c564b3b7d41e3a"
+            ],
+            [
+              "B",
+              "8d7e23f686ea8cf4e2aff1c115432d21ba910a6ffe9e8e55d6d3914857b0ab9a"
+            ]
+          ],
+          "sichtbar_nach_absturz_vor_commit": [
+            [
+              "B",
+              "8d7e23f686ea8cf4e2aff1c115432d21ba910a6ffe9e8e55d6d3914857b0ab9a"
+            ]
+          ]
+        },
+        "hostrecht": {
+          "angenommen": [
+            false,
+            true
+          ],
+          "echte_prozessstarts": 1,
+          "erneute_annahme": 0
+        },
+        "zeitbeispiele": {
+          "batchdauer": 42,
+          "kosten_der_kopie": [
+            7,
+            8,
+            9,
+            null,
+            7
+          ],
+          "serverereignisse": {
+            "Eingang": 100,
+            "Lernabschluss": 151,
+            "Pflichtcommit": 142,
+            "Slot_frei": 159,
+            "Testkoerper": 130,
+            "erneutes_ACK": 148
+          },
+          "slotentscheidung": [
+            "Kopie",
+            "Nachfolger",
+            "Nachfolger",
+            "Nachfolger",
+            "Nachfolger"
+          ]
+        }
+      },
+      "host": "Blade-15",
+      "modus": "speicher",
+      "programm_sha256": "9f2173554926ebc96692eb62f8d523afd786fda464dd61260a3208f2c7fb581b",
+      "python": "3.14.4",
+      "sqlite": "3.46.1"
+    },
+    {
+      "beobachtungen": {
+        "bereinigung": {
+          "belegter_bereich_erhalten": true,
+          "kind_lebte": true,
+          "ruecksetzung_nach_ende": true
+        },
+        "ergebnisse": {
+          "endbestand": [
+            [
+              "A",
+              "bestandener Test",
+              "f6a14c7be0b501dff9b42b1ca5e5dcb44389259bb099b7f568c564b3b7d41e3a"
+            ],
+            [
+              "B",
+              "benoetigtes Ergebnis",
+              "8d7e23f686ea8cf4e2aff1c115432d21ba910a6ffe9e8e55d6d3914857b0ab9a"
+            ],
+            [
+              "X",
+              "Abbruch",
+              "f6a14c7be0b501dff9b42b1ca5e5dcb44389259bb099b7f568c564b3b7d41e3a"
+            ],
+            [
+              "Y",
+              "Infrastrukturfehler",
+              "f6a14c7be0b501dff9b42b1ca5e5dcb44389259bb099b7f568c564b3b7d41e3a"
+            ]
+          ],
+          "lieferantworten": [
+            "unvollstaendig",
+            "unvollstaendig",
+            "quittiert",
+            "konflikt",
+            "konflikt",
+            "quittiert",
+            "unvollstaendig",
+            "unvollstaendig",
+            "unvollstaendig",
+            "unvollstaendig",
+            "quittiert",
+            "quittiert",
+            "unvollstaendig",
+            "unvollstaendig",
+            "unvollstaendig",
+            "unvollstaendig",
+            "quittiert",
+            "quittiert"
+          ],
+          "sichtbar_nach_absturz_nach_commit": [
+            [
+              "A",
+              "f6a14c7be0b501dff9b42b1ca5e5dcb44389259bb099b7f568c564b3b7d41e3a"
+            ],
+            [
+              "B",
+              "8d7e23f686ea8cf4e2aff1c115432d21ba910a6ffe9e8e55d6d3914857b0ab9a"
+            ]
+          ],
+          "sichtbar_nach_absturz_vor_commit": [
+            [
+              "B",
+              "8d7e23f686ea8cf4e2aff1c115432d21ba910a6ffe9e8e55d6d3914857b0ab9a"
+            ]
+          ]
+        },
+        "hostrecht": {
+          "angenommen": [
+            false,
+            true
+          ],
+          "echte_prozessstarts": 1,
+          "erneute_annahme": 0
+        },
+        "zeitbeispiele": {
+          "batchdauer": 42,
+          "kosten_der_kopie": [
+            7,
+            8,
+            9,
+            null,
+            7
+          ],
+          "serverereignisse": {
+            "Eingang": 100,
+            "Lernabschluss": 151,
+            "Pflichtcommit": 142,
+            "Slot_frei": 159,
+            "Testkoerper": 130,
+            "erneutes_ACK": 148
+          },
+          "slotentscheidung": [
+            "Kopie",
+            "Nachfolger",
+            "Nachfolger",
+            "Nachfolger",
+            "Nachfolger"
+          ]
+        }
+      },
+      "host": "elitedesk",
+      "modus": "speicher",
+      "programm_sha256": "9f2173554926ebc96692eb62f8d523afd786fda464dd61260a3208f2c7fb581b",
+      "python": "3.14.4",
+      "sqlite": "3.46.1"
+    },
+    {
+      "beobachtungen": {
+        "laeufe": [
+          {
+            "ein_gruppenprozess": true,
+            "fixtures": [
+              "aufbau",
+              "abbau"
+            ],
+            "gruppen_exit": 0,
+            "gruppenstarts_gesamt": [
+              "a1",
+              "a2",
+              "a3"
+            ],
+            "gruppenstarts_vor_haltepunkt": [
+              "a1"
+            ],
+            "haltepunkt": "a1",
+            "phasen": [
+              [
+                "test_a.py::test_a1",
+                "setup",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a1",
+                "call",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a1",
+                "teardown",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a2",
+                "setup",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a2",
+                "call",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a2",
+                "teardown",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a3",
+                "setup",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a3",
+                "call",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a3",
+                "teardown",
+                "passed",
+                true
+              ]
+            ],
+            "unabhaengige_phasen": [
+              [
+                "test_b.py::test_b",
+                "setup",
+                "passed",
+                true
+              ],
+              [
+                "test_b.py::test_b",
+                "call",
+                "passed",
+                true
+              ],
+              [
+                "test_b.py::test_b",
+                "teardown",
+                "passed",
+                true
+              ]
+            ],
+            "unabhaengiger_prozess_beendet_waehrend_gruppe_wartet": true
+          },
+          {
+            "ein_gruppenprozess": true,
+            "fixtures": [
+              "aufbau",
+              "abbau"
+            ],
+            "gruppen_exit": 1,
+            "gruppenstarts_gesamt": [
+              "a1",
+              "a2",
+              "a3"
+            ],
+            "gruppenstarts_vor_haltepunkt": [
+              "a1",
+              "a2",
+              "a3"
+            ],
+            "haltepunkt": "abbau",
+            "phasen": [
+              [
+                "test_a.py::test_a1",
+                "setup",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a1",
+                "call",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a1",
+                "teardown",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a2",
+                "setup",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a2",
+                "call",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a2",
+                "teardown",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a3",
+                "setup",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a3",
+                "call",
+                "passed",
+                true
+              ],
+              [
+                "test_a.py::test_a3",
+                "teardown",
+                "failed",
+                true
+              ]
+            ],
+            "unabhaengige_phasen": [
+              [
+                "test_b.py::test_b",
+                "setup",
+                "passed",
+                true
+              ],
+              [
+                "test_b.py::test_b",
+                "call",
+                "passed",
+                true
+              ],
+              [
+                "test_b.py::test_b",
+                "teardown",
+                "passed",
+                true
+              ]
+            ],
+            "unabhaengiger_prozess_beendet_waehrend_gruppe_wartet": true
+          }
+        ],
+        "version": "9.0.2"
+      },
+      "host": "Blade-15",
+      "modus": "pytest",
+      "programm_sha256": "9f2173554926ebc96692eb62f8d523afd786fda464dd61260a3208f2c7fb581b",
+      "python": "3.14.4",
+      "sqlite": "3.46.1"
+    }
+  ],
+  "programm_sha256": "9f2173554926ebc96692eb62f8d523afd786fda464dd61260a3208f2c7fb581b"
+}
