@@ -504,6 +504,13 @@ def document_view(root, records, plan, reviews, evidence_ids=None):
         if typ=='content_block' and r.get('block_kind')=='query':
             for table in block.iter('table'):
                 register_table(table,r,records,incoming,reviews)
+        if r.get('title') == 'Text · Kommandozeile (CLI)':
+            for item in block.iter('code'):
+                if re.fullmatch(r'https://github\.com/cdoehn/specroad/releases/tag/v[\w.-]+', item.text or ''):
+                    url = item.text
+                    item.tag = 'a'
+                    item.set('href', url)
+                    item.text = 'SpecRoad '+url.rsplit('/', 1)[1].removeprefix('v')+' auf GitHub'
         add_key_links(block,known)
     assert cases_seen=={r['display_id'] for r in tests.values()}
     review_coverage(main, menu, records, plan, reviews, evidence_ids)
@@ -571,9 +578,21 @@ def plan_view(records, data, reviews):
             deps=[byid[v['entry_id']] for v in entry['prerequisites']]
             links(par,[(r['display_id'],'#'+phase_id(r)) for r in deps])
         if entry.get('phase')=='R':
-            for n in re.findall(r'\[(AK-\d+)\]',entry['description']):
+            shown={a.get('href') for a in box.iter('a')}
+            extra=[]
+            for edge in entry['relations']:
+                test=records.get(edge['target'])
+                if edge['type']!='references' or not test or test['artifact_type']!='test':
+                    continue
+                n=test['display_id']
                 if n in owners: raise ValueError('Mehrfache R-Zuordnung für '+n)
                 owners[n]=entry
+                target='#'+short_anchor(n)
+                if target not in shown:
+                    extra.append((n,target))
+            if extra:
+                par=node(box,'p',**{'class':'trace'});par.text='Abnahme '
+                links(par,extra)
     registry=node(main,'section',id='anforderungen')
     node(registry,'h2','Anforderungen')
     link(node(menu,'li'),'Anforderungen','#anforderungen')
