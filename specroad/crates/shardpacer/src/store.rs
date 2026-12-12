@@ -1,0 +1,228 @@
+use crate::artifacts::Objects;
+use crate::clock::{Clock, Stamp};
+use crate::domain::*;
+use crate::{Error, Result};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+
+type Job = Box<dyn FnOnce(&mut Connection) + Send>;
+#[derive(Clone)]
+pub struct Store {
+    db: PathBuf,
+    writer: mpsc::Sender<Job>,
+    objects: Objects,
+    clock: Clock,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AttemptRecord {
+    pub start: Start,
+    pub result: Option<Finish>,
+    pub ack: Option<Ack>,
+    pub received: Stamp,
+    pub ready: Stamp,
+    pub grant_sent: Option<Stamp>,
+    pub result_durable: Option<Stamp>,
+}
+const SCHEMA:&str="
+CREATE TABLE IF NOT EXISTS test_proofs(test_id TEXT PRIMARY KEY,identity TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS attempts(
+    attempt_id TEXT PRIMARY KEY,batch_id TEXT NOT NULL,test_id TEXT NOT NULL REFERENCES test_proofs,
+    start TEXT NOT NULL,received TEXT NOT NULL,ready TEXT NOT NULL,grant_sent TEXT
+);
+CREATE INDEX IF NOT EXISTS attempt_batch ON attempts(batch_id,test_id);
+CREATE TABLE IF NOT EXISTS results(
+    attempt_id TEXT PRIMARY KEY REFERENCES attempts,delivery TEXT NOT NULL,binding TEXT NOT NULL,durable TEXT
+);
+CREATE TABLE IF NOT EXISTS artifact_refs(
+    attempt_id TEXT NOT NULL REFERENCES results,name TEXT NOT NULL,sha256 TEXT NOT NULL,length INTEGER NOT NULL,
+    PRIMARY KEY(attempt_id,name)
+);
+CREATE TABLE IF NOT EXISTS timings(attempt_id TEXT PRIMARY KEY REFERENCES results,runtime TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS winners(batch_id TEXT NOT NULL,test_id TEXT NOT NULL,attempt_id TEXT NOT NULL REFERENCES results,PRIMARY KEY(batch_id,test_id));
+";
+pub(crate) fn json<T: Serialize>(v: &T) -> Result<String> {
+    Ok(serde_json::to_string(v)?)
+}
+impl Store {
+    pub fn open(root: &Path) -> Result<Self> {
+        let db = root.join("shardpacer.sqlite3");
+        let mut conn = Connection::open(&db)?;
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
+        )?;
+        let tx = conn.transaction()?;
+        tx.execute_batch(SCHEMA)?;
+        tx.commit()?;
+        let objects = Objects::open(root)?;
+        let (writer, jobs) = mpsc::channel::<Job>();
+        thread::Builder::new()
+            .name("sqlite-writer".into())
+            .spawn(move || {
+                for job in jobs {
+                    job(&mut conn);
+                }
+            })?;
+        Ok(Self {
+            db,
+            writer,
+            objects,
+            clock: Clock::linux()?,
+        })
+    }
+    pub fn objects(&self) -> &Objects {
+        &self.objects
+    }
+    pub(crate) fn read(&self) -> Result<Connection> {
+        Ok(Connection::open_with_flags(
+            &self.db,
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?)
+    }
+    pub(crate) fn write<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.writer
+            .send(Box::new(move |db| {
+                let _ = reply.send(f(db));
+            }))
+            .map_err(|_| Error::Closed)?;
+        rx.recv().map_err(|_| Error::Closed)?
+    }
+    pub fn start(&self, start: Start, received: Stamp, ready: Stamp) -> Result<()> {
+        if start.key.test_id != start.identity.id()? || start.environment.trim().is_empty() {
+            return Err(Error::Invalid(
+                "unverified test identity or missing environment".into(),
+            ));
+        }
+        let required: BTreeSet<_> = start.required.iter().collect();
+        if required.len() != start.required.len() || required.iter().any(|name| name.is_empty()) {
+            return Err(Error::Invalid(
+                "empty or duplicate required artifact name".into(),
+            ));
+        }
+        self.write(move|db|{
+            let tx=db.transaction()?;
+            let proof=json(&start.identity)?;
+            let id=start.key.test_id.as_str();
+            tx.prepare_cached("INSERT INTO test_proofs VALUES(?1,?2) ON CONFLICT DO NOTHING")?.execute(params![id,proof])?;
+            let existing:String=tx.prepare_cached("SELECT identity FROM test_proofs WHERE test_id=?")?.query_row([id],|r|r.get(0))?;
+            if existing!=proof{return Err(Error::Conflict("test identity evidence".into()));}
+            let raw=json(&start)?;
+            let a=start.key.attempt_id.as_str();
+            let changed=tx.prepare_cached("INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING")?.execute(params![a,start.key.batch_id.as_str(),id,raw,json(&received)?,json(&ready)?])?;
+            if changed==0{
+                let prior:String=tx.prepare_cached("SELECT start FROM attempts WHERE attempt_id=?")?.query_row([a],|r|r.get(0))?;
+                if prior!=raw{return Err(Error::Conflict("start differs from original grant".into()));}
+            }
+            tx.commit()?;Ok(())
+        })
+    }
+    pub fn sent(&self, id: AttemptId, time: Stamp) -> Result<()> {
+        self.write(move |db| {
+            db.prepare_cached(
+                "UPDATE attempts SET grant_sent=? WHERE attempt_id=? AND grant_sent IS NULL",
+            )?
+            .execute(params![json(&time)?, id.as_str()])?;
+            Ok(())
+        })
+    }
+    pub fn attempt(&self, id: &AttemptId) -> Result<AttemptRecord> {
+        let conn = self.read()?;
+        let row=conn.query_row("SELECT a.start,a.received,a.ready,a.grant_sent,r.delivery,r.binding,r.durable FROM attempts a LEFT JOIN results r USING(attempt_id) WHERE a.attempt_id=?",[id.as_str()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?))).optional()?.ok_or_else(||Error::Missing("attempt".into()))?;
+        let start: Start = serde_json::from_str(&row.0)?;
+        let ack = row.5.map(|binding_sha256| Ack {
+            key: start.key.clone(),
+            binding_sha256,
+        });
+        Ok(AttemptRecord {
+            start,
+            received: serde_json::from_str(&row.1)?,
+            ready: serde_json::from_str(&row.2)?,
+            grant_sent: row.3.as_deref().map(serde_json::from_str).transpose()?,
+            result: row.4.as_deref().map(serde_json::from_str).transpose()?,
+            ack,
+            result_durable: row.6.as_deref().map(serde_json::from_str).transpose()?,
+        })
+    }
+    pub fn finish(&self, finish: Finish) -> Result<Ack> {
+        let start = self.attempt(&finish.key.attempt_id)?.start;
+        if start.key != finish.key {
+            return Err(Error::Conflict("result identity".into()));
+        }
+        let useful = matches!(finish.outcome, Outcome::Passed | Outcome::Failed);
+        if useful
+            && start
+                .required
+                .iter()
+                .any(|n| !finish.artifacts.contains_key(n))
+        {
+            return Err(Error::Invalid("required artifact missing".into()));
+        }
+        if !useful
+            && (finish.reason.as_deref().is_none_or(str::is_empty)
+                || finish.phase.as_deref().is_none_or(str::is_empty))
+        {
+            return Err(Error::Invalid(
+                "non-test outcome requires phase and reason".into(),
+            ));
+        }
+        for interval in &finish.phases {
+            interval.validate()?;
+        }
+        for object in finish.artifacts.values() {
+            self.objects.require(object)?;
+        }
+        let clock = self.clock.clone();
+        self.write(move |db| {
+            let raw = json(&finish)?;
+            let a = finish.key.attempt_id.as_str();
+            let binding = digest(raw.as_bytes());
+            let tx = db.transaction()?;
+            let prior: Option<String> = tx
+                .prepare_cached("SELECT delivery FROM results WHERE attempt_id=?")?
+                .query_row([a], |r| r.get(0))
+                .optional()?;
+            if let Some(value) = prior {
+                if value != raw {
+                    return Err(Error::Conflict(
+                        "different content for completed attempt".into(),
+                    ));
+                }
+            } else {
+                tx.prepare_cached(
+                    "INSERT INTO results(attempt_id,delivery,binding) VALUES(?,?,?)",
+                )?
+                .execute(params![a, raw, binding])?;
+                for (name, object) in &finish.artifacts {
+                    tx.prepare_cached("INSERT INTO artifact_refs VALUES(?,?,?,?)")?
+                        .execute(params![a, name, object.sha256, object.length])?;
+                }
+                tx.prepare_cached("INSERT INTO timings VALUES(?,?)")?
+                    .execute(params![a, json(&finish.runtime)?])?;
+                if useful {
+                    tx.prepare_cached("INSERT INTO winners VALUES(?,?,?) ON CONFLICT DO NOTHING")?
+                        .execute(params![
+                            finish.key.batch_id.as_str(),
+                            finish.key.test_id.as_str(),
+                            a
+                        ])?;
+                }
+                tx.commit()?;
+                let durable = clock.now();
+                db.prepare_cached("UPDATE results SET durable=? WHERE attempt_id=?")?
+                    .execute(params![json(&durable)?, a])?;
+            }
+            Ok(Ack {
+                key: finish.key,
+                binding_sha256: binding,
+            })
+        })
+    }
+}

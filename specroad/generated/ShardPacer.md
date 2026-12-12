@@ -1,8 +1,8 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 251812e2ea1997bbc402107781fd85fa15038fa146e64eae4be1c741c97957da
+model\_root\_sha256: 185e167b894f8f175df1fc0ed823b37a88327a70cdad5b407350b2c8eafc83c9
 
-tool\_version: 0\.2\.1
+tool\_version: 0\.2\.2
 
 schema\_version: 0\.2\.0
 
@@ -597,7 +597,7 @@ Der Steuerungsserver speichert Versuche, Ergebnisse, Artefaktzuordnungen, Bestä
 
 artifact\_type: requirement
 
-revision: 24
+revision: 25
 
 <a id="artifact-53502d424c4f434b2d36303341343034445731474e57545853324d3650354239504730"></a>
 
@@ -795,7 +795,7 @@ Ein eigener Schreibthread des Steuerungsservers verwendet rusqlite mit einer dau
 
 artifact\_type: requirement
 
-revision: 18
+revision: 19
 
 <a id="artifact-53502d424c4f434b2d37564146334a374b5a39433538484857444535395146504d3856"></a>
 
@@ -813,7 +813,7 @@ Der Steuerungsserver läuft auf Linux dauerhaft unter einem Benutzerkonto ohne R
 
 artifact\_type: requirement
 
-revision: 18
+revision: 19
 
 text\_direction: auto
 
@@ -1805,7 +1805,7 @@ Der Rust\-Server und der Testadapter übertragen UTF\-8\-kodierte JSON Lines üb
 
 artifact\_type: requirement
 
-revision: 24
+revision: 25
 
 <a id="artifact-53502d424c4f434b2d3133335a515043393847395a385346305839323932424d57524b"></a>
 
@@ -1841,7 +1841,7 @@ Der Rust\-Scheduler verwendet für Zuteilungen die vom Adapter gelieferten Testi
 
 artifact\_type: requirement
 
-revision: 20
+revision: 21
 
 <a id="artifact-53502d424c4f434b2d34434e4248525632424548574132565746574453315a4b5a4441"></a>
 
@@ -3524,7 +3524,7 @@ Jeder Batch hat eine eigene ID und eine feste serverseitige Eingangsfolge\. Code
 
 artifact\_type: requirement
 
-revision: 25
+revision: 26
 
 <a id="artifact-53502d424c4f434b2d3658333652345943385345503252504b51573236465243325037"></a>
 
@@ -3632,7 +3632,7 @@ ShardPacer ordnet die Phasen seiner Ablaufspur über die Kennungen von Batch, Sn
 
 artifact\_type: requirement
 
-revision: 24
+revision: 25
 
 <a id="artifact-53502d424c4f434b2d31514e41474e33434a51334242525944434351483145504d545a"></a>
 

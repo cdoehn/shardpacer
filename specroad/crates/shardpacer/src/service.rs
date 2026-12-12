@@ -1,0 +1,233 @@
+use crate::clock::Clock;
+use crate::domain::Artifact;
+use crate::protocol::{self, Reply, Request};
+use crate::store::Store;
+use crate::{Error, Result};
+use std::collections::BTreeMap;
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{BufReader, ErrorKind, Read, Write};
+use std::net::Shutdown;
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub fn create_state(path: &Path) -> Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+    Ok(())
+}
+pub struct Service {
+    store: Store,
+    clock: Clock,
+    socket: PathBuf,
+    closing: AtomicBool,
+    stops: Mutex<Vec<UnixStream>>,
+}
+impl Service {
+    fn connection(&self, mut output: UnixStream) -> Result<()> {
+        let mut reader = BufReader::new(output.try_clone()?);
+        while !self.closing.load(Ordering::Acquire) {
+            let req = match protocol::read::<Request>(&mut reader) {
+                Ok(Some(req)) => req,
+                Ok(None) => break,
+                Err(e @ Error::Io(_)) => return Err(e),
+                Err(e) => {
+                    protocol::write(&mut output, &Reply::from(e))?;
+                    continue;
+                }
+            };
+            let received = self.clock.now();
+            match req {
+                Request::Stop => {
+                    self.stops.lock().unwrap().push(output.try_clone()?);
+                    self.closing.store(true, Ordering::Release);
+                    let _wake = UnixStream::connect(&self.socket)?;
+                    return Ok(());
+                }
+                Request::ArtifactUpload(obj) => {
+                    let r = self
+                        .store
+                        .objects()
+                        .receive(&obj, &mut reader)
+                        .map(|()| Reply::ArtifactStored(obj));
+                    protocol::write(&mut output, &r.unwrap_or_else(Reply::from))?;
+                    return Ok(());
+                }
+                Request::ArtifactGet { sha256 } => {
+                    match self.store.objects().file(&sha256) {
+                        Ok(mut f) => {
+                            let length = f.metadata()?.len();
+                            protocol::write(
+                                &mut output,
+                                &Reply::ArtifactData(Artifact { sha256, length }),
+                            )?;
+                            std::io::copy(&mut f, &mut output)?;
+                        }
+                        Err(e) => protocol::write(&mut output, &Reply::from(e))?,
+                    }
+                    return Ok(());
+                }
+                request => {
+                    let response = self.handle(request, received).unwrap_or_else(Reply::from);
+                    let sent = self.clock.now();
+                    protocol::write(&mut output, &response)?;
+                    if let Reply::Start(start) = response {
+                        self.store.sent(start.key.attempt_id, sent)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    fn handle(&self, request: Request, received: crate::clock::Stamp) -> Result<Reply> {
+        match request {
+            Request::Status => Ok(Reply::Status { running: true }),
+            Request::RequestStart(start) => {
+                self.store
+                    .start(start.clone(), received, self.clock.now())?;
+                Ok(Reply::Start(Box::new(start)))
+            }
+            Request::Result(finish) => Ok(Reply::Ack(self.store.finish(finish)?)),
+            Request::AttemptShow { attempt_id } => Ok(Reply::Attempt {
+                record: Box::new(self.store.attempt(&attempt_id)?),
+            }),
+            _ => Err(Error::Invalid("invalid request on control channel".into())),
+        }
+    }
+}
+
+fn bind(path: &Path) -> Result<UnixListener> {
+    match UnixListener::bind(path) {
+        Ok(listener) => Ok(listener),
+        Err(e)
+            if e.kind() == ErrorKind::AddrInUse
+                && fs::symlink_metadata(path)?.file_type().is_socket() =>
+        {
+            match UnixStream::connect(path) {
+                Err(connect) if connect.kind() == ErrorKind::ConnectionRefused => {
+                    fs::remove_file(path)?;
+                    Ok(UnixListener::bind(path)?)
+                }
+                _ => Err(e.into()),
+            }
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) -> Result<()> {
+    create_state(state)?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(state.join("service.lock"))?;
+    lock.try_lock().map_err(|e| {
+        Error::Conflict(format!(
+            "service is already active or cannot lock state: {e}"
+        ))
+    })?;
+    let service = Service {
+        store: Store::open(state)?,
+        clock: Clock::linux()?,
+        socket: socket.into(),
+        closing: AtomicBool::new(false),
+        stops: Mutex::new(Vec::new()),
+    };
+    let listener = bind(socket)?;
+    fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
+    let clients = Mutex::new(BTreeMap::<u64, UnixStream>::new());
+    let run = std::thread::scope(|scope| -> Result<()> {
+        ready()?;
+        for (i, s) in listener.incoming().enumerate() {
+            let stream = s?;
+            if service.closing.load(Ordering::Acquire) {
+                break;
+            }
+            clients
+                .lock()
+                .unwrap()
+                .insert(i as u64, stream.try_clone()?);
+            let svc = &service;
+            let sessions = &clients;
+            scope.spawn(move || {
+                if let Err(error) = svc.connection(stream)
+                    && !matches!(&error, Error::Io(io) if matches!(io.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::UnexpectedEof))
+                {
+                    eprintln!("connection: {error}");
+                }
+                sessions.lock().unwrap().remove(&(i as u64));
+            });
+        }
+        for stream in clients.lock().unwrap().values() {
+            let _ = stream.shutdown(Shutdown::Read);
+        }
+        Ok(())
+    });
+    drop(listener);
+    fs::remove_file(socket)?;
+    let replies = service.stops.lock().unwrap().drain(..).collect::<Vec<_>>();
+    drop(service);
+    drop(lock);
+    for mut stream in replies {
+        let _ = protocol::write(&mut stream, &Reply::Stopped);
+    }
+    run
+}
+
+pub fn request(socket: &Path, req: &Request) -> Result<Reply> {
+    let mut stream = UnixStream::connect(socket)?;
+    protocol::write(&mut stream, req)?;
+    protocol::read(&mut BufReader::new(stream))?
+        .ok_or_else(|| Error::Io(ErrorKind::UnexpectedEof.into()))
+}
+pub fn download(socket: &Path, hash: String, path: &Path) -> Result<()> {
+    let mut stream = UnixStream::connect(socket)?;
+    protocol::write(
+        &mut stream,
+        &Request::ArtifactGet {
+            sha256: hash.clone(),
+        },
+    )?;
+    let mut reader = BufReader::new(stream);
+    match protocol::read(&mut reader)? {
+        Some(Reply::ArtifactData(meta)) if meta.sha256 == hash => {
+            let mut temp = tempfile::NamedTempFile::new_in(
+                path.parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new(".")),
+            )?;
+            use sha2::{Digest, Sha256};
+            let mut digest = Sha256::new();
+            let mut source = reader.take(meta.length);
+            let mut buf = [0; 65536];
+            loop {
+                let n = source.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                digest.update(&buf[..n]);
+                temp.write_all(&buf[..n])?;
+            }
+            if source.limit() != 0 || format!("{:x}", digest.finalize()) != hash {
+                return Err(Error::Conflict(
+                    "artifact transfer incomplete or corrupt".into(),
+                ));
+            }
+            temp.persist(path).map_err(|e| e.error)?;
+            Ok(())
+        }
+        Some(Reply::Error { message, .. }) => Err(Error::Missing(message)),
+        _ => Err(Error::Io(ErrorKind::InvalidData.into())),
+    }
+}
+pub fn log(state: &Path) -> Result<File> {
+    Ok(OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(state.join("service.log"))?)
+}

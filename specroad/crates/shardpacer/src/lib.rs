@@ -1,0 +1,34 @@
+pub mod adapter;
+pub mod artifacts;
+pub mod clock;
+pub mod domain;
+pub mod protocol;
+pub mod service;
+pub mod store;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{0}")]
+    Invalid(String),
+    #[error("conflict: {0}")]
+    Conflict(String),
+    #[error("not found: {0}")]
+    Missing(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Sql(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("database writer stopped")]
+    Closed,
+}
+impl Error {
+    pub fn code(&self) -> i32 {
+        match self {
+            Self::Invalid(_) | Self::Conflict(_) | Self::Missing(_) | Self::Json(_) => 2,
+            _ => 3,
+        }
+    }
+}
+pub type Result<T> = std::result::Result<T, Error>;

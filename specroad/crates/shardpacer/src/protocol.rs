@@ -1,0 +1,66 @@
+use crate::domain::*;
+use crate::{Error, Result};
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, Write};
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Request {
+    Status,
+    Stop,
+    RequestStart(Start),
+    Result(Finish),
+    AttemptShow { attempt_id: AttemptId },
+    ArtifactUpload(Artifact),
+    ArtifactGet { sha256: String },
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Reply {
+    Status {
+        running: bool,
+    },
+    Stopped,
+    Start(Box<Start>),
+    Ack(Ack),
+    Attempt {
+        record: Box<crate::store::AttemptRecord>,
+    },
+    ArtifactStored(Artifact),
+    ArtifactData(Artifact),
+    Error {
+        code: i32,
+        message: String,
+    },
+}
+impl From<Error> for Reply {
+    fn from(e: Error) -> Self {
+        Self::Error {
+            code: e.code(),
+            message: e.to_string(),
+        }
+    }
+}
+pub fn read<T: serde::de::DeserializeOwned>(reader: &mut impl BufRead) -> Result<Option<T>> {
+    let mut line = Vec::new();
+    if reader.read_until(b'\n', &mut line)? == 0 || line.last() != Some(&b'\n') {
+        return Ok(None);
+    }
+    let value: serde_json::Value = serde_json::from_slice(&line)?;
+    if value.get("version").and_then(|v| v.as_u64()) != Some(1) {
+        return Err(Error::Invalid("unsupported protocol version".into()));
+    }
+    Ok(Some(serde_json::from_value(value)?))
+}
+pub fn write<T: Serialize>(writer: &mut impl Write, body: &T) -> Result<()> {
+    #[derive(Serialize)]
+    struct Frame<'a, T> {
+        version: u8,
+        #[serde(flatten)]
+        body: &'a T,
+    }
+    serde_json::to_writer(&mut *writer, &Frame { version: 1, body })?;
+    writer.write_all(b"\n")?;
+    writer.flush()?;
+    Ok(())
+}
