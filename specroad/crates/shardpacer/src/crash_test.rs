@@ -167,7 +167,7 @@ fn counts(db: &Connection) -> Vec<i64> {
 }
 #[test]
 fn recovers_at_both_sides_of_commit_without_duplicate_results() {
-    for stage in ["before_commit", "after_commit"] {
+    for stage in ["before_commit", "commit_before_observation", "after_commit"] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let socket = root.join("socket");
@@ -184,7 +184,7 @@ fn recovers_at_both_sides_of_commit_without_duplicate_results() {
             Reply::Status { running: true }
         ));
         let db = Connection::open(root.join("shardpacer.sqlite3")).unwrap();
-        let committed = i64::from(stage == "after_commit");
+        let committed = i64::from(stage != "before_commit");
         assert_eq!(counts(&db), vec![committed; 4]);
         child.0.kill().unwrap();
         child.0.wait().unwrap();
@@ -217,6 +217,16 @@ fn recovers_at_both_sides_of_commit_without_duplicate_results() {
         assert_eq!(verified.ack.as_ref(), Some(&ack));
         assert_eq!(verified.result.as_ref(), Some(&finish));
         assert_eq!(covered_nanos(&finish.phases).unwrap(), 30);
+        if stage == "commit_before_observation" {
+            assert!(verified.result_durable.is_none());
+            assert_eq!(
+                verified.result_durable_missing_reason.as_deref(),
+                Some("commit_timestamp_unobserved")
+            );
+        } else {
+            assert!(verified.result_durable.is_some());
+            assert!(verified.result_durable_missing_reason.is_none());
+        }
         if committed == 1 {
             assert_eq!(observed.result_durable, verified.result_durable);
             assert_eq!(observed.ack, verified.ack);

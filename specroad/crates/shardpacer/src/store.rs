@@ -28,6 +28,8 @@ pub struct AttemptRecord {
     pub ready: Stamp,
     pub grant_sent: Option<Stamp>,
     pub result_durable: Option<Stamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_durable_missing_reason: Option<String>,
 }
 const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS test_proofs(test_id TEXT PRIMARY KEY,identity TEXT NOT NULL);
@@ -194,6 +196,8 @@ impl Store {
             ready: serde_json::from_str(&ready)?,
             grant_sent: sent.as_deref().map(serde_json::from_str).transpose()?,
             result: delivery.as_deref().map(serde_json::from_str).transpose()?,
+            result_durable_missing_reason: (delivery.is_some() && durable.is_none())
+                .then(|| "commit_timestamp_unobserved".to_owned()),
             result_durable: durable.as_deref().map(serde_json::from_str).transpose()?,
         })
     }
@@ -246,6 +250,8 @@ impl Store {
                 #[cfg(test)]
                 crate::crash_test::checkpoint("before_commit");
                 tx.commit()?;
+                #[cfg(test)]
+                crate::crash_test::checkpoint("commit_before_observation");
                 let durable = clock.now();
                 db.prepare_cached("UPDATE results SET durable=? WHERE attempt_id=?")?
                     .execute(params![json(&durable)?, a])?;

@@ -367,3 +367,41 @@ fn single_session_and_explicit_groups_cannot_be_started_as_individuals() {
         assert_eq!(action(&c, &start), "group_start_required");
     }
 }
+#[test]
+fn status_and_start_report_the_same_current_admission_reason() {
+    let c = Controller::new();
+    let ids = ["a".to_owned(), "b".into()];
+    let a = accepted(transmit(
+        &c.socket,
+        header("repo", None, 0),
+        &ids,
+        &ids,
+        "first",
+    ));
+    let b = accepted(transmit(
+        &c.socket,
+        header("repo", None, -1),
+        &ids,
+        &ids,
+        "second",
+    ));
+    let before = focus(&c);
+    for (id, generation, reason) in [
+        (&b, before.generation, Some("not_in_focus")),
+        (&a, before.generation + 1, Some("stale_generation")),
+        (&a, before.generation, None),
+    ] {
+        let Reply::Eligibility(status) = c.call(Request::Eligibility {
+            batch_id: id.clone(),
+            generation,
+        }) else {
+            panic!("no status")
+        };
+        assert_eq!(status.wait_reason.as_deref(), reason);
+        assert_eq!(status.generation, before.generation);
+        assert_eq!(
+            action(&c, &grant_for(&c, id, "a", "try", generation)),
+            reason.unwrap_or("start")
+        );
+    }
+}
