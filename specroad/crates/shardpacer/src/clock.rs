@@ -48,3 +48,26 @@ impl Interval {
         Ok(())
     }
 }
+
+/// Elapsed time covered by the intervals on one clock, with overlaps counted once.
+pub fn covered_nanos(intervals: &[Interval]) -> Result<u64> {
+    let Some(first) = intervals.first() else {
+        return Ok(0);
+    };
+    let mut spans = Vec::with_capacity(intervals.len());
+    for interval in intervals {
+        interval.validate()?;
+        if interval.start.domain != first.start.domain {
+            return Err(Error::Invalid("different clock domains".into()));
+        }
+        spans.push((interval.start.nanos, interval.end.nanos));
+    }
+    spans.sort_unstable();
+    let mut end = 0;
+    let mut elapsed = 0;
+    for (a, b) in spans {
+        elapsed += b.saturating_sub(a.max(end));
+        end = end.max(b);
+    }
+    Ok(elapsed)
+}

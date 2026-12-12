@@ -160,3 +160,120 @@ fn identity_follows_code_and_typed_parameters_across_submissions() {
         Reply::Error { .. }
     ));
 }
+
+#[test]
+fn fragmented_coalesced_unknown_and_unterminated_frames() {
+    let c = Controller::new();
+    let grant = start();
+    let mut full = vec![];
+    protocol::write(&mut full, &Request::RequestStart(grant.clone())).unwrap();
+    let mut incomplete = UnixStream::connect(&c.socket).unwrap();
+    incomplete.write_all(&full[..full.len() - 1]).unwrap();
+    incomplete.shutdown(std::net::Shutdown::Write).unwrap();
+    assert!(
+        protocol::read::<Reply>(&mut BufReader::new(incomplete))
+            .unwrap()
+            .is_none()
+    );
+    assert!(matches!(
+        c.call(Request::AttemptShow {
+            attempt_id: grant.key.attempt_id.clone()
+        }),
+        Reply::Error { .. }
+    ));
+    let mut socket = UnixStream::connect(&c.socket).unwrap();
+    let mut r = BufReader::new(socket.try_clone().unwrap());
+    let mut bad: Value = serde_json::from_slice(&full).unwrap();
+    bad["version"] = json!(2);
+    writeln!(socket, "{bad}").unwrap();
+    assert!(matches!(
+        protocol::read(&mut r).unwrap(),
+        Some(Reply::Error { .. })
+    ));
+    assert!(matches!(
+        c.call(Request::AttemptShow {
+            attempt_id: grant.key.attempt_id.clone()
+        }),
+        Reply::Error { .. }
+    ));
+    let half = full.len() / 2;
+    socket.write_all(&full[..half]).unwrap();
+    let mut packet = full[half..].to_vec();
+    protocol::write(&mut packet, &Request::Status).unwrap();
+    socket.write_all(&packet).unwrap();
+    assert!(matches!(protocol::read(&mut r).unwrap(),Some(Reply::Start(a)) if *a==grant));
+    assert!(matches!(
+        protocol::read(&mut r).unwrap(),
+        Some(Reply::Status { running: true })
+    ));
+}
+#[test]
+fn clock_domains_and_measurement_qualities_survive_reopen() {
+    use shardpacer::clock::{Interval, Stamp, covered_nanos};
+    let c = Controller::new();
+    let qualities = [
+        Runtime::Measured { nanos: 12 },
+        Runtime::Estimated {
+            nanos: 15,
+            reference_host: "h1".to_string().try_into().unwrap(),
+            reference_nanos: 10,
+            host_factor: 1.5,
+            sample_size: 4,
+            lower_bound_nanos: 9,
+        },
+        Runtime::Incomplete {
+            lower_bound_nanos: 8,
+        },
+    ];
+    let span = |a, b, domain: &str| Interval {
+        phase: "call".into(),
+        start: Stamp {
+            nanos: a,
+            domain: domain.into(),
+        },
+        end: Stamp {
+            nanos: b,
+            domain: domain.into(),
+        },
+    };
+    assert_eq!(
+        covered_nanos(&[span(20, 25, "x"), span(5, 15, "x"), span(10, 18, "x")]).unwrap(),
+        18
+    );
+    assert!(covered_nanos(&[span(2, 5, "x"), span(4, 6, "y")]).is_err());
+    let mut expected = vec![];
+    for (i, q) in qualities.into_iter().enumerate() {
+        let mut grant = start();
+        grant.key.attempt_id = format!("attempt-{i}").try_into().unwrap();
+        grant.required.clear();
+        assert!(matches!(
+            c.call(Request::RequestStart(grant.clone())),
+            Reply::Start(_)
+        ));
+        let f = Finish {
+            key: grant.key.clone(),
+            outcome: if i == 0 {
+                Outcome::Passed
+            } else {
+                Outcome::Aborted
+            },
+            reason: Some("cancelled".into()),
+            phase: Some("call".into()),
+            artifacts: Default::default(),
+            runtime: q,
+            phases: vec![span(5, 17, "runner/boot-x")],
+        };
+        assert!(matches!(c.call(Request::Result(f.clone())), Reply::Ack(_)));
+        expected.push(f);
+    }
+    c.cli(&["server", "stop"]);
+    c.cli(&["server", "start"]);
+    for f in expected {
+        let Reply::Attempt { record } = c.call(Request::AttemptShow {
+            attempt_id: f.key.attempt_id.clone(),
+        }) else {
+            panic!("missing")
+        };
+        assert_eq!(record.result, Some(f));
+    }
+}

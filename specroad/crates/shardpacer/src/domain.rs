@@ -165,3 +165,23 @@ pub struct Ack {
     pub key: AttemptKey,
     pub binding_sha256: String,
 }
+
+impl Runtime {
+    pub fn validate(&self) -> Result<()> {
+        if let Self::Estimated {
+            nanos,
+            host_factor,
+            sample_size,
+            lower_bound_nanos,
+            ..
+        } = self
+            && (!host_factor.is_finite()
+                || *host_factor <= 0.0
+                || *sample_size == 0
+                || lower_bound_nanos > nanos)
+        {
+            return Err(Error::Invalid("invalid estimate or missing sample".into()));
+        }
+        Ok(())
+    }
+}

@@ -173,6 +173,13 @@ impl Store {
                 "non-test outcome requires phase and reason".into(),
             ));
         }
+        finish.runtime.validate()?;
+        if finish.outcome == Outcome::Aborted && matches!(finish.runtime, Runtime::Measured { .. })
+        {
+            return Err(Error::Invalid(
+                "aborted test has no complete measured runtime".into(),
+            ));
+        }
         for interval in &finish.phases {
             interval.validate()?;
         }
@@ -214,10 +221,14 @@ impl Store {
                             a
                         ])?;
                 }
+                #[cfg(test)]
+                crate::crash_test::checkpoint("before_commit");
                 tx.commit()?;
                 let durable = clock.now();
                 db.prepare_cached("UPDATE results SET durable=? WHERE attempt_id=?")?
                     .execute(params![json(&durable)?, a])?;
+                #[cfg(test)]
+                crate::crash_test::checkpoint("after_commit");
             }
             Ok(Ack {
                 key: finish.key,

@@ -1,6 +1,8 @@
 pub mod adapter;
 pub mod artifacts;
 pub mod clock;
+#[cfg(test)]
+mod crash_test;
 pub mod domain;
 pub mod protocol;
 pub mod service;
