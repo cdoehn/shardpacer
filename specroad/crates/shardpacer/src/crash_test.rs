@@ -129,6 +129,7 @@ fn fixture(socket: &Path) -> (Start, Finish, Vec<u8>) {
         )]
         .into(),
         runtime: Runtime::Measured { nanos: 30 },
+        adapter_report: None,
         phases: vec![
             phase("setup", 20, 40),
             phase("capture", 30, 45),

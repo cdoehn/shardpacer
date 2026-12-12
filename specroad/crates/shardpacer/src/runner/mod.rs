@@ -1,8 +1,11 @@
 //! Runner control travels over an authenticated OpenSSH connection.
 pub mod agent;
+pub mod boundary;
 mod control;
+mod discovery;
 pub mod recovery;
 pub mod sandbox;
+mod session;
 pub mod transport;
 
 use crate::domain::{Ack, Artifact, AttemptKey, Finish, HostId, OccupancyId, Start};
@@ -21,6 +24,22 @@ pub struct Job {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Operation {
     Check,
+    Source {
+        snapshot: crate::domain::SnapshotId,
+        metadata_length: u64,
+        length: u64,
+    },
+    Collect {
+        job: Job,
+        collection_id: String,
+        snapshot: crate::domain::SnapshotId,
+        selectors: Vec<String>,
+        reserve: u64,
+        slots: u32,
+    },
+    Boundaries {
+        leader: AttemptKey,
+    },
     Disk {
         reserve: u64,
     },
@@ -32,6 +51,13 @@ pub enum Operation {
         job: Job,
         slots: u32,
         reserve: u64,
+    },
+    Unit {
+        grants: Vec<Start>,
+        job: Job,
+        slots: u32,
+        reserve: u64,
+        expected: crate::pytest::Environment,
     },
     Abort {
         key: AttemptKey,
@@ -57,6 +83,14 @@ pub enum Operation {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentReply {
+    Boundary(boundary::Event),
+    BoundariesEnded,
+    Omitted(crate::failfast::Omission),
+    SendSource,
+    Source {
+        path: PathBuf,
+    },
+    Collected(Box<crate::pytest::Collected>),
     Capacity {
         occupied: u32,
         free_bytes: u64,
@@ -73,6 +107,9 @@ pub enum AgentReply {
     },
     Revoked {
         key: AttemptKey,
+        occupancy: OccupancyId,
+    },
+    Confirmed {
         occupancy: OccupancyId,
     },
     Released {

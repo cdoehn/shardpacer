@@ -1,3 +1,5 @@
+mod collection;
+mod failfast;
 use shardpacer::protocol::{Reply, Request};
 use shardpacer::runner::Registration;
 use shardpacer::{batch, domain::*, service};

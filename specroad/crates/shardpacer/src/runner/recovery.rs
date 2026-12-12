@@ -76,7 +76,9 @@ pub fn observe(root: &Path, db: &Connection, key: &AttemptKey, wait: bool) -> Re
     if state != "running" || result.is_some() {
         return agent::inspect(db, key);
     }
-    let file = match File::open(agent::area(root, key).join("supervisor.lock")) {
+    let file = match File::open(
+        agent::area(root, &super::session::leader_key(db, key)?).join("supervisor.lock"),
+    ) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return agent::inspect(db, key),
         Err(e) => return Err(e.into()),
@@ -109,8 +111,8 @@ pub fn clean_acknowledged(root: &Path, db: &mut Connection, reserve: u64) -> Res
     }
     let cleanup = {
         let mut stmt = db.prepare(
-            "SELECT grant,ack,result FROM jobs JOIN cleanup_order USING(attempt)
-            WHERE phase IN ('cleanup','cleanup_failed') AND ack IS NOT NULL AND result IS NOT NULL
+            "SELECT grant,ack,coalesce(result,payload) FROM jobs JOIN cleanup_order USING(attempt) LEFT JOIN session_omissions USING(attempt)
+            WHERE phase IN ('cleanup','cleanup_failed') AND ack IS NOT NULL AND coalesce(result,payload) IS NOT NULL
             ORDER BY acknowledged,attempt",
         )?;
         stmt.query_map([], |r| {
@@ -184,10 +186,17 @@ pub(super) fn release(
     if own != occupancy.as_str() {
         return Err(Error::Conflict("stale occupancy".into()));
     }
-    let finish = result.ok_or_else(|| Error::Conflict("result_pending".into()))?;
-    if digest(&serde_json::to_vec(&finish)?) != ack.binding_sha256 {
+    let binding = if let Some(finish) = result {
+        digest(&serde_json::to_vec(&finish)?)
+    } else {
+        super::session::omission(&tx, &ack.key)?
+            .ok_or_else(|| Error::Conflict("result_pending".into()))?
+            .binding()?
+    };
+    if binding != ack.binding_sha256 {
         return Err(Error::Conflict("unconfirmed result binding".into()));
     }
+    let leader = super::session::leader_key(&tx, &ack.key)?;
     if phase != "released" {
         tx.execute(
             "UPDATE jobs SET phase='cleanup',ack=? WHERE attempt=?",
@@ -197,19 +206,34 @@ pub(super) fn release(
             "INSERT OR IGNORE INTO cleanup_order VALUES(?,unixepoch('subsec')*1000)",
             [ack.key.attempt_id.as_str()],
         )?;
-        tx.commit()?;
-        if let Err(e) = synced_removal(root, &ack.key) {
+    }
+    let outstanding: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM jobs WHERE (attempt=?1 OR leader=?1) AND ack IS NULL)",
+        [leader.attempt_id.as_str()],
+        |r| r.get(0),
+    )?;
+    tx.commit()?;
+    if outstanding {
+        if ack.key != leader {
+            synced_removal(root, &ack.key)?;
+        }
+        return Ok(AgentReply::Confirmed {
+            occupancy: occupancy.clone(),
+        });
+    }
+    for member in super::session::grants(db, leader.attempt_id.as_str())? {
+        if let Err(e) = synced_removal(root, &member.key) {
             db.execute(
                 "UPDATE jobs SET phase='cleanup_failed' WHERE attempt=? AND phase='cleanup'",
-                [ack.key.attempt_id.as_str()],
+                [member.key.attempt_id.as_str()],
             )?;
             return Err(Error::Conflict(format!("cleanup_failed: {e}")));
         }
-        db.execute(
-            "UPDATE jobs SET phase='released' WHERE attempt=? AND occupancy=? AND ack=?",
-            params![ack.key.attempt_id.as_str(), own, ack.binding_sha256],
-        )?;
     }
+    db.execute(
+        "UPDATE jobs SET phase='released' WHERE occupancy=? AND ack IS NOT NULL",
+        [occupancy.as_str()],
+    )?;
     Ok(AgentReply::Released {
         occupancy: occupancy.clone(),
     })

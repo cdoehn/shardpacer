@@ -189,6 +189,7 @@ fn focus_transcript_has_both_ties_replay_and_original_order() {
         outcome: Outcome::Passed,
         artifacts: Default::default(),
         runtime: Runtime::Measured { nanos: 12 },
+        adapter_report: None,
         phases: vec![],
         phase: None,
         reason: None,

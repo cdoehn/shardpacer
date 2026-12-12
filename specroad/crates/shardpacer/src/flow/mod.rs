@@ -1,0 +1,543 @@
+//! Admission and execution share the runner limit. Work is reconsidered on events.
+use crate::batch::{Submission, Upload};
+use crate::clock::{Clock, Stamp};
+use crate::domain::*;
+use crate::pytest::{Collected, Collection, Item};
+use crate::runner::{AgentReply, Job, transport::Runners};
+use crate::snapshot::{self, Snapshot};
+use crate::store::Store;
+use crate::{Error, Result, protocol::Reply};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::time::{Duration, Instant};
+pub(crate) const SCHEMA:&str="
+CREATE TABLE IF NOT EXISTS prepared_batches(batch_id TEXT PRIMARY KEY,program TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS prepared_units(batch_id TEXT,unit_no INTEGER,items TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'ready',reason TEXT,PRIMARY KEY(batch_id,unit_no));
+CREATE TABLE IF NOT EXISTS runner_parts(attempt TEXT PRIMARY KEY,leader TEXT NOT NULL,batch_id TEXT NOT NULL,unit_no INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS unit_attempts ON runner_parts(batch_id,unit_no);
+CREATE INDEX IF NOT EXISTS next_unit ON prepared_units(batch_id,state,unit_no);
+CREATE TABLE IF NOT EXISTS collection_queue(sequence INTEGER PRIMARY KEY, priority INTEGER);
+CREATE INDEX IF NOT EXISTS collection_order ON collection_queue(priority DESC, sequence);
+CREATE TABLE IF NOT EXISTS collection_slots(id TEXT PRIMARY KEY,host TEXT NOT NULL,slot TEXT NOT NULL,UNIQUE(host,slot));";
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Inquiry {
+    pub repo: PathBuf,
+    pub revision: String,
+    pub environment: String,
+    pub selection: Option<Vec<String>>,
+    pub priority: Option<i64>,
+    pub groups: Vec<Vec<String>>,
+    pub single_session: bool,
+    pub request_id: Option<String>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Program {
+    pub snapshot: SnapshotId,
+    pub python: PathBuf,
+    pub fingerprint: crate::pytest::Environment,
+    pub occurrence: String,
+}
+pub struct Prepared {
+    pub program: Program,
+    pub units: Vec<Vec<Item>>,
+    pub optional_sessions: BTreeSet<usize>,
+}
+struct Waiting {
+    query: Inquiry,
+    submitted: Stamp,
+    reply: mpsc::SyncSender<Result<Reply>>,
+}
+#[derive(Default)]
+struct Queue {
+    epoch: u64,
+    stopped: bool,
+    waiting: BTreeMap<i64, Waiting>,
+    busy: BTreeSet<(HostId, String)>,
+    units: BTreeSet<(BatchId, i64)>,
+    delays: BTreeMap<HostId, Instant>,
+}
+pub struct Engine {
+    pub runners: Arc<Runners>,
+    store: Store,
+    root: PathBuf,
+    clock: Clock,
+    queue: Mutex<Queue>,
+    wake: Condvar,
+}
+enum Task {
+    Discover(i64, Waiting),
+    Run {
+        batch: BatchId,
+        unit: i64,
+        data: Vec<Item>,
+        program: Program,
+        saved: Option<Vec<Start>>,
+    },
+}
+type Slot = (HostId, String);
+impl Engine {
+    pub fn new(
+        state: &Path,
+        store: Store,
+        runners: Arc<Runners>,
+        clock: Clock,
+    ) -> Result<Arc<Self>> {
+        let root = state.join("snapshots");
+        std::fs::create_dir_all(&root)?;
+        store.write(|db| {
+            db.execute_batch(SCHEMA)?;
+            db.execute_batch("DELETE FROM collection_slots; DELETE FROM collection_queue;
+                UPDATE prepared_units SET state=CASE WHEN EXISTS(SELECT 1 FROM runner_parts p WHERE p.batch_id=prepared_units.batch_id AND p.unit_no=prepared_units.unit_no) THEN 'resume' ELSE 'ready' END WHERE state='dispatching';
+                UPDATE prepared_units SET state='resume' WHERE state='blocked' AND EXISTS(SELECT 1 FROM runner_parts p JOIN runner_bookings b ON b.attempt=p.leader WHERE p.batch_id=prepared_units.batch_id AND p.unit_no=prepared_units.unit_no AND b.active);")?;
+            Ok(())
+        })?;
+        Ok(Arc::new(Self {
+            runners,
+            store,
+            root,
+            clock,
+            queue: Mutex::default(),
+            wake: Condvar::new(),
+        }))
+    }
+    pub fn notify(&self) {
+        let mut q = self.queue.lock().unwrap();
+        q.epoch = q.epoch.wrapping_add(1);
+        self.wake.notify_all()
+    }
+    pub fn stop(&self) {
+        let mut q = self.queue.lock().unwrap();
+        q.stopped = true;
+        self.store.stop_waiters();
+        q.waiting.clear();
+        self.wake.notify_all()
+    }
+    pub fn inquire(&self, query: Inquiry, received: Stamp) -> Result<Reply> {
+        if query.priority.is_some() && query.request_id.is_some() {
+            let mut original = header(&query);
+            original.source = snapshot::source(&query.repo)?;
+            if let Some(batch_id) = self
+                .store
+                .original_submission(&original, &requested(&query))?
+            {
+                return Ok(Reply::Accepted { batch_id });
+            }
+        }
+        let id = self.store.next_sequence();
+        let (tx, rx) = mpsc::sync_channel(1);
+        {
+            let mut q = self.queue.lock().unwrap();
+            if q.stopped {
+                return Err(Error::Closed);
+            }
+            let priority = query.priority;
+            self.store.write(move |db| {
+                db.execute(
+                    "INSERT INTO collection_queue VALUES(?,?)",
+                    params![id, priority],
+                )?;
+                Ok(())
+            })?;
+            q.waiting.insert(
+                id,
+                Waiting {
+                    query,
+                    submitted: received,
+                    reply: tx,
+                },
+            );
+            q.epoch = q.epoch.wrapping_add(1);
+            self.wake.notify_all();
+        }
+        rx.recv().map_err(|_| Error::Closed)?
+    }
+    pub fn run(self: Arc<Self>) {
+        let mut observed = None;
+        loop {
+            let mut q = self.queue.lock().unwrap();
+            while !q.stopped && observed == Some(q.epoch) {
+                let deadline = q.delays.values().min().copied();
+                if let Some(at) = deadline {
+                    let left = at.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        q.delays.retain(|_, t| *t > Instant::now());
+                        break;
+                    }
+                    q = self.wake.wait_timeout(q, left).unwrap().0;
+                } else {
+                    q = self.wake.wait(q).unwrap();
+                }
+            }
+            if q.stopped {
+                return;
+            }
+            observed = Some(q.epoch);
+            let decision = self.next(&mut q);
+            drop(q);
+            match decision {
+                Ok(Some((slot, task))) => {
+                    let engine = self.clone();
+                    std::thread::spawn(move || engine.work(slot, task));
+                    observed = None;
+                }
+                Ok(None) => (),
+                Err(e) => eprintln!("dispatch: {e}"),
+            }
+        }
+    }
+    fn next(&self, q: &mut Queue) -> Result<Option<(Slot, Task)>> {
+        let db = self.store.read()?;
+        // A live booking keeps its slot across a controller restart. Reattach to the same
+        // supervisor even when all physical slots are occupied.
+        let mut resume=db.prepare("SELECT u.batch_id,u.unit_no,p.program,b.host,b.slot,b.attempt FROM prepared_units u JOIN prepared_batches p USING(batch_id) JOIN runner_parts m ON m.batch_id=u.batch_id AND m.unit_no=u.unit_no AND m.attempt=m.leader JOIN runner_bookings b ON b.attempt=m.leader WHERE u.state='resume' ORDER BY b.active DESC,b.rowid DESC")?;
+        let rows = resume.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, unit, raw, host, worker, leader) = row?;
+            let batch = BatchId::try_from(id.clone())?;
+            let slot = (HostId::try_from(host)?, worker);
+            if q.delays.contains_key(&slot.0)
+                || q.busy.contains(&slot)
+                || q.units.contains(&(batch.clone(), unit))
+            {
+                continue;
+            }
+            let mut query=db.prepare("SELECT a.start FROM runner_parts m JOIN attempts a ON a.attempt_id=m.attempt WHERE m.leader=? ORDER BY a.rowid")?;
+            let saved = query
+                .query_map([leader], |r| r.get::<_, String>(0))?
+                .map(|s| Ok(serde_json::from_str(&s?)?))
+                .collect::<Result<Vec<Start>>>()?;
+            let program = serde_json::from_str(&raw)?;
+            self.store.write(move|db|{db.execute("UPDATE prepared_units SET state='dispatching' WHERE batch_id=? AND unit_no=? AND state='resume'",params![id,unit])?;Ok(())})?;
+            q.busy.insert(slot.clone());
+            q.units.insert((batch.clone(), unit));
+            return Ok(Some((
+                slot,
+                Task::Run {
+                    batch,
+                    unit,
+                    data: Vec::new(),
+                    program,
+                    saved: Some(saved),
+                },
+            )));
+        }
+        let hosts = self.runners.list()?;
+        let slots: Vec<_> = hosts
+            .into_iter()
+            .filter(|h| h.status == "ready" && h.free_slots > 0 && !q.delays.contains_key(&h.host))
+            .collect();
+        let mut free = None;
+        for host in slots {
+            let live: u32 = q.busy.iter().filter(|(h, _)| h == &host.host).count() as u32;
+            if live >= host.slots {
+                continue;
+            }
+            let mut stmt=db.prepare("SELECT slot FROM runner_bookings WHERE host=? AND active=1 UNION SELECT slot FROM collection_slots WHERE host=?1")?;
+            let used = stmt
+                .query_map([host.host.as_str()], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+            if let Some(id) = (1..=host.slots)
+                .map(|i| format!("worker-{i}"))
+                .find(|s| !used.contains(s) && !q.busy.contains(&(host.host.clone(), s.clone())))
+            {
+                free = Some((host.host, id));
+                break;
+            }
+        }
+        let Some(slot) = free else { return Ok(None) };
+        let next= db.query_row("SELECT b.batch_id,b.priority,u.unit_no,u.items,p.program FROM queue_focus q JOIN batches b ON b.batch_id=q.batch_id JOIN prepared_batches p ON p.batch_id=b.batch_id JOIN prepared_units u ON u.batch_id=b.batch_id WHERE u.state='ready' ORDER BY u.unit_no LIMIT 1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?))).optional()?;
+        let pending=db.query_row("SELECT sequence,priority FROM collection_queue ORDER BY priority DESC,sequence LIMIT 1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?))).optional()?;
+        let take_run = next.as_ref().is_some_and(|(_, rank, _, _, _)| {
+            pending.and_then(|(_, p)| p).is_none_or(|p| *rank >= p)
+        });
+        let task = if take_run {
+            let (id, _, unit, items, raw) = next.unwrap();
+            let batch: BatchId = id.clone().try_into()?;
+            if q.units.contains(&(batch.clone(), unit)) {
+                return Ok(None);
+            }
+            let data = serde_json::from_str(&items)?;
+            let program = serde_json::from_str(&raw)?;
+            let claimed=self.store.write(move|db|Ok(db.execute("UPDATE prepared_units SET state='dispatching' WHERE batch_id=? AND unit_no=? AND state='ready'",params![id,unit])?))?;
+            if claimed == 0 {
+                q.epoch = q.epoch.wrapping_add(1);
+                return Ok(None);
+            }
+
+            q.units.insert((batch.clone(), unit));
+            Task::Run {
+                batch,
+                unit,
+                data,
+                program,
+                saved: None,
+            }
+        } else if let Some((id, _)) = pending {
+            self.store.write(move |db| {
+                db.execute("DELETE FROM collection_queue WHERE sequence=?", [id])?;
+                Ok(())
+            })?;
+            Task::Discover(id, q.waiting.remove(&id).ok_or(Error::Closed)?)
+        } else {
+            return Ok(None);
+        };
+        q.busy.insert(slot.clone());
+        Ok(Some((slot, task)))
+    }
+    fn work(self: Arc<Self>, slot: Slot, task: Task) {
+        let mut retry = false;
+        match task {
+            Task::Discover(id, w) => {
+                let response = self.discover(&slot, id, &w);
+                let _ = w.reply.send(response);
+            }
+            Task::Run {
+                batch,
+                unit,
+                data,
+                program,
+                saved,
+            } => {
+                let result = match saved {
+                    Some(grants) => self.collect_results(
+                        &grants,
+                        grants.len() > 1 || program.fingerprint.maxfail > 0,
+                    ),
+                    None => self.execute(&slot, &batch, unit, &data, &program),
+                };
+                let mut status = if result.is_ok() { "done" } else { "blocked" };
+                let reason = result.err().map(|e| e.to_string());
+                if reason.as_deref().is_some_and(|s| {
+                    [
+                        "stale_generation",
+                        "not_in_focus",
+                        "slot_limit",
+                        "disk_reserve",
+                        "ssh_retry_pending",
+                        "runner_draining",
+                        "runner_capacity_or_draining",
+                    ]
+                    .iter()
+                    .any(|r| s.contains(r))
+                }) {
+                    status = "ready";
+                    retry = true;
+                }
+                if reason.is_some() && self.store.read().and_then(|db|Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM runner_parts p JOIN runner_bookings b ON b.attempt=p.leader WHERE p.batch_id=? AND p.unit_no=? AND b.active=1)",params![batch.as_str(),unit],|r|r.get::<_,bool>(0))?)).unwrap_or(false){
+                    status="resume";retry=true;
+                }
+                let b = batch.as_str().to_owned();
+                if let Err(e) = self.store.write(move |db| {
+                    db.execute(
+                        "UPDATE prepared_units SET state=?,reason=? WHERE batch_id=? AND unit_no=? AND state='dispatching'",
+                        params![status, reason, b, unit],
+                    )?;
+                    Ok(())
+                }) {
+                    eprintln!("unit state: {e}")
+                };
+                self.queue.lock().unwrap().units.remove(&(batch, unit));
+            }
+        }
+        let mut q = self.queue.lock().unwrap();
+        q.busy.remove(&slot);
+        if retry {
+            q.delays
+                .insert(slot.0, Instant::now() + Duration::from_secs(1));
+        }
+        q.epoch = q.epoch.wrapping_add(1);
+        self.wake.notify_all();
+    }
+    fn discover(&self, slot: &Slot, seq: i64, w: &Waiting) -> Result<Reply> {
+        let q = &w.query;
+        let id = format!("c-{seq}-{}", w.submitted.nanos);
+        let mut b = header(q);
+        b.source = snapshot::source(&q.repo)?;
+        if q.priority.is_some()
+            && let Some(id) = self.store.original_submission(&b, &requested(q))?
+        {
+            return Ok(Reply::Accepted { batch_id: id });
+        }
+        let (key, host, worker) = (id.clone(), slot.0.as_str().to_owned(), slot.1.clone());
+        self.store.write(move |db| {
+            db.execute(
+                "INSERT INTO collection_slots VALUES(?,?,?)",
+                params![key, host, worker],
+            )?;
+            Ok(())
+        })?;
+        let result = (|| -> Result<Reply> {
+            let snapshot = snapshot::capture(&self.root, &q.repo, &q.revision)?;
+            let checkout = self.runners.prepare(&slot.0, &snapshot, &self.root)?;
+            let python = PathBuf::from(&q.environment);
+            let job = Job {
+                checkout,
+                python: python.clone(),
+            };
+            let result = self.runners.collect(
+                &slot.0,
+                job,
+                id.clone(),
+                snapshot.id.clone(),
+                q.selection.clone().unwrap_or_default(),
+            )?;
+            let col = match result {
+                Collected::Failed(e) => {
+                    return Ok(Reply::CollectionFailed {
+                        code: 2,
+                        collection_id: e.collection_id,
+                        snapshot: e.snapshot_id,
+                        origin: e.origin,
+                        diagnosis: e.diagnostic,
+                    });
+                }
+                Collected::Ready(c) => c,
+            };
+            let Some(_) = q.priority else {
+                return Ok(Reply::Listed {
+                    selectors: col.items.into_iter().map(|i| i.nodeid).collect(),
+                });
+            };
+            let selected = select(&col, q.selection.as_deref())?;
+            let separate = crate::pytest::units(&selected, &q.groups, q.single_session)?;
+            let single_slot = self
+                .runners
+                .list()?
+                .iter()
+                .filter(|h| h.status == "ready")
+                .map(|h| u64::from(h.slots))
+                .sum::<u64>()
+                == 1;
+            let (units, optional_sessions) = crate::pytest::compatible_pairs(
+                separate,
+                single_slot && !q.single_session && q.groups.is_empty(),
+            );
+            let resolved = selected.iter().map(|i| i.nodeid.clone()).collect();
+            let upload = Upload {
+                sequence: seq,
+                header: b,
+                requested: requested(q),
+                resolved,
+                received: w.submitted.clone(),
+            };
+            let program = Program {
+                snapshot: snapshot.id.clone(),
+                python,
+                fingerprint: col.environment,
+                occurrence: id.clone(),
+            };
+            let batch = self.store.accept_prepared(
+                upload,
+                snapshot.id,
+                Some(Prepared {
+                    program,
+                    units,
+                    optional_sessions,
+                }),
+            )?;
+            Ok(Reply::Accepted { batch_id: batch })
+        })();
+        self.store.write(move |db| {
+            db.execute("DELETE FROM collection_slots WHERE id=?", [id])?;
+            Ok(())
+        })?;
+        result
+    }
+    fn execute(
+        &self,
+        slot: &Slot,
+        batch: &BatchId,
+        unit: i64,
+        data: &[Item],
+        program: &Program,
+    ) -> Result<()> {
+        let snapshot: Snapshot = serde_json::from_reader(std::fs::File::open(
+            self.root.join(program.snapshot.as_str()).join("manifest"),
+        )?)?;
+        snapshot.check()?;
+        let checkout = self.runners.prepare(&slot.0, &snapshot, &self.root)?;
+        let adapter = crate::pytest::execution::AssignedPytest {
+            items: data,
+            batch: self.store.batch(batch)?,
+            program,
+            unit,
+            slot,
+            clock: &self.clock,
+            generation: self.store.focus()?.generation,
+            checkout,
+            runners: &self.runners,
+            manifest: snapshot.identity_manifest(),
+        };
+        use crate::adapter::TestAdapter;
+        let selectors = data
+            .iter()
+            .map(|item| item.nodeid.clone())
+            .collect::<Vec<_>>();
+        let mut units = adapter.resolve(&selectors)?;
+        let selected = units
+            .pop()
+            .ok_or_else(|| Error::Invalid("empty execution unit".into()))?;
+        adapter.execute(&selected, &mut |finish| self.report(finish))
+    }
+    fn report(&self, finish: Finish) -> Result<()> {
+        let start = self.store.attempt(&finish.key.attempt_id)?.start;
+        self.runners.complete_observation(
+            &start,
+            AgentReply::Attempt {
+                state: "finished".into(),
+                result: Some(Box::new(finish)),
+            },
+        )?;
+        Ok(())
+    }
+    fn collect_results(&self, grants: &[Start], boundaries: bool) -> Result<()> {
+        crate::pytest::execution::collect_results(
+            &self.runners,
+            grants,
+            boundaries,
+            &mut |finish| self.report(finish),
+        )
+    }
+}
+fn header(q: &Inquiry) -> Submission {
+    Submission {
+        source: q.repo.to_string_lossy().to_string(),
+        snapshot: q.revision.clone(),
+        environment: q.environment.clone(),
+        priority: q.priority.unwrap_or(0),
+        request_id: q.request_id.clone(),
+        groups: q.groups.clone(),
+        single_session: q.single_session,
+    }
+}
+fn requested(q: &Inquiry) -> Vec<String> {
+    q.selection.clone().unwrap_or_else(|| vec!["--all".into()])
+}
+fn select(col: &Collection, selected: Option<&[String]>) -> Result<Vec<Item>> {
+    let Some(wanted) = selected else {
+        return Ok(col.items.clone());
+    };
+    let names: BTreeSet<_> = wanted.iter().map(String::as_str).collect();
+    let items: Vec<_> = col
+        .items
+        .iter()
+        .filter(|i| names.contains(i.nodeid.as_str()))
+        .cloned()
+        .collect();
+    if items.is_empty() || items.len() != names.len() {
+        return Err(Error::Invalid("empty or unknown pytest selection".into()));
+    }
+    Ok(items)
+}

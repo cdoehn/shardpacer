@@ -1,3 +1,4 @@
+mod submission;
 use clap::{Parser, Subcommand};
 use shardpacer::protocol::{Reply, Request};
 use shardpacer::{Error, Result, service};
@@ -34,13 +35,22 @@ enum Action {
     #[command(hide = true)]
     RunnerProbe,
     #[command(hide = true)]
-    RunnerExec { python: PathBuf, selector: String },
+    RunnerExec {
+        python: PathBuf,
+        #[arg(required=true,num_args=1..)]
+        selectors: Vec<String>,
+    },
     /// Start, inspect or stop the controller.
     Server {
         #[command(subcommand)]
         command: Server,
     },
-    /// Inspect a batch or change its priority.
+    /// Discover tests with the configured runner environment.
+    Test {
+        #[command(subcommand)]
+        command: submission::Test,
+    },
+    /// Submit or inspect a batch and change its priority.
     Batch {
         #[command(subcommand)]
         command: BatchCommand,
@@ -100,6 +110,16 @@ enum Server {
 }
 #[derive(Subcommand)]
 enum BatchCommand {
+    /// Show each selected test, its status and any omission reason.
+    Tests {
+        batch: String,
+    },
+    /// Wait for the durable batch result and return its exit code.
+    Wait {
+        batch: String,
+    },
+    /// Submit a complete test selection for asynchronous execution.
+    Submit(submission::Submit),
     Show {
         batch: String,
     },
@@ -168,8 +188,8 @@ fn run(cli: Cli) -> Result<i32> {
             shardpacer::runner::agent::supervise(&state, &attempt)?;
             return Ok(0);
         }
-        Action::RunnerExec { python, selector } => {
-            shardpacer::runner::agent::exec_pytest(&python, &selector)?;
+        Action::RunnerExec { python, selectors } => {
+            shardpacer::runner::agent::exec_pytest(&python, &selectors)?;
             return Ok(0);
         }
         Action::RunnerProbe => {
@@ -232,6 +252,28 @@ fn run(cli: Cli) -> Result<i32> {
         Action::Server {
             command: Server::Stop,
         } => service::request(&socket, &Request::Stop)?,
+        Action::Test {
+            command: submission::Test::List(source),
+        } => service::request(&socket, &Request::Inquire(source.query()?))?,
+        Action::Batch {
+            command: BatchCommand::Submit(submit),
+        } => service::request(&socket, &Request::Inquire(submit.query()?))?,
+        Action::Batch {
+            command: BatchCommand::Tests { batch },
+        } => service::request(
+            &socket,
+            &Request::BatchTests {
+                batch_id: batch.try_into()?,
+            },
+        )?,
+        Action::Batch {
+            command: BatchCommand::Wait { batch },
+        } => service::request(
+            &socket,
+            &Request::BatchWait {
+                batch_id: batch.try_into()?,
+            },
+        )?,
         Action::Batch {
             command: BatchCommand::Show { batch },
         } => service::request(
@@ -265,7 +307,8 @@ fn run(cli: Cli) -> Result<i32> {
         }
     };
     let code = match &reply {
-        Reply::Error { code, .. } => *code,
+        Reply::BatchFinished { exit_code, .. } => *exit_code,
+        Reply::Error { code, .. } | Reply::CollectionFailed { code, .. } => *code,
         _ => 0,
     };
     if cli.json {
@@ -277,6 +320,19 @@ fn run(cli: Cli) -> Result<i32> {
     } else {
         match &reply {
             Reply::Status { running: true } => println!("running"),
+            Reply::Accepted { batch_id } => println!("{}", batch_id.as_str()),
+            Reply::Listed { selectors } => {
+                for id in selectors {
+                    println!("{id}");
+                }
+            }
+            Reply::CollectionFailed {
+                collection_id,
+                snapshot,
+                origin,
+                diagnosis,
+                ..
+            } => eprintln!("{collection_id:?} [{snapshot:?}] {origin}: {diagnosis}"),
             Reply::Stopped => println!("stopped"),
             Reply::Error { message, .. } => eprintln!("{message}"),
             _ => println!("{}", serde_json::to_string_pretty(&reply)?),

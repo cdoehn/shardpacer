@@ -113,18 +113,50 @@ pub fn bind_interpreter(cmd: &mut Command, python: &Path) -> Result<()> {
             "registered Python interpreter missing".into(),
         ));
     }
-    // Preserve the venv invocation path and, for symlinked installations, its base runtime.
+    // A venv can point at a version alias which itself names the base installation.
+    // Python needs both the invocation prefix (pyvenv.cfg) and the target's stdlib.
     let actual = fs::canonicalize(python)?;
-    for exe in [python, actual.as_path()] {
-        let prefix = exe
+    let mut paths = std::collections::BTreeSet::from([actual]);
+    let mut path = python.to_owned();
+    loop {
+        if !paths.insert(path.clone()) {
+            break;
+        }
+        if !fs::symlink_metadata(&path)?.is_symlink() {
+            break;
+        }
+        let target = fs::read_link(&path)?;
+        path = path.parent().unwrap().join(target);
+    }
+    let mut mounted = std::collections::BTreeSet::new();
+    for exe in paths {
+        let bin = exe
             .parent()
-            .and_then(Path::parent)
+            .ok_or_else(|| Error::Invalid("invalid Python installation path".into()))?;
+        let prefix = bin
+            .parent()
             .ok_or_else(|| Error::Invalid("invalid Python installation prefix".into()))?;
         if prefix == Path::new("/") {
             return Err(Error::Invalid("invalid Python installation prefix".into()));
         }
-        if !prefix.starts_with("/usr") {
-            cmd.arg("--ro-bind").arg(prefix).arg(prefix);
+        if prefix.starts_with("/usr") {
+            continue;
+        }
+        let runtime = prefix.join("lib");
+        let has_stdlib = runtime.is_dir()
+            && fs::read_dir(runtime)?.filter_map(|e| e.ok()).any(|e| {
+                e.file_name().to_string_lossy().starts_with("python")
+                    && e.path().join("os.py").is_file()
+            });
+        let target = if prefix.join("pyvenv.cfg").is_file() || has_stdlib {
+            prefix
+        } else {
+            &exe
+        };
+        if mounted.insert(target.to_owned()) {
+            cmd.arg("--ro-bind")
+                .arg(fs::canonicalize(target)?)
+                .arg(target);
         }
     }
     Ok(())

@@ -1,0 +1,398 @@
+//! The native plugin observes the repository's ordinary pytest session.
+mod compatible;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::{PyAny, PyDict, PyModule, PyTuple};
+use serde_json::{Value, json};
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::sync::{Mutex, OnceLock};
+
+fn message(mut event: Value) -> PyResult<()> {
+    static FILE: OnceLock<Mutex<File>> = OnceLock::new();
+    event["version"] = 1.into();
+    if FILE.get().is_none() {
+        let path = std::env::var_os("SHARDPACER_EVENT_FILE")
+            .ok_or_else(|| PyValueError::new_err("missing runner event stream"))?;
+        let file = OpenOptions::new().append(true).open(path)?;
+        let _ = FILE.set(Mutex::new(file));
+    }
+    let mut line = serde_json::to_vec(&event).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    line.push(b'\n');
+    FILE.get()
+        .unwrap()
+        .lock()
+        .map_err(|_| PyRuntimeError::new_err("closed event stream"))?
+        .write_all(&line)?;
+    Ok(())
+}
+enum Permission {
+    Allowed,
+    Stopped,
+    Deferred,
+}
+fn failure_limit(config: &Bound<'_, PyAny>) -> PyResult<i64> {
+    Ok(config
+        .call_method1("getoption", ("maxfail",))?
+        .extract::<Option<i64>>()?
+        .unwrap_or_default()
+        .max(0))
+}
+fn boundary(notice: Value) -> PyResult<Permission> {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixStream;
+    let Some(address) = std::env::var_os("SHARDPACER_BOUNDARY_SOCKET") else {
+        return Ok(Permission::Allowed);
+    };
+    let mut socket = UnixStream::connect(address)?;
+    let mut notice = notice;
+    notice["version"] = 1.into();
+    serde_json::to_writer(&mut socket, &notice)
+        .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    socket.write_all(b"\n")?;
+    let mut line = String::new();
+    BufReader::new(socket).read_line(&mut line)?;
+    let reply: Value =
+        serde_json::from_str(&line).map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    if !line.ends_with('\n') || reply["version"] != 1 || reply["type"] != "boundary_decision" {
+        return Err(PyRuntimeError::new_err("invalid test-start decision"));
+    }
+    match reply["allow"].as_bool() {
+        Some(true) => Ok(Permission::Allowed),
+        Some(false) if reply["deferred"] == true => Ok(Permission::Deferred),
+        Some(false) => Ok(Permission::Stopped),
+        None => Err(PyRuntimeError::new_err("missing test-start decision")),
+    }
+}
+// A stop can arrive after pytest retained a shared fixture for its planned next item.
+// Finish that real fixture through pytest and attach any teardown error to the last test.
+fn drain_shared_fixture(py: Python<'_>, native: &Bound<'_, PyModule>) -> PyResult<()> {
+    let last = native.getattr("_last_item")?;
+    if last.is_none() {
+        return Ok(());
+    }
+    let setup = native.getattr("_session")?.getattr("_setupstate")?;
+    if !setup.getattr("stack")?.is_truthy()? {
+        return Ok(());
+    }
+    let call = py
+        .import("functools")?
+        .call_method1("partial", (setup.getattr("teardown_exact")?, py.None()))?;
+    let info = py
+        .import("_pytest.runner")?
+        .getattr("CallInfo")?
+        .call_method1("from_call", (call, "teardown"))?;
+    if !info.getattr("excinfo")?.is_none() {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("item", &last)?;
+        kwargs.set_item("call", info)?;
+        let hooks = last.getattr("ihook")?;
+        let report = hooks.call_method("pytest_runtest_makereport", (), Some(&kwargs))?;
+        let args = PyDict::new(py);
+        args.set_item("report", report)?;
+        hooks.call_method("pytest_runtest_logreport", (), Some(&args))?;
+    }
+    Ok(())
+}
+fn text(o: &Bound<'_, PyAny>) -> PyResult<String> {
+    o.str()?.extract()
+}
+fn attr(o: &Bound<'_, PyAny>, key: &str) -> PyResult<String> {
+    text(&o.getattr(key)?)
+}
+fn typed(o: &Bound<'_, PyAny>, depth: usize) -> PyResult<Value> {
+    let name = o.get_type().name()?.to_string();
+    let module = attr(&o.get_type(), "__module__")?;
+    let value = if module != "builtins" || depth > 16 {
+        Value::Null
+    } else {
+        match name.as_str() {
+            "NoneType" => return Ok(json!({"kind":"none","value":null})),
+            "bool" => json!(o.extract::<bool>()?),
+            "int" | "str" => json!(text(o)?),
+            "float" => json!(o.call_method0("hex")?.extract::<String>()?),
+            "bytes" => json!(o.call_method0("hex")?.extract::<String>()?),
+            "tuple" | "list" => {
+                let mut values = Vec::new();
+                for child in o.try_iter()? {
+                    values.push(typed(&child?, depth + 1)?)
+                }
+                if values
+                    .iter()
+                    .any(|v| v.get("kind") == Some(&json!("opaque")))
+                {
+                    Value::Null
+                } else {
+                    json!(values)
+                }
+            }
+            _ => Value::Null,
+        }
+    };
+    if value.is_null() {
+        return Ok(json!({"kind":"opaque","value":null}));
+    }
+    Ok(json!({"kind":name,"value":value}))
+}
+fn item_event(item: &Bound<'_, PyAny>) -> PyResult<Value> {
+    let node = attr(item, "nodeid")?;
+    let mut params = serde_json::Map::new();
+    if let Ok(call) = item.getattr("callspec") {
+        for (k, v) in call.getattr("params")?.cast::<PyDict>()?.iter() {
+            params.insert(text(&k)?, typed(&v, 0)?);
+        }
+    }
+    let logical = if let Ok(name) = item.getattr("originalname")
+        && !name.is_none()
+    {
+        format!(
+            "{}::{}",
+            attr(&item.getattr("parent")?, "nodeid")?,
+            text(&name)?
+        )
+    } else {
+        node.clone()
+    };
+    Ok(
+        json!({"type":"item","nodeid":node,"logical_path":logical,"parameters":params,"compatible_module":compatible::module(item)}),
+    )
+}
+fn report_event(report: &Bound<'_, PyAny>) -> PyResult<Value> {
+    let phase = attr(report, "when")?;
+    let mut v = json!({"type":"report","nodeid":attr(report,"nodeid")?,"when":phase,
+                       "outcome":attr(report,"outcome")?,"monotonic_ns":report.py().import("time")?.call_method0("monotonic_ns")?.extract::<u64>()?,"duration":report.getattr("duration")?.extract::<f64>()?});
+    if let Ok(o) = report.getattr("wasxfail") {
+        v["wasxfail"] = text(&o)?.into();
+    }
+    let repr = report.getattr("longrepr")?;
+    if !repr.is_none() {
+        v["details"] = text(&repr)?.into();
+    }
+    if let Ok(context) = report.getattr("context") {
+        let mut args = serde_json::Map::new();
+        for (key, value) in context.getattr("kwargs")?.cast::<PyDict>()?.iter() {
+            args.insert(text(&key)?, typed(&value, 0)?);
+        }
+        let msg = context.getattr("msg")?;
+        v["subtest"] = json!({"msg":if msg.is_none(){None}else{Some(text(&msg)?)},"kwargs":args});
+    }
+    let sections = report
+        .getattr("sections")?
+        .extract::<Vec<(String, String)>>()?;
+    if !sections.is_empty() {
+        v["sections"] = json!(sections);
+    }
+    Ok(v)
+}
+
+// Python's normal wrapper protocol lets pluggy discover the installed hookspec's argument
+// names on both inspect.signature-based and __code__-based versions. The actual calls are Rust.
+#[pyclass]
+struct NativeHook {
+    name: String,
+    signature: Py<PyAny>,
+}
+#[pymethods]
+impl NativeHook {
+    fn __get__(
+        slf: Py<Self>,
+        _obj: Option<&Bound<'_, PyAny>>,
+        _ty: Option<&Bound<'_, PyAny>>,
+    ) -> Py<Self> {
+        slf
+    }
+    #[getter]
+    fn __wrapped__(&self, py: Python<'_>) -> Py<PyAny> {
+        self.signature.clone_ref(py)
+    }
+    #[getter]
+    fn __name__(&self) -> &str {
+        &self.name
+    }
+    #[pyo3(signature=(*args))]
+    fn __call__(&self, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let obj = args.get_item(0)?;
+        match self.name.as_str() {
+            "pytest_sessionstart" => {
+                let py = args.py();
+                let sys = py.import("sys")?;
+                let version: (u8, u8, u8) = sys
+                    .getattr("version_info")?
+                    .get_item(pyo3::types::PySlice::new(py, 0, 3, 1))?
+                    .extract()?;
+                let pytest = py
+                    .import("pytest")?
+                    .getattr("__version__")?
+                    .extract::<String>()?;
+                let maxfail = failure_limit(&obj.getattr("config")?)?;
+                let native = py.import("_shardpacer_pytest")?;
+                native.setattr("_session", &obj)?;
+                native.setattr("_reported", 0)?;
+                native.setattr("_deferred", false)?;
+                native.setattr("_maxfail", maxfail)?;
+                native.setattr("_compatible", PyDict::new(py))?;
+                native.setattr("_last_item", py.None())?;
+                native.setattr("_limit_stop", false)?;
+                let mut environment = json!({"maxfail":maxfail,"python":version,"pytest":pytest,"executable":attr(&sys,"executable")?,
+                    "platform":attr(&sys,"platform")?,"abi":py.import("sysconfig")?.call_method1("get_config_var",("SOABI",))?.extract::<String>()?});
+                if let Ok(expected) = std::env::var("SHARDPACER_EXPECT_ENV") {
+                    let mut expected: Value = serde_json::from_str(&expected)
+                        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+                    expected["executable"] = environment["executable"].clone();
+                    if expected != environment {
+                        return Err(PyValueError::new_err(
+                            "runner environment differs from bound collection",
+                        ));
+                    }
+                }
+                environment["type"] = "environment".into();
+                message(environment)
+            }
+            "pytest_runtest_logstart" => {
+                let nodeid = text(&obj)?;
+                let decision = boundary(json!({"type":"start","nodeid":nodeid}))?;
+                if !matches!(decision, Permission::Allowed) {
+                    let py = args.py();
+                    let native = py.import("_shardpacer_pytest")?;
+                    let deferred = matches!(decision, Permission::Deferred);
+                    native.setattr("_deferred", deferred)?;
+                    native.setattr("_limit_stop", !deferred)?;
+                    drain_shared_fixture(py, &native)?;
+                    let code = if deferred
+                        && !native
+                            .getattr("_session")?
+                            .getattr("testsfailed")?
+                            .is_truthy()?
+                    {
+                        0
+                    } else {
+                        1
+                    };
+                    py.import("pytest")?
+                        .call_method1("exit", ("ShardPacer: next test start withheld", code))?;
+                }
+                if std::env::var_os("SHARDPACER_CHECK_TEARDOWN").is_some() {
+                    let native = args.py().import("_shardpacer_pytest")?;
+                    native.setattr("_last_item", native.getattr("_nodes")?.get_item(&nodeid)?)?;
+                }
+                message(json!({"type":"started","nodeid":nodeid}))?;
+                if let Ok(raw) = std::env::var("SHARDPACER_ARTIFACT_MAP") {
+                    let paths: std::collections::BTreeMap<String, String> =
+                        serde_json::from_str(&raw)
+                            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+                    if let Some(path) = paths.get(&text(&obj)?) {
+                        args.py()
+                            .import("os")?
+                            .getattr("environ")?
+                            .set_item("SHARDPACER_ARTIFACTS", path)?;
+                    }
+                }
+                Ok(())
+            }
+            "pytest_collection_finish" => {
+                let nodes = PyDict::new(args.py());
+                for item in obj.getattr("items")?.try_iter()? {
+                    let item = item?;
+                    let event = item_event(&item)?;
+                    if std::env::var_os("SHARDPACER_CHECK_TEARDOWN").is_some() {
+                        nodes.set_item(attr(&item, "nodeid")?, item)?;
+                    }
+                    message(event)?;
+                }
+                args.py()
+                    .import("_shardpacer_pytest")?
+                    .setattr("_nodes", nodes)?;
+                Ok(())
+            }
+            "pytest_collectreport" => {
+                if obj.getattr("failed")?.is_truthy()? {
+                    message(
+                        json!({"type":"collection_error","origin":attr(&obj,"nodeid")?,"diagnostic":attr(&obj,"longrepr")?}),
+                    )?;
+                }
+                Ok(())
+            }
+            "pytest_runtest_logreport" => {
+                let report = report_event(&obj)?;
+                if std::env::var_os("SHARDPACER_BOUNDARY_SOCKET").is_some() {
+                    let native = args.py().import("_shardpacer_pytest")?;
+                    let total = native
+                        .getattr("_session")?
+                        .getattr("testsfailed")?
+                        .extract::<u64>()?;
+                    if native.getattr("_maxfail")?.is_truthy()?
+                        && total > native.getattr("_reported")?.extract::<u64>()?
+                    {
+                        boundary(
+                            json!({"type":"failures","nodeid":report["nodeid"],"total":total}),
+                        )?;
+                        native.setattr("_reported", total)?;
+                    }
+                }
+                if std::env::var_os("SHARDPACER_CHECK_TEARDOWN").is_some()
+                    && report["when"] == "call"
+                    && report.get("subtest").is_none()
+                    && args
+                        .py()
+                        .import("_shardpacer_pytest")?
+                        .getattr("_maxfail")?
+                        .is_truthy()?
+                    && matches!(
+                        boundary(json!({"type":"before_teardown","nodeid":report["nodeid"]}))?,
+                        Permission::Stopped
+                    )
+                {
+                    let native = args.py().import("_shardpacer_pytest")?;
+                    native.setattr("_limit_stop", true)?;
+                    native
+                        .getattr("_session")?
+                        .setattr("shouldfail", "ShardPacer batch maxfail")?;
+                }
+                message(report)
+            }
+
+            "pytest_sessionfinish" => {
+                let maxfail = failure_limit(&obj.getattr("config")?)?;
+                let stopped = (maxfail > 0
+                    && obj.getattr("testsfailed")?.extract::<i64>()? >= maxfail)
+                    || args
+                        .py()
+                        .import("_shardpacer_pytest")?
+                        .getattr("_limit_stop")?
+                        .is_truthy()?;
+                message(
+                    json!({"type":"sessionfinish","code":args.get_item(1)?.extract::<i32>()?,"stopped_at_limit":stopped,"deferred":args.py().import("_shardpacer_pytest")?.getattr("_deferred")?.is_truthy()?}),
+                )
+            }
+            _ => Err(PyValueError::new_err("unknown runner hook")),
+        }
+    }
+}
+#[pymodule(name = "_shardpacer_pytest")]
+fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    let py = module.py();
+    let spec = py.import("_pytest.hookspec")?;
+    for name in [
+        "pytest_sessionstart",
+        "pytest_collectreport",
+        "pytest_collection_finish",
+        "pytest_runtest_logstart",
+        "pytest_runtest_logreport",
+        "pytest_sessionfinish",
+    ] {
+        let native = Py::new(
+            py,
+            NativeHook {
+                name: name.into(),
+                signature: spec.getattr(name)?.unbind(),
+            },
+        )?;
+        let method = py
+            .import("builtins")?
+            .getattr("staticmethod")?
+            .call1((native,))?;
+        let marked = py.import("pytest")?.getattr("hookimpl")?.call1((method,))?;
+        module.add(name, marked)?;
+    }
+    Ok(())
+}

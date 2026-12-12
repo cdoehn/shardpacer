@@ -4,22 +4,21 @@ use crate::{Error, Result, protocol};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-fn database(root: &Path) -> Result<Connection> {
+pub(super) fn database(root: &Path) -> Result<Connection> {
     crate::service::create_state(root)?;
-    let db = Connection::open(root.join("runner.sqlite3"))?;
+    let mut db = Connection::open(root.join("runner.sqlite3"))?;
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
         CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1), draining INTEGER NOT NULL);
-        INSERT OR IGNORE INTO settings VALUES(1,0);
-        CREATE TABLE IF NOT EXISTS jobs(attempt TEXT PRIMARY KEY, occupancy TEXT NOT NULL UNIQUE,
-          slot TEXT NOT NULL, grant TEXT NOT NULL, job TEXT NOT NULL, phase TEXT NOT NULL, result TEXT, ack TEXT);
-        CREATE UNIQUE INDEX IF NOT EXISTS active_slot ON jobs(slot) WHERE phase!='released';")?;
+        INSERT OR IGNORE INTO settings VALUES(1,0);")?;
+    super::session::upgrade(&mut db)?;
     db.execute_batch(super::recovery::SCHEMA)?;
     db.execute_batch(super::control::SCHEMA)?;
+    db.execute_batch(super::discovery::SCHEMA)?;
     Ok(db)
 }
 
@@ -48,16 +47,39 @@ fn prepare_source(checkout: &Path, destination: &Path, identity: &TestIdentity) 
         if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
             return Err(Error::Invalid("invalid path in snapshot".into()));
         }
-        let path = fs::canonicalize(source.join(rel))?;
-        if !path.starts_with(&source) || !path.is_file() {
-            return Err(Error::Invalid(format!(
-                "snapshot member is not a regular input: {name}"
-            )));
+        let path = source.join(rel);
+        if !fs::canonicalize(path.parent().unwrap())?.starts_with(&source) {
+            return Err(Error::Invalid("source parent outside snapshot".into()));
         }
         let target = destination.join(rel);
         fs::create_dir_all(target.parent().unwrap())?;
-        fs::copy(path, &target)?;
-        if file_artifact(&target)?.sha256 != *expected {
+        let meta = fs::symlink_metadata(&path)?;
+        let sha = if meta.is_symlink() {
+            let link = fs::read_link(path)?;
+            let text = link
+                .to_str()
+                .ok_or_else(|| Error::Invalid("non-UTF8 symlink".into()))?;
+            crate::snapshot::safe_link(rel, text)?;
+            std::os::unix::fs::symlink(&link, &target)?;
+            crate::snapshot::identity_digest(0o120000, &digest(text.as_bytes()))
+        } else if meta.is_file() {
+            use std::os::unix::fs::PermissionsExt;
+            fs::copy(&path, &target)?;
+            let hash = file_artifact(&target)?.sha256;
+            crate::snapshot::identity_digest(
+                if meta.permissions().mode() & 0o111 != 0 {
+                    0o100755
+                } else {
+                    0o100644
+                },
+                &hash,
+            )
+        } else {
+            return Err(Error::Invalid(format!(
+                "unsupported snapshot member: {name}"
+            )));
+        };
+        if sha != *expected {
             return Err(Error::Conflict(format!("snapshot content changed: {name}")));
         }
     }
@@ -67,12 +89,51 @@ fn prepare_source(checkout: &Path, destination: &Path, identity: &TestIdentity) 
 pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Result<()> {
     let mut db = database(root)?;
     let response = match operation {
+        Operation::Boundaries { .. } | Operation::Source { .. } => {
+            return Err(Error::Invalid("binary snapshot requires a stream".into()));
+        }
+        Operation::Collect {
+            mut job,
+            collection_id,
+            snapshot,
+            selectors,
+            reserve,
+            slots,
+        } => {
+            let _slot = super::discovery::acquire(root, &mut db, &collection_id, slots, reserve)?;
+            let expected = crate::snapshot::source_dir(root, &snapshot)?;
+            if job.checkout != expected {
+                return Err(Error::Conflict(
+                    "collection source differs from bound snapshot".into(),
+                ));
+            }
+            match super::session::resolve_python(root, &job.python) {
+                Ok(python) => job.python = python,
+                Err(e) => {
+                    return protocol::write(
+                        out,
+                        &AgentReply::Collected(Box::new(crate::pytest::Collected::Failed(
+                            crate::pytest::CollectionError {
+                                collection_id,
+                                snapshot_id: snapshot,
+                                origin: "interpreter".into(),
+                                diagnostic: e.to_string(),
+                            },
+                        ))),
+                    );
+                }
+            }
+            AgentReply::Collected(Box::new(crate::pytest::collect(
+                root,
+                &job,
+                &collection_id,
+                &snapshot,
+                &selectors,
+            )?))
+        }
         Operation::Check => {
-            let occupied = db.query_row(
-                "SELECT count(*) FROM jobs WHERE phase!='released'",
-                [],
-                |r| r.get(0),
-            )?;
+            super::discovery::reap(&db)?;
+            let occupied = db.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
             let isolation = sandbox::probe(root);
             AgentReply::Capacity {
                 occupied,
@@ -84,11 +145,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
         Operation::Enable | Operation::Drain => {
             let draining = matches!(operation, Operation::Drain);
             db.execute("UPDATE settings SET draining=? WHERE id=1", [draining])?;
-            let occupied = db.query_row(
-                "SELECT count(*) FROM jobs WHERE phase!='released'",
-                [],
-                |r| r.get(0),
-            )?;
+            let occupied = db.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
             AgentReply::Capacity {
                 occupied,
                 free_bytes: sandbox::free_bytes(root)?,
@@ -101,7 +158,33 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             job,
             slots,
             reserve,
-        } => accept(root, &mut db, &grant, &job, slots, reserve)?,
+        } => accept(
+            root,
+            &mut db,
+            std::slice::from_ref(&grant),
+            &job,
+            slots,
+            reserve,
+            None,
+        )?,
+        Operation::Unit {
+            grants,
+            mut job,
+            slots,
+            reserve,
+            expected,
+        } => {
+            job.python = super::session::resolve_python(root, &job.python)?;
+            accept(
+                root,
+                &mut db,
+                &grants,
+                &job,
+                slots,
+                reserve,
+                Some(&expected),
+            )?
+        }
         Operation::Inspect { key, wait } => super::recovery::observe(root, &db, &key, wait)?,
         Operation::Abort {
             key,
@@ -165,6 +248,9 @@ pub(super) fn record(db: &Connection, key: &AttemptKey) -> Result<(String, Optio
 }
 pub(super) fn inspect(db: &Connection, key: &AttemptKey) -> Result<AgentReply> {
     let (state, result) = record(db, key)?;
+    if let Some(proof) = super::session::omission(db, key)? {
+        return Ok(AgentReply::Omitted(proof));
+    }
     Ok(AgentReply::Attempt {
         state,
         result: result.map(Box::new),
@@ -174,13 +260,29 @@ pub(super) fn inspect(db: &Connection, key: &AttemptKey) -> Result<AgentReply> {
 fn accept(
     root: &Path,
     db: &mut Connection,
-    grant: &Start,
+    grants: &[Start],
     job: &Job,
     slots: u32,
     reserve: u64,
+    environment: Option<&crate::pytest::Environment>,
 ) -> Result<AgentReply> {
+    let grant = grants
+        .first()
+        .ok_or_else(|| Error::Invalid("empty session".into()))?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    super::recovery::ensure_allowed(&tx, grant)?;
+    super::discovery::reap(&tx)?;
+    for item in grants {
+        super::recovery::ensure_allowed(&tx, item)?;
+        if item.key.test_id != item.identity.id()?
+            || item.selector.is_none()
+            || item.occupancy_id != grant.occupancy_id
+            || item.snapshot_id != grant.snapshot_id
+            || item.worker_id != grant.worker_id
+            || item.key.batch_id != grant.key.batch_id
+        {
+            return Err(Error::Conflict("invalid session member".into()));
+        }
+    }
     let key = &grant.key;
     let raw = serde_json::to_string(grant)?;
     let job_json = serde_json::to_string(job)?;
@@ -192,7 +294,12 @@ fn accept(
         )
         .optional()?;
     if let Some((old, old_job)) = previous {
-        if old != raw || old_job != job_json {
+        if old != raw
+            || old_job != job_json
+            || super::session::grants(&tx, grant.key.attempt_id.as_str())? != grants
+            || super::session::environment(&tx, grant.key.attempt_id.as_str())?.as_ref()
+                != environment
+        {
             return Err(Error::Conflict("different content for runner start".into()));
         }
         return inspect(&tx, key);
@@ -202,27 +309,20 @@ fn accept(
     }
     let draining: bool =
         tx.query_row("SELECT draining FROM settings WHERE id=1", [], |r| r.get(0))?;
-    let occupied: u32 = tx.query_row(
-        "SELECT count(*) FROM jobs WHERE phase!='released'",
-        [],
-        |r| r.get(0),
-    )?;
+    let occupied: u32 = tx.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
     if draining || occupied >= slots {
         return Err(Error::Conflict("runner_capacity_or_draining".into()));
     }
     if sandbox::free_bytes(root)? < reserve {
         return Err(Error::Conflict("disk_reserve".into()));
     }
-    tx.execute(
-        "INSERT INTO jobs(attempt,occupancy,slot,grant,job,phase) VALUES(?,?,?,?,?,'accepted')",
-        params![
-            key.attempt_id.as_str(),
-            grant.occupancy_id.as_str(),
-            grant.worker_id.as_str(),
-            raw,
-            job_json
-        ],
-    )?;
+    for (number, item) in grants.iter().enumerate() {
+        tx.execute("INSERT INTO jobs(attempt,occupancy,slot,grant,job,phase,leader,ordinal) VALUES(?,?,?,?,?,'accepted',?,?)",
+        params![item.key.attempt_id.as_str(),item.occupancy_id.as_str(),item.worker_id.as_str(),serde_json::to_string(item)?,job_json,(number>0).then_some(key.attempt_id.as_str()),number as i64])?;
+    }
+    if let Some(environment) = environment {
+        super::session::put_expected(&tx, key.attempt_id.as_str(), environment)?;
+    }
     crate::service::create_state(&root.join("slot-locks"))?;
     tx.commit()?;
     let child = Command::new(std::env::current_exe()?)
@@ -237,7 +337,9 @@ fn accept(
     let mut child = match child {
         Ok(child) => child,
         Err(e) => {
-            store_failure(db, grant, "spawn", &e.to_string())?;
+            for item in grants {
+                store_failure(db, item, "spawn", &e.to_string())?;
+            }
             return inspect(db, key);
         }
     };
@@ -246,7 +348,9 @@ fn accept(
     if ready.trim_end() != "READY" {
         let status = child.wait()?;
         if record(db, key)?.1.is_none() {
-            store_failure(db, grant, "runner_start", &format!("supervisor {status}"))?;
+            for item in grants {
+                store_failure(db, item, "runner_start", &format!("supervisor {status}"))?;
+            }
         }
     } else {
         std::thread::spawn(move || child.wait());
@@ -262,6 +366,7 @@ fn store_failure(db: &Connection, grant: &Start, phase: &str, reason: &str) -> R
         runtime: Runtime::Incomplete {
             lower_bound_nanos: 0,
         },
+        adapter_report: None,
         phases: vec![],
         phase: Some(phase.into()),
         reason: Some(reason.into()),
@@ -285,11 +390,12 @@ fn record_error(db: &Connection, grant: &Start, phase: &str, error: &Error) -> R
 }
 
 /// Executed inside the proved namespace. Only this process can acknowledge successful entry.
-pub fn exec_pytest(python: &Path, selector: &str) -> Result<()> {
+pub fn exec_pytest(python: &Path, selectors: &[String]) -> Result<()> {
     use std::os::unix::process::CommandExt;
     fs::write("/run/shardpacer-entered", b"entered")?;
-    Err(Command::new(python)
-        .args(["-m", "pytest", "--", selector])
+    Err(crate::pytest::command(python)
+        .arg("--")
+        .args(selectors)
         .exec()
         .into())
 }
@@ -304,9 +410,13 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
     )?;
     let grant: Start = serde_json::from_str(&raw)?;
     let job: Job = serde_json::from_str(&job)?;
+    let grants = super::session::grants(&db, attempt)?;
+    let expected = super::session::environment(&db, attempt)?;
     let dir = area(root, &grant.key);
     let setup = (|| -> Result<File> {
-        sandbox::create(&dir)?;
+        for item in &grants {
+            sandbox::create(&area(root, &item.key))?;
+        }
         let lease = OpenOptions::new()
             .create_new(true)
             .write(true)
@@ -317,29 +427,59 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
     let _lease = match setup {
         Ok(file) => file,
         Err(e) => {
-            record_error(&db, &grant, "prepare", &e)?;
+            for item in &grants {
+                record_error(&db, item, "prepare", &e)?;
+            }
             return Ok(());
         }
     };
     let outcome = (|| -> Result<()> {
         let n = db.execute(
-            "UPDATE jobs SET phase='running' WHERE attempt=? AND phase='accepted'",
+            "UPDATE jobs SET phase='running' WHERE (attempt=?1 OR leader=?1) AND phase='accepted'",
             [attempt],
         )?;
-        if n != 1 {
+        if n != grants.len() {
             return Err(Error::Conflict("grant is no longer available".into()));
         }
+        let gate = expected
+            .as_ref()
+            .filter(|env| env.maxfail > 0 || grants.len() > 1)
+            .map(|_| super::boundary::Gate::open(&dir, &grants))
+            .transpose()?;
         println!("READY");
         std::io::stdout().flush()?;
         let source = dir.join("source");
         prepare_source(&job.checkout, &source, &grant.identity)?;
         let mut cmd = sandbox::command(&dir, &source)?;
         sandbox::bind_interpreter(&mut cmd, &job.python)?;
+        crate::pytest::mount_hook(&mut cmd, &dir)?;
+        if let Some(gate) = &gate {
+            gate.mount(&mut cmd);
+            if grants.len() > 1 {
+                cmd.args(["--setenv", "SHARDPACER_CHECK_TEARDOWN", "1"]);
+            }
+        }
+        let selectors: Vec<_> = grants.iter().filter_map(|g| g.selector.as_ref()).collect();
+        if let Some(env) = expected.as_ref() {
+            cmd.args(["--setenv", "SHARDPACER_EXPECT_ENV"])
+                .arg(serde_json::to_string(env)?);
+        }
+        if grants.len() > 1 {
+            let mut paths = std::collections::BTreeMap::new();
+            for (index, g) in grants.iter().enumerate() {
+                let key = g.selector.as_ref().unwrap();
+                let path = format!("/run/shardpacer/member-{index}");
+                cmd.arg("--bind")
+                    .arg(area(root, &g.key).join("artifacts"))
+                    .arg(&path);
+                paths.insert(key, path);
+            }
+            cmd.args(["--setenv", "SHARDPACER_ARTIFACT_MAP"])
+                .arg(serde_json::to_string(&paths)?);
+        }
         let marker = dir.join("entered");
         File::create(&marker)?;
-        cmd.arg("--dir")
-            .arg("/run")
-            .arg("--bind")
+        cmd.arg("--bind")
             .arg(&marker)
             .arg("/run/shardpacer-entered")
             .arg("--ro-bind")
@@ -354,7 +494,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
                 "--",
             ])
             .arg(&job.python)
-            .arg(grant.selector.as_ref().unwrap());
+            .args(selectors);
         let listener = super::control::AbortListener::bind(&dir)?;
         let start = Instant::now();
         let child = cmd
@@ -370,62 +510,202 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             )));
         }
         let nanos = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        let mut files = std::collections::BTreeMap::new();
-        for name in grant
-            .required
-            .iter()
-            .filter(|_| aborted.is_none())
-            .map(String::as_str)
-            .chain(["stdout", "stderr"])
-        {
-            files.insert(
-                name.to_string(),
-                file_artifact(&artifact_path(&dir, name)?)?,
-            );
-        }
-        let (outcome, reason) = if let Some(reason) = aborted {
-            (Outcome::Aborted, Some(reason))
-        } else {
-            match status.code() {
-                Some(0) => (Outcome::Passed, None),
-                Some(1) => (Outcome::Failed, None),
-                _ => (
-                    Outcome::InfrastructureError,
-                    Some(format!("pytest execution {status}")),
-                ),
+        let session = crate::pytest::read_events(&dir.join("pytest-events.jsonl"))?;
+        for member in &grants {
+            if aborted.is_none()
+                && (session.deferred || (session.stopped_at_limit && session.code == Some(1)))
+                && member
+                    .selector
+                    .as_ref()
+                    .is_some_and(|id| !session.started.contains(id))
+            {
+                let proof = crate::failfast::Omission {
+                    key: member.key.clone(),
+                    reason: if session.deferred {
+                        crate::failfast::DEFERRED
+                    } else {
+                        crate::failfast::REASON
+                    }
+                    .into(),
+                };
+                let tx = db.unchecked_transaction()?;
+                tx.execute(
+                    "INSERT INTO session_omissions VALUES(?,?)",
+                    params![
+                        member.key.attempt_id.as_str(),
+                        serde_json::to_string(&proof)?
+                    ],
+                )?;
+                tx.execute(
+                    "UPDATE jobs SET phase='finished' WHERE attempt=?",
+                    [member.key.attempt_id.as_str()],
+                )?;
+                tx.commit()?;
+                continue;
             }
-        };
-        let finish = Finish {
-            key: grant.key.clone(),
-            outcome,
-            artifacts: files,
-            runtime: if outcome.is_test_result() {
-                Runtime::Measured { nanos }
-            } else {
-                Runtime::Incomplete {
-                    lower_bound_nanos: nanos,
+            let private = area(root, &member.key);
+            let result = (|| -> Result<()> {
+                let mut phases = Vec::new();
+                let mut adapter_report = None;
+                let (outcome, reason, runtime) = if let Some(reason) = aborted.clone() {
+                    (
+                        Outcome::Aborted,
+                        Some(reason),
+                        Runtime::Incomplete {
+                            lower_bound_nanos: nanos,
+                        },
+                    )
+                } else if matches!(status.code(), Some(0 | 1)) {
+                    let (report, outcome, intervals, measured) = session.for_grant(member)?;
+                    if grants.len() > 1 {
+                        for name in ["stdout", "stderr"] {
+                            let mut file = File::create(private.join(name))?;
+                            let mut seen = std::collections::BTreeSet::new();
+                            for (label, data) in report.reports.iter().flat_map(|r| &r.sections) {
+                                if label.starts_with(&format!("Captured {name} "))
+                                    && seen.insert(label)
+                                {
+                                    file.write_all(data.as_bytes())?;
+                                }
+                            }
+                        }
+                    }
+                    phases = intervals;
+                    adapter_report = Some(serde_json::to_value(report)?);
+                    (outcome, None, Runtime::Measured { nanos: measured })
+                } else {
+                    (
+                        Outcome::InfrastructureError,
+                        Some(format!("pytest execution {status}")),
+                        Runtime::Incomplete {
+                            lower_bound_nanos: nanos,
+                        },
+                    )
+                };
+                let mut files = std::collections::BTreeMap::new();
+                for name in member
+                    .required
+                    .iter()
+                    .filter(|_| outcome.is_test_result())
+                    .map(String::as_str)
+                    .chain(["stdout", "stderr"])
+                {
+                    let path = artifact_path(&private, name)?;
+                    if !path.exists() && matches!(name, "stdout" | "stderr") {
+                        File::create(&path)?;
+                    }
+                    files.insert(name.to_owned(), file_artifact(&path)?);
                 }
-            },
-            phases: vec![],
-            phase: reason.as_ref().map(|_| "execution".into()),
-            reason,
-        };
-        db.execute(
-            "UPDATE jobs SET phase='finished',result=? WHERE attempt=?",
-            params![serde_json::to_string(&finish)?, attempt],
-        )?;
+                let finish = Finish {
+                    key: member.key.clone(),
+                    outcome,
+                    artifacts: files,
+                    runtime,
+                    phases,
+                    adapter_report,
+                    phase: reason.as_ref().map(|_| "execution".into()),
+                    reason,
+                };
+                db.execute(
+                    "UPDATE jobs SET phase='finished',result=? WHERE attempt=?",
+                    params![
+                        serde_json::to_string(&finish)?,
+                        member.key.attempt_id.as_str()
+                    ],
+                )?;
+                Ok(())
+            })();
+            if let Err(e) = result {
+                record_error(&db, member, "runner_execution", &e)?;
+            }
+        }
         Ok(())
     })();
     if let Err(e) = outcome {
-        record_error(&db, &grant, "runner_execution", &e)?;
+        for member in &grants {
+            record_error(&db, member, "runner_execution", &e)?;
+        }
     }
     Ok(())
+}
+
+fn receive_source(
+    root: &Path,
+    id: &SnapshotId,
+    metadata_length: u64,
+    length: u64,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<()> {
+    let dst = crate::snapshot::source_dir(root, id)?;
+    let target = dst.parent().unwrap();
+    let cache = target.parent().unwrap();
+    crate::service::create_state(cache)?;
+    if dst.is_dir() {
+        return protocol::write(out, &AgentReply::Source { path: dst });
+    }
+    let tmp = tempfile::Builder::new()
+        .prefix("receiving-")
+        .tempdir_in(cache)?;
+    protocol::write(out, &AgentReply::SendSource)?;
+    let mut metadata = input.take(metadata_length);
+    let snap: crate::snapshot::Snapshot = serde_json::from_reader(&mut metadata)?;
+    if metadata.limit() != 0 || snap.id != *id {
+        return Err(Error::Conflict("incorrect source envelope".into()));
+    }
+    let mut data = input.take(length);
+    crate::snapshot::unpack(&snap, &mut data, &tmp.path().join("tree"))?;
+    if data.limit() != 0 {
+        return Err(Error::Invalid("source payload length mismatch".into()));
+    }
+    File::open(tmp.path())?.sync_all()?;
+    match fs::rename(tmp.path(), target) {
+        Ok(()) => File::open(cache)?.sync_all()?,
+        Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty && dst.is_dir() => (),
+        Err(e) => return Err(e.into()),
+    };
+    protocol::write(out, &AgentReply::Source { path: dst })
 }
 
 pub fn serve(root: &Path) -> Result<()> {
     let mut input = BufReader::new(std::io::stdin().lock());
     let mut out = std::io::stdout().lock();
     while let Some(op) = protocol::read(&mut input)? {
+        if let Operation::Boundaries { leader } = op {
+            if let Err(e) = super::boundary::drive(root, &leader, &mut input, &mut out) {
+                protocol::write(
+                    &mut out,
+                    &AgentReply::Failure {
+                        message: e.to_string(),
+                    },
+                )?;
+            }
+            return Ok(());
+        }
+        if let Operation::Source {
+            snapshot,
+            metadata_length,
+            length,
+        } = op
+        {
+            if let Err(e) = receive_source(
+                root,
+                &snapshot,
+                metadata_length,
+                length,
+                &mut input,
+                &mut out,
+            ) {
+                protocol::write(
+                    &mut out,
+                    &AgentReply::Failure {
+                        message: e.to_string(),
+                    },
+                )?;
+                return Ok(());
+            }
+            continue;
+        }
         if let Err(e) = dispatch(root, op, &mut out) {
             protocol::write(
                 &mut out,

@@ -99,6 +99,7 @@ fn remote_arg(value: &str) -> String {
 
 struct Channel {
     child: Child,
+    mux: Arc<tempfile::TempDir>,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
 }
@@ -109,7 +110,21 @@ impl Drop for Channel {
     }
 }
 impl Channel {
-    fn open(reg: &Registration, pins: &Path) -> Result<Self> {
+    fn open(
+        reg: &Registration,
+        pins: &Path,
+        existing: Option<Arc<tempfile::TempDir>>,
+    ) -> Result<Self> {
+        let master = existing.is_none();
+        let mux = match existing {
+            Some(dir) => dir,
+            None => Arc::new(
+                tempfile::Builder::new()
+                    .prefix("sp-ssh-")
+                    .tempdir_in("/tmp")?,
+            ),
+        };
+
         let mut cmd = Command::new("ssh");
         cmd.args([
             "-T",
@@ -134,10 +149,6 @@ impl Channel {
             "-o",
             "VerifyHostKeyDNS=no",
             "-o",
-            "ControlPath=none",
-            "-o",
-            "ControlMaster=no",
-            "-o",
             "ConnectTimeout=5",
             "-o",
             "ServerAliveInterval=5",
@@ -150,6 +161,18 @@ impl Channel {
             "-o",
         ])
         .arg(format!("UserKnownHostsFile=\"{}\"", pins.display()))
+        .arg("-S")
+        .arg(mux.path().join("ctl"))
+        .args([
+            "-o",
+            if master {
+                "ControlMaster=yes"
+            } else {
+                "ControlMaster=no"
+            },
+            "-o",
+            "ControlPersist=no",
+        ])
         .arg("--")
         .arg(&reg.ssh);
         let mut remote = format!("exec {} runner-agent", remote_arg(&reg.binary));
@@ -168,6 +191,7 @@ impl Channel {
             .stderr(Stdio::inherit())
             .spawn()?;
         Ok(Self {
+            mux,
             input: child.stdin.take().unwrap(),
             output: BufReader::new(child.stdout.take().unwrap()),
             child,
@@ -197,7 +221,7 @@ impl Link {
             if self.retry_at.is_some_and(|t| t > Instant::now()) {
                 return Err(Error::Conflict("ssh_retry_pending".into()));
             }
-            let mut channel = Channel::open(reg, pins)?;
+            let mut channel = Channel::open(reg, pins, None)?;
             // Each newly authenticated connection rechecks the isolation used for starts.
             if !matches!(op, Operation::Check) {
                 match channel.exchange(&Operation::Check) {
@@ -255,6 +279,105 @@ impl Runners {
     }
     fn link(&self, id: &HostId) -> Arc<Mutex<Link>> {
         Arc::clone(self.links.lock().unwrap().entry(id.clone()).or_default())
+    }
+    fn channel(&self, id: &HostId) -> Result<(Registration, Channel)> {
+        let holder = self.link(id);
+        let mut link = holder.lock().unwrap();
+        let (reg, _, _) = self.config(id)?;
+        let path = self.key_path(id);
+        if link.channel.is_none() {
+            link.call(&reg, &path, &Operation::Check, |r, _| match r {
+                AgentReply::Capacity {
+                    isolation: true, ..
+                } => Ok(()),
+                _ => Err(Error::Conflict("runner isolation unavailable".into())),
+            })?;
+        }
+        let mux = link.channel.as_ref().unwrap().mux.clone();
+        let channel = Channel::open(&reg, &path, Some(mux))?;
+        Ok((reg, channel))
+    }
+    pub fn prepare(
+        &self,
+        host: &HostId,
+        source: &crate::snapshot::Snapshot,
+        root: &Path,
+    ) -> Result<PathBuf> {
+        let (_, mut channel) = self.channel(host)?;
+        let dir = root.join(source.id.as_str());
+        let mut raw = std::fs::File::open(dir.join("manifest"))?;
+        let mut bytes = std::fs::File::open(dir.join("bytes"))?;
+        let offer = Operation::Source {
+            snapshot: source.id.clone(),
+            metadata_length: raw.metadata()?.len(),
+            length: bytes.metadata()?.len(),
+        };
+        let mut reply = channel.exchange(&offer)?;
+        if matches!(reply, AgentReply::SendSource) {
+            std::io::copy(&mut raw, &mut channel.input)?;
+            std::io::copy(&mut bytes, &mut channel.input)?;
+            channel.input.flush()?;
+            reply = protocol::read(&mut channel.output)?
+                .ok_or_else(|| Error::Conflict("snapshot transfer interrupted".into()))?;
+        }
+        match reply {
+            AgentReply::Source { path } => Ok(path),
+            AgentReply::Failure { message } => Err(Error::Conflict(message)),
+            _ => Err(Error::Conflict("invalid snapshot response".into())),
+        }
+    }
+    pub fn collect(
+        &self,
+        host: &HostId,
+        job: Job,
+        collection_id: String,
+        snapshot: crate::domain::SnapshotId,
+        selectors: Vec<String>,
+    ) -> Result<crate::pytest::Collected> {
+        let (reg, mut channel) = self.channel(host)?;
+        let op = Operation::Collect {
+            job,
+            collection_id,
+            snapshot,
+            selectors,
+            reserve: reg.min_free_bytes,
+            slots: reg.slots,
+        };
+        match channel.exchange(&op)? {
+            AgentReply::Collected(c) => Ok(*c),
+            AgentReply::Failure { message } => Err(Error::Conflict(message)),
+            _ => Err(Error::Conflict("invalid collection response".into())),
+        }
+    }
+    pub fn drive_boundaries(&self, grant: &Start) -> Result<()> {
+        let (_, mut channel) = self.channel(&grant.host_id)?;
+        protocol::write(
+            &mut channel.input,
+            &Operation::Boundaries {
+                leader: grant.key.clone(),
+            },
+        )?;
+        loop {
+            match protocol::read::<AgentReply>(&mut channel.output)?.ok_or(Error::Closed)? {
+                AgentReply::Boundary(event) => {
+                    let decision = self.store.boundary(grant.key.attempt_id.clone(), event)?;
+                    protocol::write(&mut channel.input, &decision)?;
+                }
+                AgentReply::BoundariesEnded => return Ok(()),
+                AgentReply::Failure { message } => return Err(Error::Conflict(message)),
+                _ => return Err(Error::Conflict("unexpected boundary message".into())),
+            }
+        }
+    }
+    pub fn wait_result(&self, grant: &Start) -> Result<AgentReply> {
+        let (_, mut channel) = self.channel(&grant.host_id)?;
+        match channel.exchange(&Operation::Inspect {
+            key: grant.key.clone(),
+            wait: true,
+        })? {
+            AgentReply::Failure { message } => Err(Error::Conflict(message)),
+            r => Ok(r),
+        }
     }
     fn key_path(&self, host: &HostId) -> PathBuf {
         self.pins.join(digest(host.as_str().as_bytes()))
@@ -353,7 +476,7 @@ impl Runners {
         let (reg, mode, _) = self.config(id)?;
         let db = self.store.read()?;
         let occupied: u32 = db.query_row(
-            "SELECT count(*) FROM runner_bookings WHERE host=? AND active=1",
+            "SELECT (SELECT count(*) FROM runner_bookings WHERE host=?1 AND active=1)+(SELECT count(*) FROM collection_slots WHERE host=?1)",
             [id.as_str()],
             |r| r.get(0),
         )?;
@@ -465,6 +588,20 @@ impl Runners {
         received: Stamp,
         clock: &Clock,
     ) -> Result<AgentReply> {
+        self.start_unit(vec![grant], job, received, clock, None)
+    }
+    pub fn start_unit(
+        &self,
+        grants: Vec<Start>,
+        job: Job,
+        received: Stamp,
+        clock: &Clock,
+        unit: Option<(i64, crate::pytest::Environment)>,
+    ) -> Result<AgentReply> {
+        let grant = grants
+            .first()
+            .ok_or_else(|| Error::Invalid("empty start unit".into()))?
+            .clone();
         let holder = self.link(&grant.host_id);
         let mut link = holder.lock().unwrap();
         let (reg, mode, _) = self.config(&grant.host_id)?;
@@ -504,8 +641,13 @@ impl Runners {
             if mode == "disk_reserve" {
                 self.recorded(&grant.host_id, "ready", None)?;
             }
-            self.store
-                .start_managed(grant.clone(), received, clock.now(), raw)?;
+            self.store.record_grants(
+                grants.clone(),
+                received,
+                clock.now(),
+                Some(raw),
+                unit.as_ref().map(|v| v.0),
+            )?;
         } else if self.store.attempt(&grant.key.attempt_id)?.start != grant {
             return Err(Error::Conflict("start differs from original grant".into()));
         } else if mode != "ready" {
@@ -519,18 +661,22 @@ impl Runners {
                 |r, _| Ok(r),
             );
         }
-        let id = grant.key.attempt_id.clone();
-        let response = link.call(
-            &reg,
-            &path,
-            &Operation::Start {
+        let op = match unit {
+            Some((_, expected)) => Operation::Unit {
+                grants: grants.clone(),
+                job,
+                slots: reg.slots,
+                reserve: reg.min_free_bytes,
+                expected,
+            },
+            None => Operation::Start {
                 grant: Box::new(grant.clone()),
                 job,
                 slots: reg.slots,
                 reserve: reg.min_free_bytes,
             },
-            |r, _| Ok(r),
-        );
+        };
+        let response = link.call(&reg, &path, &op, |r, _| Ok(r));
         let response = match response {
             Ok(r) => r,
             Err(Error::Conflict(reason))
@@ -541,7 +687,9 @@ impl Runners {
             }
             Err(e) => return Err(e),
         };
-        self.store.sent(id, clock.now())?;
+        for member in grants {
+            self.store.sent(member.key.attempt_id, clock.now())?;
+        }
         Ok(response)
     }
     pub fn abort(&self, id: &AttemptId, reason: String) -> Result<AgentReply> {
@@ -569,55 +717,72 @@ impl Runners {
     }
     pub fn reconcile(&self, id: &AttemptId) -> Result<AgentReply> {
         let grant = self.store.attempt(id)?.start;
+        let observed = {
+            let holder = self.link(&grant.host_id);
+            let mut link = holder.lock().unwrap();
+            let (reg, _, _) = self.config(&grant.host_id)?;
+            link.call(
+                &reg,
+                &self.key_path(&grant.host_id),
+                &Operation::Inspect {
+                    key: grant.key.clone(),
+                    wait: false,
+                },
+                |r, _| Ok(r),
+            )?
+        };
+        self.complete_observation(&grant, observed)
+    }
+    pub fn complete_observation(&self, grant: &Start, observed: AgentReply) -> Result<AgentReply> {
+        let id = &grant.key.attempt_id;
         let holder = self.link(&grant.host_id);
         let mut link = holder.lock().unwrap();
         let (reg, _, _) = self.config(&grant.host_id)?;
         let path = self.key_path(&grant.host_id);
-        let observed = link.call(
-            &reg,
-            &path,
-            &Operation::Inspect {
-                key: grant.key.clone(),
-                wait: false,
-            },
-            |r, _| Ok(r),
-        )?;
-        let AgentReply::Attempt {
-            state,
-            result: Some(ref finish),
-        } = observed
-        else {
-            if let AgentReply::Attempt { state, .. } = &observed
-                && matches!(
+        let ack = match observed {
+            AgentReply::Omitted(ref omission) => self.store.confirm_omission(omission.clone())?,
+            AgentReply::Attempt {
+                ref state,
+                result: Some(ref finish),
+            } => {
+                if state != "released" {
+                    for (name, object) in &finish.artifacts {
+                        if self.store.objects().require(object).is_err() {
+                            link.call(
+                                &reg,
+                                &path,
+                                &Operation::Fetch {
+                                    key: grant.key.clone(),
+                                    name: name.clone(),
+                                },
+                                |reply, reader| {
+                                    if !matches!(reply,AgentReply::Bytes(ref meta) if meta==object)
+                                    {
+                                        return Err(Error::Conflict(
+                                            "unexpected runner artifact".into(),
+                                        ));
+                                    }
+                                    self.store.objects().receive(object, reader)
+                                },
+                            )?;
+                        }
+                    }
+                }
+                self.store.finish((**finish).clone())?
+            }
+            AgentReply::Attempt { ref state, .. } => {
+                if matches!(
                     state.as_str(),
                     "start_uncertain" | "process_outcome_unknown"
-                )
-            {
-                self.wait_reason(id, state)?;
-            }
-            return Ok(observed);
-        };
-        if state != "released" {
-            for (name, object) in &finish.artifacts {
-                if self.store.objects().require(object).is_err() {
-                    link.call(
-                        &reg,
-                        &path,
-                        &Operation::Fetch {
-                            key: grant.key.clone(),
-                            name: name.clone(),
-                        },
-                        |reply, reader| {
-                            if !matches!(reply,AgentReply::Bytes(ref meta) if meta==object) {
-                                return Err(Error::Conflict("unexpected runner artifact".into()));
-                            }
-                            self.store.objects().receive(object, reader)
-                        },
-                    )?;
+                ) {
+                    self.wait_reason(id, state)?;
                 }
+                return Ok(observed);
             }
-        }
-        let ack = self.store.finish((**finish).clone())?;
+            _ => return Err(Error::Conflict("unrecognized runner observation".into())),
+        };
+        self.store.wake_waiters();
+
         let released = link.call(
             &reg,
             &path,
@@ -634,6 +799,9 @@ impl Runners {
                 return Err(e);
             }
         };
+        if matches!(&released,AgentReply::Confirmed{occupancy} if occupancy==&grant.occupancy_id) {
+            return Ok(released);
+        }
         if !matches!(&released,AgentReply::Released{occupancy} if occupancy==&grant.occupancy_id) {
             return Err(Error::Conflict("runner cleanup unconfirmed".into()));
         }
@@ -644,7 +812,7 @@ impl Runners {
         );
         self.store.write(move |db|{
             let tx=db.transaction()?;
-            tx.execute("UPDATE runner_bookings SET active=0 WHERE attempt=? AND occupancy=?",params![attempt,occ])?;
+            tx.execute("UPDATE runner_bookings SET active=0 WHERE (attempt=?1 OR attempt=(SELECT leader FROM runner_parts WHERE attempt=?1)) AND occupancy=?2",params![attempt,occ])?;
             tx.execute("DELETE FROM runner_waits WHERE attempt=?",[attempt])?;
             tx.execute("UPDATE runner_hosts SET mode='removed',reason=NULL WHERE host=?1 AND mode='draining' AND NOT EXISTS(SELECT 1 FROM runner_bookings WHERE host=?1 AND active=1)",[host])?;
             tx.commit()?;Ok(())

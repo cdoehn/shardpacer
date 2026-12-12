@@ -1,5 +1,5 @@
 [workspace]
-members = ["specroad/crates/shardpacer"]
+members = ["specroad/crates/shardpacer", "specroad/crates/pytest-hook"]
 resolver = "3"
 
 [profile.release]

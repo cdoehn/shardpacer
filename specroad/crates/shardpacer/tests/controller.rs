@@ -101,6 +101,7 @@ fn result(start: &Start, artifact: Artifact) -> Finish {
         outcome: Outcome::Passed,
         artifacts: [("stdout".into(), artifact)].into(),
         runtime: Runtime::Measured { nanos: 750 },
+        adapter_report: None,
         phases: vec![],
         phase: None,
         reason: None,
@@ -288,6 +289,7 @@ fn clock_domains_and_measurement_qualities_survive_reopen() {
             phase: Some("call".into()),
             artifacts: Default::default(),
             runtime: q,
+            adapter_report: None,
             phases: vec![span(5, 17, "runner/boot-x")],
         };
         assert!(matches!(c.call(Request::Result(f.clone())), Reply::Ack(_)));

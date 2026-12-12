@@ -1,0 +1,113 @@
+use clap::{ArgGroup, Args, Subcommand};
+use shardpacer::{Error, Result, flow::Inquiry};
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+
+#[derive(Subcommand)]
+pub enum Test {
+    /// Print one exact pytest node ID per line.
+    List(Source),
+}
+#[derive(Args)]
+pub struct Source {
+    /// Repository on the submitting computer.
+    #[arg(long)]
+    repo: PathBuf,
+    /// Git revision or WORKTREE for a working directory.
+    #[arg(long)]
+    snapshot: String,
+    /// Runner interpreter, virtual environment, or registered environment name.
+    #[arg(long)]
+    env: String,
+}
+impl Source {
+    pub fn query(self) -> Result<Inquiry> {
+        let repo = self
+            .repo
+            .canonicalize()
+            .map_err(|e| Error::Invalid(format!("repository {}: {e}", self.repo.display())))?;
+        Ok(Inquiry {
+            repo,
+            revision: self.snapshot,
+            environment: self.env,
+            selection: None,
+            priority: None,
+            groups: Vec::new(),
+            single_session: false,
+            request_id: None,
+        })
+    }
+}
+#[derive(Args)]
+#[command(group(ArgGroup::new("selection").required(true).args(["all","test","tests_from"])))]
+pub struct Submit {
+    #[command(flatten)]
+    source: Source,
+    /// Select all collected tests.
+    #[arg(long)]
+    all: bool,
+    /// Select an exact node ID. Repeat to select more tests.
+    #[arg(long)]
+    test: Vec<String>,
+    /// Read one exact node ID per line, or use - for standard input.
+    #[arg(long)]
+    tests_from: Option<PathBuf>,
+    /// Higher priority gets the next eligible slot.
+    #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+    priority: i64,
+    /// Run these node IDs together. Repeat for a separate group.
+    #[arg(long,action=clap::ArgAction::Append,num_args=1..)]
+    group: Vec<Vec<String>>,
+    /// Read a JSON array of groups outside the repository.
+    #[arg(long)]
+    groups_from: Option<PathBuf>,
+    /// Run the entire selection in a single pytest process.
+    #[arg(long)]
+    single_session: bool,
+    /// Recover the same batch ID on an identical retry.
+    #[arg(long)]
+    request_id: Option<String>,
+}
+fn lines(reader: impl BufRead) -> Result<Vec<String>> {
+    reader
+        .lines()
+        .map(|line| {
+            let line = line?;
+            if line.is_empty() {
+                Err(Error::Invalid("empty node ID".into()))
+            } else {
+                Ok(line)
+            }
+        })
+        .collect()
+}
+impl Submit {
+    pub fn query(self) -> Result<Inquiry> {
+        let mut query = self.source.query()?;
+        query.selection = if self.all {
+            None
+        } else if let Some(path) = self.tests_from {
+            let ids = if path.as_os_str() == "-" {
+                lines(std::io::stdin().lock())?
+            } else {
+                lines(BufReader::new(std::fs::File::open(path)?))?
+            };
+            Some(ids)
+        } else {
+            Some(self.test)
+        };
+        if query.selection.as_ref().is_some_and(Vec::is_empty) {
+            return Err(Error::Invalid("empty selection".into()));
+        }
+        query.groups = self.group;
+        if let Some(path) = self.groups_from {
+            let extra: Vec<Vec<String>> =
+                serde_json::from_reader(BufReader::new(std::fs::File::open(path)?))?;
+            query.groups.extend(extra);
+        }
+        query.priority = Some(self.priority);
+        query.single_session = self.single_session;
+        query.request_id = self.request_id;
+        Ok(query)
+    }
+}

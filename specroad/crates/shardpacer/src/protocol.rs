@@ -7,6 +7,7 @@ use std::io::{BufRead, Write};
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     Status,
+    Inquire(crate::flow::Inquiry),
     Stop,
     RequestStart(Start),
     RunnerAdd(crate::runner::Registration),
@@ -52,6 +53,12 @@ pub enum Request {
         origin: String,
         diagnosis: String,
     },
+    BatchTests {
+        batch_id: BatchId,
+    },
+    BatchWait {
+        batch_id: BatchId,
+    },
     BatchShow {
         batch_id: BatchId,
     },
@@ -79,6 +86,9 @@ pub enum Reply {
         running: bool,
     },
     Stopped,
+    Listed {
+        selectors: Vec<String>,
+    },
     Runner(crate::runner::HostStatus),
     Runners {
         hosts: Vec<crate::runner::HostStatus>,
@@ -93,6 +103,14 @@ pub enum Reply {
         batch: Box<crate::batch::Batch>,
     },
     Focus(crate::batch::Focus),
+    Tests {
+        batch_id: BatchId,
+        tests: Vec<crate::failfast::TestState>,
+    },
+    BatchFinished {
+        batch_id: BatchId,
+        exit_code: i32,
+    },
     PrioritySet {
         batch_id: BatchId,
         batch_priority: i64,

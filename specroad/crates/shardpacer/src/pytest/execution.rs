@@ -1,0 +1,133 @@
+//! Only the pytest adapter turns its collected items into bound attempts.
+use super::Item;
+use crate::adapter::{ExecutionUnit, SelectedTest, TestAdapter};
+use crate::batch::Batch;
+use crate::clock::Clock;
+use crate::domain::*;
+use crate::flow::Program;
+use crate::runner::{AgentReply, Job, transport::Runners};
+use crate::{Error, Result};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+pub struct AssignedPytest<'a> {
+    pub items: &'a [Item],
+    pub batch: Batch,
+    pub program: &'a Program,
+    pub unit: i64,
+    pub slot: &'a (HostId, String),
+    pub generation: u64,
+    pub clock: &'a Clock,
+    pub checkout: PathBuf,
+    pub runners: &'a Runners,
+    pub manifest: BTreeMap<String, String>,
+}
+impl TestAdapter for AssignedPytest<'_> {
+    fn resolve(&self, selectors: &[String]) -> Result<Vec<ExecutionUnit>> {
+        if selectors.is_empty() || !self.items.iter().map(|i| &i.nodeid).eq(selectors.iter()) {
+            return Err(Error::Conflict("bound pytest selection changed".into()));
+        }
+        let tests = self
+            .items
+            .iter()
+            .map(|item| SelectedTest {
+                selector: item.nodeid.clone(),
+                identity: item.identity(
+                    &self.batch.submission.source,
+                    &self.manifest,
+                    &self.program.occurrence,
+                ),
+            })
+            .collect();
+        Ok(vec![ExecutionUnit {
+            tests,
+            eligible_hosts: vec![self.slot.0.clone()],
+            repeat_safe: false,
+            parallel_safe: false,
+        }])
+    }
+    fn execute(
+        &self,
+        unit: &ExecutionUnit,
+        report: &mut dyn FnMut(Finish) -> Result<()>,
+    ) -> Result<()> {
+        if !unit.eligible_hosts.contains(&self.slot.0) {
+            return Err(Error::Conflict("ineligible runner".into()));
+        }
+        let b = &self.batch.batch_id;
+        let occupancy = OccupancyId::try_from(format!(
+            "occ-{}-{}-{}",
+            b.as_str(),
+            self.unit,
+            self.clock.now().nanos
+        ))?;
+        let mut grants = Vec::with_capacity(unit.tests.len());
+        for (number, selected) in unit.tests.iter().enumerate() {
+            grants.push(Start {
+                key: AttemptKey {
+                    batch_id: b.clone(),
+                    test_id: selected.identity.id()?,
+                    attempt_id: format!("{}-{number}", occupancy.as_str()).try_into()?,
+                },
+                snapshot_id: self.program.snapshot.clone(),
+                identity: selected.identity.clone(),
+                environment: self.batch.submission.environment.clone(),
+                host_id: self.slot.0.clone(),
+                worker_id: self.slot.1.clone().try_into()?,
+                block_id: format!("block-{}-{}", b.as_str(), self.unit).try_into()?,
+                occupancy_id: occupancy.clone(),
+                purpose: Purpose::Regular,
+                generation: Some(self.generation),
+                selector: Some(selected.selector.clone()),
+                required: vec!["stdout".into(), "stderr".into()],
+            })
+        }
+        let job = Job {
+            checkout: self.checkout.clone(),
+            python: self.program.python.clone(),
+        };
+        self.runners.start_unit(
+            grants.clone(),
+            job,
+            self.clock.now(),
+            self.clock,
+            Some((self.unit, self.program.fingerprint.clone())),
+        )?;
+        collect_results(
+            self.runners,
+            &grants,
+            grants.len() > 1 || self.program.fingerprint.maxfail > 0,
+            report,
+        )
+    }
+}
+pub fn collect_results(
+    runners: &Runners,
+    grants: &[Start],
+    boundaries: bool,
+    report: &mut dyn FnMut(Finish) -> Result<()>,
+) -> Result<()> {
+    if boundaries {
+        let first = grants
+            .first()
+            .ok_or_else(|| Error::Conflict("missing session owner".into()))?;
+        runners.drive_boundaries(first)?;
+    }
+    for grant in grants {
+        let observation = runners.wait_result(grant)?;
+        match observation {
+            AgentReply::Attempt {
+                result: Some(result),
+                ..
+            } if result.key == grant.key => report(*result)?,
+            AgentReply::Omitted(ref omission) if omission.key == grant.key => {
+                runners.complete_observation(grant, observation)?;
+            }
+            other => {
+                return Err(Error::Conflict(format!(
+                    "unresolved runner state: {other:?}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,387 @@
+//! Capture a source revision once; both discovery and execution consume those exact bytes.
+use crate::domain::{SnapshotId, digest, is_digest};
+use crate::{Error, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Member {
+    pub mode: u32,
+    pub length: u64,
+    pub digest: String,
+}
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Manifest {
+    pub source: String,
+    pub revision: String,
+    pub files: BTreeMap<String, Member>,
+}
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Snapshot {
+    pub id: SnapshotId,
+    pub manifest: Manifest,
+}
+const PLAIN: u32 = 0o100644;
+const EXEC: u32 = 0o100755;
+const LINK: u32 = 0o120000;
+
+fn error(msg: &str) -> Error {
+    Error::Invalid(msg.to_owned())
+}
+fn relative(s: &str) -> Result<&Path> {
+    let p = Path::new(s);
+    if s.is_empty()
+        || !p.components().all(|c| matches!(c, Component::Normal(_)))
+        || s.split('/').any(|x| x.is_empty() || x == "." || x == "..")
+    {
+        return Err(error("invalid relative snapshot path"));
+    }
+    Ok(p)
+}
+pub(crate) fn safe_link(path: &Path, target: &str) -> Result<()> {
+    let mut depth = path.parent().map_or(0, |p| p.components().count());
+    for c in Path::new(target).components() {
+        match c {
+            Component::Normal(_) => depth += 1,
+            Component::CurDir => (),
+            Component::ParentDir if depth > 0 => depth -= 1,
+            _ => return Err(error("symbolic link leaves bound snapshot")),
+        }
+    }
+    if target.is_empty() {
+        return Err(error("empty symbolic link"));
+    }
+    Ok(())
+}
+pub fn identity_digest(mode: u32, sha: &str) -> String {
+    if mode == PLAIN {
+        sha.to_owned()
+    } else {
+        digest(format!("git-mode-{mode:o}/{sha}").as_bytes())
+    }
+}
+impl Snapshot {
+    pub fn identity_manifest(&self) -> BTreeMap<String, String> {
+        self.manifest
+            .files
+            .iter()
+            .map(|(p, m)| (p.clone(), identity_digest(m.mode, &m.digest)))
+            .collect()
+    }
+    pub fn check(&self) -> Result<()> {
+        if self.id.as_str() != digest(&serde_json::to_vec(&self.manifest)?)
+            || self.manifest.files.is_empty()
+            || self.manifest.source.is_empty()
+        {
+            return Err(error("snapshot manifest mismatch"));
+        }
+        for (p, m) in &self.manifest.files {
+            let path = relative(p)?;
+            if !matches!(m.mode, PLAIN | EXEC | LINK)
+                || !is_digest(&m.digest)
+                || path
+                    .ancestors()
+                    .skip(1)
+                    .filter_map(Path::to_str)
+                    .any(|s| self.manifest.files.contains_key(s))
+            {
+                return Err(error("invalid snapshot member or parent"));
+            }
+        }
+        Ok(())
+    }
+}
+fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        return Err(Error::Invalid(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ));
+    }
+    Ok(out.stdout)
+}
+fn git_text(repo: &Path, args: &[&str]) -> Result<String> {
+    String::from_utf8(git(repo, args)?)
+        .map(|s| s.trim_end().to_owned())
+        .map_err(|_| error("non UTF-8 repository locator"))
+}
+fn transfer(input: &mut impl Read, output: &mut impl Write) -> Result<(u64, String)> {
+    let mut sha = Sha256::new();
+    let mut size = 0;
+    let mut buf = [0; 65536];
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        output.write_all(&buf[..n])?;
+        sha.update(&buf[..n]);
+        size += n as u64;
+    }
+    Ok((size, format!("{:x}", sha.finalize())))
+}
+fn git_members(repo: &Path, revision: &str, pack: &mut File) -> Result<BTreeMap<String, Member>> {
+    let listing = git(repo, &["ls-tree", "-rz", "--full-tree", revision])?;
+    let mut objects = BTreeMap::new();
+    for row in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let text = std::str::from_utf8(row).map_err(|_| error("non UTF-8 repository member"))?;
+        let (head, path) = text
+            .split_once('\t')
+            .ok_or_else(|| error("invalid git tree entry"))?;
+        let mut h = head.split_ascii_whitespace();
+        let mode =
+            u32::from_str_radix(h.next().unwrap_or(""), 8).map_err(|_| error("git file mode"))?;
+        if h.next() != Some("blob") {
+            return Err(Error::Invalid(format!(
+                "unresolved snapshot member: {path}"
+            )));
+        }
+        let oid = h.next().ok_or_else(|| error("missing blob id"))?;
+        relative(path)?;
+        objects.insert(path.to_owned(), (mode, oid.to_owned()));
+    }
+    let mut proc = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut pipe = proc.stdin.take().unwrap();
+    let mut output = BufReader::new(proc.stdout.take().unwrap());
+    let mut members = BTreeMap::new();
+    let result = (|| -> Result<()> {
+        for (path, (mode, oid)) in objects {
+            writeln!(pipe, "{oid}")?;
+            pipe.flush()?;
+            let mut head = String::new();
+            output.read_line(&mut head)?;
+            let h: Vec<_> = head.split_whitespace().collect();
+            if h.len() != 3 || h[0] != oid || h[1] != "blob" {
+                return Err(error("missing bound git blob"));
+            }
+            let length: u64 = h[2].parse().map_err(|_| error("git blob length"))?;
+            let (n, hash) = transfer(&mut output.by_ref().take(length), pack)?;
+            let mut end = [0; 1];
+            output.read_exact(&mut end)?;
+            if n != length || end[0] != b'\n' {
+                return Err(error("incomplete git blob"));
+            }
+            members.insert(
+                path,
+                Member {
+                    mode,
+                    length,
+                    digest: hash,
+                },
+            );
+        }
+        Ok(())
+    })();
+    drop(pipe);
+    drop(output);
+    let status = proc.wait()?;
+    result?;
+    if !status.success() {
+        return Err(error("git object reader failed"));
+    }
+    Ok(members)
+}
+fn walk(base: &Path, dir: &Path, paths: &mut Vec<String>) -> Result<()> {
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        let path = item.path();
+        let name = item.file_name();
+        let ty = item.file_type()?;
+        if ty.is_dir() {
+            if [".git", ".pytest_cache", "__pycache__"]
+                .iter()
+                .any(|n| name == *n)
+                || path.join("pyvenv.cfg").is_file()
+            {
+                continue;
+            }
+            walk(base, &path, paths)?;
+        } else if ty.is_file() || ty.is_symlink() {
+            let name = path
+                .strip_prefix(base)
+                .unwrap()
+                .to_str()
+                .ok_or_else(|| error("non UTF-8 snapshot member"))?;
+            relative(name)?;
+            paths.push(name.to_owned());
+        } else {
+            return Err(error("unsupported special file in source snapshot"));
+        }
+    }
+    Ok(())
+}
+fn disk_members(repo: &Path, pack: &mut File) -> Result<BTreeMap<String, Member>> {
+    let mut names = vec![];
+    walk(repo, repo, &mut names)?;
+    names.sort();
+    let mut files = BTreeMap::new();
+    for name in names {
+        let p = repo.join(&name);
+        let meta = fs::symlink_metadata(&p)?;
+        let (mode, (length, hash)) = if meta.is_symlink() {
+            let target = fs::read_link(&p)?;
+            let target = target
+                .to_str()
+                .ok_or_else(|| error("non UTF-8 symbolic link"))?;
+            safe_link(Path::new(&name), target)?;
+            (LINK, transfer(&mut target.as_bytes(), pack)?)
+        } else {
+            (
+                if meta.permissions().mode() & 0o111 != 0 {
+                    EXEC
+                } else {
+                    PLAIN
+                },
+                transfer(&mut File::open(p)?, pack)?,
+            )
+        };
+        files.insert(
+            name,
+            Member {
+                mode,
+                length,
+                digest: hash,
+            },
+        );
+    }
+    Ok(files)
+}
+pub fn source(repo: &Path) -> Result<String> {
+    let base = fs::canonicalize(repo)?;
+    let loc = git_text(&base, &["config", "--get", "remote.origin.url"])
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            git_text(
+                &base,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            )
+            .ok()
+        })
+        .unwrap_or_else(|| base.to_string_lossy().into_owned());
+    Ok(format!("repo-{}", digest(loc.as_bytes())))
+}
+pub fn capture(root: &Path, repo: &Path, requested: &str) -> Result<Snapshot> {
+    let base = fs::canonicalize(repo)?;
+    if requested.is_empty() {
+        return Err(error("missing requested revision"));
+    }
+    fs::create_dir_all(root)?;
+    let tmp = tempfile::Builder::new()
+        .prefix("capture-")
+        .tempdir_in(root)?;
+    let mut pack = File::create(tmp.path().join("bytes"))?;
+    let common = git_text(
+        &base,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .ok();
+    let source = git_text(&base, &["config", "--get", "remote.origin.url"])
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or(common.clone())
+        .unwrap_or_else(|| base.to_string_lossy().into_owned());
+    let (revision, files) = if requested.eq_ignore_ascii_case("worktree")
+        || (common.is_none() && requested == "HEAD")
+    {
+        ("WORKTREE".into(), disk_members(&base, &mut pack)?)
+    } else {
+        let rev = git_text(
+            &base,
+            &[
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                &format!("{requested}^{{commit}}"),
+            ],
+        )?;
+        let files = git_members(&base, &rev, &mut pack)?;
+        (rev, files)
+    };
+    let manifest = Manifest {
+        source: format!("repo-{}", digest(source.as_bytes())),
+        revision,
+        files,
+    };
+    let id = digest(&serde_json::to_vec(&manifest)?).try_into()?;
+    let snapshot = Snapshot { id, manifest };
+    snapshot.check()?;
+    let dst = root.join(snapshot.id.as_str());
+    pack.sync_all()?;
+    let mut header = File::create(tmp.path().join("manifest"))?;
+    serde_json::to_writer(&mut header, &snapshot)?;
+    header.sync_all()?;
+    File::open(tmp.path())?.sync_all()?;
+    match fs::rename(tmp.path(), &dst) {
+        Ok(()) => File::open(root)?.sync_all()?,
+        Err(e)
+            if e.kind() == std::io::ErrorKind::DirectoryNotEmpty
+                || e.kind() == std::io::ErrorKind::AlreadyExists =>
+        {
+            let previous: Snapshot = serde_json::from_reader(File::open(dst.join("manifest"))?)?;
+            previous.check()?;
+            if previous.id != snapshot.id {
+                return Err(error("snapshot identity collision"));
+            }
+        }
+        Err(e) => return Err(e.into()),
+    };
+    Ok(snapshot)
+}
+pub fn unpack(snap: &Snapshot, input: &mut impl Read, dst: &Path) -> Result<()> {
+    snap.check()?;
+    fs::create_dir(dst)?;
+    for (name, member) in &snap.manifest.files {
+        let rel = relative(name)?;
+        let path = dst.join(rel);
+        fs::create_dir_all(path.parent().unwrap())?;
+        let mut bytes = input.take(member.length);
+        let (n, hash) = if member.mode == LINK {
+            if member.length > 4096 {
+                return Err(error("invalid symbolic link length"));
+            }
+            let mut content = Vec::new();
+            let proof = transfer(&mut bytes, &mut content)?;
+            let target =
+                std::str::from_utf8(&content).map_err(|_| error("invalid symbolic link"))?;
+            safe_link(rel, target)?;
+            symlink(target, &path)?;
+            proof
+        } else {
+            let mut out = fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&path)?;
+            let proof = transfer(&mut bytes, &mut out)?;
+            out.set_permissions(fs::Permissions::from_mode(member.mode & 0o777))?;
+            out.sync_all()?;
+            proof
+        };
+        if n != member.length || hash != member.digest {
+            return Err(error("incomplete or damaged source member"));
+        }
+    }
+    Ok(())
+}
+pub fn source_dir(root: &Path, id: &SnapshotId) -> Result<PathBuf> {
+    if !is_digest(id.as_str()) {
+        return Err(error("invalid snapshot id"));
+    }
+    Ok(root.join("sources").join(id.as_str()).join("tree"))
+}

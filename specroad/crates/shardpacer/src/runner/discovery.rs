@@ -1,0 +1,83 @@
+//! A collection holds a real runner slot; a lost connection releases its process lease.
+use crate::{Error, Result, domain::digest};
+use rusqlite::{Connection, TransactionBehavior, params};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::{Path, PathBuf};
+pub const SCHEMA: &str =
+    "CREATE TABLE IF NOT EXISTS discoveries(id TEXT PRIMARY KEY,lease TEXT NOT NULL)";
+pub const OCCUPIED: &str = "SELECT (SELECT count(*) FROM jobs WHERE phase!='released' AND leader IS NULL)+(SELECT count(*) FROM discoveries)";
+pub struct Lease {
+    db: Connection,
+    id: String,
+    path: PathBuf,
+    _file: File,
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = self
+            .db
+            .execute("DELETE FROM discoveries WHERE id=?", [&self.id]);
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+pub fn reap(db: &Connection) -> Result<()> {
+    let mut stmt = db.prepare("SELECT id,lease FROM discoveries")?;
+    let old = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, path) in old {
+        match File::open(&path) {
+            Ok(f) => match f.try_lock() {
+                Ok(()) => (),
+                Err(TryLockError::WouldBlock) => continue,
+                Err(TryLockError::Error(e)) => return Err(e.into()),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+        db.execute(
+            "DELETE FROM discoveries WHERE id=? AND lease=?",
+            params![id, path],
+        )?;
+        let _ = std::fs::remove_file(path);
+    }
+    Ok(())
+}
+pub fn acquire(
+    root: &Path,
+    db: &mut Connection,
+    id: &str,
+    slots: u32,
+    reserve: u64,
+) -> Result<Lease> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    reap(&tx)?;
+    let occupied: u32 = tx.query_row(OCCUPIED, [], |r| r.get(0))?;
+    let draining: bool =
+        tx.query_row("SELECT draining FROM settings WHERE id=1", [], |r| r.get(0))?;
+    if draining || occupied >= slots {
+        return Err(Error::Conflict("runner_capacity_or_draining".into()));
+    }
+    if super::sandbox::free_bytes(root)? < reserve {
+        return Err(Error::Conflict("disk_reserve".into()));
+    }
+    let path = root.join(format!("collect-{}.lock", digest(id.as_bytes())));
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)?;
+    file.try_lock()
+        .map_err(|_| Error::Conflict("collection in progress".into()))?;
+    tx.execute(
+        "INSERT INTO discoveries VALUES(?,?)",
+        params![id, path.to_string_lossy()],
+    )?;
+    tx.commit()?;
+    Ok(Lease {
+        db: Connection::open(root.join("runner.sqlite3"))?,
+        id: id.into(),
+        path,
+        _file: file,
+    })
+}

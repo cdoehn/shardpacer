@@ -160,6 +160,8 @@ pub struct Finish {
     pub runtime: Runtime,
     #[serde(default)]
     pub phases: Vec<crate::clock::Interval>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter_report: Option<serde_json::Value>,
     pub reason: Option<String>,
     pub phase: Option<String>,
 }

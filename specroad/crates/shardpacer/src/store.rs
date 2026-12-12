@@ -12,6 +12,7 @@ use std::thread;
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 #[derive(Clone)]
 pub struct Store {
+    pub(crate) batch_changes: std::sync::Arc<(std::sync::Mutex<(u64, bool)>, std::sync::Condvar)>,
     db: PathBuf,
     writer: mpsc::Sender<Job>,
     objects: Objects,
@@ -61,6 +62,8 @@ impl Store {
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA)?;
         tx.execute_batch(crate::batch::SCHEMA)?;
+        tx.execute_batch(crate::failfast::SCHEMA)?;
+        tx.execute_batch(crate::flow::SCHEMA)?;
         tx.execute_batch(crate::runner::transport::SCHEMA)?;
         let last_sequence = crate::batch::upgrade(&tx)?;
         tx.commit()?;
@@ -74,6 +77,7 @@ impl Store {
                 }
             })?;
         Ok(Self {
+            batch_changes: Default::default(),
             db,
             writer,
             objects,
@@ -108,77 +112,105 @@ impl Store {
         rx.recv().map_err(|_| Error::Closed)?
     }
     pub fn start(&self, start: Start, received: Stamp, ready: Stamp) -> Result<()> {
-        self.start_with_booking(start, received, ready, None)
+        self.record_grants(vec![start], received, ready, None, None)
     }
-    pub(crate) fn start_managed(
+    pub(crate) fn record_grants(
         &self,
-        start: Start,
-        received: Stamp,
-        ready: Stamp,
-        job: String,
-    ) -> Result<()> {
-        self.start_with_booking(start, received, ready, Some(job))
-    }
-    fn start_with_booking(
-        &self,
-        start: Start,
+        grants: Vec<Start>,
         received: Stamp,
         ready: Stamp,
         job: Option<String>,
+        unit: Option<i64>,
     ) -> Result<()> {
-        if start.key.test_id != start.identity.id()? || start.environment.trim().is_empty() {
-            return Err(Error::Invalid(
-                "unverified test identity or missing environment".into(),
-            ));
-        }
-        let required: BTreeSet<_> = start.required.iter().collect();
-        if required.len() != start.required.len() || required.iter().any(|name| name.is_empty()) {
-            return Err(Error::Invalid(
-                "empty or duplicate required artifact name".into(),
-            ));
-        }
-        self.write(move |db| {
-            let tx = db.transaction()?;
-            crate::batch::reserve(&tx, &start)?;
-            if let Some(job)=job {
-                tx.execute("INSERT INTO runner_bookings(attempt,host,slot,occupancy,job,active) VALUES(?,?,?,?,?,1)",
-                    params![start.key.attempt_id.as_str(),start.host_id.as_str(),start.worker_id.as_str(),start.occupancy_id.as_str(),job])?;
-            } else if tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_hosts WHERE host=?)",[start.host_id.as_str()],|r|r.get::<_,bool>(0))? {
-                return Err(Error::Conflict("registered runner requires a managed start".into()));
+        let first = grants
+            .first()
+            .ok_or_else(|| Error::Invalid("empty start unit".into()))?;
+        for start in &grants {
+            if start.key.test_id != start.identity.id()?
+                || start.environment.trim().is_empty()
+                || start.key.batch_id != first.key.batch_id
+                || start.host_id != first.host_id
+                || start.worker_id != first.worker_id
+                || start.occupancy_id != first.occupancy_id
+                || start.generation != first.generation
+                || start.snapshot_id != first.snapshot_id
+                || start.environment != first.environment
+                || start.block_id != first.block_id
+            {
+                return Err(Error::Invalid(
+                    "unverified identity or inconsistent session grant".into(),
+                ));
             }
-            let proof = json(&start.identity)?;
-            let id = start.key.test_id.as_str();
-            tx.prepare_cached("INSERT INTO test_proofs VALUES(?,?) ON CONFLICT DO NOTHING")?
-                .execute(params![id, proof])?;
-            let existing: String = tx
-                .prepare_cached("SELECT identity FROM test_proofs WHERE test_id=?")?
-                .query_row([id], |r| r.get(0))?;
-            if existing != proof {
-                return Err(Error::Conflict("test identity evidence".into()));
+            let required: BTreeSet<_> = start.required.iter().collect();
+            if required.len() != start.required.len() || required.iter().any(|name| name.is_empty())
+            {
+                return Err(Error::Invalid(
+                    "empty or duplicate required artifact name".into(),
+                ));
             }
-            let raw = json(&start)?;
-            let attempt = start.key.attempt_id.as_str();
-            let insert = "INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready)
-                          VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING";
-            let changed = tx.prepare_cached(insert)?.execute(params![
-                attempt,
-                start.key.batch_id.as_str(),
-                id,
-                raw,
-                json(&received)?,
-                json(&ready)?
-            ])?;
-            if changed == 0 {
-                let prior: String = tx
-                    .prepare_cached("SELECT start FROM attempts WHERE attempt_id=?")?
-                    .query_row([attempt], |r| r.get(0))?;
-                if prior != raw {
-                    return Err(Error::Conflict("start differs from original grant".into()));
+        }
+        self.write(move |db|{
+            let tx=db.transaction()?;
+            let first=&grants[0];
+            if let Some(unit)=unit {
+                let items:String=tx.query_row("SELECT items FROM prepared_units WHERE batch_id=? AND unit_no=? AND state='dispatching'",params![first.key.batch_id.as_str(),unit],|r|r.get(0))?;
+                let expected:Vec<crate::pytest::Item>=serde_json::from_str(&items)?;
+                if !expected.iter().map(|i|Some(i.nodeid.as_str())).eq(grants.iter().map(|g|g.selector.as_deref())) {
+                    return Err(Error::Conflict("start differs from bound execution unit".into()));
                 }
             }
-            tx.commit()?;
-            Ok(())
+            if let Some(job)=job {
+                tx.execute("INSERT INTO runner_bookings(attempt,host,slot,occupancy,job,active) VALUES(?,?,?,?,?,1)",params![first.key.attempt_id.as_str(),first.host_id.as_str(),first.worker_id.as_str(),first.occupancy_id.as_str(),job])?;
+            }else if tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_hosts WHERE host=?)",[first.host_id.as_str()],|r|r.get::<_,bool>(0))? {
+                return Err(Error::Conflict("registered runner requires a managed start".into()));
+            }
+            for start in &grants {
+                crate::batch::reserve(&tx,start,unit.is_some())?;
+                Self::record_attempt(&tx,start,&received,&ready)?;
+                if let Some(unit)=unit{
+                    tx.execute("INSERT INTO runner_parts(attempt,leader,batch_id,unit_no) VALUES(?,?,?,?)",params![start.key.attempt_id.as_str(),first.key.attempt_id.as_str(),first.key.batch_id.as_str(),unit])?;
+                }
+            }
+            tx.commit()?;Ok(())
         })
+    }
+    fn record_attempt(
+        tx: &Connection,
+        start: &Start,
+        received: &Stamp,
+        ready: &Stamp,
+    ) -> Result<()> {
+        let proof = json(&start.identity)?;
+        let id = start.key.test_id.as_str();
+        tx.prepare_cached("INSERT INTO test_proofs VALUES(?,?) ON CONFLICT DO NOTHING")?
+            .execute(params![id, proof])?;
+        let existing: String = tx
+            .prepare_cached("SELECT identity FROM test_proofs WHERE test_id=?")?
+            .query_row([id], |r| r.get(0))?;
+        if existing != proof {
+            return Err(Error::Conflict("test identity evidence".into()));
+        }
+        let raw = json(start)?;
+        let attempt = start.key.attempt_id.as_str();
+        let insert = "INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready)
+                          VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING";
+        let changed = tx.prepare_cached(insert)?.execute(params![
+            attempt,
+            start.key.batch_id.as_str(),
+            id,
+            raw,
+            json(received)?,
+            json(ready)?
+        ])?;
+        if changed == 0 {
+            let prior: String = tx
+                .prepare_cached("SELECT start FROM attempts WHERE attempt_id=?")?
+                .query_row([attempt], |r| r.get(0))?;
+            if prior != raw {
+                return Err(Error::Conflict("start differs from original grant".into()));
+            }
+        }
+        Ok(())
     }
     pub fn sent(&self, id: AttemptId, time: Stamp) -> Result<()> {
         self.write(move |db| {

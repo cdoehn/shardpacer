@@ -65,7 +65,7 @@ struct Binding {
 }
 
 /// Group membership is a transitive equivalence relation. Preserve collection order separately.
-fn normalized_groups(groups: &[Vec<String>]) -> Result<Vec<Vec<String>>> {
+pub(crate) fn normalized_groups(groups: &[Vec<String>]) -> Result<Vec<Vec<String>>> {
     fn root(parent: &mut [usize], mut n: usize) -> usize {
         while parent[n] != n {
             parent[n] = parent[parent[n]];
@@ -138,7 +138,48 @@ fn rerank(db: &Connection) -> Result<()> {
     Ok(())
 }
 impl Store {
-    pub fn accept(&self, mut upload: Upload, resolved_snapshot: SnapshotId) -> Result<BatchId> {
+    pub fn original_submission(
+        &self,
+        header: &Submission,
+        selectors: &[String],
+    ) -> Result<Option<BatchId>> {
+        let Some(k) = &header.request_id else {
+            return Ok(None);
+        };
+        let db = self.read()?;
+        let original: Option<(String, String)> = db
+            .query_row(
+                "SELECT batch_id,requested FROM batches WHERE source=? AND request_id=?",
+                params![header.source, k],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((id, raw)) = original else {
+            return Ok(None);
+        };
+        let mut h = header.clone();
+        h.groups = normalized_groups(&h.groups)?;
+        if raw
+            != json(&Binding {
+                header: h,
+                selectors: selectors.to_vec(),
+            })?
+        {
+            return Err(Error::Conflict(
+                "request ID has different original submission".into(),
+            ));
+        }
+        Ok(Some(id.try_into()?))
+    }
+    pub fn accept(&self, upload: Upload, resolved_snapshot: SnapshotId) -> Result<BatchId> {
+        self.accept_prepared(upload, resolved_snapshot, None)
+    }
+    pub fn accept_prepared(
+        &self,
+        mut upload: Upload,
+        resolved_snapshot: SnapshotId,
+        prepared: Option<crate::flow::Prepared>,
+    ) -> Result<BatchId> {
         let h = &mut upload.header;
         if [
             h.source.as_str(),
@@ -209,6 +250,33 @@ impl Store {
                 header.priority,
                 json(&upload.received)?
             ])?;
+            if let Some(crate::flow::Prepared {
+                program,
+                units,
+                optional_sessions,
+            }) = prepared
+            {
+                tx.execute(
+                    "INSERT INTO batch_failfast(batch_id,maximum) VALUES(?,?)",
+                    params![id, program.fingerprint.maxfail],
+                )?;
+                tx.execute(
+                    "INSERT INTO prepared_batches VALUES(?,?)",
+                    params![id, json(&program)?],
+                )?;
+                let mut stmt = tx.prepare_cached(
+                    "INSERT INTO prepared_units(batch_id,unit_no,items) VALUES(?,?,?)",
+                )?;
+                for (i, u) in units.iter().enumerate() {
+                    stmt.execute(params![id, i as i64, json(u)?])?;
+                    if optional_sessions.contains(&i) {
+                        tx.execute(
+                            "INSERT INTO optional_sessions VALUES(?,?)",
+                            params![id, i as i64],
+                        )?;
+                    }
+                }
+            }
             index_members(&tx, &id)?;
             index_context(&tx, &id)?;
             rerank(&tx)?;
@@ -293,6 +361,7 @@ pub(crate) fn upgrade(db: &Connection) -> Result<i64> {
     for id in missing.query_map([], |r| r.get::<_, String>(0))? {
         index_context(db, &id?)?;
     }
+    db.execute_batch("INSERT OR IGNORE INTO batch_terminal SELECT b.batch_id,EXISTS(SELECT 1 FROM winners w JOIN results r USING(attempt_id) WHERE w.batch_id=b.batch_id AND json_extract(r.delivery,'$.outcome')='failed') FROM batches b WHERE b.open=0;")?;
     rerank(db)?;
     Ok(
         db.query_row("SELECT COALESCE(max(seq),0) FROM batches", [], |row| {
@@ -338,6 +407,8 @@ fn dispatch_state(
         .ok_or_else(|| Error::Missing("batch".into()))?;
     let reason = if !open {
         Some("batch_finished")
+    } else if crate::failfast::stopped(db, batch.as_str())? {
+        Some(crate::failfast::REASON)
     } else if generation != Some(current) {
         Some("stale_generation")
     } else if active.as_deref() != Some(batch.as_str()) {
@@ -377,7 +448,7 @@ impl Store {
         })
     }
 }
-pub(crate) fn reserve(db: &Connection, start: &Start) -> Result<()> {
+pub(crate) fn reserve(db: &Connection, start: &Start, bound_unit: bool) -> Result<()> {
     let b = start.key.batch_id.as_str();
     let context = dispatch_state(db, &start.key.batch_id, start.generation)?;
     if let Some(reason) = context.eligibility.wait_reason {
@@ -398,7 +469,7 @@ pub(crate) fn reserve(db: &Connection, start: &Start) -> Result<()> {
             "SELECT EXISTS(SELECT 1 FROM grouped_members WHERE batch_id=? AND selector=?)",
         )?
         .query_row(params![b, selector], |r| r.get(0))?;
-    if context.single_session || grouped {
+    if (context.single_session || grouped) && !bound_unit {
         return Err(Error::Conflict("group_start_required".into()));
     }
     let selected: bool = db
@@ -420,14 +491,15 @@ pub(crate) fn reserve(db: &Connection, start: &Start) -> Result<()> {
     Ok(())
 }
 pub(crate) fn complete(db: &Connection, start: &Start) -> Result<()> {
-    let b = start.key.batch_id.as_str();
-    let decrement = "UPDATE batch_work SET remaining=remaining-1
-                     WHERE batch_id=? AND remaining>0 RETURNING remaining";
-    let remaining: Option<i64> = db
-        .prepare_cached(decrement)?
-        .query_row([b], |row| row.get(0))
-        .optional()?;
+    complete_count(db, start.key.batch_id.as_str(), 1)
+}
+pub(crate) fn complete_count(db: &Connection, b: &str, count: usize) -> Result<()> {
+    if count == 0 {
+        return Ok(());
+    }
+    let remaining:Option<i64>=db.prepare_cached("UPDATE batch_work SET remaining=remaining-?2 WHERE batch_id=?1 AND remaining>=?2 RETURNING remaining")?.query_row(params![b,count],|r|r.get(0)).optional()?;
     if remaining == Some(0) {
+        db.execute("INSERT OR IGNORE INTO batch_terminal SELECT ?1, EXISTS(SELECT 1 FROM winners w JOIN results r USING(attempt_id) WHERE w.batch_id=?1 AND json_extract(r.delivery,'$.outcome')='failed') OR EXISTS(SELECT 1 FROM batch_failfast WHERE batch_id=?1 AND stopped)",[b])?;
         db.prepare_cached("UPDATE batches SET open=0 WHERE batch_id=?")?
             .execute([b])?;
         rerank(db)?;

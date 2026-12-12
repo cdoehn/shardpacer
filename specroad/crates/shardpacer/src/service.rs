@@ -19,7 +19,8 @@ pub fn create_state(path: &Path) -> Result<()> {
 }
 pub struct Service {
     store: Store,
-    runners: crate::runner::transport::Runners,
+    runners: std::sync::Arc<crate::runner::transport::Runners>,
+    engine: std::sync::Arc<crate::flow::Engine>,
     clock: Clock,
     socket: PathBuf,
     closing: AtomicBool,
@@ -95,6 +96,7 @@ impl Service {
                     return Ok(());
                 }
                 Request::Stop => {
+                    self.engine.stop();
                     self.stops.lock().unwrap().push(output.try_clone()?);
                     self.closing.store(true, Ordering::Release);
                     let _wake = UnixStream::connect(&self.socket)?;
@@ -124,7 +126,20 @@ impl Service {
                     return Ok(());
                 }
                 request => {
+                    let changes = matches!(
+                        &request,
+                        Request::RunnerAdd(_)
+                            | Request::RunnerSlots { .. }
+                            | Request::RunnerRemove { .. }
+                            | Request::RunnerCheck { .. }
+                            | Request::RunnerReconcile { .. }
+                            | Request::BatchSetPriority { .. }
+                            | Request::Result(_)
+                    );
                     let response = self.handle(request, received).unwrap_or_else(Reply::from);
+                    if changes {
+                        self.engine.notify();
+                    }
                     let sent = self.clock.now();
                     protocol::write(&mut output, &response)?;
                     if let Reply::Start(start) = response {
@@ -137,6 +152,7 @@ impl Service {
     }
     fn handle(&self, request: Request, received: crate::clock::Stamp) -> Result<Reply> {
         match request {
+            Request::Inquire(q) => self.engine.inquire(q, received),
             Request::Status => Ok(Reply::Status { running: true }),
             Request::BatchSetPriority { batch_id, priority } => Ok(Reply::PrioritySet {
                 focus: self.store.set_priority(batch_id.clone(), priority)?,
@@ -169,6 +185,14 @@ impl Service {
             Request::RunnerReconcile { attempt_id } => Ok(Reply::RunnerAttempt {
                 response: self.runners.reconcile(&attempt_id)?,
             }),
+            Request::BatchTests { batch_id } => Ok(Reply::Tests {
+                tests: self.store.batch_tests(&batch_id)?,
+                batch_id,
+            }),
+            Request::BatchWait { batch_id } => Ok(Reply::BatchFinished {
+                exit_code: self.store.wait_batch(&batch_id)?,
+                batch_id,
+            }),
             Request::BatchShow { batch_id } => Ok(Reply::Batch {
                 batch: Box::new(self.store.batch(&batch_id)?),
             }),
@@ -177,7 +201,11 @@ impl Service {
                     .start(start.clone(), received, self.clock.now())?;
                 Ok(Reply::Start(Box::new(start)))
             }
-            Request::Result(finish) => Ok(Reply::Ack(self.store.finish(finish)?)),
+            Request::Result(finish) => {
+                let ack = self.store.finish(finish)?;
+                self.store.wake_waiters();
+                Ok(Reply::Ack(ack))
+            }
             Request::AttemptShow { attempt_id } => Ok(Reply::Attempt {
                 record: Box::new(self.store.attempt(&attempt_id)?),
             }),
@@ -220,8 +248,14 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
         ))
     })?;
     let store = Store::open(state)?;
+    let runners = std::sync::Arc::new(crate::runner::transport::Runners::new(
+        state,
+        store.clone(),
+    )?);
+    let engine = crate::flow::Engine::new(state, store.clone(), runners.clone(), Clock::linux()?)?;
     let service = Service {
-        runners: crate::runner::transport::Runners::new(state, store.clone())?,
+        engine: engine.clone(),
+        runners,
         store,
         clock: Clock::linux()?,
         socket: socket.into(),
@@ -233,6 +267,7 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
     let clients = Mutex::new(BTreeMap::<u64, UnixStream>::new());
     let run = std::thread::scope(|scope| -> Result<()> {
         ready()?;
+        scope.spawn(move || engine.run());
         for (i, s) in listener.incoming().enumerate() {
             let stream = s?;
             if service.closing.load(Ordering::Acquire) {
@@ -253,6 +288,7 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
                 sessions.lock().unwrap().remove(&(i as u64));
             });
         }
+        service.engine.stop();
         for stream in clients.lock().unwrap().values() {
             let _ = stream.shutdown(Shutdown::Read);
         }

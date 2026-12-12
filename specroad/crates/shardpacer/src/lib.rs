@@ -5,9 +5,13 @@ pub mod clock;
 #[cfg(test)]
 mod crash_test;
 pub mod domain;
+pub mod failfast;
+pub mod flow;
 pub mod protocol;
+pub mod pytest;
 pub mod runner;
 pub mod service;
+pub mod snapshot;
 pub mod store;
 
 #[derive(Debug, thiserror::Error)]

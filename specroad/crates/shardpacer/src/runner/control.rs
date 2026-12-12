@@ -49,13 +49,14 @@ pub fn request(
     if result.is_some() {
         return super::agent::inspect(&tx, key);
     }
+    let leader = super::session::leader_key(&tx, key)?;
     tx.execute(
         "INSERT OR IGNORE INTO abort_requests VALUES(?,?)",
-        params![key.attempt_id.as_str(), why],
+        params![leader.attempt_id.as_str(), why],
     )?;
     tx.commit()?;
     let notified = (|| -> Result<()> {
-        let (_dir, path) = address(&super::agent::area(root, key))?;
+        let (_dir, path) = address(&super::agent::area(root, &leader))?;
         UnixStream::connect(path)?;
         Ok(())
     })();

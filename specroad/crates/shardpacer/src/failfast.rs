@@ -1,0 +1,272 @@
+//! Pytest failure accounting and start permission are serialized on the controller's SQLite writer.
+use crate::domain::{Ack, AttemptId, AttemptKey, BatchId, Start, digest};
+use crate::runner::boundary::{Decision, Event, Notice};
+use crate::{Error, Result, batch, store::Store};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+pub const REASON: &str = "pytest_maxfail";
+pub const DEFERRED: &str = "scheduling_changed";
+pub const SCHEMA:&str="
+CREATE TABLE IF NOT EXISTS batch_failfast(batch_id TEXT PRIMARY KEY,maximum INTEGER NOT NULL,failed INTEGER NOT NULL DEFAULT 0,stopped INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS boundary_decisions(leader TEXT,number INTEGER,request TEXT NOT NULL,allow INTEGER NOT NULL,PRIMARY KEY(leader,number));
+CREATE TABLE IF NOT EXISTS reported_failures(leader TEXT PRIMARY KEY,total INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS permitted_tests(attempt TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS batch_omissions(batch_id TEXT,selector TEXT,reason TEXT NOT NULL,PRIMARY KEY(batch_id,selector));
+CREATE TABLE IF NOT EXISTS optional_sessions(batch_id TEXT,unit_no INTEGER,PRIMARY KEY(batch_id,unit_no));
+CREATE TABLE IF NOT EXISTS deferred_boundaries(leader TEXT,number INTEGER,PRIMARY KEY(leader,number));
+CREATE TABLE IF NOT EXISTS deferred_attempts(attempt TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS batch_terminal(batch_id TEXT PRIMARY KEY,exit_code INTEGER NOT NULL);";
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Omission {
+    pub key: AttemptKey,
+    pub reason: String,
+}
+impl Omission {
+    pub fn binding(&self) -> Result<String> {
+        Ok(digest(&serde_json::to_vec(self)?))
+    }
+}
+pub fn stopped(db: &Connection, batch: &str) -> Result<bool> {
+    Ok(db
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM batch_failfast WHERE batch_id=? AND stopped=1)",
+        )?
+        .query_row([batch], |r| r.get(0))?)
+}
+fn stop_pending(db: &Connection, id: &str) -> Result<()> {
+    let count=db.execute("INSERT OR IGNORE INTO batch_omissions SELECT m.batch_id,m.selector,?2 FROM batch_members m WHERE m.batch_id=?1 AND NOT EXISTS(SELECT 1 FROM reservations r JOIN permitted_tests p ON p.attempt=r.attempt_id WHERE r.batch_id=m.batch_id AND r.selector=m.selector)",params![id,REASON])?;
+    db.execute("UPDATE prepared_units SET state='not_run',reason=?2 WHERE batch_id=?1 AND (state='ready' OR (state='dispatching' AND NOT EXISTS(SELECT 1 FROM runner_parts p WHERE p.batch_id=?1 AND p.unit_no=prepared_units.unit_no)))",params![id,REASON])?;
+    batch::complete_count(db, id, count)
+}
+fn yield_slot(db: &Connection, start: &Start) -> Result<bool> {
+    Ok(db
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM runner_parts p
+           JOIN optional_sessions u ON u.batch_id=p.batch_id AND u.unit_no=p.unit_no
+           JOIN batches b ON b.batch_id=p.batch_id CROSS JOIN queue_focus q
+           WHERE p.attempt=? AND (q.batch_id IS NOT b.batch_id OR EXISTS(
+             SELECT 1 FROM collection_queue WHERE priority>b.priority)))",
+        )?
+        .query_row([start.key.attempt_id.as_str()], |r| r.get(0))?)
+}
+fn account_failures(db: &Connection, leader: &AttemptId, start: &Start, total: u64) -> Result<()> {
+    let began: bool = db
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM permitted_tests WHERE attempt=?)")?
+        .query_row([start.key.attempt_id.as_str()], |r| r.get(0))?;
+    let previous: u64 = db
+        .prepare_cached("SELECT coalesce((SELECT total FROM reported_failures WHERE leader=?),0)")?
+        .query_row([leader.as_str()], |r| r.get(0))?;
+    if !began || total < previous {
+        return Err(Error::Conflict("invalid pytest failure count".into()));
+    }
+    db.execute("INSERT INTO reported_failures VALUES(?,?) ON CONFLICT(leader) DO UPDATE SET total=excluded.total",params![leader.as_str(),total])?;
+    let id = start.key.batch_id.as_str();
+    db.execute(
+        "UPDATE batch_failfast SET failed=failed+? WHERE batch_id=?",
+        params![total - previous, id],
+    )?;
+    if db.execute("UPDATE batch_failfast SET stopped=1 WHERE batch_id=? AND maximum>0 AND failed>=maximum AND stopped=0",[id])?==1{
+        stop_pending(db,id)?;
+    }
+    Ok(())
+}
+fn requeue_deferred(db: &Connection, start: &Start, selector: &str) -> Result<()> {
+    let id = start.key.batch_id.as_str();
+    let attempt = start.key.attempt_id.as_str();
+    let items: Option<String> = db
+        .prepare_cached(
+            "SELECT u.items FROM runner_parts p JOIN prepared_units u USING(batch_id,unit_no)
+         JOIN optional_sessions o USING(batch_id,unit_no) WHERE p.attempt=?
+         AND EXISTS(SELECT 1 FROM deferred_boundaries d WHERE d.leader=p.leader)",
+        )?
+        .query_row([attempt], |r| r.get(0))
+        .optional()?;
+    let items = items
+        .ok_or_else(|| Error::Conflict("missing scheduling decision for deferred item".into()))?;
+    if db.execute(
+        "INSERT OR IGNORE INTO deferred_attempts VALUES(?)",
+        [attempt],
+    )? == 0
+    {
+        return Ok(());
+    }
+    let affected = db.execute("DELETE FROM reservations WHERE attempt_id=?", [attempt])?;
+    if affected != 1 {
+        return Err(Error::Conflict("deferred test has no reservation".into()));
+    }
+    if !stopped(db, id)? {
+        let item = serde_json::from_str::<Vec<crate::pytest::Item>>(&items)?
+            .into_iter()
+            .find(|i| i.nodeid == selector)
+            .ok_or_else(|| Error::Conflict("deferred item outside original session".into()))?;
+        db.execute(
+            "INSERT INTO prepared_units(batch_id,unit_no,items)
+            SELECT ?1,coalesce(max(unit_no),-1)+1,?2 FROM prepared_units WHERE batch_id=?1",
+            params![id, serde_json::to_string(&[item])?],
+        )?;
+    }
+    Ok(())
+}
+impl Store {
+    pub fn boundary(&self, leader: AttemptId, event: Event) -> Result<Decision> {
+        self.write(move|db|{
+            let tx=db.transaction()?;
+            let id=event.key.batch_id.as_str();
+            let raw=serde_json::to_string(&event)?;
+            let previous:Option<(String,bool,bool)>=tx.prepare_cached(
+                "SELECT request,allow,EXISTS(SELECT 1 FROM deferred_boundaries d WHERE d.leader=b.leader AND d.number=b.number)
+                 FROM boundary_decisions b WHERE leader=? AND number=?")?
+                .query_row(params![leader.as_str(),event.number],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+            if let Some((original,allow,deferred))=previous{
+                if raw!=original{return Err(Error::Conflict("conflicting replay of pytest boundary".into()));}
+                return Ok(Decision::BoundaryDecision{number:event.number,allow,deferred});
+            }
+            let expected:u64=tx.query_row("SELECT coalesce(max(number),0)+1 FROM boundary_decisions WHERE leader=?",[leader.as_str()],|r|r.get(0))?;
+            if event.number!=expected{return Err(Error::Conflict("missing preceding pytest boundary".into()));}
+            let binding:String=tx.prepare_cached("SELECT a.start FROM runner_parts p JOIN attempts a ON a.attempt_id=p.attempt WHERE p.leader=? AND p.attempt=?")?.query_row(params![leader.as_str(),event.key.attempt_id.as_str()],|r|r.get(0))?;
+            let start:Start=serde_json::from_str(&binding)?;
+            if start.key!=event.key || start.selector.as_deref()!=Some(event.notice.selector()){
+                return Err(Error::Conflict("boundary belongs to a different attempt".into()));
+            }
+            let mut deferred=false;
+            let allow=match event.notice {
+                Notice::BeforeTeardown{..}=>!stopped(&tx,id)?,
+                Notice::Start{..}=>{
+                    let stopped=stopped(&tx,id)?;
+                    deferred=!stopped && yield_slot(&tx,&start)?;
+                    if deferred {
+                        tx.execute("INSERT INTO deferred_boundaries VALUES(?,?)",params![leader.as_str(),event.number])?;
+                    } else if !stopped {
+                        tx.execute("INSERT OR IGNORE INTO permitted_tests VALUES(?)",[start.key.attempt_id.as_str()])?;
+                    }
+                    !stopped && !deferred
+                }
+                Notice::Failures{total,..}=>{account_failures(&tx,&leader,&start,total)?;true}
+            };
+            tx.execute("INSERT INTO boundary_decisions VALUES(?,?,?,?)",params![leader.as_str(),event.number,raw,allow])?;
+            tx.commit()?;Ok(Decision::BoundaryDecision{number:event.number,allow,deferred})
+        })
+    }
+    pub fn confirm_omission(&self, omission: Omission) -> Result<Ack> {
+        let start = self.attempt(&omission.key.attempt_id)?.start;
+        if start.key != omission.key {
+            return Err(Error::Conflict("invalid test omission".into()));
+        }
+        self.write(move |db| {
+            let tx = db.transaction()?;
+            let id = start.key.batch_id.as_str();
+            let began: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM permitted_tests WHERE attempt=?)",
+                [start.key.attempt_id.as_str()],
+                |r| r.get(0),
+            )?;
+            if began {
+                return Err(Error::Conflict("started test cannot be omitted".into()));
+            }
+            let selector = start
+                .selector
+                .as_deref()
+                .ok_or_else(|| Error::Conflict("missing bound selector".into()))?;
+            match omission.reason.as_str() {
+                REASON if stopped(&tx, id)? => {
+                    let count = tx.execute(
+                        "INSERT OR IGNORE INTO batch_omissions VALUES(?,?,?)",
+                        params![id, selector, REASON],
+                    )?;
+                    batch::complete_count(&tx, id, count)?;
+                }
+                DEFERRED => requeue_deferred(&tx, &start, selector)?,
+                _ => return Err(Error::Conflict("test omission has no matching stop".into())),
+            }
+            tx.commit()?;
+            Ok(Ack {
+                binding_sha256: omission.binding()?,
+                key: omission.key,
+            })
+        })
+    }
+    pub(crate) fn wake_waiters(&self) {
+        let (counter, change) = &*self.batch_changes;
+        let mut seq = counter.lock().unwrap();
+        seq.0 = seq.0.wrapping_add(1);
+        change.notify_all();
+    }
+    pub(crate) fn stop_waiters(&self) {
+        let (counter, change) = &*self.batch_changes;
+        counter.lock().unwrap().1 = true;
+        change.notify_all();
+    }
+    pub fn wait_batch(&self, id: &BatchId) -> Result<i32> {
+        let (counter, change) = &*self.batch_changes;
+        let mut seq = counter.lock().unwrap();
+        loop {
+            let version = seq.0;
+            if seq.1 {
+                return Err(Error::Closed);
+            }
+            drop(seq);
+            if let Some(code) = self.batch_exit(id)? {
+                return Ok(code);
+            }
+            seq = counter.lock().unwrap();
+            seq = change.wait_while(seq, |s| !s.1 && s.0 == version).unwrap();
+        }
+    }
+    pub fn batch_exit(&self, id: &BatchId) -> Result<Option<i32>> {
+        let db = self.read()?;
+        db.query_row(
+            "SELECT open FROM batches WHERE batch_id=?",
+            [id.as_str()],
+            |r| r.get::<_, bool>(0),
+        )
+        .optional()?
+        .ok_or_else(|| Error::Missing("batch".into()))?;
+        Ok(db
+            .query_row(
+                "SELECT exit_code FROM batch_terminal WHERE batch_id=?",
+                [id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+    pub fn batch_tests(&self, id: &BatchId) -> Result<Vec<TestState>> {
+        let db = self.read()?;
+        self.batch_exit(id)?;
+        let mut stmt=db.prepare("SELECT j.value,o.reason,a.attempt_id,json_extract(s.delivery,'$.outcome'),(p.attempt IS NOT NULL) FROM batches b,json_each(b.selection) j LEFT JOIN batch_omissions o ON o.batch_id=b.batch_id AND o.selector=j.value LEFT JOIN reservations r ON r.batch_id=b.batch_id AND r.selector=j.value LEFT JOIN attempts a ON a.attempt_id=r.attempt_id LEFT JOIN results s ON s.attempt_id=a.attempt_id LEFT JOIN permitted_tests p ON p.attempt=a.attempt_id WHERE b.batch_id=? ORDER BY j.key")?;
+        Ok(stmt
+            .query_map([id.as_str()], |r| {
+                let selector = r.get(0)?;
+                let reason: Option<String> = r.get(1)?;
+                let attempt: Option<String> = r.get(2)?;
+                let result: Option<String> = r.get(3)?;
+                let running = r.get(4)?;
+                let status = if reason.is_some() {
+                    "not_run".into()
+                } else if let Some(value) = result {
+                    value
+                } else if running {
+                    "running".into()
+                } else if attempt.is_some() {
+                    "granted".into()
+                } else {
+                    "pending".into()
+                };
+                Ok(TestState {
+                    selector,
+                    status,
+                    attempt_id: if reason.is_some() { None } else { attempt },
+                    reason,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TestState {
+    pub selector: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<String>,
+}
