@@ -461,6 +461,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         }
         let selectors: Vec<_> = grants.iter().filter_map(|g| g.selector.as_ref()).collect();
         if let Some(env) = expected.as_ref() {
+            crate::pytest::bind_selection(&mut cmd, &dir, &grants)?;
             cmd.args(["--setenv", "SHARDPACER_EXPECT_ENV"])
                 .arg(serde_json::to_string(env)?);
         }

@@ -69,6 +69,21 @@ pub fn resolve_python(root: &Path, env: &Path) -> Result<PathBuf> {
     }
     // A venv's bin/python can point to its base interpreter. Preserve that final name
     // while resolving host-only directory components before entering the namespace.
+    let mut python = python;
+    // A named registration may point straight to a venv's bin/python. Run that
+    // entry under its original prefix so that pyvenv.cfg selects the registered site.
+    while python
+        .parent()
+        .and_then(Path::file_name)
+        .is_none_or(|name| name != "bin")
+        && std::fs::symlink_metadata(&python)?.is_symlink()
+    {
+        let target = std::fs::read_link(&python)?;
+        python = python
+            .parent()
+            .ok_or_else(|| Error::Invalid("invalid interpreter alias".into()))?
+            .join(target);
+    }
     let directory = python
         .parent()
         .ok_or_else(|| Error::Invalid("missing interpreter directory".into()))?;

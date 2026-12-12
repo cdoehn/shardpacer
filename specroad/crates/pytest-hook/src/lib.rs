@@ -1,5 +1,6 @@
 //! The native plugin observes the repository's ordinary pytest session.
 mod compatible;
+mod profile;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule, PyTuple};
@@ -142,6 +143,19 @@ fn item_event(item: &Bound<'_, PyAny>) -> PyResult<Value> {
             params.insert(text(&k)?, typed(&v, 0)?);
         }
     }
+    if let Ok(call) = item.getattr("callspec") {
+        let mut positions = std::collections::BTreeMap::new();
+        for (k, v) in call.getattr("indices")?.cast::<PyDict>()?.iter() {
+            positions.insert(text(&k)?, v.extract::<usize>()?);
+        }
+        // Pytest can collect the same typed values twice as separate invocation slots.
+        // Parameter names accepted by pytest can never be this artificial tuple key in normal Python signatures.
+        let mut key = String::from("@pytest:indices");
+        while params.contains_key(&key) {
+            key.push('@');
+        }
+        params.insert(key, json!({"kind":"pytest_indices","value":positions}));
+    }
     let logical = if let Ok(name) = item.getattr("originalname")
         && !name.is_none()
     {
@@ -224,6 +238,15 @@ impl NativeHook {
                     .import("pytest")?
                     .getattr("__version__")?
                     .extract::<String>()?;
+                profile::supported(py, version, &pytest)?;
+                let config = obj.getattr("config")?;
+                let xdist = config.call_method1("getoption", ("numprocesses", py.None()))?;
+                if xdist.is_truthy()? {
+                    return Err(PyValueError::new_err(
+                        "pytest-xdist worker scheduling (-n/--numprocesses) cannot run inside a ShardPacer slot",
+                    ));
+                }
+                let fingerprint = profile::fingerprint(&config, &sys)?;
                 let maxfail = failure_limit(&obj.getattr("config")?)?;
                 let native = py.import("_shardpacer_pytest")?;
                 native.setattr("_session", &obj)?;
@@ -233,12 +256,16 @@ impl NativeHook {
                 native.setattr("_compatible", PyDict::new(py))?;
                 native.setattr("_last_item", py.None())?;
                 native.setattr("_limit_stop", false)?;
-                let mut environment = json!({"maxfail":maxfail,"python":version,"pytest":pytest,"executable":attr(&sys,"executable")?,
+                let mut environment = json!({"profile_sha256":fingerprint,"maxfail":maxfail,"python":version,"pytest":pytest,"executable":attr(&sys,"executable")?,
                     "platform":attr(&sys,"platform")?,"abi":py.import("sysconfig")?.call_method1("get_config_var",("SOABI",))?.extract::<String>()?});
                 if let Ok(expected) = std::env::var("SHARDPACER_EXPECT_ENV") {
                     let mut expected: Value = serde_json::from_str(&expected)
                         .map_err(|e| PyValueError::new_err(e.to_string()))?;
                     expected["executable"] = environment["executable"].clone();
+                    // Previously admitted sessions stored the original ABI/version fields.
+                    if expected.get("profile_sha256").is_none() {
+                        expected["profile_sha256"] = environment["profile_sha256"].clone();
+                    }
                     if expected != environment {
                         return Err(PyValueError::new_err(
                             "runner environment differs from bound collection",
@@ -291,13 +318,45 @@ impl NativeHook {
             }
             "pytest_collection_finish" => {
                 let nodes = PyDict::new(args.py());
+                let expected = std::env::var_os("SHARDPACER_EXPECT_TESTS")
+                    .map(|path| -> PyResult<serde_json::Map<String, Value>> {
+                        serde_json::from_reader(File::open(path)?)
+                            .map_err(|e| PyValueError::new_err(e.to_string()))
+                    })
+                    .transpose()?;
+                let mut selected = std::collections::BTreeSet::new();
                 for item in obj.getattr("items")?.try_iter()? {
                     let item = item?;
                     let event = item_event(&item)?;
+                    if let Some(expected) = expected.as_ref() {
+                        let node = attr(&item, "nodeid")?;
+                        let mut identity = json!({"logical_path":event["logical_path"],"parameters":event["parameters"]});
+                        // Previously admitted items have no pytest invocation indices.
+                        if let Some(old) = expected
+                            .get(&node)
+                            .and_then(|v| v.get("parameters"))
+                            .and_then(Value::as_object)
+                            && !old.values().any(|p| p["kind"] == "pytest_indices")
+                            && let Some(params) = identity["parameters"].as_object_mut()
+                        {
+                            params.retain(|_, p| p["kind"] != "pytest_indices");
+                        }
+                        if expected.get(&node) != Some(&identity) || !selected.insert(node.clone())
+                        {
+                            return Err(PyValueError::new_err(format!(
+                                "pytest selection or parameters differ from admission for {node}"
+                            )));
+                        }
+                    }
                     if std::env::var_os("SHARDPACER_CHECK_TEARDOWN").is_some() {
                         nodes.set_item(attr(&item, "nodeid")?, item)?;
                     }
                     message(event)?;
+                }
+                if expected.is_some_and(|e| e.len() != selected.len()) {
+                    return Err(PyValueError::new_err(
+                        "pytest selection lost a bound test before start",
+                    ));
                 }
                 args.py()
                     .import("_shardpacer_pytest")?

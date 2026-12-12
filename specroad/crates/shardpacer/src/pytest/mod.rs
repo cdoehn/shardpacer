@@ -25,6 +25,8 @@ pub struct Environment {
     pub python: (u8, u8, u8),
     pub pytest: String,
     pub abi: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_sha256: Option<String>,
     pub platform: String,
     pub executable: String,
     #[serde(default)]
@@ -155,6 +157,37 @@ pub fn mount_hook(command: &mut Command, area: &Path) -> Result<()> {
         ]);
     Ok(())
 }
+pub fn bind_selection(command: &mut Command, area: &Path, grants: &[Start]) -> Result<()> {
+    let mut members = BTreeMap::new();
+    for grant in grants {
+        let selector = grant
+            .selector
+            .as_deref()
+            .ok_or_else(|| Error::Invalid("missing bound selector".into()))?;
+        let mut parameters = grant.identity.parameters.clone();
+        for param in parameters.values_mut() {
+            if param.kind == "opaque" {
+                param.value = Value::Null;
+            }
+        }
+        members.insert(
+            selector,
+            serde_json::json!({"logical_path":grant.identity.logical_path,"parameters":parameters}),
+        );
+    }
+    let file = area.join("expected-tests.json");
+    serde_json::to_writer(File::create(&file)?, &members)?;
+    command
+        .arg("--ro-bind")
+        .arg(file)
+        .arg("/run/shardpacer/expected-tests.json")
+        .args([
+            "--setenv",
+            "SHARDPACER_EXPECT_TESTS",
+            "/run/shardpacer/expected-tests.json",
+        ]);
+    Ok(())
+}
 pub fn command(python: &Path) -> Command {
     let mut cmd = Command::new(python);
     cmd.args(["-m", "pytest", "-p", "_shardpacer_pytest"]);
@@ -227,9 +260,11 @@ pub fn collect(
                 .into_iter()
                 .next()
                 .unwrap_or_else(|| {
-                    let mut diagnostic = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-                    if diagnostic.is_empty() {
-                        diagnostic = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+                    let mut diagnostic = [output.stderr.as_slice(),output.stdout.as_slice()].into_iter()
+                        .map(|bytes|String::from_utf8_lossy(bytes).trim().to_owned())
+                        .filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n");
+                    if diagnostic.contains("unrecognized arguments:") && diagnostic.split_whitespace().any(|w| w == "-n" || w.starts_with("--numprocesses") || w.starts_with("--dist=")) {
+                        diagnostic.push_str("\nThe requested pytest-xdist scheduling requires xdist workers; ShardPacer assigns the tests on its own runner slots.");
                     }
                     ("pytest startup".into(), diagnostic)
                 });

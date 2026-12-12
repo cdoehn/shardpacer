@@ -1,0 +1,309 @@
+use super::{
+    Fixture, binary,
+    collection::{checked, command, database},
+};
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn registered_python(f: &Fixture, label: &str, version: &str) -> PathBuf {
+    let supplied = std::env::var_os(format!("SHARDPACER_TEST_PYTEST_{}", label.to_uppercase()))
+        .map(PathBuf::from);
+    let interpreter = supplied.unwrap_or_else(|| {
+        let directory = f.root.join(format!("pytest-{version}"));
+        checked(
+            Command::new("uv")
+                .args(["venv", "--python", "/usr/bin/python3"])
+                .arg(&directory)
+                .output()
+                .expect("uv or SHARDPACER_TEST_PYTEST_MIN/REF required for the version matrix"),
+        );
+        let python = directory.join("bin/python");
+        checked(
+            Command::new("uv")
+                .args(["pip", "install", "--python"])
+                .arg(&python)
+                .arg(format!("pytest=={version}"))
+                .output()
+                .unwrap(),
+        );
+        python
+    });
+    let environments = f.registration.state.as_ref().unwrap().join("environments");
+    fs::create_dir_all(&environments).unwrap();
+    std::os::unix::fs::symlink(&interpreter, environments.join(label)).unwrap();
+    let observed = checked(
+        Command::new(&interpreter)
+            .args(["-m", "pytest", "--version"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(observed.trim(), format!("pytest {version}"));
+    interpreter
+}
+fn complete(f: &Fixture, repo: &Path, env: &str, extra: &[&str]) -> String {
+    let id = checked(
+        command(f, repo, env, &["batch", "submit"])
+            .arg("--all")
+            .args(extra)
+            .output()
+            .unwrap(),
+    )
+    .trim()
+    .to_owned();
+    checked(
+        Command::new(binary())
+            .arg("--server")
+            .arg(&f.socket)
+            .args(["batch", "wait", &id])
+            .output()
+            .unwrap(),
+    );
+    id
+}
+fn rows(f: &Fixture, id: &str) -> Vec<(String, String, Value, Value)> {
+    let db = database(f);
+    let mut query=db.prepare("SELECT a.test_id,a.start,r.delivery FROM attempts a JOIN results r USING(attempt_id) WHERE a.batch_id=? ORDER BY json_extract(a.start,'$.selector')").unwrap();
+    query
+        .query_map([id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .unwrap()
+        .map(|r| {
+            let (id, raw, res) = r.unwrap();
+            let start: Value = serde_json::from_str(&raw).unwrap();
+            let finish: Value = serde_json::from_str(&res).unwrap();
+            (
+                start["selector"].as_str().unwrap().to_owned(),
+                id,
+                start["identity"]["parameters"].clone(),
+                finish["adapter_report"].clone(),
+            )
+        })
+        .collect()
+}
+#[test]
+fn registered_interpreters_preserve_reference_semantics_and_distinct_runtime_profiles() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    let a = registered_python(&f, "min", "9.0.0");
+    let b = registered_python(&f, "ref", "9.2.0");
+    fs::write(repo.join("conftest.py"), "pytest_plugins=['app_plugin']\n").unwrap();
+    fs::write(
+        repo.join("app_plugin.py"),
+        "import pytest\n@pytest.fixture\ndef marker(): return 'loaded'\n",
+    )
+    .unwrap();
+    fs::write(repo.join("test_values.py"),"import pytest\n@pytest.mark.parametrize('v',[pytest.param(1,id='same'),pytest.param('1',id='same')])\ndef test_values(v,marker,subtests):\n    assert marker=='loaded'\n    with subtests.test('typed'): assert type(v) in (str,int)\n").unwrap();
+    let mut captures = Vec::new();
+    for (name, version, python) in [
+        ("min", "9.0.0", &a),
+        ("ref", "9.2.0", &b),
+        ("min", "9.0.0", &a),
+    ] {
+        let direct = checked(
+            Command::new(python)
+                .args(["-m", "pytest", "--collect-only", "-q"])
+                .current_dir(&repo)
+                .output()
+                .unwrap(),
+        );
+        let ids = direct
+            .lines()
+            .filter(|l| l.starts_with("test_values.py::"))
+            .collect::<Vec<_>>();
+        let output = checked(
+            Command::new(python)
+                .args(["-m", "pytest", "-q"])
+                .current_dir(&repo)
+                .output()
+                .unwrap(),
+        );
+        assert!(output.contains("2 passed"), "{output}");
+        let record = rows(&f, &complete(&f, &repo, name, &["--single-session"]));
+        assert_eq!(ids, record.iter().map(|x| x.0.as_str()).collect::<Vec<_>>());
+        assert_ne!(record[0].1, record[1].1);
+        assert_eq!(record[0].2["v"]["kind"], "int");
+        assert_eq!(record[1].2["v"]["kind"], "str");
+        for (_, _, _, report) in &record {
+            assert_eq!(report["environment"]["pytest"], version);
+            assert_eq!(report["outcome"], "passed");
+            assert!(
+                report["reports"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.get("subtest").is_some() && r["outcome"] == "passed")
+            );
+        }
+        let profile = record[0].3["environment"]["profile_sha256"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        captures.push((record[0].1.clone(), profile));
+    }
+    assert_eq!(captures[0], captures[2]);
+    assert_eq!(captures[0].0, captures[1].0);
+    assert_ne!(captures[0].1, captures[1].1);
+}
+#[test]
+fn unsupported_pytest_versions_and_required_xdist_are_diagnosed_before_admission() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    fs::write(
+        repo.join("test_sample.py"),
+        "def test_sample(): assert False\n",
+    )
+    .unwrap();
+    for version in ["8.4.0", "10.0.0"] {
+        fs::write(
+            repo.join("conftest.py"),
+            format!("import pytest\npytest.__version__='{version}'\n"),
+        )
+        .unwrap();
+        let response = command(
+            &f,
+            &repo,
+            "/usr/bin/python3",
+            &["--json", "batch", "submit"],
+        )
+        .arg("--all")
+        .output()
+        .unwrap();
+        assert_eq!(response.status.code(), Some(2));
+        let reply: Value = serde_json::from_slice(&response.stdout).unwrap();
+        let diagnostic = reply["diagnosis"].as_str().unwrap();
+        assert!(
+            diagnostic.contains(version) && diagnostic.contains(">=9.0.0,<10.0.0"),
+            "{diagnostic}"
+        );
+        assert!(
+            reply["collection_id"].is_string() && reply["snapshot"].is_string(),
+            "{reply}"
+        );
+    }
+    fs::remove_file(repo.join("conftest.py")).unwrap();
+    fs::write(repo.join("pytest.ini"), "[pytest]\naddopts=-n 2\n").unwrap();
+    let rejected = command(
+        &f,
+        &repo,
+        "/usr/bin/python3",
+        &["--json", "batch", "submit"],
+    )
+    .arg("--all")
+    .output()
+    .unwrap();
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("xdist"));
+    assert_eq!(
+        database(&f)
+            .query_row("SELECT count(*) FROM attempts", [], |row| row
+                .get::<_, u32>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn same_source_across_checkouts_tracks_only_unambiguous_tests_on_the_exact_manifest() {
+    let f = Fixture::new(1);
+    f.add();
+    let a = f.root.join("checkout-a");
+    let b = f.root.join("checkout-b");
+    const SOURCES: [(&str, &str); 5] = [
+        (
+            "pytest.ini",
+            "[pytest]\naddopts=--disable-plugin-autoload\n",
+        ),
+        (
+            "test_first.py",
+            "import pytest\n@pytest.mark.parametrize('value',[pytest.param(1,id='n'),pytest.param(1,id='n'),pytest.param(object(),id='opaque')])\ndef test_value(value): assert value is not None\n",
+        ),
+        ("test_second.py", "def test_value(): assert True\n"),
+        ("conftest.py", "import pytest\n"),
+        ("component.py", "FLAG=True\n"),
+    ];
+    let set_origin = |dir: &Path, url: &str| {
+        checked(
+            Command::new("git")
+                .current_dir(dir)
+                .args(["config", "remote.origin.url", url])
+                .output()
+                .unwrap(),
+        );
+    };
+    for dir in [&a, &b] {
+        fs::create_dir(dir).unwrap();
+        checked(
+            Command::new("git")
+                .current_dir(dir)
+                .args(["init", "-q"])
+                .output()
+                .unwrap(),
+        );
+        set_origin(dir, "example:same-source");
+        for (name, bytes) in SOURCES {
+            fs::write(dir.join(name), bytes).unwrap();
+        }
+        fs::write(dir.join("data.txt"), "reference\n").unwrap();
+    }
+    let run = |dir: &Path| {
+        rows(
+            &f,
+            &complete(&f, dir, "/usr/bin/python3", &["--single-session"]),
+        )
+    };
+    let first = run(&a);
+    let other_checkout = run(&b);
+    assert_eq!(first.len(), 4);
+    for (a, b) in first.iter().zip(&other_checkout) {
+        assert_eq!(a.0, b.0);
+        if a.0.contains("opaque") {
+            assert_ne!(a.1, b.1);
+        } else {
+            assert_eq!(a.1, b.1);
+        }
+    }
+    assert_eq!(
+        first
+            .iter()
+            .map(|r| &r.1)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        4
+    );
+    for name in ["test_first.py", "conftest.py", "component.py", "data.txt"] {
+        let path = b.join(name);
+        let old = fs::read(&path).unwrap();
+        let mut changed = old.clone();
+        changed.extend_from_slice(b"# changed\n");
+        fs::write(&path, changed).unwrap();
+        let changed = run(&b);
+        assert!(
+            first
+                .iter()
+                .zip(&changed)
+                .all(|(a, b)| a.0 == b.0 && a.1 != b.1),
+            "{name}"
+        );
+        fs::write(path, old).unwrap();
+    }
+    set_origin(&b, "example:a-different-source");
+    assert!(first.iter().zip(run(&b)).all(|(a, b)| a.1 != b.1));
+    set_origin(&b, "example:same-source");
+    let restored = run(&b);
+    assert_eq!(first[0].1, restored[0].1);
+    let known=database(&f).query_row(
+       "SELECT count(DISTINCT a.batch_id) FROM attempts a JOIN timings t USING(attempt_id) WHERE a.test_id=?",
+       [&first[0].1],|r|r.get::<_,usize>(0)).unwrap();
+    assert_eq!(known, 3);
+}
