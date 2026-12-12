@@ -277,3 +277,5 @@ fn clock_domains_and_measurement_qualities_survive_reopen() {
         assert_eq!(record.result, Some(f));
     }
 }
+
+mod batches;

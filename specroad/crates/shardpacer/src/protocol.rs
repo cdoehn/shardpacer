@@ -10,9 +10,33 @@ pub enum Request {
     Stop,
     RequestStart(Start),
     Result(Finish),
-    AttemptShow { attempt_id: AttemptId },
+    BatchBegin(crate::batch::Submission),
+    BatchChunk {
+        #[serde(default)]
+        requested: Vec<String>,
+        #[serde(default)]
+        resolved: Vec<String>,
+    },
+    BatchEnd {
+        resolved_snapshot: SnapshotId,
+    },
+    CollectionError {
+        collection_id: String,
+        snapshot: SnapshotId,
+        origin: String,
+        diagnosis: String,
+    },
+    BatchShow {
+        batch_id: BatchId,
+    },
+    QueueFocus,
+    AttemptShow {
+        attempt_id: AttemptId,
+    },
     ArtifactUpload(Artifact),
-    ArtifactGet { sha256: String },
+    ArtifactGet {
+        sha256: String,
+    },
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -21,6 +45,20 @@ pub enum Reply {
         running: bool,
     },
     Stopped,
+    Accepted {
+        batch_id: BatchId,
+    },
+    Batch {
+        batch: Box<crate::batch::Batch>,
+    },
+    Focus(crate::batch::Focus),
+    CollectionFailed {
+        code: i32,
+        collection_id: String,
+        snapshot: SnapshotId,
+        origin: String,
+        diagnosis: String,
+    },
     Start(Box<Start>),
     Ack(Ack),
     Attempt {

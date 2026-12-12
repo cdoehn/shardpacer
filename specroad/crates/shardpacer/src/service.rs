@@ -27,18 +27,71 @@ pub struct Service {
 impl Service {
     fn connection(&self, mut output: UnixStream) -> Result<()> {
         let mut reader = BufReader::new(output.try_clone()?);
+        let mut upload = None;
         while !self.closing.load(Ordering::Acquire) {
             let req = match protocol::read::<Request>(&mut reader) {
                 Ok(Some(req)) => req,
                 Ok(None) => break,
                 Err(e @ Error::Io(_)) => return Err(e),
                 Err(e) => {
+                    if upload.is_some() {
+                        protocol::write(&mut output, &Reply::from(e))?;
+                        return Ok(());
+                    }
                     protocol::write(&mut output, &Reply::from(e))?;
                     continue;
                 }
             };
             let received = self.clock.now();
             match req {
+                Request::BatchBegin(header) if upload.is_none() => {
+                    upload = Some(crate::batch::Upload {
+                        header,
+                        received,
+                        requested: vec![],
+                        resolved: vec![],
+                    });
+                }
+                Request::BatchChunk {
+                    requested,
+                    resolved,
+                } if upload.is_some() => {
+                    let current = upload.as_mut().unwrap();
+                    current.requested.extend(requested);
+                    current.resolved.extend(resolved);
+                }
+                Request::BatchEnd { resolved_snapshot } if upload.is_some() => {
+                    let result = self
+                        .store
+                        .accept(upload.take().unwrap(), resolved_snapshot)
+                        .map(|batch_id| Reply::Accepted { batch_id });
+                    protocol::write(&mut output, &result.unwrap_or_else(Reply::from))?;
+                }
+                Request::CollectionError {
+                    collection_id,
+                    snapshot,
+                    origin,
+                    diagnosis,
+                } if upload.is_some() => {
+                    protocol::write(
+                        &mut output,
+                        &Reply::CollectionFailed {
+                            code: 2,
+                            collection_id,
+                            snapshot,
+                            origin,
+                            diagnosis,
+                        },
+                    )?;
+                    return Ok(());
+                }
+                _ if upload.is_some() => {
+                    protocol::write(
+                        &mut output,
+                        &Reply::from(Error::Invalid("unexpected frame during submission".into())),
+                    )?;
+                    return Ok(());
+                }
                 Request::Stop => {
                     self.stops.lock().unwrap().push(output.try_clone()?);
                     self.closing.store(true, Ordering::Release);
@@ -83,6 +136,10 @@ impl Service {
     fn handle(&self, request: Request, received: crate::clock::Stamp) -> Result<Reply> {
         match request {
             Request::Status => Ok(Reply::Status { running: true }),
+            Request::QueueFocus => Ok(Reply::Focus(self.store.focus()?)),
+            Request::BatchShow { batch_id } => Ok(Reply::Batch {
+                batch: Box::new(self.store.batch(&batch_id)?),
+            }),
             Request::RequestStart(start) => {
                 self.store
                     .start(start.clone(), received, self.clock.now())?;

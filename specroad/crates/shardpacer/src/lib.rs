@@ -1,5 +1,6 @@
 pub mod adapter;
 pub mod artifacts;
+pub mod batch;
 pub mod clock;
 #[cfg(test)]
 mod crash_test;

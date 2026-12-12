@@ -57,6 +57,7 @@ impl Store {
         )?;
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA)?;
+        tx.execute_batch(crate::batch::SCHEMA)?;
         tx.commit()?;
         let objects = Objects::open(root)?;
         let (writer, jobs) = mpsc::channel::<Job>();
