@@ -234,6 +234,7 @@ def show_review(parent, record, reviews):
         label = info['urteil'] if current else 'KI-Fachreview einer früheren Fassung'
         link(paragraph, label + ' · ' + req + ' / ' + test, '../spec/evidence/' + evidence['id'] + '.json').tail = (
             ' · ' + evidence['producer']['producer_id'] + '. ' + info['begruendung']
+            + (' ' + info['grundlage'] if info.get('grundlage') else '')
             + ' Menschliche Beziehungsbestätigung bei Erfassung offen.'
         )
         if gate := info.get('freigaberegel'):
@@ -245,6 +246,8 @@ def show_review(parent, record, reviews):
             path = Path(probe['pfad'])
             if path.parent == Path('fachreviews') and path.suffix == '.json':
                 link(paragraph, ' Technische Referenzprobe', '../' + path.as_posix())
+        for source in info.get('werkzeugdokumentation', []):
+            link(paragraph, ' · ' + source['titel'], source['url'])
         for older in history:
             date = older['produced_at'].replace('T', ' ').replace('Z', ' UTC')
             link(paragraph, ' Früherer Nachweis vom ' + date, '../spec/evidence/' + older['id'] + '.json')
@@ -256,12 +259,13 @@ def review_overview(main, menu, tests, reviews):
         for req, case, evidence, current, _ in reviews.get(test['id'], ()):
             if current:
                 groups[evidence['environment'].get('thema', 'Weitere Fachreviews')].append((req, case))
-    title = 'Fachreviews zur V1-Spezifikation'
+    title = 'Fachreviews zur ShardPacer-Spezifikation'
     link(node(menu, 'li'), title, '#fachreviews')
     section = node(main, 'section', id='fachreviews')
     node(section, 'h2', title)
     node(section, 'p', 'Codex hat geprüft, was die Abnahmefälle für die jeweilige Anforderung belegen. '
-         'Die Produktabnahmen folgen in den R-Schritten. Schritt 15.C entscheidet über die Veröffentlichung des V1-Kandidaten.')
+         'Die zugehörigen R-Schritte führen die Produktabnahmen für die jeweilige Version aus. '
+         'Für V1 entscheidet Schritt 15.C über die Veröffentlichung des Kandidaten.')
     if not groups:
         node(section, 'p', 'Für den aktuellen Stand liegt noch kein bestandenes Fachreview vor.')
         return
@@ -321,12 +325,19 @@ def current_review_evidence(project, records):
 
 
 def review_coverage(main, menu, records, plan, reviews, evidence_ids):
-    release = next((r for r in records.values() if r.get('display_id') == 'SP-V-01'), None)
-    if release is None:
-        return
-    title = 'Fachreview-Abdeckung für Version 1'
-    link(node(menu, 'li'), title, '#reviewabdeckung-v1')
-    section = node(main, 'section', id='reviewabdeckung-v1')
+    releases = sorted((r for r in records.values() if r['artifact_type'] == 'release'),
+                      key=lambda r: display_order(r.get('display_id', '')))
+    for release in releases:
+        match = re.fullmatch(r'SP-V-(\d+)', release.get('display_id', ''))
+        if match:
+            release_review_coverage(main, menu, records, plan, reviews, evidence_ids, release, int(match[1]))
+
+
+def release_review_coverage(main, menu, records, plan, reviews, evidence_ids, release, version):
+    title = f'Fachreview-Abdeckung für Version {version}'
+    anchor = f'reviewabdeckung-v{version}'
+    link(node(menu, 'li'), title, '#' + anchor)
+    section = node(main, 'section', id=anchor)
     node(section, 'h2', title)
     if evidence_ids is None:
         node(section, 'p', 'Für diesen Quellenstand ist keine passende Fachreview-Auswertung verfügbar.')
@@ -340,7 +351,7 @@ def review_coverage(main, menu, records, plan, reviews, evidence_ids):
         if r['artifact_type'] == 'requirement' and links_to(r, 'scheduled_for', release['id'])
     }
     steps = {r['id'] for r in plan['records'] if r.get('entry_kind') == 'step'
-             and links_to(r, 'references', release['id'])}
+             and any(links_to(r, kind, release['id']) for kind in ('scheduled_for', 'references'))}
     cases = {
         e['target'] for r in plan['records'] if r.get('phase') == 'R' and r['parent_id'] in steps
         for e in r['relations'] if e['type'] == 'references' and e['target'] in records
@@ -365,7 +376,7 @@ def review_coverage(main, menu, records, plan, reviews, evidence_ids):
     ]
     node(section, 'p', 'Eine Zuordnung zählt einmal, wenn für die direkte verified_by-Beziehung ein '
          'bestandener KI-Fachnachweis zur aktuellen Fassung im ausgewählten SpecRoad-Lauf vorliegt. '
-         'Der Umfang folgt den für V1 eingeplanten Anforderungen und den Abnahmen ihrer R-Schritte. '
+         f'Der Umfang folgt den für V{version} eingeplanten Anforderungen und den Abnahmen ihrer R-Schritte. '
          'Die Produktabnahmen erfolgen bei der Implementierung.')
     def table_for(columns):
         table = node(section, 'table')

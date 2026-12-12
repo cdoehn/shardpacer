@@ -1,0 +1,203 @@
+{
+  "ausfuehrung": {
+    "cargo": "Blade-15",
+    "ctest": "Blade-15",
+    "gross": "elitedesk",
+    "skript": "Blade-15"
+  },
+  "cargo": {
+    "buildfehler": true,
+    "checkout_unveraendert": true,
+    "pakete": {
+      "review_left": {
+        "cargo_exit": 0,
+        "name": "same",
+        "ziel": "common"
+      },
+      "review_right": {
+        "cargo_exit": 101,
+        "name": "same",
+        "ziel": "common"
+      }
+    },
+    "pytest": 1,
+    "tests": {
+      "alpha": {
+        "cargo_exit": 0,
+        "harness_exit": 0,
+        "namen": [
+          "same"
+        ]
+      },
+      "beta": {
+        "cargo_exit": 101,
+        "harness_exit": 101,
+        "namen": [
+          "same"
+        ]
+      },
+      "review_sample": {
+        "cargo_exit": 0,
+        "harness_exit": 0,
+        "namen": [
+          "unit"
+        ]
+      }
+    },
+    "tool": "cargo 1.97.1 (c980f4866 2026-06-30)"
+  },
+  "ctest": {
+    "faelle": {
+      "aufbaufehler": {
+        "cleanup_ends": 1,
+        "exit": 8,
+        "fixture_reihenfolge": true,
+        "nutzer_serialisiert": true,
+        "setup_starts": 1,
+        "status": {
+          "cleanup": "passed",
+          "setup": "failed",
+          "user_a": "skipped",
+          "user_b": "skipped"
+        }
+      },
+      "beide": {
+        "cleanup_ends": 1,
+        "exit": 0,
+        "fixture_reihenfolge": true,
+        "nutzer_serialisiert": true,
+        "setup_starts": 1,
+        "status": {
+          "cleanup": "passed",
+          "setup": "passed",
+          "user_a": "passed",
+          "user_b": "passed"
+        }
+      },
+      "einzeln": {
+        "cleanup_ends": 1,
+        "exit": 0,
+        "fixture_reihenfolge": true,
+        "nutzer_serialisiert": true,
+        "setup_starts": 1,
+        "status": {
+          "cleanup": "passed",
+          "setup": "passed",
+          "user_a": "passed"
+        }
+      },
+      "programm": {
+        "cleanup_ends": 0,
+        "exit": 0,
+        "fixture_reihenfolge": true,
+        "nutzer_serialisiert": true,
+        "setup_starts": 0,
+        "status": {
+          "multi": "passed"
+        }
+      }
+    },
+    "registriert": [
+      "cleanup",
+      "multi",
+      "only_order",
+      "setup",
+      "user_a",
+      "user_b"
+    ],
+    "tool": "ctest version 4.5.1"
+  },
+  "gross": {
+    "beschaedigter_block": 64,
+    "bytes": 5368709157,
+    "erneut_gelieferte_bloecke": [
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79,
+      80
+    ],
+    "erneut_gelieferte_bytes": 1073741861,
+    "sha256": "bc73d16834e4da3a094eb124ca52d6e4af30361dfaca61a5d550b2435b95a0ee",
+    "unterbrechung": 4362076160,
+    "veroeffentlicht_nach_pruefung": true
+  },
+  "programm_sha256": "74446271c5421c20245d34c232cf31892072cb0a4753a3ef87f0ca0e4ad47a05",
+  "skript": {
+    "laeufe": {
+      "missing": {
+        "ausgaben": {
+          "part": "4d4c7eee2e28d03cb2dbf3df639c3290ade66e18755e83caade2d8f37bd8c044"
+        },
+        "exit": 0,
+        "fehlend": [
+          "other"
+        ],
+        "stderr": "missing",
+        "stdout": [
+          true,
+          true,
+          "zwei Woerter, [1]"
+        ]
+      },
+      "ok": {
+        "ausgaben": {
+          "other": "d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa",
+          "part": "4d4c7eee2e28d03cb2dbf3df639c3290ade66e18755e83caade2d8f37bd8c044"
+        },
+        "exit": 0,
+        "fehlend": [],
+        "stderr": "ok",
+        "stdout": [
+          true,
+          true,
+          "zwei Woerter, [1]"
+        ]
+      },
+      "seven": {
+        "ausgaben": {
+          "part": "4d4c7eee2e28d03cb2dbf3df639c3290ade66e18755e83caade2d8f37bd8c044"
+        },
+        "exit": 7,
+        "fehlend": [
+          "other"
+        ],
+        "stderr": "seven",
+        "stdout": [
+          true,
+          true,
+          "zwei Woerter, [1]"
+        ]
+      },
+      "stop": {
+        "ausgaben": {
+          "part": "4d4c7eee2e28d03cb2dbf3df639c3290ade66e18755e83caade2d8f37bd8c044"
+        },
+        "exit": -15,
+        "fehlend": [
+          "other"
+        ],
+        "stderr": "stop",
+        "stdout": [
+          true,
+          true,
+          "zwei Woerter, [1]"
+        ]
+      }
+    },
+    "unveraendert": true
+  },
+  "umfang": "Native Referenzläufe für Cargo, CTest und Skriptprozesse. Lokaler Großdateiversuch mit Kontrollhash. Flutter und Android-JVM wurden in dieser Runde dokumentarisch begutachtet. Die Abnahmen der ShardPacer-Adapter, des SSH-Transports und ihrer dauerhaften Ergebnisse erfolgen im Produkt."
+}
