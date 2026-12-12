@@ -6,3 +6,11 @@ ShardPacers Produktcode einschließlich aller Testadapter wird in Rust entwickel
 - [Implementierungsplan als HTML](specroad/generated/ShardPacer-Implementierungsplan.html)
 - [SpecRoad-Projekt mit Anforderungen, Abnahmefällen und Entscheidungen](specroad/README.md)
 - [Anforderungen der Machbarkeitsstudie](phase0/specroad/generated/Machbarkeitsstudie.html) · [Ergebnisbericht](phase0/ShardPacer_Machbarkeitsstudie_Ergebnisse.md)
+
+## Erster Durchstich
+
+Mit `cargo build --locked` entsteht `target/debug/shardpacer`. Auf Linux startet `shardpacer server start` unter dem eigenen Benutzerkonto eine eigene Sitzung. `server status` prüft die Erreichbarkeit, `server stop` beendet den Dienst. `SHARDPACER_STATE_DIR` wählt das Zustandsverzeichnis. Standard ist `$XDG_STATE_HOME/shardpacer` beziehungsweise `~/.local/state/shardpacer`.
+
+Der lokale Dienst nimmt versionierte JSON-Lines-Nachrichten an. Eine Startfreigabe bindet Batch, Test, Versuch, Host und Belegung. Die Binärbytes eines Artefakts werden über eine getrennte Verbindung übertragen, auf Länge und SHA-256 geprüft und dauerhaft abgelegt. Der SQLite-Schreibthread übernimmt Ergebnis, Artefaktverweise, Laufzeit und gegebenenfalls den logischen Abschluss in einer Transaktion. Erst danach sendet er das ACK. Bei einem Verbindungsverlust kann der Absender denselben Abschluss erneut liefern. Der Dienst bestätigt den ursprünglichen Inhalt. Eine abweichende Wiederholung erzeugt einen Konflikt.
+
+Nach einem Neustart zeigt `shardpacer --json attempt show VERSUCH` den gespeicherten Stand. `shardpacer artifact get SHA256 --output DATEI` liest die Originalbytes. Die Rust-Abnahme beendet einen echten Dienstprozess auf beiden Seiten der Commitgrenze und prüft das Verhalten nach Wiederzustellung.

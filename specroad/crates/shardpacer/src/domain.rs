@@ -185,3 +185,41 @@ impl Runtime {
         Ok(())
     }
 }
+
+impl Outcome {
+    pub fn is_test_result(self) -> bool {
+        matches!(self, Self::Passed | Self::Failed)
+    }
+}
+impl Finish {
+    pub fn validate_for(&self, start: &Start) -> Result<()> {
+        if self.key != start.key {
+            return Err(Error::Conflict("result identity".into()));
+        }
+        if self.outcome.is_test_result() {
+            if start
+                .required
+                .iter()
+                .any(|name| !self.artifacts.contains_key(name))
+            {
+                return Err(Error::Invalid("required artifact missing".into()));
+            }
+        } else if self.reason.as_deref().is_none_or(str::is_empty)
+            || self.phase.as_deref().is_none_or(str::is_empty)
+        {
+            return Err(Error::Invalid(
+                "non-test outcome requires phase and reason".into(),
+            ));
+        }
+        self.runtime.validate()?;
+        if self.outcome == Outcome::Aborted && matches!(self.runtime, Runtime::Measured { .. }) {
+            return Err(Error::Invalid(
+                "aborted test has no complete measured runtime".into(),
+            ));
+        }
+        for interval in &self.phases {
+            interval.validate()?;
+        }
+        Ok(())
+    }
+}

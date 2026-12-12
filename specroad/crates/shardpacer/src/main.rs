@@ -97,6 +97,7 @@ fn run(cli: Cli) -> Result<i32> {
         Action::Server {
             command: Server::Serve,
         } => {
+            rustix::process::setsid().map_err(std::io::Error::from)?;
             service::serve(&root, &socket, || {
                 println!("READY");
                 std::io::stdout().flush()?;

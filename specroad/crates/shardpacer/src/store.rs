@@ -107,21 +107,40 @@ impl Store {
                 "empty or duplicate required artifact name".into(),
             ));
         }
-        self.write(move|db|{
-            let tx=db.transaction()?;
-            let proof=json(&start.identity)?;
-            let id=start.key.test_id.as_str();
-            tx.prepare_cached("INSERT INTO test_proofs VALUES(?1,?2) ON CONFLICT DO NOTHING")?.execute(params![id,proof])?;
-            let existing:String=tx.prepare_cached("SELECT identity FROM test_proofs WHERE test_id=?")?.query_row([id],|r|r.get(0))?;
-            if existing!=proof{return Err(Error::Conflict("test identity evidence".into()));}
-            let raw=json(&start)?;
-            let a=start.key.attempt_id.as_str();
-            let changed=tx.prepare_cached("INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING")?.execute(params![a,start.key.batch_id.as_str(),id,raw,json(&received)?,json(&ready)?])?;
-            if changed==0{
-                let prior:String=tx.prepare_cached("SELECT start FROM attempts WHERE attempt_id=?")?.query_row([a],|r|r.get(0))?;
-                if prior!=raw{return Err(Error::Conflict("start differs from original grant".into()));}
+        self.write(move |db| {
+            let tx = db.transaction()?;
+            let proof = json(&start.identity)?;
+            let id = start.key.test_id.as_str();
+            tx.prepare_cached("INSERT INTO test_proofs VALUES(?,?) ON CONFLICT DO NOTHING")?
+                .execute(params![id, proof])?;
+            let existing: String = tx
+                .prepare_cached("SELECT identity FROM test_proofs WHERE test_id=?")?
+                .query_row([id], |r| r.get(0))?;
+            if existing != proof {
+                return Err(Error::Conflict("test identity evidence".into()));
             }
-            tx.commit()?;Ok(())
+            let raw = json(&start)?;
+            let attempt = start.key.attempt_id.as_str();
+            let insert = "INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready)
+                          VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING";
+            let changed = tx.prepare_cached(insert)?.execute(params![
+                attempt,
+                start.key.batch_id.as_str(),
+                id,
+                raw,
+                json(&received)?,
+                json(&ready)?
+            ])?;
+            if changed == 0 {
+                let prior: String = tx
+                    .prepare_cached("SELECT start FROM attempts WHERE attempt_id=?")?
+                    .query_row([attempt], |r| r.get(0))?;
+                if prior != raw {
+                    return Err(Error::Conflict("start differs from original grant".into()));
+                }
+            }
+            tx.commit()?;
+            Ok(())
         })
     }
     pub fn sent(&self, id: AttemptId, time: Stamp) -> Result<()> {
@@ -135,54 +154,43 @@ impl Store {
     }
     pub fn attempt(&self, id: &AttemptId) -> Result<AttemptRecord> {
         let conn = self.read()?;
-        let row=conn.query_row("SELECT a.start,a.received,a.ready,a.grant_sent,r.delivery,r.binding,r.durable FROM attempts a LEFT JOIN results r USING(attempt_id) WHERE a.attempt_id=?",[id.as_str()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,Option<String>>(6)?))).optional()?.ok_or_else(||Error::Missing("attempt".into()))?;
-        let start: Start = serde_json::from_str(&row.0)?;
-        let ack = row.5.map(|binding_sha256| Ack {
+        let select =
+            "SELECT a.start, a.received, a.ready, a.grant_sent, r.delivery, r.binding, r.durable
+                      FROM attempts a LEFT JOIN results r USING(attempt_id) WHERE a.attempt_id=?";
+        let row = conn
+            .query_row(select, [id.as_str()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                ))
+            })
+            .optional()?
+            .ok_or_else(|| Error::Missing("attempt".into()))?;
+        let (start, received, ready, sent, delivery, binding, durable) = row;
+        let start: Start = serde_json::from_str(&start)?;
+        let ack = binding.map(|binding_sha256| Ack {
             key: start.key.clone(),
             binding_sha256,
         });
         Ok(AttemptRecord {
             start,
-            received: serde_json::from_str(&row.1)?,
-            ready: serde_json::from_str(&row.2)?,
-            grant_sent: row.3.as_deref().map(serde_json::from_str).transpose()?,
-            result: row.4.as_deref().map(serde_json::from_str).transpose()?,
             ack,
-            result_durable: row.6.as_deref().map(serde_json::from_str).transpose()?,
+            received: serde_json::from_str(&received)?,
+            ready: serde_json::from_str(&ready)?,
+            grant_sent: sent.as_deref().map(serde_json::from_str).transpose()?,
+            result: delivery.as_deref().map(serde_json::from_str).transpose()?,
+            result_durable: durable.as_deref().map(serde_json::from_str).transpose()?,
         })
     }
     pub fn finish(&self, finish: Finish) -> Result<Ack> {
         let start = self.attempt(&finish.key.attempt_id)?.start;
-        if start.key != finish.key {
-            return Err(Error::Conflict("result identity".into()));
-        }
-        let useful = matches!(finish.outcome, Outcome::Passed | Outcome::Failed);
-        if useful
-            && start
-                .required
-                .iter()
-                .any(|n| !finish.artifacts.contains_key(n))
-        {
-            return Err(Error::Invalid("required artifact missing".into()));
-        }
-        if !useful
-            && (finish.reason.as_deref().is_none_or(str::is_empty)
-                || finish.phase.as_deref().is_none_or(str::is_empty))
-        {
-            return Err(Error::Invalid(
-                "non-test outcome requires phase and reason".into(),
-            ));
-        }
-        finish.runtime.validate()?;
-        if finish.outcome == Outcome::Aborted && matches!(finish.runtime, Runtime::Measured { .. })
-        {
-            return Err(Error::Invalid(
-                "aborted test has no complete measured runtime".into(),
-            ));
-        }
-        for interval in &finish.phases {
-            interval.validate()?;
-        }
+        finish.validate_for(&start)?;
+        let useful = finish.outcome.is_test_result();
         for object in finish.artifacts.values() {
             self.objects.require(object)?;
         }
