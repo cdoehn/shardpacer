@@ -16,6 +16,7 @@ pub struct Store {
     writer: mpsc::Sender<Job>,
     objects: Objects,
     clock: Clock,
+    ingress: std::sync::Arc<std::sync::atomic::AtomicI64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -58,6 +59,7 @@ impl Store {
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA)?;
         tx.execute_batch(crate::batch::SCHEMA)?;
+        let last_sequence = crate::batch::upgrade(&tx)?;
         tx.commit()?;
         let objects = Objects::open(root)?;
         let (writer, jobs) = mpsc::channel::<Job>();
@@ -73,7 +75,13 @@ impl Store {
             writer,
             objects,
             clock: Clock::linux()?,
+            ingress: std::sync::Arc::new(std::sync::atomic::AtomicI64::new(last_sequence)),
         })
+    }
+    pub(crate) fn next_sequence(&self) -> i64 {
+        self.ingress
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1
     }
     pub fn objects(&self) -> &Objects {
         &self.objects
@@ -110,6 +118,7 @@ impl Store {
         }
         self.write(move |db| {
             let tx = db.transaction()?;
+            crate::batch::reserve(&tx, &start)?;
             let proof = json(&start.identity)?;
             let id = start.key.test_id.as_str();
             tx.prepare_cached("INSERT INTO test_proofs VALUES(?,?) ON CONFLICT DO NOTHING")?
@@ -223,12 +232,16 @@ impl Store {
                 tx.prepare_cached("INSERT INTO timings VALUES(?,?)")?
                     .execute(params![a, json(&finish.runtime)?])?;
                 if useful {
-                    tx.prepare_cached("INSERT INTO winners VALUES(?,?,?) ON CONFLICT DO NOTHING")?
+                    let newly_completed = tx
+                        .prepare_cached("INSERT INTO winners VALUES(?,?,?) ON CONFLICT DO NOTHING")?
                         .execute(params![
                             finish.key.batch_id.as_str(),
                             finish.key.test_id.as_str(),
                             a
                         ])?;
+                    if newly_completed == 1 {
+                        crate::batch::complete(&tx, &start)?;
+                    }
                 }
                 #[cfg(test)]
                 crate::crash_test::checkpoint("before_commit");

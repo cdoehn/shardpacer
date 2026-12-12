@@ -90,9 +90,32 @@ fn phase(name: &str, a: u64, b: u64) -> Interval {
         end: stamp(b),
     }
 }
-fn fixture() -> (Start, Finish, Vec<u8>) {
+fn fixture(socket: &Path) -> (Start, Finish, Vec<u8>) {
     let identity:TestIdentity=serde_json::from_value(json!({"source":"src","manifest":{"mod.py":digest(b"fixture")},"adapter":"pytest","logical_path":"mod.py::case","parameters":{}})).unwrap();
-    let start:Start=serde_json::from_value(json!({"batch_id":"b","test_id":identity.id().unwrap(),"attempt_id":"a","identity":identity,"snapshot_id":"s","environment":"env","host_id":"h","worker_id":"w","block_id":"q","occupancy_id":"o","purpose":"regular","required":["report"]})).unwrap();
+    let mut start:Start=serde_json::from_value(json!({"batch_id":"b","test_id":identity.id().unwrap(),"attempt_id":"a","identity":identity,"snapshot_id":"s","environment":"env","host_id":"h","worker_id":"w","block_id":"q","occupancy_id":"o","purpose":"regular","required":["report"]})).unwrap();
+    let node = start.identity.logical_path.clone();
+    let h = crate::batch::Submission {
+        source: start.identity.source.clone(),
+        snapshot: "main".into(),
+        environment: start.environment.clone(),
+        priority: 0,
+        request_id: None,
+        groups: vec![],
+        single_session: false,
+    };
+    start.key.batch_id = crate::service::submit_collected(
+        socket,
+        h,
+        std::slice::from_ref(&node),
+        std::slice::from_ref(&node),
+        start.snapshot_id.clone(),
+    )
+    .unwrap();
+    let Reply::Focus(f) = request(socket, &Request::QueueFocus).unwrap() else {
+        panic!("no focus")
+    };
+    start.generation = Some(f.generation);
+    start.selector = Some(node);
     let bytes = b"\x03original output\n\xff".to_vec();
     let finish = Finish {
         key: start.key.clone(),
@@ -151,7 +174,7 @@ fn recovers_at_both_sides_of_commit_without_duplicate_results() {
         let gate = UnixListener::bind(root.join("gate")).unwrap();
         let mut child = spawn(root, stage);
         signal(&gate, "ready");
-        let (start, finish, bytes) = fixture();
+        let (start, finish, bytes) = fixture(&socket);
         setup(&socket, &start, &finish, &bytes);
         let mut waiting = UnixStream::connect(&socket).unwrap();
         protocol::write(&mut waiting, &Request::Result(finish.clone())).unwrap();
@@ -219,7 +242,7 @@ fn write_failure_rolls_back_and_replay_still_works() {
     let gate = UnixListener::bind(root.join("gate")).unwrap();
     let _child = spawn(root, "no_hold");
     signal(&gate, "ready");
-    let (start, finish, bytes) = fixture();
+    let (start, finish, bytes) = fixture(&socket);
     setup(&socket, &start, &finish, &bytes);
     let db = Connection::open(root.join("shardpacer.sqlite3")).unwrap();
     db.execute_batch("CREATE TRIGGER reject_timing BEFORE INSERT ON timings BEGIN SELECT RAISE(ABORT,'write failure'); END;").unwrap();

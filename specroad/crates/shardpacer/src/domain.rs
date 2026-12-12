@@ -112,6 +112,10 @@ pub struct Start {
     pub block_id: BlockId,
     pub occupancy_id: OccupancyId,
     pub purpose: Purpose,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selector: Option<String>,
     /// Names required for the normal test outcome; the finish binds each name to bytes.
     pub required: Vec<String>,
 }

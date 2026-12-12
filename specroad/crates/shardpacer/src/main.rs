@@ -24,6 +24,11 @@ enum Action {
         #[command(subcommand)]
         command: Server,
     },
+    /// Inspect a batch or change its priority.
+    Batch {
+        #[command(subcommand)]
+        command: BatchCommand,
+    },
     /// Inspect a test attempt.
     Attempt {
         #[command(subcommand)]
@@ -42,6 +47,17 @@ enum Server {
     Stop,
     #[command(hide = true)]
     Serve,
+}
+#[derive(Subcommand)]
+enum BatchCommand {
+    Show {
+        batch: String,
+    },
+    SetPriority {
+        batch: String,
+        #[arg(allow_negative_numbers = true)]
+        priority: i64,
+    },
 }
 #[derive(Subcommand)]
 enum Attempt {
@@ -114,6 +130,23 @@ fn run(cli: Cli) -> Result<i32> {
         Action::Server {
             command: Server::Stop,
         } => service::request(&socket, &Request::Stop)?,
+        Action::Batch {
+            command: BatchCommand::Show { batch },
+        } => service::request(
+            &socket,
+            &Request::BatchShow {
+                batch_id: batch.try_into()?,
+            },
+        )?,
+        Action::Batch {
+            command: BatchCommand::SetPriority { batch, priority },
+        } => service::request(
+            &socket,
+            &Request::BatchSetPriority {
+                batch_id: batch.try_into()?,
+                priority,
+            },
+        )?,
         Action::Attempt {
             command: Attempt::Show { attempt },
         } => service::request(
@@ -134,7 +167,11 @@ fn run(cli: Cli) -> Result<i32> {
         _ => 0,
     };
     if cli.json {
-        println!("{}", serde_json::to_string(&reply)?);
+        if let Reply::Batch { batch } = &reply {
+            println!("{}", serde_json::to_string(batch)?);
+        } else {
+            println!("{}", serde_json::to_string(&reply)?);
+        }
     } else {
         match &reply {
             Reply::Status { running: true } => println!("running"),

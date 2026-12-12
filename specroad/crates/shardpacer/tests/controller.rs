@@ -68,6 +68,33 @@ fn start() -> Start {
     )
     .unwrap()
 }
+fn register(c: &Controller, priority: i64) -> Start {
+    let mut g = start();
+    let node = g.identity.logical_path.clone();
+    let header = shardpacer::batch::Submission {
+        source: g.identity.source.clone(),
+        snapshot: "main".into(),
+        environment: g.environment.clone(),
+        priority,
+        request_id: None,
+        groups: vec![],
+        single_session: false,
+    };
+    g.key.batch_id = service::submit_collected(
+        &c.socket,
+        header,
+        std::slice::from_ref(&node),
+        std::slice::from_ref(&node),
+        g.snapshot_id.clone(),
+    )
+    .unwrap();
+    let Reply::Focus(f) = c.call(Request::QueueFocus) else {
+        panic!("no focus")
+    };
+    g.generation = Some(f.generation);
+    g.selector = Some(node);
+    g
+}
 fn result(start: &Start, artifact: Artifact) -> Finish {
     Finish {
         key: start.key.clone(),
@@ -82,7 +109,7 @@ fn result(start: &Start, artifact: Artifact) -> Finish {
 #[test]
 fn cli_recovers_attempt_result_and_original_artifact() {
     let c = Controller::new();
-    let grant = start();
+    let grant = register(&c, 0);
     assert!(matches!(c.call(Request::RequestStart(grant.clone())),Reply::Start(s) if *s==grant));
     let bytes = b"test output\0\xff\n";
     let meta = Artifact {
@@ -164,7 +191,7 @@ fn identity_follows_code_and_typed_parameters_across_submissions() {
 #[test]
 fn fragmented_coalesced_unknown_and_unterminated_frames() {
     let c = Controller::new();
-    let grant = start();
+    let grant = register(&c, 0);
     let mut full = vec![];
     protocol::write(&mut full, &Request::RequestStart(grant.clone())).unwrap();
     let mut incomplete = UnixStream::connect(&c.socket).unwrap();
@@ -243,7 +270,7 @@ fn clock_domains_and_measurement_qualities_survive_reopen() {
     assert!(covered_nanos(&[span(2, 5, "x"), span(4, 6, "y")]).is_err());
     let mut expected = vec![];
     for (i, q) in qualities.into_iter().enumerate() {
-        let mut grant = start();
+        let mut grant = register(&c, i as i64);
         grant.key.attempt_id = format!("attempt-{i}").try_into().unwrap();
         grant.required.clear();
         assert!(matches!(

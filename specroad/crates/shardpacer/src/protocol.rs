@@ -30,6 +30,14 @@ pub enum Request {
         batch_id: BatchId,
     },
     QueueFocus,
+    BatchSetPriority {
+        batch_id: BatchId,
+        priority: i64,
+    },
+    Eligibility {
+        batch_id: BatchId,
+        generation: u64,
+    },
     AttemptShow {
         attempt_id: AttemptId,
     },
@@ -52,6 +60,12 @@ pub enum Reply {
         batch: Box<crate::batch::Batch>,
     },
     Focus(crate::batch::Focus),
+    PrioritySet {
+        batch_id: BatchId,
+        batch_priority: i64,
+        focus: crate::batch::Focus,
+    },
+    Eligibility(crate::batch::Eligibility),
     CollectionFailed {
         code: i32,
         collection_id: String,

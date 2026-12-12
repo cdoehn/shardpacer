@@ -46,6 +46,7 @@ impl Service {
             match req {
                 Request::BatchBegin(header) if upload.is_none() => {
                     upload = Some(crate::batch::Upload {
+                        sequence: self.store.next_sequence(),
                         header,
                         received,
                         requested: vec![],
@@ -136,6 +137,17 @@ impl Service {
     fn handle(&self, request: Request, received: crate::clock::Stamp) -> Result<Reply> {
         match request {
             Request::Status => Ok(Reply::Status { running: true }),
+            Request::BatchSetPriority { batch_id, priority } => Ok(Reply::PrioritySet {
+                focus: self.store.set_priority(batch_id.clone(), priority)?,
+                batch_id,
+                batch_priority: priority,
+            }),
+            Request::Eligibility {
+                batch_id,
+                generation,
+            } => Ok(Reply::Eligibility(
+                self.store.eligibility(&batch_id, generation)?,
+            )),
             Request::QueueFocus => Ok(Reply::Focus(self.store.focus()?)),
             Request::BatchShow { batch_id } => Ok(Reply::Batch {
                 batch: Box::new(self.store.batch(&batch_id)?),
@@ -287,4 +299,48 @@ pub fn log(state: &Path) -> Result<File> {
         .append(true)
         .mode(0o600)
         .open(state.join("service.log"))?)
+}
+
+/// Submit an adapter's successful collection. The final frame atomically accepts the batch.
+pub fn submit_collected(
+    socket: &Path,
+    header: crate::batch::Submission,
+    requested: &[String],
+    resolved: &[String],
+    snapshot: crate::domain::SnapshotId,
+) -> Result<crate::domain::BatchId> {
+    let mut stream = UnixStream::connect(socket)?;
+    {
+        let mut writer = std::io::BufWriter::new(&mut stream);
+        protocol::write(&mut writer, &Request::BatchBegin(header))?;
+        for chunk in requested.chunks(512) {
+            protocol::write(
+                &mut writer,
+                &Request::BatchChunk {
+                    requested: chunk.to_vec(),
+                    resolved: vec![],
+                },
+            )?;
+        }
+        for chunk in resolved.chunks(512) {
+            protocol::write(
+                &mut writer,
+                &Request::BatchChunk {
+                    requested: vec![],
+                    resolved: chunk.to_vec(),
+                },
+            )?;
+        }
+        protocol::write(
+            &mut writer,
+            &Request::BatchEnd {
+                resolved_snapshot: snapshot,
+            },
+        )?;
+    }
+    match protocol::read(&mut BufReader::new(stream))? {
+        Some(Reply::Accepted { batch_id }) => Ok(batch_id),
+        Some(Reply::Error { message, .. }) => Err(Error::Invalid(message)),
+        _ => Err(std::io::Error::from(ErrorKind::UnexpectedEof).into()),
+    }
 }

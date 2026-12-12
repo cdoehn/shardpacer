@@ -118,3 +118,252 @@ fn accepts_two_independent_streams_of_thirty_thousand_node_ids() {
     assert_eq!(got_b.selection, b);
     assert_eq!(got_b.priority, 8);
 }
+fn set(c: &Controller, id: &BatchId, priority: i64) {
+    let out = c.cli(&["batch", "set-priority", id.as_str(), &priority.to_string()]);
+    let saved: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(saved["batch_priority"], priority);
+    let shown: Value = serde_json::from_slice(&c.cli(&["batch", "show", id.as_str()])).unwrap();
+    assert_eq!(shown["batch_priority"], priority);
+}
+fn grant_for(c: &Controller, b: &BatchId, selector: &str, attempt: &str, generation: u64) -> Start {
+    let batch = show(c, b);
+    let mut s = start();
+    s.key.batch_id = b.clone();
+    s.key.attempt_id = attempt.to_owned().try_into().unwrap();
+    s.identity.source = batch.submission.source;
+    s.identity.logical_path = selector.into();
+    s.key.test_id = s.identity.id().unwrap();
+    s.snapshot_id = batch.resolved_snapshot;
+    s.environment = batch.submission.environment;
+    s.selector = Some(selector.to_owned());
+    s.generation = Some(generation);
+    s.required.clear();
+    s
+}
+fn action(c: &Controller, s: &Start) -> String {
+    match c.call(Request::RequestStart(s.clone())) {
+        Reply::Start(a) => {
+            assert_eq!(*a, *s);
+            "start".into()
+        }
+        Reply::Error { message, .. } => message
+            .strip_prefix("conflict: ")
+            .unwrap_or(&message)
+            .into(),
+        other => panic!("{other:?}"),
+    }
+}
+#[test]
+fn focus_transcript_has_both_ties_replay_and_original_order() {
+    let c = Controller::new();
+    let ids = ["one".to_owned(), "two".to_owned(), "three".to_owned()];
+    let submit = |h| accepted(transmit(&c.socket, h, &ids, &ids, "snapshot-1"));
+    let a = submit(header("same", Some("key"), 0));
+    let b = submit(header("same", None, 0));
+    let d = submit(header("other", None, -1));
+    let fa = focus(&c);
+    assert_eq!(fa.batch_id, Some(a.clone()));
+    let mut trace = vec![];
+    let a1 = grant_for(&c, &a, "one", "a1", fa.generation);
+    trace.push(action(&c, &a1));
+    let standby = grant_for(&c, &b, "one", "b1", fa.generation);
+    trace.push(action(&c, &standby));
+    set(&c, &b, 2);
+    let fb = focus(&c);
+    assert_eq!(fb.batch_id, Some(b.clone()));
+    trace.push(action(&c, &grant_for(&c, &a, "two", "a2", fa.generation)));
+    trace.push(action(&c, &grant_for(&c, &b, "one", "b1", fb.generation)));
+    set(&c, &a, 2);
+    assert_eq!(focus(&c), fb);
+    set(&c, &d, 3);
+    assert_eq!(focus(&c).batch_id, Some(d.clone()));
+    set(&c, &d, -1);
+    let again = focus(&c);
+    assert_eq!(again.batch_id, Some(a.clone()));
+    trace.push(action(
+        &c,
+        &grant_for(&c, &a, "one", "a1-copy", again.generation),
+    ));
+    let late = Finish {
+        key: a1.key.clone(),
+        outcome: Outcome::Passed,
+        artifacts: Default::default(),
+        runtime: Runtime::Measured { nanos: 12 },
+        phases: vec![],
+        phase: None,
+        reason: None,
+    };
+    assert!(matches!(
+        c.call(Request::Result(late.clone())),
+        Reply::Ack(_)
+    ));
+    trace.push(action(
+        &c,
+        &grant_for(&c, &a, "two", "a2", again.generation),
+    ));
+    assert_eq!(show(&c, &b).priority, 2);
+    assert_eq!(show(&c, &d).priority, -1);
+    c.cli(&["server", "stop"]);
+    c.cli(&["server", "start"]);
+    assert_eq!(focus(&c), again);
+    assert!(matches!(c.call(Request::Result(late)), Reply::Ack(_)));
+    let repeat = accepted(transmit(
+        &c.socket,
+        header("same", Some("key"), 0),
+        &ids,
+        &["now different".into()],
+        "snapshot-2",
+    ));
+    assert_eq!(a, repeat);
+    assert_eq!(show(&c, &a).resolved_snapshot.as_str(), "snapshot-1");
+    assert_eq!(show(&c, &a).priority, 2);
+    eprintln!("QueueTrace {}", serde_json::to_string(&trace).unwrap());
+    assert_eq!(
+        trace,
+        [
+            "start",
+            "not_in_focus",
+            "stale_generation",
+            "start",
+            "already_granted",
+            "start"
+        ]
+    );
+}
+#[test]
+fn upload_is_atomic_and_request_binding_is_idempotent() {
+    let c = Controller::new();
+    let ids: Vec<String> = ["a", "b", "d[ ,x]"].map(str::to_string).into();
+    let mut original = header("repo", Some("k"), 0);
+    original.groups = vec![
+        vec![ids[1].clone(), ids[0].clone()],
+        vec![ids[1].clone(), ids[2].clone()],
+    ];
+    let mut abandoned = UnixStream::connect(&c.socket).unwrap();
+    protocol::write(&mut abandoned, &Request::BatchBegin(original.clone())).unwrap();
+    protocol::write(
+        &mut abandoned,
+        &Request::BatchChunk {
+            requested: ids.clone(),
+            resolved: ids.clone(),
+        },
+    )
+    .unwrap();
+    abandoned.shutdown(std::net::Shutdown::Write).unwrap();
+    assert!(
+        protocol::read::<Reply>(&mut BufReader::new(abandoned))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(focus(&c).batch_id, None);
+    let mut failed = UnixStream::connect(&c.socket).unwrap();
+    protocol::write(&mut failed, &Request::BatchBegin(original.clone())).unwrap();
+    protocol::write(
+        &mut failed,
+        &Request::BatchChunk {
+            requested: ids.clone(),
+            resolved: vec![ids[0].clone()],
+        },
+    )
+    .unwrap();
+    protocol::write(
+        &mut failed,
+        &Request::CollectionError {
+            collection_id: "col".into(),
+            snapshot: "initial".to_string().try_into().unwrap(),
+            origin: "plugin".into(),
+            diagnosis: "fixture unavailable".into(),
+        },
+    )
+    .unwrap();
+    assert!(
+        matches!(protocol::read(&mut BufReader::new(failed)).unwrap(),Some(Reply::CollectionFailed{code:2,collection_id,origin,..}) if collection_id=="col" && origin=="plugin")
+    );
+    assert_eq!(focus(&c).batch_id, None);
+    assert!(matches!(
+        transmit(&c.socket, original.clone(), &[], &[], "s"),
+        Reply::Error { code: 2, .. }
+    ));
+    assert!(matches!(
+        transmit(&c.socket, original.clone(), &ids, &ids[..2], "s"),
+        Reply::Error { code: 2, .. }
+    ));
+    let mut empty = original.clone();
+    empty.groups = vec![vec![]];
+    assert!(matches!(
+        transmit(&c.socket, empty, &ids, &ids, "s"),
+        Reply::Error { code: 2, .. }
+    ));
+    let (a, b) = std::thread::scope(|s| {
+        let run = || accepted(transmit(&c.socket, original.clone(), &ids, &ids, "s"));
+        let t = s.spawn(run);
+        let other = run();
+        (t.join().unwrap(), other)
+    });
+    assert_eq!(a, b);
+    let mut equivalent = original.clone();
+    equivalent.groups = vec![vec![ids[2].clone(), ids[1].clone(), ids[0].clone()]];
+    assert_eq!(
+        accepted(transmit(&c.socket, equivalent, &ids, &ids, "new")),
+        a
+    );
+    for change in 0..4 {
+        let mut h = original.clone();
+        match change {
+            0 => h.single_session = true,
+            1 => h.priority = 1,
+            2 => h.groups = vec![vec![ids[1].clone(), ids[0].clone()]],
+            _ => h.environment = "new-env".into(),
+        }
+        assert!(matches!(
+            transmit(&c.socket, h, &ids, &ids, "s"),
+            Reply::Error { code: 2, .. }
+        ));
+    }
+    let mut lost = UnixStream::connect(&c.socket).unwrap();
+    let lost_header = header("repo", Some("lost-ack"), 0);
+    protocol::write(&mut lost, &Request::BatchBegin(lost_header.clone())).unwrap();
+    protocol::write(
+        &mut lost,
+        &Request::BatchChunk {
+            requested: ids.clone(),
+            resolved: ids.clone(),
+        },
+    )
+    .unwrap();
+    protocol::write(
+        &mut lost,
+        &Request::BatchEnd {
+            resolved_snapshot: "first".to_string().try_into().unwrap(),
+        },
+    )
+    .unwrap();
+    let mut prefix = [0u8; 1];
+    std::io::Read::read_exact(&mut lost, &mut prefix).unwrap();
+    drop(lost);
+    let restored = accepted(transmit(&c.socket, lost_header, &ids, &ids, "branch-moved"));
+    assert_eq!(show(&c, &restored).resolved_snapshot.as_str(), "first");
+    let db = rusqlite::Connection::open(c.dir.path().join("shardpacer.sqlite3")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM batches", [], |row| row
+            .get::<_, usize>(0))
+            .unwrap(),
+        2
+    );
+    assert_eq!(show(&c, &a).selection, ids);
+}
+#[test]
+fn single_session_and_explicit_groups_cannot_be_started_as_individuals() {
+    for single in [true, false] {
+        let c = Controller::new();
+        let ids = ["a".to_owned(), "b".into()];
+        let mut h = header("repo", None, 0);
+        h.single_session = single;
+        if !single {
+            h.groups = vec![ids.to_vec()];
+        }
+        let id = accepted(transmit(&c.socket, h, &ids, &ids, "snapshot-1"));
+        let start = grant_for(&c, &id, "a", "solo", focus(&c).generation);
+        assert_eq!(action(&c, &start), "group_start_required");
+    }
+}

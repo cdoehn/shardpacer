@@ -1,5 +1,5 @@
 use crate::clock::Stamp;
-use crate::domain::{BatchId, SnapshotId};
+use crate::domain::{BatchId, SnapshotId, Start};
 use crate::store::{Store, json};
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -15,7 +15,10 @@ CREATE TABLE IF NOT EXISTS batches(
 );
 CREATE INDEX IF NOT EXISTS batch_rank ON batches(open, priority DESC, seq);
 CREATE TABLE IF NOT EXISTS queue_focus(singleton INTEGER PRIMARY KEY CHECK(singleton=1), batch_id TEXT, generation INTEGER NOT NULL);
-INSERT OR IGNORE INTO queue_focus VALUES(1,NULL,0);";
+INSERT OR IGNORE INTO queue_focus VALUES(1,NULL,0);
+CREATE TABLE IF NOT EXISTS batch_members(batch_id TEXT NOT NULL,selector TEXT NOT NULL,PRIMARY KEY(batch_id,selector));
+CREATE TABLE IF NOT EXISTS batch_work(batch_id TEXT PRIMARY KEY,remaining INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS reservations(batch_id TEXT NOT NULL,selector TEXT NOT NULL,attempt_id TEXT UNIQUE NOT NULL,PRIMARY KEY(batch_id,selector));";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Submission {
@@ -36,6 +39,7 @@ pub struct Batch {
     pub submission: Submission,
     pub resolved_snapshot: SnapshotId,
     pub selection: Vec<String>,
+    #[serde(rename = "batch_priority")]
     pub priority: i64,
     pub received: Stamp,
 }
@@ -46,6 +50,7 @@ pub struct Focus {
 }
 /// Collected only for the lifetime of one upload connection.
 pub struct Upload {
+    pub sequence: i64,
     pub header: Submission,
     pub requested: Vec<String>,
     pub resolved: Vec<String>,
@@ -157,8 +162,9 @@ impl Store {
             let members:HashSet<_>=upload.resolved.iter().collect();
             if h.groups.iter().flatten().any(|id|!members.contains(id)){return Err(Error::Invalid("group member is outside collection".into()));}
             let id:String=tx.query_row("SELECT 'b-' || lower(hex(randomblob(16)))",[],|r|r.get(0))?;
-            tx.prepare_cached("INSERT INTO batches(batch_id,source,request_id,requested,snapshot,selection,priority,received) VALUES(?,?,?,?,?,?,?,?)")?
-              .execute(params![id,h.source,h.request_id,submitted,resolved_snapshot.as_str(),json(&upload.resolved)?,h.priority,json(&upload.received)?])?;
+            tx.prepare_cached("INSERT INTO batches(seq,batch_id,source,request_id,requested,snapshot,selection,priority,received) VALUES(?,?,?,?,?,?,?,?,?)")?
+              .execute(params![upload.sequence,id,h.source,h.request_id,submitted,resolved_snapshot.as_str(),json(&upload.resolved)?,h.priority,json(&upload.received)?])?;
+            index_members(&tx, &id)?;
             rerank(&tx)?;
             tx.commit()?;id.try_into()
         })
@@ -180,4 +186,148 @@ impl Store {
             received: serde_json::from_str(&received)?,
         })
     }
+}
+
+fn index_members(db: &Connection, id: &str) -> Result<()> {
+    db.prepare_cached("INSERT OR IGNORE INTO batch_members SELECT batch_id, j.value FROM batches,json_each(batches.selection) j WHERE batch_id=?")?.execute([id])?;
+    db.prepare_cached(
+        "INSERT INTO batch_work SELECT ?, count(*) FROM batch_members WHERE batch_id=?1",
+    )?
+    .execute([id])?;
+    Ok(())
+}
+pub(crate) fn upgrade(db: &Connection) -> Result<i64> {
+    let mut statement = db.prepare(
+        "SELECT batch_id FROM batches WHERE batch_id NOT IN (SELECT batch_id FROM batch_work)",
+    )?;
+    let ids = statement
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in ids {
+        index_members(db, &id)?;
+        // 02.W recorded the logical path in the identity before adapter selection keys were explicit.
+        db.prepare_cached("INSERT OR IGNORE INTO reservations(batch_id,selector,attempt_id)
+            SELECT a.batch_id, m.selector, a.attempt_id FROM attempts a
+            JOIN batch_members m ON a.batch_id=m.batch_id AND m.selector=json_extract(a.start,'$.identity.logical_path')
+            WHERE a.batch_id=? ORDER BY a.rowid")?.execute([&id])?;
+        db.prepare_cached(
+            "UPDATE batch_work SET remaining=remaining-(SELECT count(*) FROM reservations r
+            JOIN winners w USING(attempt_id) WHERE r.batch_id=?1) WHERE batch_id=?1",
+        )?
+        .execute([&id])?;
+        db.prepare_cached("UPDATE batches SET open=0 WHERE batch_id=?1 AND (SELECT remaining FROM batch_work WHERE batch_id=?1)=0")?.execute([&id])?;
+    }
+    rerank(db)?;
+    Ok(
+        db.query_row("SELECT COALESCE(max(seq),0) FROM batches", [], |row| {
+            row.get(0)
+        })?,
+    )
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Eligibility {
+    pub generation: u64,
+    pub wait_reason: Option<String>,
+}
+impl Store {
+    pub fn eligibility(&self, batch: &BatchId, generation: u64) -> Result<Eligibility> {
+        let db = self.read()?;
+        let focus = read_focus(&db)?;
+        let open: bool = db
+            .query_row(
+                "SELECT open FROM batches WHERE batch_id=?",
+                [batch.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| Error::Missing("batch".into()))?;
+        let wait_reason = if !open {
+            Some("batch_finished")
+        } else if generation != focus.generation {
+            Some("stale_generation")
+        } else if focus.batch_id.as_ref() != Some(batch) {
+            Some("not_in_focus")
+        } else {
+            None
+        };
+        Ok(Eligibility {
+            generation: focus.generation,
+            wait_reason: wait_reason.map(str::to_string),
+        })
+    }
+    pub fn set_priority(&self, batch: BatchId, priority: i64) -> Result<Focus> {
+        self.write(move |db| {
+            let tx = db.transaction()?;
+            if tx
+                .prepare_cached("UPDATE batches SET priority=? WHERE batch_id=? AND open=1")?
+                .execute(params![priority, batch.as_str()])?
+                == 0
+            {
+                return Err(Error::Conflict("batch is missing or finished".into()));
+            }
+            rerank(&tx)?;
+            let focus = read_focus(&tx)?;
+            tx.commit()?;
+            Ok(focus)
+        })
+    }
+}
+pub(crate) fn reserve(db: &Connection, start: &Start) -> Result<()> {
+    let b = start.key.batch_id.as_str();
+    let (source,snapshot,env,open):(String,String,String,bool)=db.prepare_cached("SELECT source,snapshot,json_extract(requested,'$.header.environment'),open FROM batches WHERE batch_id=?")?.query_row([b],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or_else(||Error::Missing("batch".into()))?;
+    let focus = read_focus(db)?;
+    if !open {
+        return Err(Error::Conflict("batch_finished".into()));
+    }
+    if start.generation != Some(focus.generation) {
+        return Err(Error::Conflict("stale_generation".into()));
+    }
+    if focus.batch_id.as_ref() != Some(&start.key.batch_id) {
+        return Err(Error::Conflict("not_in_focus".into()));
+    }
+    if start.snapshot_id.as_str() != snapshot
+        || start.identity.source != source
+        || start.environment != env
+    {
+        return Err(Error::Conflict("start differs from bound batch".into()));
+    }
+    let selector = start
+        .selector
+        .as_deref()
+        .ok_or_else(|| Error::Invalid("missing adapter selection key".into()))?;
+    let requires_group:bool=db.prepare_cached(
+        "SELECT json_extract(requested,'$.header.single_session') OR EXISTS(
+           SELECT 1 FROM json_each(requested,'$.header.groups') g,json_each(g.value) member WHERE member.value=?2)
+         FROM batches WHERE batch_id=?1"
+    )?.query_row(params![b,selector],|r|r.get(0))?;
+    if requires_group {
+        return Err(Error::Conflict("group_start_required".into()));
+    }
+    let selected: bool = db
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM batch_members WHERE batch_id=? AND selector=?)",
+        )?
+        .query_row(params![b, selector], |r| r.get(0))?;
+    if !selected {
+        return Err(Error::Conflict("outside batch selection".into()));
+    }
+    db.prepare_cached("INSERT INTO reservations VALUES(?,?,?) ON CONFLICT DO NOTHING")?
+        .execute(params![b, selector, start.key.attempt_id.as_str()])?;
+    let actual: String = db
+        .prepare_cached("SELECT attempt_id FROM reservations WHERE batch_id=? AND selector=?")?
+        .query_row(params![b, selector], |r| r.get(0))?;
+    if actual != start.key.attempt_id.as_str() {
+        return Err(Error::Conflict("already_granted".into()));
+    }
+    Ok(())
+}
+pub(crate) fn complete(db: &Connection, start: &Start) -> Result<()> {
+    let b = start.key.batch_id.as_str();
+    let remaining:Option<i64>=db.prepare_cached("UPDATE batch_work SET remaining=remaining-1 WHERE batch_id=? AND remaining>0 RETURNING remaining")?.query_row([b],|r|r.get(0)).optional()?;
+    if remaining == Some(0) {
+        db.prepare_cached("UPDATE batches SET open=0 WHERE batch_id=?")?
+            .execute([b])?;
+        rerank(db)?;
+    }
+    Ok(())
 }
