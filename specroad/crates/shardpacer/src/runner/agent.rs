@@ -393,11 +393,11 @@ fn record_error(db: &Connection, grant: &Start, phase: &str, error: &Error) -> R
 pub fn exec_pytest(python: &Path, selectors: &[String]) -> Result<()> {
     use std::os::unix::process::CommandExt;
     fs::write("/run/shardpacer-entered", b"entered")?;
-    Err(crate::pytest::command(python)
-        .arg("--")
-        .args(selectors)
-        .exec()
-        .into())
+    Err(
+        crate::pytest::invocation(python, crate::pytest::Mode::Execute, selectors)
+            .exec()
+            .into(),
+    )
 }
 
 pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
@@ -451,8 +451,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         let source = dir.join("source");
         prepare_source(&job.checkout, &source, &grant.identity)?;
         let mut cmd = sandbox::command(&dir, &source)?;
-        sandbox::bind_interpreter(&mut cmd, &job.python)?;
-        crate::pytest::mount_hook(&mut cmd, &dir)?;
+        crate::pytest::mount_environment(&mut cmd, &dir, &job.python)?;
         if let Some(gate) = &gate {
             gate.mount(&mut cmd);
             if grants.len() > 1 {

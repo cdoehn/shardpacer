@@ -307,3 +307,110 @@ fn same_source_across_checkouts_tracks_only_unambiguous_tests_on_the_exact_manif
        [&first[0].1],|r|r.get::<_,usize>(0)).unwrap();
     assert_eq!(known, 3);
 }
+
+#[test]
+fn isolated_and_grouped_sessions_match_direct_pytest_for_each_report_and_outcome() {
+    use std::collections::BTreeMap;
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("unmodified");
+    fs::create_dir(&repo).unwrap();
+    let source = r#"import pytest
+def test_pass(): pass
+def test_fail(): assert False
+def test_skip(): pytest.skip('absent')
+@pytest.mark.xfail(reason='known')
+def test_xfail(): assert False
+@pytest.mark.xfail(reason='fixed')
+def test_xpass(): pass
+@pytest.mark.xfail(strict=True, reason='unexpected')
+def test_strict(): pass
+@pytest.fixture
+def setup_error(): raise ValueError('setup')
+def test_setup(setup_error): pass
+@pytest.fixture
+def teardown_error():
+    yield
+    raise ValueError('teardown')
+def test_teardown(teardown_error): pass
+def test_subtests(subtests):
+    with subtests.test('first'): assert True
+    with subtests.test('second'): assert False
+"#;
+    fs::write(repo.join("test_cases.py"), source).unwrap();
+    fs::write(repo.join("conftest.py"),r#"import json, os
+def pytest_runtest_logreport(report):
+    path=os.environ.get('DIRECT_REPORTS')
+    if path:
+        with open(path,'a') as log:
+            print(json.dumps([report.nodeid,report.when,report.outcome,hasattr(report,'context')]),file=log)
+"#).unwrap();
+    let reference = f.root.join("direct.jsonl");
+    let direct = Command::new("/usr/bin/python3")
+        .args(["-m", "pytest", "-q"])
+        .env("DIRECT_REPORTS", &reference)
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert_eq!(direct.status.code(), Some(1));
+    let mut trace = BTreeMap::<String, Vec<Value>>::new();
+    for line in fs::read_to_string(reference).unwrap().lines() {
+        let event: Vec<Value> = serde_json::from_str(line).unwrap();
+        trace
+            .entry(event[0].as_str().unwrap().into())
+            .or_default()
+            .push(Value::Array(event[1..].to_vec()));
+    }
+    for grouped in [false, true] {
+        let mut submit = command(&f, &repo, "/usr/bin/python3", &["batch", "submit"]);
+        submit.arg("--all");
+        if grouped {
+            submit.arg("--single-session");
+        }
+        let id = checked(submit.output().unwrap()).trim().to_owned();
+        let wait = Command::new(binary())
+            .arg("--server")
+            .arg(&f.socket)
+            .args(["batch", "wait", &id])
+            .output()
+            .unwrap();
+        assert_eq!(
+            wait.status.code(),
+            Some(1),
+            "{}",
+            String::from_utf8_lossy(&wait.stderr)
+        );
+        let observed = rows(&f, &id);
+        assert_eq!(observed.len(), trace.len());
+        let mut outcomes = std::collections::BTreeSet::new();
+        for (selector, _, _, report) in observed {
+            let stream = report["reports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| serde_json::json!([r["when"], r["outcome"], r.get("subtest").is_some()]))
+                .collect::<Vec<_>>();
+            assert_eq!(trace[&selector], stream, "{selector}, grouped={grouped}");
+            outcomes.insert(report["outcome"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(
+            outcomes,
+            [
+                "failed",
+                "passed",
+                "setup_error",
+                "skipped",
+                "teardown_error",
+                "xfail",
+                "xpass",
+                "xpass_strict"
+            ]
+            .map(str::to_owned)
+            .into()
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(repo.join("test_cases.py")).unwrap(),
+        source
+    );
+}

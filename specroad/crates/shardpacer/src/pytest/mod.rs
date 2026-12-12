@@ -188,10 +188,23 @@ pub fn bind_selection(command: &mut Command, area: &Path, grants: &[Start]) -> R
         ]);
     Ok(())
 }
-pub fn command(python: &Path) -> Command {
-    let mut cmd = Command::new(python);
-    cmd.args(["-m", "pytest", "-p", "_shardpacer_pytest"]);
-    cmd
+pub fn mount_environment(command: &mut Command, area: &Path, python: &Path) -> Result<()> {
+    sandbox::bind_interpreter(command, python)?;
+    mount_hook(command, area)
+}
+#[derive(Clone, Copy)]
+pub enum Mode {
+    Collect,
+    Execute,
+}
+pub fn invocation(python: &Path, mode: Mode, selectors: &[String]) -> Command {
+    let mut command = Command::new(python);
+    command.args(["-m", "pytest", "-p", "_shardpacer_pytest"]);
+    if matches!(mode, Mode::Collect) {
+        command.arg("--collect-only");
+    }
+    command.arg("--").args(selectors);
+    command
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Collection {
@@ -227,20 +240,12 @@ pub fn collect(
     sandbox::create(&area)?;
     let run = (|| -> Result<Collected> {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
-        sandbox::bind_interpreter(&mut cmd, &job.python)?;
-        mount_hook(&mut cmd, &area)?;
+        mount_environment(&mut cmd, &area, &job.python)?;
+        let process = invocation(&job.python, Mode::Collect, selectors);
         let output = cmd
             .args(["--remount-ro", "/", "--"])
-            .arg(&job.python)
-            .args([
-                "-m",
-                "pytest",
-                "-p",
-                "_shardpacer_pytest",
-                "--collect-only",
-                "--",
-            ])
-            .args(selectors)
+            .arg(process.get_program())
+            .args(process.get_args())
             .stdin(Stdio::null())
             .output()?;
         let session = read_events(&area.join("pytest-events.jsonl"))?;
