@@ -33,6 +33,8 @@ enum Action {
     RunnerSupervise { state: PathBuf, attempt: String },
     #[command(hide = true)]
     RunnerProbe,
+    #[command(hide = true)]
+    RunnerExec { python: PathBuf, selector: String },
     /// Start, inspect or stop the controller.
     Server {
         #[command(subcommand)]
@@ -164,6 +166,10 @@ fn run(cli: Cli) -> Result<i32> {
         }
         Action::RunnerSupervise { state, attempt } => {
             shardpacer::runner::agent::supervise(&state, &attempt)?;
+            return Ok(0);
+        }
+        Action::RunnerExec { python, selector } => {
+            shardpacer::runner::agent::exec_pytest(&python, &selector)?;
             return Ok(0);
         }
         Action::RunnerProbe => {

@@ -155,6 +155,98 @@ impl Fixture {
             registration,
         }
     }
+    pub fn stop_controller(&self) {
+        assert!(matches!(self.call(&Request::Stop), Reply::Stopped));
+    }
+    pub fn start_controller(&self) {
+        let start = Command::new(binary())
+            .arg("--server")
+            .arg(&self.socket)
+            .args(["server", "start"])
+            .env("SHARDPACER_STATE_DIR", self.root.join("controller"))
+            .env("SSH_AUTH_SOCK", self._runtime.path().join("agent"))
+            .output()
+            .unwrap();
+        assert!(
+            start.status.success(),
+            "{}",
+            String::from_utf8_lossy(&start.stderr)
+        );
+    }
+    /// Reconfigure only this fixture's disposable SSH endpoint while the controller is stopped.
+    pub fn replace_host_key(&mut self, original: bool) {
+        self._sshd.0.kill().unwrap();
+        self._sshd.0.wait().unwrap();
+        let hostkey = self.root.join("hostkey");
+        if original {
+            fs::rename(self.root.join("original-key"), &hostkey).unwrap();
+            fs::rename(
+                self.root.join("original-key.pub"),
+                hostkey.with_extension("pub"),
+            )
+            .unwrap();
+        } else {
+            fs::rename(&hostkey, self.root.join("original-key")).unwrap();
+            fs::rename(
+                hostkey.with_extension("pub"),
+                self.root.join("original-key.pub"),
+            )
+            .unwrap();
+            generate_key(&hostkey);
+        }
+        let conf = self.root.join("sshd.conf");
+        let log = fs::OpenOptions::new()
+            .append(true)
+            .open(self.root.join("sshd.log"))
+            .unwrap();
+        self._sshd = Background(
+            Command::new("/usr/sbin/sshd")
+                .args(["-D", "-e", "-f"])
+                .arg(conf)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(log)
+                .spawn()
+                .unwrap(),
+        );
+        let port: u16 = self
+            .registration
+            .ssh
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(self._sshd.0.try_wait().unwrap().is_none() && Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    pub fn start_attempt(&self, grant: &Start, job: &shardpacer::runner::Job) {
+        let reply = self.call(&Request::RunnerStart {
+            grant: Box::new(grant.clone()),
+            job: job.clone(),
+        });
+        assert!(
+            matches!(
+                reply,
+                Reply::RunnerAttempt {
+                    response: shardpacer::runner::AgentReply::Attempt { .. }
+                }
+            ),
+            "{reply:?}"
+        );
+    }
+    pub fn prioritize(&self, grant: &mut Start, priority: i64) {
+        let Reply::PrioritySet { focus, .. } = self.call(&Request::BatchSetPriority {
+            batch_id: grant.key.batch_id.clone(),
+            priority,
+        }) else {
+            panic!("priority change")
+        };
+        grant.generation = Some(focus.generation);
+    }
     pub fn call(&self, req: &Request) -> Reply {
         service::request(&self.socket, req).unwrap()
     }

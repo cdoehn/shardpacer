@@ -171,7 +171,8 @@ fn probe_paths(path: &Path) -> Result<()> {
         .arg("/probe")
         .args(["--remount-ro", "/", "--", "/probe", "runner-probe"])
         .stdin(Stdio::null())
-        .output()?;
+        .output()
+        .map_err(|e| Error::Conflict(format!("isolation_unavailable: bubblewrap probe: {e}")))?;
     if !out.status.success() || fs::read(&canary)? != b"untouched" {
         return Err(Error::Conflict(format!(
             "isolation_unavailable: {}",

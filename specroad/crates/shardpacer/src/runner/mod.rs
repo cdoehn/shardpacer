@@ -1,5 +1,6 @@
 //! Runner control travels over an authenticated OpenSSH connection.
 pub mod agent;
+pub mod recovery;
 pub mod sandbox;
 pub mod transport;
 
@@ -19,6 +20,12 @@ pub struct Job {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Operation {
     Check,
+    Disk {
+        reserve: u64,
+    },
+    Fence {
+        grant: Box<Start>,
+    },
     Start {
         grant: Box<Start>,
         job: Job,
@@ -55,6 +62,13 @@ pub enum AgentReply {
         result: Option<Box<Finish>>,
     },
     Bytes(Artifact),
+    Disk {
+        free_bytes: u64,
+    },
+    Revoked {
+        key: AttemptKey,
+        occupancy: OccupancyId,
+    },
     Released {
         occupancy: OccupancyId,
     },

@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS runner_hosts(host TEXT PRIMARY KEY, registration TEXT
     mode TEXT NOT NULL,reason TEXT);
 CREATE TABLE IF NOT EXISTS runner_bookings(attempt TEXT PRIMARY KEY,host TEXT NOT NULL,slot TEXT NOT NULL,
     occupancy TEXT NOT NULL UNIQUE, job TEXT NOT NULL, active INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS runner_waits(attempt TEXT PRIMARY KEY,reason TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS runner_active_slot ON runner_bookings(host,slot) WHERE active=1;";
 
 fn settings(config: &Registration) -> Result<String> {
@@ -196,7 +197,28 @@ impl Link {
             if self.retry_at.is_some_and(|t| t > Instant::now()) {
                 return Err(Error::Conflict("ssh_retry_pending".into()));
             }
-            self.channel = Some(Channel::open(reg, pins)?);
+            let mut channel = Channel::open(reg, pins)?;
+            // Each newly authenticated connection rechecks the isolation used for starts.
+            if !matches!(op, Operation::Check) {
+                match channel.exchange(&Operation::Check) {
+                    Ok(AgentReply::Capacity {
+                        isolation: false,
+                        reason,
+                        ..
+                    }) if matches!(op, Operation::Start { .. } | Operation::Disk { .. }) => {
+                        return Err(Error::Conflict(
+                            reason.unwrap_or_else(|| "isolation_unavailable".into()),
+                        ));
+                    }
+                    Ok(AgentReply::Capacity { .. }) => (),
+                    Ok(_) => return Err(Error::Conflict("unexpected reconnect response".into())),
+                    Err(e) => {
+                        self.retry_at = Some(Instant::now() + Duration::from_secs(1));
+                        return Err(e);
+                    }
+                }
+            }
+            self.channel = Some(channel);
         }
         let channel = self.channel.as_mut().unwrap();
         let reply = match channel.exchange(op) {
@@ -336,7 +358,7 @@ impl Runners {
             |r| r.get(0),
         )?;
         let reason = db.query_row(
-            "SELECT reason FROM runner_hosts WHERE host=?",
+            "SELECT coalesce((SELECT w.reason FROM runner_waits w JOIN runner_bookings b USING(attempt) WHERE b.host=h.host AND b.active=1 ORDER BY b.slot LIMIT 1),h.reason) FROM runner_hosts h WHERE host=?",
             [id.as_str()],
             |r| r.get(0),
         )?;
@@ -378,6 +400,38 @@ impl Runners {
         })?;
         self.show(id)
     }
+    fn fence(&self, link: &mut Link, reg: &Registration, grant: &Start) -> Result<()> {
+        let reply = link.call(
+            reg,
+            &self.key_path(&grant.host_id),
+            &Operation::Fence {
+                grant: Box::new(grant.clone()),
+            },
+            |r, _| Ok(r),
+        )?;
+        match reply {
+            AgentReply::Revoked { key, occupancy }
+                if key == grant.key && occupancy == grant.occupancy_id =>
+            {
+                let (id, occ) = (
+                    key.attempt_id.as_str().to_string(),
+                    occupancy.as_str().to_string(),
+                );
+                self.store.write(move |db| {
+                    let tx = db.transaction()?;
+                    tx.execute("DELETE FROM reservations WHERE attempt_id=?", [&id])?;
+                    tx.execute(
+                        "UPDATE runner_bookings SET active=0 WHERE attempt=? AND occupancy=?",
+                        params![id, occ],
+                    )?;
+                    tx.commit()?;
+                    Ok(())
+                })
+            }
+            AgentReply::Attempt { .. } => Ok(()),
+            _ => Err(Error::Conflict("unconfirmed runner fence".into())),
+        }
+    }
     pub fn remove(&self, id: &HostId) -> Result<HostStatus> {
         let holder = self.link(id);
         let mut link = holder.lock().unwrap();
@@ -386,6 +440,15 @@ impl Runners {
             self.recorded(id, "draining", None)?;
             // The local durable gate closes before contacting the runner.
             let reply = link.call(&reg, &self.key_path(id), &Operation::Drain, |r, _| Ok(r))?;
+            let pending = {
+                let db = self.store.read()?;
+                let mut stmt=db.prepare("SELECT attempts.start FROM runner_bookings JOIN attempts ON attempt_id=attempt WHERE host=? AND active=1")?;
+                stmt.query_map([id.as_str()], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            for raw in pending {
+                self.fence(&mut link, &reg, &serde_json::from_str(&raw)?)?;
+            }
             if matches!(reply, AgentReply::Capacity { occupied: 0, .. })
                 && self.show(id)?.occupied == 0
             {
@@ -420,11 +483,26 @@ impl Runners {
             return Err(Error::Conflict("runner request changed".into()));
         }
         if known.is_none() {
-            if mode != "ready" {
+            if mode != "ready" && mode != "disk_reserve" {
                 return Err(Error::Conflict(format!("runner_{mode}")));
             }
-            if self.show(&grant.host_id)?.free_slots == 0 {
+            if self.show(&grant.host_id)?.occupied >= reg.slots {
                 return Err(Error::Conflict("slot_limit".into()));
+            }
+            let disk = link.call(
+                &reg,
+                &path,
+                &Operation::Disk {
+                    reserve: reg.min_free_bytes,
+                },
+                |r, _| Ok(r),
+            )?;
+            if !matches!(disk,AgentReply::Disk{free_bytes} if free_bytes>=reg.min_free_bytes) {
+                self.recorded(&grant.host_id, "disk_reserve", Some("disk_reserve".into()))?;
+                return Err(Error::Conflict("disk_reserve".into()));
+            }
+            if mode == "disk_reserve" {
+                self.recorded(&grant.host_id, "ready", None)?;
             }
             self.store
                 .start_managed(grant.clone(), received, clock.now(), raw)?;
@@ -446,13 +524,23 @@ impl Runners {
             &reg,
             &path,
             &Operation::Start {
-                grant: Box::new(grant),
+                grant: Box::new(grant.clone()),
                 job,
                 slots: reg.slots,
                 reserve: reg.min_free_bytes,
             },
             |r, _| Ok(r),
-        )?;
+        );
+        let response = match response {
+            Ok(r) => r,
+            Err(Error::Conflict(reason))
+                if reason == "disk_reserve" || reason == "runner_capacity_or_draining" =>
+            {
+                self.fence(&mut link, &reg, &grant)?;
+                return Err(Error::Conflict(reason));
+            }
+            Err(e) => return Err(e),
+        };
         self.store.sent(id, clock.now())?;
         Ok(response)
     }
@@ -507,7 +595,17 @@ impl Runners {
                 occupancy: grant.occupancy_id.clone(),
             },
             |r, _| Ok(r),
-        )?;
+        );
+        let released = match released {
+            Ok(reply) => reply,
+            Err(e) => {
+                let (attempt, reason) = (id.as_str().to_string(), e.to_string());
+                self.store.write(move|db|{
+                    db.execute("INSERT INTO runner_waits VALUES(?,?) ON CONFLICT(attempt) DO UPDATE SET reason=excluded.reason",params![attempt,reason])?;Ok(())
+                })?;
+                return Err(e);
+            }
+        };
         if !matches!(&released,AgentReply::Released{occupancy} if occupancy==&grant.occupancy_id) {
             return Err(Error::Conflict("runner cleanup unconfirmed".into()));
         }

@@ -1,0 +1,157 @@
+//! Durable facts distinguish an unused grant, a live attempt and an acknowledged cleanup.
+use super::{AgentReply, agent, sandbox};
+use crate::domain::{AttemptKey, Start, digest};
+use crate::{Error, Result};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use std::fs::TryLockError;
+use std::fs::{self, File};
+use std::io::ErrorKind;
+use std::path::Path;
+
+pub const SCHEMA: &str =
+    "CREATE TABLE IF NOT EXISTS revoked(attempt TEXT PRIMARY KEY,grant TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS cleanup_order(attempt TEXT PRIMARY KEY, acknowledged INTEGER NOT NULL);";
+
+pub fn ensure_allowed(db: &Connection, grant: &Start) -> Result<()> {
+    let old: Option<String> = db
+        .query_row(
+            "SELECT grant FROM revoked WHERE attempt=?",
+            [grant.key.attempt_id.as_str()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(raw) = old {
+        return Err(Error::Conflict(
+            if serde_json::from_str::<Start>(&raw)? == *grant {
+                "grant_revoked"
+            } else {
+                "different content for revoked grant"
+            }
+            .into(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn fence(db: &mut Connection, grant: &Start) -> Result<AgentReply> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let id = grant.key.attempt_id.as_str();
+    let started: Option<String> = tx
+        .query_row("SELECT grant FROM jobs WHERE attempt=?", [id], |r| r.get(0))
+        .optional()?;
+    let raw = serde_json::to_string(grant)?;
+    if let Some(old) = started {
+        if old != raw {
+            return Err(Error::Conflict(
+                "different content for accepted grant".into(),
+            ));
+        }
+        return agent::inspect(&tx, &grant.key);
+    }
+    tx.execute(
+        "INSERT OR IGNORE INTO revoked VALUES(?,?)",
+        params![id, raw],
+    )?;
+    if tx.query_row("SELECT grant FROM revoked WHERE attempt=?", [id], |r| {
+        r.get::<_, String>(0)
+    })? != raw
+    {
+        return Err(Error::Conflict("different content for unused grant".into()));
+    }
+    tx.commit()?;
+    Ok(AgentReply::Revoked {
+        key: grant.key.clone(),
+        occupancy: grant.occupancy_id.clone(),
+    })
+}
+
+pub fn observe(root: &Path, db: &Connection, key: &AttemptKey, wait: bool) -> Result<AgentReply> {
+    let (state, result) = agent::record(db, key)?;
+    if state == "accepted" {
+        return Ok(AgentReply::Attempt {
+            state: "start_uncertain".into(),
+            result: None,
+        });
+    }
+    if state != "running" || result.is_some() {
+        return agent::inspect(db, key);
+    }
+    let file = match File::open(agent::area(root, key).join("supervisor.lock")) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return agent::inspect(db, key),
+        Err(e) => return Err(e.into()),
+    };
+    if wait {
+        file.lock_shared()?;
+    } else {
+        match file.try_lock_shared() {
+            Ok(()) => (),
+            Err(TryLockError::WouldBlock) => return agent::inspect(db, key),
+            Err(TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
+    let (state, result) = agent::record(db, key)?;
+    if state == "running" && result.is_none() {
+        // Loss of the supervisor cannot prove where a test stopped. Keep its booking
+        // and any original files until an authoritative outcome can be recovered.
+        return Ok(AgentReply::Attempt {
+            state: "process_outcome_unknown".into(),
+            result: None,
+        });
+    }
+    agent::inspect(db, key)
+}
+
+pub fn clean_acknowledged(root: &Path, db: &mut Connection, reserve: u64) -> Result<u64> {
+    let mut free = sandbox::free_bytes(root)?;
+    if free >= reserve {
+        return Ok(free);
+    }
+    let cleanup = {
+        let mut stmt = db.prepare(
+            "SELECT grant,ack,result FROM jobs JOIN cleanup_order USING(attempt)
+            WHERE phase IN ('cleanup','cleanup_failed') AND ack IS NOT NULL AND result IS NOT NULL
+            ORDER BY acknowledged,attempt",
+        )?;
+        stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (raw, ack, result) in cleanup {
+        let grant: Start = serde_json::from_str(&raw)?;
+        if digest(result.as_bytes()) != ack {
+            continue;
+        }
+        let confirmed = crate::domain::Ack {
+            key: grant.key.clone(),
+            binding_sha256: ack,
+        };
+        if agent::release(root, db, &confirmed, &grant.occupancy_id).is_ok() {
+            free = sandbox::free_bytes(root)?;
+            if free >= reserve {
+                break;
+            }
+        }
+    }
+    Ok(free)
+}
+pub fn synced_removal(root: &Path, grant: &AttemptKey) -> Result<()> {
+    let path = agent::area(root, grant);
+    match sandbox::remove_tree(&path) {
+        Ok(()) => (),
+        Err(e) if e.kind() == ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+        Ok(_) => return Err(Error::Conflict("cleanup_failed".into())),
+    }
+    File::open(root)?.sync_all()?;
+    Ok(())
+}

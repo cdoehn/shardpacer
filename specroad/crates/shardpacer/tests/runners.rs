@@ -56,3 +56,274 @@ def test_case():
     let log = std::fs::read_to_string(f.root.join("sshd.log")).unwrap();
     assert_eq!(log.matches("Accepted publickey").count(), 1, "{log}");
 }
+
+#[test]
+fn hundred_writing_attempts_leave_only_confirmed_state() {
+    let f = Fixture::new(1);
+    f.add();
+    let control = f.root.join("foreign-control");
+    std::fs::write(&control, "unchanged").unwrap();
+    let test=r#"from pathlib import Path
+import os, subprocess, sys
+def test_case():
+    for path in [Path.cwd(), *(Path(os.environ[name]) for name in
+                 ('HOME','TMPDIR','XDG_CACHE_HOME','XDG_CONFIG_HOME','SHARDPACER_ARTIFACTS'))]:
+        p=path/'same-name'
+        assert not p.exists()
+        p.write_text(Path(__file__).read_text()[-6:])
+    subprocess.run([sys.executable,'-c','from pathlib import Path; import sys; Path(sys.argv[1]).write_text("wrong")',CONTROL],check=False)
+"#.replace("CONTROL",&format!("{:?}",control.to_str().unwrap()));
+    for n in 0..100 {
+        let (grant, job) = f.grant(&format!("{test}\n# {n:03}"), &format!("n{n}"), "slot-1");
+        assert!(matches!(
+            f.call(&Request::RunnerStart {
+                grant: Box::new(grant.clone()),
+                job
+            }),
+            Reply::RunnerAttempt { .. }
+        ));
+        f.until_released(&grant);
+        f.verify_pass(&grant);
+        assert!(std::fs::read_dir(f.root.join("runner")).unwrap().all(|p| {
+            !p.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("attempt-")
+        }));
+    }
+    assert_eq!(std::fs::read_to_string(&control).unwrap(), "unchanged");
+}
+
+#[test]
+fn low_disk_is_reported_before_a_grant_and_other_hosts_stay_eligible() {
+    let f = Fixture::new(1);
+    f.add();
+    let mut reg = f.registration.clone();
+    reg.host = "other".to_string().try_into().unwrap();
+    reg.state = Some(f.root.join("other"));
+    reg.min_free_bytes = u64::MAX;
+    assert!(matches!(
+        f.call(&Request::RunnerAdd(reg.clone())),
+        Reply::Runner(_)
+    ));
+    let (mut grant, job) = f.grant("def test_case(): pass", "disk", "slot");
+    grant.host_id = reg.host.clone();
+    let declined = f.call(&Request::RunnerStart {
+        grant: Box::new(grant.clone()),
+        job: job.clone(),
+    });
+    assert!(matches!(declined,Reply::Error{message,..} if message.contains("disk_reserve")));
+    assert!(
+        matches!(f.call(&Request::RunnerShow{host:reg.host}),Reply::Runner(s) if s.status=="disk_reserve" && s.occupied==0)
+    );
+    grant.host_id = f.registration.host.clone();
+    assert!(matches!(
+        f.call(&Request::RunnerStart {
+            grant: Box::new(grant.clone()),
+            job
+        }),
+        Reply::RunnerAttempt { .. }
+    ));
+    f.until_released(&grant);
+    f.verify_pass(&grant);
+}
+
+#[test]
+fn blocked_cleanup_and_late_ack_do_not_release_the_next_occupancy() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+    let f = Fixture::new(1);
+    f.add();
+    let (first, job) = f.grant("def test_case(): pass", "first", "slot");
+    assert!(matches!(
+        f.call(&Request::RunnerStart {
+            grant: Box::new(first.clone()),
+            job
+        }),
+        Reply::RunnerAttempt { .. }
+    ));
+    let runner = f.root.join("runner");
+    let db = rusqlite::Connection::open(runner.join("runner.sqlite3")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let phase: String = db
+            .query_row("SELECT phase FROM jobs WHERE attempt='first'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        if phase == "finished" {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let failed = f.call(&Request::RunnerReconcile {
+        attempt_id: first.key.attempt_id.clone(),
+    });
+    std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        matches!(&failed,Reply::Error{message,..} if message.contains("cleanup_failed")),
+        "{failed:?}"
+    );
+    assert!(
+        matches!(f.call(&Request::RunnerShow{host:first.host_id.clone()}),Reply::Runner(s) if s.occupied==1 && s.free_slots==0 && s.reason.is_some())
+    );
+    f.until_released(&first);
+    let (second, job) = f.grant("def test_case(): pass", "second", "slot");
+    assert!(matches!(
+        f.call(&Request::RunnerStart {
+            grant: Box::new(second.clone()),
+            job
+        }),
+        Reply::RunnerAttempt { .. }
+    ));
+    f.until_released(&first);
+    assert!(
+        matches!(f.call(&Request::RunnerShow{host:second.host_id.clone()}),Reply::Runner(s) if s.occupied==1 && s.free_slots==0)
+    );
+    let drained = f.call(&Request::RunnerRemove {
+        host: second.host_id.clone(),
+    });
+    assert!(matches!(drained,Reply::Runner(s) if s.status=="draining" && s.occupied==1));
+    f.until_released(&second);
+    f.verify_pass(&second);
+    assert!(
+        matches!(f.call(&Request::RunnerShow{host:second.host_id}),Reply::Runner(s) if s.status=="removed" && s.occupied==0)
+    );
+}
+
+#[test]
+fn two_concurrent_namespaces_keep_each_others_files_and_children_isolated() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+    };
+    let f = Fixture::new(2);
+    f.add();
+    let control = f.root.join("control");
+    std::fs::write(&control, "unchanged").unwrap();
+    let gate = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = gate.local_addr().unwrap().port();
+    let script=r#"from pathlib import Path
+import os, socket, subprocess, sys
+def test_case():
+    paths = [Path.cwd(), *(Path(os.environ[k]) for k in ('HOME','TMPDIR','XDG_CACHE_HOME','SHARDPACER_ARTIFACTS','XDG_CONFIG_HOME'))]
+    for base in paths:
+        f=base/'private'
+        assert not f.exists()
+        subprocess.run([sys.executable,'-c','import sys; from pathlib import Path; Path(sys.argv[1]).write_text(sys.argv[2])',str(f),'TAG'],check=True)
+    with socket.create_connection(('127.0.0.1',PORT),timeout=15) as check:
+        check.sendall(b'TAG')
+        assert check.recv(1)==b'+'
+    assert all((p/'private').read_text()=='TAG' for p in paths)
+"#.replace("PORT",&port.to_string());
+    let (a, ja) = f.grant(&script.replace("TAG", "A"), "a", "one");
+    f.start_attempt(&a, &ja);
+    let (mut ma, _) = gate.accept().unwrap();
+    let mut tag = [0; 1];
+    ma.read_exact(&mut tag).unwrap();
+    assert_eq!(&tag, b"A");
+    let (mut b, jb) = f.grant(&script.replace("TAG", "B"), "b", "two");
+    f.prioritize(&mut b, 10);
+    f.start_attempt(&b, &jb);
+    let (mut mb, _) = gate.accept().unwrap();
+    mb.read_exact(&mut tag).unwrap();
+    assert_eq!(&tag, b"B");
+    let limited = f.call(&Request::RunnerSlots {
+        host: a.host_id.clone(),
+        slots: 1,
+    });
+    assert!(matches!(limited,Reply::Runner(s) if s.occupied==2 && s.free_slots==0));
+    ma.write_all(b"+").unwrap();
+    f.until_released(&a);
+    f.verify_pass(&a);
+    assert!(
+        matches!(f.call(&Request::RunnerShow{host:b.host_id.clone()}),Reply::Runner(s) if s.occupied==1 && s.free_slots==0)
+    );
+    assert_eq!(std::fs::read_to_string(&control).unwrap(), "unchanged");
+    mb.write_all(b"+").unwrap();
+    f.until_released(&b);
+    f.verify_pass(&b);
+}
+
+#[test]
+fn changed_host_key_blocks_transfers_and_pinned_key_restores_reuse() {
+    let mut f = Fixture::new(1);
+    f.add();
+    let (a, ja) = f.grant("def test_case(): pass", "pin-a", "slot");
+    f.start_attempt(&a, &ja);
+    f.until_released(&a);
+    f.stop_controller();
+    f.replace_host_key(false);
+    f.start_controller();
+    let (b, jb) = f.grant("def test_case(): pass", "pin-b", "slot");
+    let refused = f.call(&Request::RunnerStart {
+        grant: Box::new(b.clone()),
+        job: jb.clone(),
+    });
+    assert!(matches!(refused, Reply::Error { .. }), "{refused:?}");
+    let count = || {
+        std::fs::read_to_string(f.root.join("sshd.log"))
+            .unwrap()
+            .matches("Accepted publickey")
+            .count()
+    };
+    assert_eq!(count(), 1);
+    let remote = rusqlite::Connection::open(f.root.join("runner/runner.sqlite3")).unwrap();
+    assert_eq!(
+        remote
+            .query_row("SELECT count(*) FROM jobs", [], |row| row
+                .get::<_, usize>(0))
+            .unwrap(),
+        1
+    );
+    f.stop_controller();
+    f.replace_host_key(true);
+    f.start_controller();
+    f.start_attempt(&b, &jb);
+    f.until_released(&b);
+    let (c, jc) = f.grant("def test_case(): pass", "pin-c", "slot");
+    f.start_attempt(&c, &jc);
+    f.until_released(&c);
+    f.verify_pass(&c);
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("sshd.log"))
+            .unwrap()
+            .matches("Accepted publickey")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn slow_authentication_on_one_host_does_not_hold_a_healthy_hosts_slot() {
+    use std::{fs, net::TcpListener};
+    let f = Fixture::new(1);
+    f.add();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut slow = f.registration.clone();
+    slow.host = "delayed".to_string().try_into().unwrap();
+    slow.ssh = format!("ssh://127.0.0.1:{port}");
+    slow.known_hosts = f.root.join("delayed.pub");
+    fs::write(
+        &slow.known_hosts,
+        format!(
+            "[127.0.0.1]:{port} {}",
+            fs::read_to_string(f.root.join("hostkey.pub")).unwrap()
+        ),
+    )
+    .unwrap();
+    std::thread::scope(|s| {
+        let request = s.spawn(|| f.call(&Request::RunnerAdd(slow)));
+        let (handshake, _) = listener.accept().unwrap();
+        let (g, j) = f.grant("def test_case(): pass", "healthy", "slot");
+        f.start_attempt(&g, &j);
+        f.until_released(&g);
+        f.verify_pass(&g);
+        assert!(!request.is_finished());
+        drop(handshake);
+        assert!(matches!(request.join().unwrap(), Reply::Error { .. }));
+    });
+}

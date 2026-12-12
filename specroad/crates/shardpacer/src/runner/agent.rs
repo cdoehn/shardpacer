@@ -18,10 +18,11 @@ fn database(root: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS jobs(attempt TEXT PRIMARY KEY, occupancy TEXT NOT NULL UNIQUE,
           slot TEXT NOT NULL, grant TEXT NOT NULL, job TEXT NOT NULL, phase TEXT NOT NULL, result TEXT, ack TEXT);
         CREATE UNIQUE INDEX IF NOT EXISTS active_slot ON jobs(slot) WHERE phase!='released';")?;
+    db.execute_batch(super::recovery::SCHEMA)?;
     Ok(db)
 }
 
-fn area(root: &Path, key: &AttemptKey) -> PathBuf {
+pub(super) fn area(root: &Path, key: &AttemptKey) -> PathBuf {
     root.join(format!(
         "attempt-{}",
         digest(key.attempt_id.as_str().as_bytes())
@@ -100,14 +101,11 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             slots,
             reserve,
         } => accept(root, &mut db, &grant, &job, slots, reserve)?,
-        Operation::Inspect { key, wait } => {
-            if wait && record(&db, &key)?.0 == "running" {
-                // A supervisor holds this exclusive lock until its final SQLite commit.
-                let lease = File::open(area(root, &key).join("supervisor.lock"))?;
-                lease.lock_shared()?;
-            }
-            inspect(&db, &key)?
-        }
+        Operation::Inspect { key, wait } => super::recovery::observe(root, &db, &key, wait)?,
+        Operation::Fence { grant } => super::recovery::fence(&mut db, &grant)?,
+        Operation::Disk { reserve } => AgentReply::Disk {
+            free_bytes: super::recovery::clean_acknowledged(root, &mut db, reserve)?,
+        },
         Operation::Fetch { key, name } => {
             let (_, result) = record(&db, &key)?;
             let finish = result.ok_or_else(|| Error::Conflict("result_pending".into()))?;
@@ -143,7 +141,7 @@ fn artifact_path(area: &Path, name: &str) -> Result<PathBuf> {
     }
 }
 
-fn record(db: &Connection, key: &AttemptKey) -> Result<(String, Option<Finish>)> {
+pub(super) fn record(db: &Connection, key: &AttemptKey) -> Result<(String, Option<Finish>)> {
     let row: Option<(String, String, Option<String>)> = db
         .query_row(
             "SELECT grant,phase,result FROM jobs WHERE attempt=?",
@@ -157,7 +155,7 @@ fn record(db: &Connection, key: &AttemptKey) -> Result<(String, Option<Finish>)>
     }
     Ok((phase, result.map(|s| serde_json::from_str(&s)).transpose()?))
 }
-fn inspect(db: &Connection, key: &AttemptKey) -> Result<AgentReply> {
+pub(super) fn inspect(db: &Connection, key: &AttemptKey) -> Result<AgentReply> {
     let (state, result) = record(db, key)?;
     Ok(AgentReply::Attempt {
         state,
@@ -174,6 +172,7 @@ fn accept(
     reserve: u64,
 ) -> Result<AgentReply> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    super::recovery::ensure_allowed(&tx, grant)?;
     let key = &grant.key;
     let raw = serde_json::to_string(grant)?;
     let job_json = serde_json::to_string(job)?;
@@ -268,6 +267,24 @@ fn store_failure(db: &Connection, grant: &Start, phase: &str, reason: &str) -> R
     Ok(())
 }
 
+fn record_error(db: &Connection, grant: &Start, phase: &str, error: &Error) -> Result<()> {
+    let reason = match error {
+        Error::Io(io) if io.kind() == std::io::ErrorKind::StorageFull => format!("ENOSPC: {io}"),
+        _ => error.to_string(),
+    };
+    store_failure(db, grant, phase, &reason)
+}
+
+/// Executed inside the proved namespace. Only this process can acknowledge successful entry.
+pub fn exec_pytest(python: &Path, selector: &str) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    fs::write("/run/shardpacer-entered", b"entered")?;
+    Err(Command::new(python)
+        .args(["-m", "pytest", "--", selector])
+        .exec()
+        .into())
+}
+
 pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
     rustix::process::setsid().map_err(std::io::Error::from)?;
     let db = database(root)?;
@@ -279,13 +296,23 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
     let grant: Start = serde_json::from_str(&raw)?;
     let job: Job = serde_json::from_str(&job)?;
     let dir = area(root, &grant.key);
-    let outcome = (|| -> Result<()> {
+    let setup = (|| -> Result<File> {
         sandbox::create(&dir)?;
         let lease = OpenOptions::new()
             .create_new(true)
             .write(true)
             .open(dir.join("supervisor.lock"))?;
         lease.lock()?;
+        Ok(lease)
+    })();
+    let _lease = match setup {
+        Ok(file) => file,
+        Err(e) => {
+            record_error(&db, &grant, "prepare", &e)?;
+            return Ok(());
+        }
+    };
+    let outcome = (|| -> Result<()> {
         let n = db.execute(
             "UPDATE jobs SET phase='running' WHERE attempt=? AND phase='accepted'",
             [attempt],
@@ -299,16 +326,37 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         prepare_source(&job.checkout, &source, &grant.identity)?;
         let mut cmd = sandbox::command(&dir, &source)?;
         sandbox::bind_interpreter(&mut cmd, &job.python)?;
+        let marker = dir.join("entered");
+        File::create(&marker)?;
+        cmd.arg("--dir")
+            .arg("/run")
+            .arg("--bind")
+            .arg(&marker)
+            .arg("/run/shardpacer-entered")
+            .arg("--ro-bind")
+            .arg(std::env::current_exe()?)
+            .arg("/shardpacer")
+            .args([
+                "--remount-ro",
+                "/",
+                "--",
+                "/shardpacer",
+                "runner-exec",
+                "--",
+            ])
+            .arg(&job.python)
+            .arg(grant.selector.as_ref().unwrap());
         let start = Instant::now();
         let status = cmd
-            .args(["--remount-ro", "/", "--"])
-            .arg(&job.python)
-            .args(["-m", "pytest", "--"])
-            .arg(grant.selector.as_ref().unwrap())
             .stdin(Stdio::null())
             .stdout(File::create(dir.join("stdout"))?)
             .stderr(File::create(dir.join("stderr"))?)
             .status()?;
+        if fs::read(&marker)? != b"entered" {
+            return Err(Error::Conflict(format!(
+                "namespace or interpreter launch failed: {status}"
+            )));
+        }
         let nanos = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let mut files = std::collections::BTreeMap::new();
         for name in grant
@@ -352,12 +400,12 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         Ok(())
     })();
     if let Err(e) = outcome {
-        store_failure(&db, &grant, "runner_execution", &e.to_string())?;
+        record_error(&db, &grant, "runner_execution", &e)?;
     }
     Ok(())
 }
 
-fn release(
+pub(super) fn release(
     root: &Path,
     db: &mut Connection,
     ack: &Ack,
@@ -382,21 +430,17 @@ fn release(
             "UPDATE jobs SET phase='cleanup',ack=? WHERE attempt=?",
             params![ack.binding_sha256, ack.key.attempt_id.as_str()],
         )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO cleanup_order VALUES(?,unixepoch('subsec')*1000)",
+            [ack.key.attempt_id.as_str()],
+        )?;
         tx.commit()?;
-        let dir = area(root, &ack.key);
-        match sandbox::remove_tree(&dir) {
-            Ok(()) => (),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(e) => {
-                db.execute(
-                    "UPDATE jobs SET phase='cleanup_failed' WHERE attempt=?",
-                    [ack.key.attempt_id.as_str()],
-                )?;
-                return Err(e.into());
-            }
-        }
-        if dir.try_exists()? {
-            return Err(Error::Conflict("cleanup_failed".into()));
+        if let Err(e) = super::recovery::synced_removal(root, &ack.key) {
+            db.execute(
+                "UPDATE jobs SET phase='cleanup_failed' WHERE attempt=? AND phase='cleanup'",
+                [ack.key.attempt_id.as_str()],
+            )?;
+            return Err(Error::Conflict(format!("cleanup_failed: {e}")));
         }
         db.execute(
             "UPDATE jobs SET phase='released' WHERE attempt=? AND occupancy=? AND ack=?",
@@ -422,4 +466,56 @@ pub fn serve(root: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn actual_enospc_keeps_attempt_and_phase_until_matching_acknowledgement() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = database(temp.path()).unwrap();
+        let identity = TestIdentity {
+            source: "source".into(),
+            adapter: "pytest/v1".into(),
+            manifest: [("test.py".into(), digest(b"test"))].into(),
+            logical_path: "case".into(),
+            parameters: Default::default(),
+        };
+        let key = AttemptKey {
+            batch_id: "b".to_string().try_into().unwrap(),
+            test_id: identity.id().unwrap(),
+            attempt_id: "full".to_string().try_into().unwrap(),
+        };
+        let grant = Start {
+            key: key.clone(),
+            identity,
+            snapshot_id: "snap".to_string().try_into().unwrap(),
+            environment: "linux".into(),
+            host_id: "host".to_string().try_into().unwrap(),
+            worker_id: "slot".to_string().try_into().unwrap(),
+            block_id: "block".to_string().try_into().unwrap(),
+            occupancy_id: "occupied".to_string().try_into().unwrap(),
+            purpose: Purpose::Regular,
+            generation: None,
+            selector: Some("case".into()),
+            required: vec![],
+        };
+        db.execute("INSERT INTO jobs(attempt,occupancy,slot,grant,job,phase) VALUES('full','occupied','slot',?,'{}','running')",[serde_json::to_string(&grant).unwrap()]).unwrap();
+        let protected = area(temp.path(), &key);
+        fs::create_dir(&protected).unwrap();
+        fs::write(protected.join("pending"), b"data").unwrap();
+        let mut full = OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let error = full.write_all(b"write").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+        record_error(&db, &grant, "prepare_snapshot", &error.into()).unwrap();
+        let (phase, result) = record(&db, &key).unwrap();
+        let result = result.unwrap();
+        assert_eq!(phase, "finished");
+        assert_eq!(result.outcome, Outcome::InfrastructureError);
+        assert!(result.reason.unwrap().contains("ENOSPC"));
+        assert_eq!(result.phase.as_deref(), Some("prepare_snapshot"));
+        assert_eq!(result.key, key);
+        assert_eq!(fs::read(protected.join("pending")).unwrap(), b"data");
+    }
 }
