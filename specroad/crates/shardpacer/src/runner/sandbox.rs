@@ -1,0 +1,225 @@
+//! Linux mount and PID namespaces. Only the attempt's disk directories are writable.
+use crate::{Error, Result};
+use rustix::fs::{statfs, statvfs};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const WRITABLE: &[(&str, &str)] = &[
+    ("home", "/home/test"),
+    ("tmp", "/tmp"),
+    ("cache", "/cache"),
+    ("artifacts", "/artifacts"),
+    ("config", "/config"),
+    ("shm", "/dev/shm"),
+];
+
+pub fn free_bytes(path: &Path) -> Result<u64> {
+    let fs = statfs(path).map_err(std::io::Error::from)?;
+    if matches!(fs.f_type as u64, 0x0102_1994 | 0x8584_58f6) {
+        return Err(Error::Conflict("runner workspace must be on disk".into()));
+    }
+    let space = statvfs(path).map_err(std::io::Error::from)?;
+    Ok(space.f_bavail.saturating_mul(space.f_frsize))
+}
+
+pub fn create(area: &Path) -> Result<()> {
+    fs::create_dir(area)?;
+    for directory in [
+        "upper",
+        "overlay-work",
+        "home",
+        "tmp",
+        "cache",
+        "artifacts",
+        "config",
+        "shm",
+    ] {
+        fs::create_dir(area.join(directory))?;
+    }
+    Ok(())
+}
+
+pub fn command(area: &Path, snapshot: &Path) -> Result<Command> {
+    let mut cmd = Command::new("bwrap");
+    cmd.args([
+        "--unshare-user",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--unshare-cgroup-try",
+        "--disable-userns",
+        "--new-session",
+        "--die-with-parent",
+        "--cap-drop",
+        "ALL",
+        "--clearenv",
+    ]);
+    for system in ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"] {
+        let path = Path::new(system);
+        if path.is_symlink() {
+            cmd.arg("--symlink").arg(fs::read_link(path)?).arg(path);
+        } else if path.exists() {
+            cmd.arg("--ro-bind").arg(path).arg(path);
+        }
+    }
+    cmd.args([
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--dir",
+        "/var",
+        "--symlink",
+        "/tmp",
+        "/var/tmp",
+    ]);
+    cmd.arg("--overlay-src")
+        .arg(snapshot)
+        .arg("--overlay")
+        .arg(area.join("upper"))
+        .arg(area.join("overlay-work"))
+        .arg("/work");
+    for (name, mount) in WRITABLE {
+        cmd.arg("--bind").arg(area.join(name)).arg(mount);
+    }
+    cmd.args([
+        "--remount-ro",
+        "/dev",
+        "--remount-ro",
+        "/proc",
+        "--chdir",
+        "/work",
+    ]);
+    for (key, value) in [
+        ("HOME", "/home/test"),
+        ("TMPDIR", "/tmp"),
+        ("TMP", "/tmp"),
+        ("TEMP", "/tmp"),
+        ("XDG_CACHE_HOME", "/cache"),
+        ("XDG_CONFIG_HOME", "/config"),
+        ("SHARDPACER_ARTIFACTS", "/artifacts"),
+        ("LANG", "C.UTF-8"),
+        ("PATH", "/usr/local/bin:/usr/bin:/bin"),
+    ] {
+        cmd.args(["--setenv", key, value]);
+    }
+    Ok(cmd)
+}
+
+pub fn bind_interpreter(cmd: &mut Command, python: &Path) -> Result<()> {
+    if !python.is_absolute() || !python.is_file() {
+        return Err(Error::Invalid(
+            "registered Python interpreter missing".into(),
+        ));
+    }
+    // Preserve the venv invocation path and, for symlinked installations, its base runtime.
+    let actual = fs::canonicalize(python)?;
+    for exe in [python, actual.as_path()] {
+        let prefix = exe
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| Error::Invalid("invalid Python installation prefix".into()))?;
+        if prefix == Path::new("/") {
+            return Err(Error::Invalid("invalid Python installation prefix".into()));
+        }
+        if !prefix.starts_with("/usr") {
+            cmd.arg("--ro-bind").arg(prefix).arg(prefix);
+        }
+    }
+    Ok(())
+}
+
+// Only called for a private attempt or probe after its isolated processes have ended.
+pub fn remove_tree(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_dir() {
+        return fs::remove_file(path);
+    }
+    let mode = metadata.permissions().mode();
+    if mode & 0o700 != 0o700 {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o700))?;
+    }
+    for entry in fs::read_dir(path)? {
+        remove_tree(&entry?.path())?;
+    }
+    fs::remove_dir(path)
+}
+
+pub fn probe(root: &Path) -> Result<()> {
+    free_bytes(root)?;
+    let temp = tempfile::Builder::new().prefix("probe-").tempdir_in(root)?;
+    let observed = probe_paths(temp.path());
+    remove_tree(temp.path())?;
+    observed
+}
+fn probe_paths(path: &Path) -> Result<()> {
+    let area = path.join("attempt");
+    let base = path.join("source");
+    fs::create_dir(&base)?;
+    create(&area)?;
+    let canary = path.join("outside");
+    fs::write(&canary, b"untouched")?;
+    let mut cmd = command(&area, &base)?;
+    let out = cmd
+        .arg("--ro-bind")
+        .arg(&canary)
+        .arg("/control")
+        .arg("--ro-bind")
+        .arg(std::env::current_exe()?)
+        .arg("/probe")
+        .args(["--remount-ro", "/", "--", "/probe", "runner-probe"])
+        .stdin(Stdio::null())
+        .output()?;
+    if !out.status.success() || fs::read(&canary)? != b"untouched" {
+        return Err(Error::Conflict(format!(
+            "isolation_unavailable: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    for dir in [
+        "upper",
+        "home",
+        "tmp",
+        "cache",
+        "artifacts",
+        "config",
+        "shm",
+    ] {
+        if fs::read(area.join(dir).join("probe"))? != b"private" {
+            return Err(Error::Conflict(
+                "isolation probe did not observe private disk data".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+// Executed as the child of the namespace supervisor, with no inherited host descriptors.
+pub fn inside_probe() -> Result<()> {
+    if !matches!(fs::write("/control",b"unsafe"),Err(e) if e.kind()==std::io::ErrorKind::ReadOnlyFilesystem)
+    {
+        return Err(Error::Conflict(
+            "write to read-only control was not denied".into(),
+        ));
+    }
+    let child = Command::new("/usr/bin/touch").arg("/control").output()?;
+    if child.status.success() {
+        return Err(Error::Conflict(
+            "child could modify read-only control".into(),
+        ));
+    }
+    for path in [
+        "/work",
+        "/home/test",
+        "/tmp",
+        "/cache",
+        "/artifacts",
+        "/config",
+        "/dev/shm",
+    ] {
+        fs::write(PathBuf::from(path).join("probe"), b"private")?;
+    }
+    Ok(())
+}

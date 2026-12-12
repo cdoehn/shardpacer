@@ -1,0 +1,274 @@
+use shardpacer::protocol::{Reply, Request};
+use shardpacer::runner::Registration;
+use shardpacer::{batch, domain::*, service};
+use std::fs;
+use std::io::Read;
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+pub fn binary() -> &'static str {
+    env!("CARGO_BIN_EXE_shardpacer")
+}
+fn generate_key(file: &Path) {
+    assert!(
+        Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(file)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+struct Background(Child);
+impl Drop for Background {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+pub struct Fixture {
+    _disk: tempfile::TempDir,
+    _runtime: tempfile::TempDir,
+    _agent: Background,
+    _sshd: Background,
+    pub root: PathBuf,
+    pub socket: PathBuf,
+    pub registration: Registration,
+}
+impl Fixture {
+    pub fn new(slots: u32) -> Self {
+        let state = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(std::env::var_os("HOME").unwrap()).join(".local/state")
+            });
+        fs::create_dir_all(&state).unwrap();
+        let disk = tempfile::Builder::new()
+            .prefix("shardpacer-test-")
+            .tempdir_in(state)
+            .unwrap();
+        let root = disk.path().to_path_buf();
+        let runtime = tempfile::Builder::new()
+            .prefix("sp-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let agent_socket = runtime.path().join("agent");
+        let agent = Background(
+            Command::new("ssh-agent")
+                .args(["-D", "-a"])
+                .arg(&agent_socket)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let client = root.join("client");
+        generate_key(&client);
+        let limit = Instant::now() + Duration::from_secs(5);
+        while !agent_socket.exists() {
+            assert!(Instant::now() < limit);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let add = Command::new("ssh-add")
+            .env("SSH_AUTH_SOCK", &agent_socket)
+            .arg(&client)
+            .output()
+            .unwrap();
+        assert!(
+            add.status.success(),
+            "{}",
+            String::from_utf8_lossy(&add.stderr)
+        );
+        let hostkey = root.join("hostkey");
+        generate_key(&hostkey);
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let conf = root.join("sshd.conf");
+        fs::write(&conf,format!("Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile {}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nAllowTcpForwarding no\nX11Forwarding no\n",hostkey.display(),root.join("sshd.pid").display(),client.with_extension("pub").display())).unwrap();
+        let mut sshd = Background(
+            Command::new("/usr/sbin/sshd")
+                .args(["-D", "-e", "-f"])
+                .arg(&conf)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(fs::File::create(root.join("sshd.log")).unwrap())
+                .spawn()
+                .unwrap(),
+        );
+        let limit = Instant::now() + Duration::from_secs(5);
+        while TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(
+                sshd.0.try_wait().unwrap().is_none() && Instant::now() < limit,
+                "{}",
+                fs::read_to_string(root.join("sshd.log")).unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let pins = root.join("known_hosts");
+        fs::write(
+            &pins,
+            format!(
+                "[127.0.0.1]:{port} {}",
+                fs::read_to_string(hostkey.with_extension("pub")).unwrap()
+            ),
+        )
+        .unwrap();
+        let user =
+            String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout).unwrap();
+        let registration = Registration {
+            host: "fixture".to_string().try_into().unwrap(),
+            ssh: format!("ssh://{}@127.0.0.1:{port}", user.trim()),
+            slots,
+            min_free_bytes: 10_000_000_000,
+            known_hosts: pins,
+            binary: binary().into(),
+            state: Some(root.join("runner")),
+        };
+        let socket = runtime.path().join("controller.sock");
+        let start = Command::new(binary())
+            .args(["--server"])
+            .arg(&socket)
+            .args(["server", "start"])
+            .env("SHARDPACER_STATE_DIR", root.join("controller"))
+            .env("SSH_AUTH_SOCK", &agent_socket)
+            .output()
+            .unwrap();
+        assert!(
+            start.status.success(),
+            "{}",
+            String::from_utf8_lossy(&start.stderr)
+        );
+        Self {
+            _disk: disk,
+            _runtime: runtime,
+            _agent: agent,
+            _sshd: sshd,
+            root,
+            socket,
+            registration,
+        }
+    }
+    pub fn call(&self, req: &Request) -> Reply {
+        service::request(&self.socket, req).unwrap()
+    }
+    pub fn add(&self) {
+        let response = self.call(&Request::RunnerAdd(self.registration.clone()));
+        assert!(
+            matches!(&response,Reply::Runner(s) if s.status=="ready" && s.free_slots==self.registration.slots),
+            "registration {response:?}; SSH: {}; service: {}",
+            fs::read_to_string(self.root.join("sshd.log")).unwrap(),
+            fs::read_to_string(self.root.join("controller/service.log")).unwrap()
+        );
+    }
+    pub fn grant(&self, text: &str, attempt: &str, slot: &str) -> (Start, shardpacer::runner::Job) {
+        let path = self.root.join(format!("checkout-{attempt}"));
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("test_example.py"), text).unwrap();
+        let selector = "test_example.py::test_case".to_string();
+        let identity = TestIdentity {
+            source: "repo".into(),
+            adapter: "pytest/v1".into(),
+            logical_path: selector.clone(),
+            parameters: Default::default(),
+            manifest: [("test_example.py".into(), digest(text.as_bytes()))].into(),
+        };
+        let snapshot: SnapshotId = digest(text.as_bytes()).try_into().unwrap();
+        let batch = service::submit_collected(
+            &self.socket,
+            batch::Submission {
+                source: "repo".into(),
+                snapshot: "work".into(),
+                environment: "linux".into(),
+                priority: 0,
+                request_id: None,
+                groups: vec![],
+                single_session: false,
+            },
+            std::slice::from_ref(&selector),
+            std::slice::from_ref(&selector),
+            snapshot.clone(),
+        )
+        .unwrap();
+        let Reply::Focus(focus) = self.call(&Request::QueueFocus) else {
+            panic!("missing focus")
+        };
+        let grant = Start {
+            key: AttemptKey {
+                batch_id: batch,
+                test_id: identity.id().unwrap(),
+                attempt_id: attempt.to_string().try_into().unwrap(),
+            },
+            snapshot_id: snapshot,
+            identity,
+            environment: "linux".into(),
+            host_id: self.registration.host.clone(),
+            worker_id: slot.to_string().try_into().unwrap(),
+            block_id: format!("block-{attempt}").try_into().unwrap(),
+            occupancy_id: format!("occ-{attempt}").try_into().unwrap(),
+            purpose: Purpose::Regular,
+            generation: Some(focus.generation),
+            selector: Some(selector),
+            required: vec!["stdout".into()],
+        };
+        (
+            grant,
+            shardpacer::runner::Job {
+                checkout: path,
+                python: PathBuf::from("/usr/bin/python3"),
+            },
+        )
+    }
+    pub fn until_released(&self, grant: &Start) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let r = self.call(&Request::RunnerReconcile {
+                attempt_id: grant.key.attempt_id.clone(),
+            });
+            match r {
+                Reply::RunnerAttempt {
+                    response: shardpacer::runner::AgentReply::Released { occupancy },
+                } => {
+                    assert_eq!(occupancy, grant.occupancy_id);
+                    break;
+                }
+                Reply::RunnerAttempt {
+                    response: shardpacer::runner::AgentReply::Attempt { .. },
+                } => (),
+                other => panic!("reconcile {other:?}"),
+            }
+            assert!(Instant::now() < deadline, "runner did not finish");
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+    pub fn verify_pass(&self, grant: &Start) {
+        let Reply::Attempt { record } = self.call(&Request::AttemptShow {
+            attempt_id: grant.key.attempt_id.clone(),
+        }) else {
+            panic!("attempt missing")
+        };
+        let finish = record.result.unwrap();
+        if finish.outcome != Outcome::Passed {
+            let mut details = String::new();
+            for obj in finish.artifacts.values() {
+                fs::File::open(self.root.join("controller/objects").join(&obj.sha256))
+                    .unwrap()
+                    .read_to_string(&mut details)
+                    .unwrap();
+            }
+            panic!("result {finish:?}, diagnostics {details}");
+        }
+        assert!(record.ack.is_some());
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = service::request(&self.socket, &Request::Stop);
+    }
+}

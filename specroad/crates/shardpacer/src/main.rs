@@ -19,6 +19,20 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Register and inspect authenticated SSH runners.
+    Runner {
+        #[command(subcommand)]
+        command: Runner,
+    },
+    #[command(hide = true)]
+    RunnerAgent {
+        #[arg(long)]
+        state: Option<PathBuf>,
+    },
+    #[command(hide = true)]
+    RunnerSupervise { state: PathBuf, attempt: String },
+    #[command(hide = true)]
+    RunnerProbe,
     /// Start, inspect or stop the controller.
     Server {
         #[command(subcommand)]
@@ -38,6 +52,40 @@ enum Action {
     Artifact {
         #[command(subcommand)]
         command: Artifact,
+    },
+}
+#[derive(Subcommand)]
+enum Runner {
+    Add {
+        host: String,
+        #[arg(long)]
+        ssh: String,
+        #[arg(long)]
+        slots: u32,
+        /// Previously trusted OpenSSH known_hosts file. Defaults to the SSH configuration.
+        #[arg(long)]
+        known_hosts: Option<PathBuf>,
+        /// Installed ShardPacer executable on the runner.
+        #[arg(long, default_value = "shardpacer")]
+        binary: String,
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+        #[arg(long, default_value_t=shardpacer::runner::DEFAULT_RESERVE)]
+        min_free_bytes: u64,
+    },
+    List,
+    Show {
+        host: String,
+    },
+    Check {
+        host: String,
+    },
+    SetSlots {
+        host: String,
+        slots: u32,
+    },
+    Remove {
+        host: String,
     },
 }
 #[derive(Subcommand)]
@@ -110,6 +158,54 @@ fn run(cli: Cli) -> Result<i32> {
     let root = state()?;
     let socket = cli.server.unwrap_or_else(|| root.join("controller.sock"));
     let reply = match cli.action {
+        Action::RunnerAgent { state: explicit } => {
+            shardpacer::runner::agent::serve(&explicit.unwrap_or_else(|| root.join("runner")))?;
+            return Ok(0);
+        }
+        Action::RunnerSupervise { state, attempt } => {
+            shardpacer::runner::agent::supervise(&state, &attempt)?;
+            return Ok(0);
+        }
+        Action::RunnerProbe => {
+            shardpacer::runner::sandbox::inside_probe()?;
+            return Ok(0);
+        }
+        Action::Runner { command } => {
+            let request = match command {
+                Runner::Add {
+                    host,
+                    ssh,
+                    slots,
+                    known_hosts,
+                    binary,
+                    state_dir,
+                    min_free_bytes,
+                } => Request::RunnerAdd(shardpacer::runner::Registration {
+                    host: host.try_into()?,
+                    ssh,
+                    slots,
+                    min_free_bytes,
+                    known_hosts: known_hosts.unwrap_or_default(),
+                    binary,
+                    state: state_dir,
+                }),
+                Runner::Show { host } => Request::RunnerShow {
+                    host: host.try_into()?,
+                },
+                Runner::Check { host } => Request::RunnerCheck {
+                    host: host.try_into()?,
+                },
+                Runner::List => Request::RunnerList,
+                Runner::Remove { host } => Request::RunnerRemove {
+                    host: host.try_into()?,
+                },
+                Runner::SetSlots { host, slots } => Request::RunnerSlots {
+                    host: host.try_into()?,
+                    slots,
+                },
+            };
+            service::request(&socket, &request)?
+        }
         Action::Server {
             command: Server::Serve,
         } => {

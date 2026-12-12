@@ -19,6 +19,7 @@ pub fn create_state(path: &Path) -> Result<()> {
 }
 pub struct Service {
     store: Store,
+    runners: crate::runner::transport::Runners,
     clock: Clock,
     socket: PathBuf,
     closing: AtomicBool,
@@ -149,6 +150,22 @@ impl Service {
                 self.store.eligibility(&batch_id, generation)?,
             )),
             Request::QueueFocus => Ok(Reply::Focus(self.store.focus()?)),
+            Request::RunnerAdd(reg) => Ok(Reply::Runner(self.runners.add(reg)?)),
+            Request::RunnerShow { host } => Ok(Reply::Runner(self.runners.show(&host)?)),
+            Request::RunnerCheck { host } => Ok(Reply::Runner(self.runners.check(&host)?)),
+            Request::RunnerList => Ok(Reply::Runners {
+                hosts: self.runners.list()?,
+            }),
+            Request::RunnerSlots { host, slots } => {
+                Ok(Reply::Runner(self.runners.slots(&host, slots)?))
+            }
+            Request::RunnerRemove { host } => Ok(Reply::Runner(self.runners.remove(&host)?)),
+            Request::RunnerStart { grant, job } => Ok(Reply::RunnerAttempt {
+                response: self.runners.start(*grant, job, received, &self.clock)?,
+            }),
+            Request::RunnerReconcile { attempt_id } => Ok(Reply::RunnerAttempt {
+                response: self.runners.reconcile(&attempt_id)?,
+            }),
             Request::BatchShow { batch_id } => Ok(Reply::Batch {
                 batch: Box::new(self.store.batch(&batch_id)?),
             }),
@@ -199,8 +216,10 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
             "service is already active or cannot lock state: {e}"
         ))
     })?;
+    let store = Store::open(state)?;
     let service = Service {
-        store: Store::open(state)?,
+        runners: crate::runner::transport::Runners::new(state, store.clone())?,
+        store,
         clock: Clock::linux()?,
         socket: socket.into(),
         closing: AtomicBool::new(false),

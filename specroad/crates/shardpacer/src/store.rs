@@ -61,6 +61,7 @@ impl Store {
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA)?;
         tx.execute_batch(crate::batch::SCHEMA)?;
+        tx.execute_batch(crate::runner::transport::SCHEMA)?;
         let last_sequence = crate::batch::upgrade(&tx)?;
         tx.commit()?;
         let objects = Objects::open(root)?;
@@ -107,6 +108,24 @@ impl Store {
         rx.recv().map_err(|_| Error::Closed)?
     }
     pub fn start(&self, start: Start, received: Stamp, ready: Stamp) -> Result<()> {
+        self.start_with_booking(start, received, ready, None)
+    }
+    pub(crate) fn start_managed(
+        &self,
+        start: Start,
+        received: Stamp,
+        ready: Stamp,
+        job: String,
+    ) -> Result<()> {
+        self.start_with_booking(start, received, ready, Some(job))
+    }
+    fn start_with_booking(
+        &self,
+        start: Start,
+        received: Stamp,
+        ready: Stamp,
+        job: Option<String>,
+    ) -> Result<()> {
         if start.key.test_id != start.identity.id()? || start.environment.trim().is_empty() {
             return Err(Error::Invalid(
                 "unverified test identity or missing environment".into(),
@@ -121,6 +140,12 @@ impl Store {
         self.write(move |db| {
             let tx = db.transaction()?;
             crate::batch::reserve(&tx, &start)?;
+            if let Some(job)=job {
+                tx.execute("INSERT INTO runner_bookings(attempt,host,slot,occupancy,job,active) VALUES(?,?,?,?,?,1)",
+                    params![start.key.attempt_id.as_str(),start.host_id.as_str(),start.worker_id.as_str(),start.occupancy_id.as_str(),job])?;
+            } else if tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_hosts WHERE host=?)",[start.host_id.as_str()],|r|r.get::<_,bool>(0))? {
+                return Err(Error::Conflict("registered runner requires a managed start".into()));
+            }
             let proof = json(&start.identity)?;
             let id = start.key.test_id.as_str();
             tx.prepare_cached("INSERT INTO test_proofs VALUES(?,?) ON CONFLICT DO NOTHING")?

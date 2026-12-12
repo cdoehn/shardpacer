@@ -9,6 +9,28 @@ pub enum Request {
     Status,
     Stop,
     RequestStart(Start),
+    RunnerAdd(crate::runner::Registration),
+    RunnerShow {
+        host: HostId,
+    },
+    RunnerList,
+    RunnerSlots {
+        host: HostId,
+        slots: u32,
+    },
+    RunnerRemove {
+        host: HostId,
+    },
+    RunnerCheck {
+        host: HostId,
+    },
+    RunnerStart {
+        grant: Box<Start>,
+        job: crate::runner::Job,
+    },
+    RunnerReconcile {
+        attempt_id: AttemptId,
+    },
     Result(Finish),
     BatchBegin(crate::batch::Submission),
     BatchChunk {
@@ -53,6 +75,13 @@ pub enum Reply {
         running: bool,
     },
     Stopped,
+    Runner(crate::runner::HostStatus),
+    Runners {
+        hosts: Vec<crate::runner::HostStatus>,
+    },
+    RunnerAttempt {
+        response: crate::runner::AgentReply,
+    },
     Accepted {
         batch_id: BatchId,
     },

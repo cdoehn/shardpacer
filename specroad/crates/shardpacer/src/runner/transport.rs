@@ -1,0 +1,530 @@
+use super::{AgentReply, HostStatus, Job, Operation, Registration};
+use crate::clock::{Clock, Stamp};
+use crate::domain::{AttemptId, HostId, Start, digest};
+use crate::store::Store;
+use crate::{Error, Result, protocol};
+use rusqlite::{OptionalExtension, params};
+use std::collections::BTreeMap;
+use std::io::{BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub const SCHEMA:&str="
+CREATE TABLE IF NOT EXISTS runner_hosts(host TEXT PRIMARY KEY, registration TEXT NOT NULL, pins TEXT NOT NULL,
+    mode TEXT NOT NULL,reason TEXT);
+CREATE TABLE IF NOT EXISTS runner_bookings(attempt TEXT PRIMARY KEY,host TEXT NOT NULL,slot TEXT NOT NULL,
+    occupancy TEXT NOT NULL UNIQUE, job TEXT NOT NULL, active INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS runner_active_slot ON runner_bookings(host,slot) WHERE active=1;";
+
+fn settings(config: &Registration) -> Result<String> {
+    if config.ssh.is_empty()
+        || config.ssh.starts_with('-')
+        || !config
+            .ssh
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.@:/[]%".contains(&c))
+    {
+        return Err(Error::Invalid("invalid SSH target".into()));
+    }
+    let expanded = Command::new("ssh")
+        .args(["-G", "--", &config.ssh])
+        .output()?;
+    if !expanded.status.success() {
+        return Err(Error::Invalid("invalid SSH configuration".into()));
+    }
+    let cfg = String::from_utf8_lossy(&expanded.stdout);
+    let option = |key: &str| {
+        cfg.lines().find_map(|line| {
+            line.split_once(' ')
+                .filter(|(k, _)| *k == key)
+                .map(|(_, v)| v)
+        })
+    };
+    let hostname =
+        option("hostname").ok_or_else(|| Error::Invalid("missing resolved SSH hostname".into()))?;
+    let port = option("port").unwrap_or("22");
+    let key = match option("hostkeyalias").filter(|v| *v != "none") {
+        Some(alias) => alias.to_string(),
+        None if port == "22" => hostname.to_string(),
+        None => format!("[{hostname}]:{port}"),
+    };
+    let roots: Vec<PathBuf> = if config.known_hosts.as_os_str().is_empty() {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        [option("userknownhostsfile"), option("globalknownhostsfile")]
+            .into_iter()
+            .flatten()
+            .flat_map(str::split_ascii_whitespace)
+            .map(|s| {
+                s.strip_prefix("~/")
+                    .map_or_else(|| PathBuf::from(s), |p| home.join(p))
+            })
+            .collect()
+    } else {
+        vec![config.known_hosts.clone()]
+    };
+    let mut pins = String::new();
+    for file in roots.into_iter().filter(|p| p.is_file()) {
+        let output = Command::new("ssh-keygen")
+            .args(["-F", &key, "-f"])
+            .arg(file)
+            .output()?;
+        if output.status.code() == Some(1) {
+            continue;
+        }
+        if !output.status.success() {
+            return Err(Error::Invalid("SSH host key lookup failed".into()));
+        }
+        for line in String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|s| !s.starts_with('#') && !s.trim().is_empty())
+        {
+            pins.push_str(line);
+            pins.push('\n');
+        }
+    }
+    if pins.is_empty() {
+        return Err(Error::Invalid(format!("no registered host key for {key}")));
+    }
+    Ok(pins)
+}
+
+fn remote_arg(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\"'\"'"))
+}
+
+struct Channel {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+impl Drop for Channel {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+impl Channel {
+    fn open(reg: &Registration, pins: &Path) -> Result<Self> {
+        let mut cmd = Command::new("ssh");
+        cmd.args([
+            "-T",
+            "-a",
+            "-x",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "PreferredAuthentications=publickey",
+            "-o",
+            "PasswordAuthentication=no",
+            "-o",
+            "KbdInteractiveAuthentication=no",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "UpdateHostKeys=no",
+            "-o",
+            "GlobalKnownHostsFile=/dev/null",
+            "-o",
+            "KnownHostsCommand=none",
+            "-o",
+            "VerifyHostKeyDNS=no",
+            "-o",
+            "ControlPath=none",
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "ConnectTimeout=5",
+            "-o",
+            "ServerAliveInterval=5",
+            "-o",
+            "ServerAliveCountMax=2",
+            "-o",
+            "ClearAllForwardings=yes",
+            "-o",
+            "PermitLocalCommand=no",
+            "-o",
+        ])
+        .arg(format!("UserKnownHostsFile=\"{}\"", pins.display()))
+        .arg("--")
+        .arg(&reg.ssh);
+        let mut remote = format!("exec {} runner-agent", remote_arg(&reg.binary));
+        if let Some(state) = &reg.state {
+            remote.push_str(" --state ");
+            remote.push_str(&remote_arg(
+                state
+                    .to_str()
+                    .ok_or_else(|| Error::Invalid("runner state path encoding".into()))?,
+            ));
+        }
+        let mut child = cmd
+            .arg(remote)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()?;
+        Ok(Self {
+            input: child.stdin.take().unwrap(),
+            output: BufReader::new(child.stdout.take().unwrap()),
+            child,
+        })
+    }
+    fn exchange(&mut self, operation: &Operation) -> Result<AgentReply> {
+        protocol::write(&mut self.input, operation)?;
+        protocol::read(&mut self.output)?
+            .ok_or_else(|| std::io::ErrorKind::UnexpectedEof.into())
+            .map_err(Error::Io)
+    }
+}
+#[derive(Default)]
+struct Link {
+    channel: Option<Channel>,
+    retry_at: Option<Instant>,
+}
+impl Link {
+    fn call<T>(
+        &mut self,
+        reg: &Registration,
+        pins: &Path,
+        op: &Operation,
+        read: impl FnOnce(AgentReply, &mut BufReader<ChildStdout>) -> Result<T>,
+    ) -> Result<T> {
+        if self.channel.is_none() {
+            if self.retry_at.is_some_and(|t| t > Instant::now()) {
+                return Err(Error::Conflict("ssh_retry_pending".into()));
+            }
+            self.channel = Some(Channel::open(reg, pins)?);
+        }
+        let channel = self.channel.as_mut().unwrap();
+        let reply = match channel.exchange(op) {
+            Ok(AgentReply::Failure { message }) => return Err(Error::Conflict(message)),
+            Ok(r) => r,
+            Err(e) => {
+                self.channel = None;
+                self.retry_at = Some(Instant::now() + Duration::from_secs(1));
+                return Err(e);
+            }
+        };
+        let res = read(reply, &mut channel.output);
+        if res.is_err() {
+            self.channel = None;
+        }
+        res
+    }
+}
+type Links = Mutex<BTreeMap<HostId, Arc<Mutex<Link>>>>;
+pub struct Runners {
+    store: Store,
+    pins: PathBuf,
+    links: Links,
+}
+impl Runners {
+    pub fn new(state: &Path, store: Store) -> Result<Self> {
+        let pins = state.join("host-keys");
+        crate::service::create_state(&pins)?;
+        Ok(Self {
+            store,
+            pins,
+            links: Mutex::default(),
+        })
+    }
+    fn link(&self, id: &HostId) -> Arc<Mutex<Link>> {
+        Arc::clone(self.links.lock().unwrap().entry(id.clone()).or_default())
+    }
+    fn key_path(&self, host: &HostId) -> PathBuf {
+        self.pins.join(digest(host.as_str().as_bytes()))
+    }
+    fn config(&self, id: &HostId) -> Result<(Registration, String, String)> {
+        let row: Option<(String, String, String)> = self
+            .store
+            .read()?
+            .query_row(
+                "SELECT registration,mode,pins FROM runner_hosts WHERE host=?",
+                [id.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let (config, mode, pins) = row.ok_or_else(|| Error::Missing("runner".into()))?;
+        Ok((serde_json::from_str(&config)?, mode, pins))
+    }
+    fn recorded(&self, host: &HostId, mode: &str, reason: Option<String>) -> Result<()> {
+        let (host, mode) = (host.as_str().to_string(), mode.to_string());
+        self.store.write(move |db| {
+            db.execute(
+                "UPDATE runner_hosts SET mode=?,reason=? WHERE host=?",
+                params![mode, reason, host],
+            )?;
+            Ok(())
+        })
+    }
+    pub fn add(&self, reg: Registration) -> Result<HostStatus> {
+        if reg.slots == 0
+            || reg.binary.is_empty()
+            || reg.binary.bytes().any(|b| b.is_ascii_control())
+        {
+            return Err(Error::Invalid("invalid runner registration".into()));
+        }
+        let link = self.link(&reg.host);
+        let mut held = link.lock().unwrap();
+        let stored = self.config(&reg.host);
+        let pins = match stored {
+            Ok((previous, mode, pins)) if mode != "removed" => {
+                if previous != reg {
+                    return Err(Error::Conflict(
+                        "runner already registered with different configuration".into(),
+                    ));
+                }
+                if mode == "draining" {
+                    return Err(Error::Conflict("runner_draining".into()));
+                }
+                pins
+            }
+            Ok(_) | Err(Error::Missing(_)) => settings(&reg)?,
+            Err(e) => return Err(e),
+        };
+        let path = self.key_path(&reg.host);
+        let mut temp = tempfile::NamedTempFile::new_in(&self.pins)?;
+        temp.write_all(pins.as_bytes())?;
+        temp.as_file().sync_all()?;
+        temp.persist(&path).map_err(|e| e.error)?;
+        let host = reg.host.as_str().to_owned();
+        let cfg = serde_json::to_string(&reg)?;
+        self.store.write(move|db|{
+            db.execute("INSERT INTO runner_hosts(host,registration,pins,mode,reason) VALUES(?,?,?,'checking',NULL)
+                ON CONFLICT(host) DO UPDATE SET registration=excluded.registration,pins=excluded.pins,mode='checking',reason=NULL",
+                params![host,cfg,pins])?;Ok(())
+        })?;
+        let reply = held.call(&reg, &path, &Operation::Check, |r, _| Ok(r));
+        match reply {
+            Ok(AgentReply::Capacity {
+                isolation: true, ..
+            }) => {
+                held.call(&reg, &path, &Operation::Enable, |r, _| Ok(r))?;
+                self.recorded(&reg.host, "ready", None)?;
+            }
+            Ok(AgentReply::Capacity { reason, .. }) => {
+                self.recorded(&reg.host, "ineligible", reason)?
+            }
+            Err(e) => {
+                self.recorded(&reg.host, "unreachable", Some(e.to_string()))?;
+                return Err(e);
+            }
+            _ => {
+                return Err(Error::Conflict(
+                    "unexpected runner capability response".into(),
+                ));
+            }
+        }
+        self.show(&reg.host)
+    }
+    pub fn check(&self, id: &HostId) -> Result<HostStatus> {
+        let (reg, mode, _) = self.config(id)?;
+        if mode == "draining" || mode == "removed" {
+            return self.show(id);
+        }
+        self.add(reg)
+    }
+    pub fn show(&self, id: &HostId) -> Result<HostStatus> {
+        let (reg, mode, _) = self.config(id)?;
+        let db = self.store.read()?;
+        let occupied: u32 = db.query_row(
+            "SELECT count(*) FROM runner_bookings WHERE host=? AND active=1",
+            [id.as_str()],
+            |r| r.get(0),
+        )?;
+        let reason = db.query_row(
+            "SELECT reason FROM runner_hosts WHERE host=?",
+            [id.as_str()],
+            |r| r.get(0),
+        )?;
+        Ok(HostStatus {
+            host: id.clone(),
+            slots: reg.slots,
+            occupied,
+            free_slots: if mode == "ready" {
+                reg.slots.saturating_sub(occupied)
+            } else {
+                0
+            },
+            status: mode,
+            reason,
+        })
+    }
+    pub fn list(&self) -> Result<Vec<HostStatus>> {
+        let db = self.store.read()?;
+        let mut stmt = db.prepare("SELECT host FROM runner_hosts ORDER BY host")?;
+        stmt.query_map([], |r| r.get::<_, String>(0))?
+            .map(|id| self.show(&HostId::try_from(id?)?))
+            .collect()
+    }
+    pub fn slots(&self, id: &HostId, slots: u32) -> Result<HostStatus> {
+        if slots == 0 {
+            return Err(Error::Invalid("slot limit must be positive".into()));
+        }
+        let holder = self.link(id);
+        let _guard = holder.lock().unwrap();
+        let (mut reg, _, _) = self.config(id)?;
+        reg.slots = slots;
+        let (host, raw) = (id.as_str().to_owned(), serde_json::to_string(&reg)?);
+        self.store.write(move |db| {
+            db.execute(
+                "UPDATE runner_hosts SET registration=? WHERE host=?",
+                params![raw, host],
+            )?;
+            Ok(())
+        })?;
+        self.show(id)
+    }
+    pub fn remove(&self, id: &HostId) -> Result<HostStatus> {
+        let holder = self.link(id);
+        let mut link = holder.lock().unwrap();
+        let (reg, mode, _) = self.config(id)?;
+        if mode != "removed" {
+            self.recorded(id, "draining", None)?;
+            // The local durable gate closes before contacting the runner.
+            let reply = link.call(&reg, &self.key_path(id), &Operation::Drain, |r, _| Ok(r))?;
+            if matches!(reply, AgentReply::Capacity { occupied: 0, .. })
+                && self.show(id)?.occupied == 0
+            {
+                self.recorded(id, "removed", None)?;
+                link.channel = None;
+            }
+        }
+        self.show(id)
+    }
+    pub fn start(
+        &self,
+        grant: Start,
+        job: Job,
+        received: Stamp,
+        clock: &Clock,
+    ) -> Result<AgentReply> {
+        let holder = self.link(&grant.host_id);
+        let mut link = holder.lock().unwrap();
+        let (reg, mode, _) = self.config(&grant.host_id)?;
+        let path = self.key_path(&grant.host_id);
+        let raw = serde_json::to_string(&job)?;
+        let known: Option<String> = self
+            .store
+            .read()?
+            .query_row(
+                "SELECT job FROM runner_bookings WHERE attempt=?",
+                [grant.key.attempt_id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if known.as_ref().is_some_and(|s| s != &raw) {
+            return Err(Error::Conflict("runner request changed".into()));
+        }
+        if known.is_none() {
+            if mode != "ready" {
+                return Err(Error::Conflict(format!("runner_{mode}")));
+            }
+            if self.show(&grant.host_id)?.free_slots == 0 {
+                return Err(Error::Conflict("slot_limit".into()));
+            }
+            self.store
+                .start_managed(grant.clone(), received, clock.now(), raw)?;
+        } else if self.store.attempt(&grant.key.attempt_id)?.start != grant {
+            return Err(Error::Conflict("start differs from original grant".into()));
+        } else if mode != "ready" {
+            return link.call(
+                &reg,
+                &path,
+                &Operation::Inspect {
+                    key: grant.key.clone(),
+                    wait: false,
+                },
+                |r, _| Ok(r),
+            );
+        }
+        let id = grant.key.attempt_id.clone();
+        let response = link.call(
+            &reg,
+            &path,
+            &Operation::Start {
+                grant: Box::new(grant),
+                job,
+                slots: reg.slots,
+                reserve: reg.min_free_bytes,
+            },
+            |r, _| Ok(r),
+        )?;
+        self.store.sent(id, clock.now())?;
+        Ok(response)
+    }
+    pub fn reconcile(&self, id: &AttemptId) -> Result<AgentReply> {
+        let grant = self.store.attempt(id)?.start;
+        let holder = self.link(&grant.host_id);
+        let mut link = holder.lock().unwrap();
+        let (reg, mode, _) = self.config(&grant.host_id)?;
+        let path = self.key_path(&grant.host_id);
+        let observed = link.call(
+            &reg,
+            &path,
+            &Operation::Inspect {
+                key: grant.key.clone(),
+                wait: false,
+            },
+            |r, _| Ok(r),
+        )?;
+        let AgentReply::Attempt {
+            state,
+            result: Some(ref finish),
+        } = observed
+        else {
+            return Ok(observed);
+        };
+        if state != "released" {
+            for (name, object) in &finish.artifacts {
+                if self.store.objects().require(object).is_err() {
+                    link.call(
+                        &reg,
+                        &path,
+                        &Operation::Fetch {
+                            key: grant.key.clone(),
+                            name: name.clone(),
+                        },
+                        |reply, reader| {
+                            if !matches!(reply,AgentReply::Bytes(ref meta) if meta==object) {
+                                return Err(Error::Conflict("unexpected runner artifact".into()));
+                            }
+                            self.store.objects().receive(object, reader)
+                        },
+                    )?;
+                }
+            }
+        }
+        let ack = self.store.finish((**finish).clone())?;
+        let released = link.call(
+            &reg,
+            &path,
+            &Operation::Confirm {
+                ack,
+                occupancy: grant.occupancy_id.clone(),
+            },
+            |r, _| Ok(r),
+        )?;
+        if !matches!(&released,AgentReply::Released{occupancy} if occupancy==&grant.occupancy_id) {
+            return Err(Error::Conflict("runner cleanup unconfirmed".into()));
+        }
+        let (attempt, occ) = (
+            id.as_str().to_owned(),
+            grant.occupancy_id.as_str().to_owned(),
+        );
+        self.store.write(move |db| {
+            db.execute(
+                "UPDATE runner_bookings SET active=0 WHERE attempt=? AND occupancy=?",
+                params![attempt, occ],
+            )?;
+            Ok(())
+        })?;
+        if mode == "draining" && self.show(&grant.host_id)?.occupied == 0 {
+            self.recorded(&grant.host_id, "removed", None)?;
+        }
+        Ok(released)
+    }
+}

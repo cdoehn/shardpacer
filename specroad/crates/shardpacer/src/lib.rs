@@ -6,6 +6,7 @@ pub mod clock;
 mod crash_test;
 pub mod domain;
 pub mod protocol;
+pub mod runner;
 pub mod service;
 pub mod store;
 
