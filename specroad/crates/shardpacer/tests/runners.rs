@@ -327,3 +327,75 @@ fn slow_authentication_on_one_host_does_not_hold_a_healthy_hosts_slot() {
         assert!(matches!(request.join().unwrap(), Reply::Error { .. }));
     });
 }
+
+#[test]
+fn restarted_controller_uses_the_same_release_for_success_failure_and_abort() {
+    use shardpacer::domain::{Outcome, Runtime};
+    use std::{io::Read, net::TcpListener, time::Duration};
+    let f = Fixture::new(1);
+    f.add();
+    let (a, ja) = f.grant("def test_case(): assert False", "fail", "slot");
+    f.start_attempt(&a, &ja);
+    f.stop_controller();
+    f.start_controller();
+    f.until_released(&a);
+    let Reply::Attempt { record } = f.call(&Request::AttemptShow {
+        attempt_id: a.key.attempt_id.clone(),
+    }) else {
+        panic!("missing failure")
+    };
+    assert_eq!(record.result.unwrap().outcome, Outcome::Failed);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let script = format!(
+        r#"import subprocess,sys
+def test_case():
+    subprocess.run([sys.executable,'-c','import socket; s=socket.create_connection(("127.0.0.1",{port})); s.sendall(b"x"); s.recv(1)'],check=True)
+"#
+    );
+    let (b, jb) = f.grant(&script, "abort", "slot");
+    f.start_attempt(&b, &jb);
+    let (mut child, _) = listener.accept().unwrap();
+    child
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    let mut bytes = [0];
+    child.read_exact(&mut bytes).unwrap();
+    assert_eq!(&bytes, b"x");
+    f.stop_controller();
+    f.start_controller();
+    let before = f.call(&Request::RunnerShow {
+        host: b.host_id.clone(),
+    });
+    assert!(matches!(before,Reply::Runner(s) if s.occupied==1 && s.free_slots==0));
+    let abort = f.call(&Request::RunnerAbort {
+        attempt_id: b.key.attempt_id.clone(),
+        reason: "stop requested".into(),
+    });
+    assert!(matches!(abort, Reply::RunnerAttempt { .. }), "{abort:?}");
+    assert_eq!(
+        child.read(&mut bytes).unwrap(),
+        0,
+        "the child process must exit with its namespace"
+    );
+    f.until_released(&b);
+    let Reply::Attempt { record } = f.call(&Request::AttemptShow {
+        attempt_id: b.key.attempt_id.clone(),
+    }) else {
+        panic!("missing aborted outcome")
+    };
+    let result = record.result.unwrap();
+    assert_eq!(result.outcome, Outcome::Aborted);
+    assert_eq!(result.reason.as_deref(), Some("stop requested"));
+    assert!(matches!(result.runtime, Runtime::Incomplete { .. }));
+    assert!(record.ack.is_some());
+    let (mut c, jc) = f.grant("def test_case(): pass", "success", "slot");
+    f.prioritize(&mut c, 10);
+    f.start_attempt(&c, &jc);
+    f.until_released(&b);
+    assert!(
+        matches!(f.call(&Request::RunnerShow{host:c.host_id.clone()}),Reply::Runner(s) if s.occupied==1)
+    );
+    f.until_released(&c);
+    f.verify_pass(&c);
+}

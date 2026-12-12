@@ -1,5 +1,6 @@
 //! Runner control travels over an authenticated OpenSSH connection.
 pub mod agent;
+mod control;
 pub mod recovery;
 pub mod sandbox;
 pub mod transport;
@@ -31,6 +32,11 @@ pub enum Operation {
         job: Job,
         slots: u32,
         reserve: u64,
+    },
+    Abort {
+        key: AttemptKey,
+        occupancy: OccupancyId,
+        reason: String,
     },
     Inspect {
         key: AttemptKey,

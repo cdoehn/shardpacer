@@ -163,6 +163,9 @@ impl Service {
             Request::RunnerStart { grant, job } => Ok(Reply::RunnerAttempt {
                 response: self.runners.start(*grant, job, received, &self.clock)?,
             }),
+            Request::RunnerAbort { attempt_id, reason } => Ok(Reply::RunnerAttempt {
+                response: self.runners.abort(&attempt_id, reason)?,
+            }),
             Request::RunnerReconcile { attempt_id } => Ok(Reply::RunnerAttempt {
                 response: self.runners.reconcile(&attempt_id)?,
             }),

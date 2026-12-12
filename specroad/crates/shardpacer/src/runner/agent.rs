@@ -19,6 +19,7 @@ fn database(root: &Path) -> Result<Connection> {
           slot TEXT NOT NULL, grant TEXT NOT NULL, job TEXT NOT NULL, phase TEXT NOT NULL, result TEXT, ack TEXT);
         CREATE UNIQUE INDEX IF NOT EXISTS active_slot ON jobs(slot) WHERE phase!='released';")?;
     db.execute_batch(super::recovery::SCHEMA)?;
+    db.execute_batch(super::control::SCHEMA)?;
     Ok(db)
 }
 
@@ -102,6 +103,11 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             reserve,
         } => accept(root, &mut db, &grant, &job, slots, reserve)?,
         Operation::Inspect { key, wait } => super::recovery::observe(root, &db, &key, wait)?,
+        Operation::Abort {
+            key,
+            occupancy,
+            reason,
+        } => super::control::request(root, &mut db, &key, &occupancy, &reason)?,
         Operation::Fence { grant } => super::recovery::fence(&mut db, &grant)?,
         Operation::Disk { reserve } => AgentReply::Disk {
             free_bytes: super::recovery::clean_acknowledged(root, &mut db, reserve)?,
@@ -120,7 +126,9 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             out.flush()?;
             return Ok(());
         }
-        Operation::Confirm { ack, occupancy } => release(root, &mut db, &ack, &occupancy)?,
+        Operation::Confirm { ack, occupancy } => {
+            super::recovery::release(root, &mut db, &ack, &occupancy)?
+        }
     };
     protocol::write(out, &response)
 }
@@ -215,6 +223,7 @@ fn accept(
             job_json
         ],
     )?;
+    crate::service::create_state(&root.join("slot-locks"))?;
     tx.commit()?;
     let child = Command::new(std::env::current_exe()?)
         .arg("runner-supervise")
@@ -346,13 +355,16 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             ])
             .arg(&job.python)
             .arg(grant.selector.as_ref().unwrap());
+        let listener = super::control::AbortListener::bind(&dir)?;
         let start = Instant::now();
-        let status = cmd
+        let child = cmd
             .stdin(Stdio::null())
             .stdout(File::create(dir.join("stdout"))?)
             .stderr(File::create(dir.join("stderr"))?)
-            .status()?;
-        if fs::read(&marker)? != b"entered" {
+            .spawn()?;
+        let status = listener.wait(child, super::control::reason(&db, &grant.key)?.is_some())?;
+        let aborted = super::control::reason(&db, &grant.key)?;
+        if aborted.is_none() && fs::read(&marker)? != b"entered" {
             return Err(Error::Conflict(format!(
                 "namespace or interpreter launch failed: {status}"
             )));
@@ -362,6 +374,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         for name in grant
             .required
             .iter()
+            .filter(|_| aborted.is_none())
             .map(String::as_str)
             .chain(["stdout", "stderr"])
         {
@@ -370,13 +383,17 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
                 file_artifact(&artifact_path(&dir, name)?)?,
             );
         }
-        let (outcome, reason) = match status.code() {
-            Some(0) => (Outcome::Passed, None),
-            Some(1) => (Outcome::Failed, None),
-            _ => (
-                Outcome::InfrastructureError,
-                Some(format!("pytest execution {status}")),
-            ),
+        let (outcome, reason) = if let Some(reason) = aborted {
+            (Outcome::Aborted, Some(reason))
+        } else {
+            match status.code() {
+                Some(0) => (Outcome::Passed, None),
+                Some(1) => (Outcome::Failed, None),
+                _ => (
+                    Outcome::InfrastructureError,
+                    Some(format!("pytest execution {status}")),
+                ),
+            }
         };
         let finish = Finish {
             key: grant.key.clone(),
@@ -403,53 +420,6 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         record_error(&db, &grant, "runner_execution", &e)?;
     }
     Ok(())
-}
-
-pub(super) fn release(
-    root: &Path,
-    db: &mut Connection,
-    ack: &Ack,
-    occupancy: &OccupancyId,
-) -> Result<AgentReply> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let (phase, result) = record(&tx, &ack.key)?;
-    let own: String = tx.query_row(
-        "SELECT occupancy FROM jobs WHERE attempt=?",
-        [ack.key.attempt_id.as_str()],
-        |r| r.get(0),
-    )?;
-    if own != occupancy.as_str() {
-        return Err(Error::Conflict("stale occupancy".into()));
-    }
-    let finish = result.ok_or_else(|| Error::Conflict("result_pending".into()))?;
-    if digest(&serde_json::to_vec(&finish)?) != ack.binding_sha256 {
-        return Err(Error::Conflict("unconfirmed result binding".into()));
-    }
-    if phase != "released" {
-        tx.execute(
-            "UPDATE jobs SET phase='cleanup',ack=? WHERE attempt=?",
-            params![ack.binding_sha256, ack.key.attempt_id.as_str()],
-        )?;
-        tx.execute(
-            "INSERT OR IGNORE INTO cleanup_order VALUES(?,unixepoch('subsec')*1000)",
-            [ack.key.attempt_id.as_str()],
-        )?;
-        tx.commit()?;
-        if let Err(e) = super::recovery::synced_removal(root, &ack.key) {
-            db.execute(
-                "UPDATE jobs SET phase='cleanup_failed' WHERE attempt=? AND phase='cleanup'",
-                [ack.key.attempt_id.as_str()],
-            )?;
-            return Err(Error::Conflict(format!("cleanup_failed: {e}")));
-        }
-        db.execute(
-            "UPDATE jobs SET phase='released' WHERE attempt=? AND occupancy=? AND ack=?",
-            params![ack.key.attempt_id.as_str(), own, ack.binding_sha256],
-        )?;
-    }
-    Ok(AgentReply::Released {
-        occupancy: occupancy.clone(),
-    })
 }
 
 pub fn serve(root: &Path) -> Result<()> {

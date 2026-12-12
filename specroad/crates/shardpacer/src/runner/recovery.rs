@@ -1,6 +1,6 @@
 //! Durable facts distinguish an unused grant, a live attempt and an acknowledged cleanup.
 use super::{AgentReply, agent, sandbox};
-use crate::domain::{AttemptKey, Start, digest};
+use crate::domain::{Ack, AttemptKey, OccupancyId, Start, digest};
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::fs::TryLockError;
@@ -131,7 +131,7 @@ pub fn clean_acknowledged(root: &Path, db: &mut Connection, reserve: u64) -> Res
             key: grant.key.clone(),
             binding_sha256: ack,
         };
-        if agent::release(root, db, &confirmed, &grant.occupancy_id).is_ok() {
+        if release(root, db, &confirmed, &grant.occupancy_id).is_ok() {
             free = sandbox::free_bytes(root)?;
             if free >= reserve {
                 break;
@@ -154,4 +154,63 @@ pub fn synced_removal(root: &Path, grant: &AttemptKey) -> Result<()> {
     }
     File::open(root)?.sync_all()?;
     Ok(())
+}
+pub(super) fn release(
+    root: &Path,
+    db: &mut Connection,
+    ack: &Ack,
+    occupancy: &OccupancyId,
+) -> Result<AgentReply> {
+    let slot: String = db.query_row(
+        "SELECT slot FROM jobs WHERE attempt=?",
+        [ack.key.attempt_id.as_str()],
+        |r| r.get(0),
+    )?;
+    let locks = root.join("slot-locks");
+    crate::service::create_state(&locks)?;
+    let guard = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(locks.join(digest(slot.as_bytes())))?;
+    guard.lock()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (phase, result) = agent::record(&tx, &ack.key)?;
+    let own: String = tx.query_row(
+        "SELECT occupancy FROM jobs WHERE attempt=?",
+        [ack.key.attempt_id.as_str()],
+        |r| r.get(0),
+    )?;
+    if own != occupancy.as_str() {
+        return Err(Error::Conflict("stale occupancy".into()));
+    }
+    let finish = result.ok_or_else(|| Error::Conflict("result_pending".into()))?;
+    if digest(&serde_json::to_vec(&finish)?) != ack.binding_sha256 {
+        return Err(Error::Conflict("unconfirmed result binding".into()));
+    }
+    if phase != "released" {
+        tx.execute(
+            "UPDATE jobs SET phase='cleanup',ack=? WHERE attempt=?",
+            params![ack.binding_sha256, ack.key.attempt_id.as_str()],
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO cleanup_order VALUES(?,unixepoch('subsec')*1000)",
+            [ack.key.attempt_id.as_str()],
+        )?;
+        tx.commit()?;
+        if let Err(e) = synced_removal(root, &ack.key) {
+            db.execute(
+                "UPDATE jobs SET phase='cleanup_failed' WHERE attempt=? AND phase='cleanup'",
+                [ack.key.attempt_id.as_str()],
+            )?;
+            return Err(Error::Conflict(format!("cleanup_failed: {e}")));
+        }
+        db.execute(
+            "UPDATE jobs SET phase='released' WHERE attempt=? AND occupancy=? AND ack=?",
+            params![ack.key.attempt_id.as_str(), own, ack.binding_sha256],
+        )?;
+    }
+    Ok(AgentReply::Released {
+        occupancy: occupancy.clone(),
+    })
 }

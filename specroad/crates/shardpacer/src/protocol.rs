@@ -28,6 +28,10 @@ pub enum Request {
         grant: Box<Start>,
         job: crate::runner::Job,
     },
+    RunnerAbort {
+        attempt_id: AttemptId,
+        reason: String,
+    },
     RunnerReconcile {
         attempt_id: AttemptId,
     },

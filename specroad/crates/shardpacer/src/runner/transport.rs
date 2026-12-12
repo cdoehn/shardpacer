@@ -544,11 +544,34 @@ impl Runners {
         self.store.sent(id, clock.now())?;
         Ok(response)
     }
+    pub fn abort(&self, id: &AttemptId, reason: String) -> Result<AgentReply> {
+        let grant = self.store.attempt(id)?.start;
+        let holder = self.link(&grant.host_id);
+        let mut link = holder.lock().unwrap();
+        let (reg, _, _) = self.config(&grant.host_id)?;
+        link.call(
+            &reg,
+            &self.key_path(&grant.host_id),
+            &Operation::Abort {
+                key: grant.key,
+                occupancy: grant.occupancy_id,
+                reason,
+            },
+            |r, _| Ok(r),
+        )
+    }
+    fn wait_reason(&self, id: &AttemptId, reason: &str) -> Result<()> {
+        let (attempt, reason) = (id.as_str().to_string(), reason.to_owned());
+        self.store.write(move|db|{
+            db.execute("INSERT INTO runner_waits VALUES(?,?) ON CONFLICT(attempt) DO UPDATE SET reason=excluded.reason",params![attempt,reason])?;
+            Ok(())
+        })
+    }
     pub fn reconcile(&self, id: &AttemptId) -> Result<AgentReply> {
         let grant = self.store.attempt(id)?.start;
         let holder = self.link(&grant.host_id);
         let mut link = holder.lock().unwrap();
-        let (reg, mode, _) = self.config(&grant.host_id)?;
+        let (reg, _, _) = self.config(&grant.host_id)?;
         let path = self.key_path(&grant.host_id);
         let observed = link.call(
             &reg,
@@ -564,6 +587,14 @@ impl Runners {
             result: Some(ref finish),
         } = observed
         else {
+            if let AgentReply::Attempt { state, .. } = &observed
+                && matches!(
+                    state.as_str(),
+                    "start_uncertain" | "process_outcome_unknown"
+                )
+            {
+                self.wait_reason(id, state)?;
+            }
             return Ok(observed);
         };
         if state != "released" {
@@ -599,30 +630,25 @@ impl Runners {
         let released = match released {
             Ok(reply) => reply,
             Err(e) => {
-                let (attempt, reason) = (id.as_str().to_string(), e.to_string());
-                self.store.write(move|db|{
-                    db.execute("INSERT INTO runner_waits VALUES(?,?) ON CONFLICT(attempt) DO UPDATE SET reason=excluded.reason",params![attempt,reason])?;Ok(())
-                })?;
+                self.wait_reason(id, &e.to_string())?;
                 return Err(e);
             }
         };
         if !matches!(&released,AgentReply::Released{occupancy} if occupancy==&grant.occupancy_id) {
             return Err(Error::Conflict("runner cleanup unconfirmed".into()));
         }
-        let (attempt, occ) = (
+        let (attempt, occ, host) = (
             id.as_str().to_owned(),
             grant.occupancy_id.as_str().to_owned(),
+            grant.host_id.as_str().to_owned(),
         );
-        self.store.write(move |db| {
-            db.execute(
-                "UPDATE runner_bookings SET active=0 WHERE attempt=? AND occupancy=?",
-                params![attempt, occ],
-            )?;
-            Ok(())
+        self.store.write(move |db|{
+            let tx=db.transaction()?;
+            tx.execute("UPDATE runner_bookings SET active=0 WHERE attempt=? AND occupancy=?",params![attempt,occ])?;
+            tx.execute("DELETE FROM runner_waits WHERE attempt=?",[attempt])?;
+            tx.execute("UPDATE runner_hosts SET mode='removed',reason=NULL WHERE host=?1 AND mode='draining' AND NOT EXISTS(SELECT 1 FROM runner_bookings WHERE host=?1 AND active=1)",[host])?;
+            tx.commit()?;Ok(())
         })?;
-        if mode == "draining" && self.show(&grant.host_id)?.occupied == 0 {
-            self.recorded(&grant.host_id, "removed", None)?;
-        }
         Ok(released)
     }
 }
