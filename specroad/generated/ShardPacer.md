@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 00195d61dfb8023c6daf0115bdd7d6e008b07c3fd999afe28401ac99b9105ff8
+model\_root\_sha256: 679912ce7d73715ad0521c62129972fbc6c34d1c6c3f54deda1e1baa57a78111
 
 tool\_version: 0\.2\.2
 
@@ -924,7 +924,7 @@ Die CLI kann Ergebnisse, einzelne Versuche, Logs, Pflichtartefakte und Laufzeitw
 
 artifact\_type: requirement
 
-revision: 25
+revision: 26
 
 <a id="artifact-53502d424c4f434b2d3537463831595846475345583845474b504d5a35393352595134"></a>
 

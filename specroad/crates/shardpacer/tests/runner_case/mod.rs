@@ -1,4 +1,5 @@
 mod collection;
+mod delivery;
 mod failfast;
 mod profiles;
 use shardpacer::protocol::{Reply, Request};

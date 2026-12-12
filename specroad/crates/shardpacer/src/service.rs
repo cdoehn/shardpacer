@@ -206,6 +206,13 @@ impl Service {
                 self.store.wake_waiters();
                 Ok(Reply::Ack(ack))
             }
+            Request::AttemptArtifacts { attempt_id } => {
+                let record = self.store.attempt(&attempt_id)?;
+                Ok(Reply::Artifacts {
+                    key: record.start.key,
+                    artifacts: record.result.map(|r| r.artifacts).unwrap_or_default(),
+                })
+            }
             Request::AttemptShow { attempt_id } => Ok(Reply::Attempt {
                 record: Box::new(self.store.attempt(&attempt_id)?),
             }),

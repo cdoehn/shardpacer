@@ -733,12 +733,30 @@ impl Runners {
         };
         self.complete_observation(&grant, observed)
     }
+    fn receive_artifacts(&self, grant: &Start, finish: &crate::domain::Finish) -> Result<()> {
+        let objects = self.store.objects();
+        let mut channel = None;
+        for (name, object) in &finish.artifacts {
+            if objects.require(object).is_ok() {
+                continue;
+            }
+            if channel.is_none() {
+                channel = Some(self.channel(&grant.host_id)?.1);
+            }
+            let data = channel.as_mut().unwrap();
+            let response = data.exchange(&Operation::Fetch {
+                key: grant.key.clone(),
+                name: name.clone(),
+            })?;
+            if !matches!(response,AgentReply::Bytes(ref meta) if meta==object) {
+                return Err(Error::Conflict("unexpected runner artifact".into()));
+            }
+            objects.receive(object, &mut data.output)?;
+        }
+        Ok(())
+    }
     pub fn complete_observation(&self, grant: &Start, observed: AgentReply) -> Result<AgentReply> {
         let id = &grant.key.attempt_id;
-        let holder = self.link(&grant.host_id);
-        let mut link = holder.lock().unwrap();
-        let (reg, _, _) = self.config(&grant.host_id)?;
-        let path = self.key_path(&grant.host_id);
         let ack = match observed {
             AgentReply::Omitted(ref omission) => self.store.confirm_omission(omission.clone())?,
             AgentReply::Attempt {
@@ -746,27 +764,7 @@ impl Runners {
                 result: Some(ref finish),
             } => {
                 if state != "released" {
-                    for (name, object) in &finish.artifacts {
-                        if self.store.objects().require(object).is_err() {
-                            link.call(
-                                &reg,
-                                &path,
-                                &Operation::Fetch {
-                                    key: grant.key.clone(),
-                                    name: name.clone(),
-                                },
-                                |reply, reader| {
-                                    if !matches!(reply,AgentReply::Bytes(ref meta) if meta==object)
-                                    {
-                                        return Err(Error::Conflict(
-                                            "unexpected runner artifact".into(),
-                                        ));
-                                    }
-                                    self.store.objects().receive(object, reader)
-                                },
-                            )?;
-                        }
-                    }
+                    self.receive_artifacts(grant, finish)?;
                 }
                 self.store.finish((**finish).clone())?
             }
@@ -783,6 +781,10 @@ impl Runners {
         };
         self.store.wake_waiters();
 
+        let holder = self.link(&grant.host_id);
+        let mut link = holder.lock().unwrap();
+        let (reg, _, _) = self.config(&grant.host_id)?;
+        let path = self.key_path(&grant.host_id);
         let released = link.call(
             &reg,
             &path,

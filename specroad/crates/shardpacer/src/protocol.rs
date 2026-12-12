@@ -71,6 +71,9 @@ pub enum Request {
         batch_id: BatchId,
         generation: u64,
     },
+    AttemptArtifacts {
+        attempt_id: AttemptId,
+    },
     AttemptShow {
         attempt_id: AttemptId,
     },
@@ -126,6 +129,10 @@ pub enum Reply {
     },
     Start(Box<Start>),
     Ack(Ack),
+    Artifacts {
+        key: crate::domain::AttemptKey,
+        artifacts: std::collections::BTreeMap<String, crate::domain::Artifact>,
+    },
     Attempt {
         record: Box<crate::store::AttemptRecord>,
     },

@@ -131,7 +131,13 @@ enum BatchCommand {
 }
 #[derive(Subcommand)]
 enum Attempt {
-    Show { attempt: String },
+    /// List this attempt's durably stored files and their content hashes.
+    Artifacts {
+        attempt: String,
+    },
+    Show {
+        attempt: String,
+    },
 }
 #[derive(Subcommand)]
 enum Artifact {
@@ -289,6 +295,14 @@ fn run(cli: Cli) -> Result<i32> {
             &Request::BatchSetPriority {
                 batch_id: batch.try_into()?,
                 priority,
+            },
+        )?,
+        Action::Attempt {
+            command: Attempt::Artifacts { attempt },
+        } => service::request(
+            &socket,
+            &Request::AttemptArtifacts {
+                attempt_id: attempt.try_into()?,
             },
         )?,
         Action::Attempt {
