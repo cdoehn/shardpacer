@@ -27,6 +27,10 @@ FOCUS_PATHS = ("specroad", ".cargo", "Cargo.toml", "Cargo.lock", "rust-toolchain
 TRIGGERS = {"model-change", "version-change", "release"}
 
 
+class CheckFailed(RuntimeError):
+    """A completed required check reported an ordinary failure."""
+
+
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
@@ -192,7 +196,9 @@ class Worker:
                     self.handoff = True
                 code = proc.wait()
         print(now(), step, label, "Exitcode", code, flush=True)
-        require(code == 0, f"{label} endete mit Exitcode {code}. [Bericht](checked/{report.name})")
+        if code:
+            failure = CheckFailed if code > 0 else RuntimeError
+            raise failure(f"{label} endete mit Exitcode {code}. [Bericht](checked/{report.name})")
 
     def rust(self, step, key):
         receipt = self.folder / f"rust-{step}.json"
@@ -412,7 +418,13 @@ def main():
                 worker.release(args.release)
         except Exception as error:
             status.update("Angehalten", f"{error}. [Worker-Protokoll](worker.log)")
+            outcome = "korrigieren" if isinstance(error, CheckFailed) else "angehalten"
+            save(folder / "pruefausgang.json", {"lauf": os.environ.get("SHARDPACER_LOOP_RUN"),
+                                                "ausgang": outcome, "grund": str(error)})
             raise
+        else:
+            save(folder / "pruefausgang.json", {"lauf": os.environ.get("SHARDPACER_LOOP_RUN"),
+                                                "ausgang": "gruen"})
         finally:
             status.stop.set()
             beat.join()

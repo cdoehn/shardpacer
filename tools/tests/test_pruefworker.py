@@ -134,6 +134,7 @@ class WorkerTest(unittest.TestCase):
     def test_one_push_full_rust_each_time_and_exact_release(self):
         self.candidates("ABC")
         self.execute()
+        self.assertEqual(json.loads((self.folder / "pruefausgang.json").read_bytes())["ausgang"], "gruen")
         for tool in ("fmt", "clippy", "test"):
             self.assertEqual(self.events_for(tool), list("ABC"))
         self.assertEqual(self.events_for("strict"), ["C"])
@@ -170,6 +171,7 @@ class WorkerTest(unittest.TestCase):
         self.candidates("ABC")
         (self.root / "fail").write_text("test B")
         self.execute(good=False)
+        self.assertEqual(json.loads((self.folder / "pruefausgang.json").read_bytes())["ausgang"], "korrigieren")
         self.assertEqual(git(self.repo, "log", "-1", "--format=%s"), "A")
         self.assertEqual(git(self.origin, "rev-parse", "dev"), self.base)
         self.assertEqual(self.events_for("strict"), [])
@@ -233,6 +235,7 @@ class WorkerTest(unittest.TestCase):
         self.candidates("A")
         (self.folder / "checked/focus-A").write_text("anderer Nachweis")
         self.execute(good=False)
+        self.assertEqual(json.loads((self.folder / "pruefausgang.json").read_bytes())["ausgang"], "angehalten")
         self.assertEqual(git(self.repo, "rev-parse", "dev"), self.base)
         self.assertEqual(self.events_for("test"), [])
         self.assertEqual(self.pushes.read_text(), "")
