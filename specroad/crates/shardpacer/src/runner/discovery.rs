@@ -50,6 +50,9 @@ pub fn acquire(
     slots: u32,
     reserve: u64,
 ) -> Result<Lease> {
+    if super::recovery::clean_acknowledged(root, db, reserve)? < reserve {
+        return Err(Error::Conflict("disk_reserve".into()));
+    }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     reap(&tx)?;
     let occupied: u32 = tx.query_row(OCCUPIED, [], |r| r.get(0))?;

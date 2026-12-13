@@ -21,6 +21,7 @@ pub(super) fn database(root: &Path) -> Result<Connection> {
     db.execute_batch(super::sidecar::SCHEMA)?;
     db.execute_batch(super::control::SCHEMA)?;
     db.execute_batch(super::discovery::SCHEMA)?;
+    db.execute_batch(super::cache_space::SCHEMA)?;
     Ok(db)
 }
 
@@ -102,6 +103,11 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             reserve,
             slots,
         } => {
+            let _pin = if job.checkout == super::source_cache::tree(root, &snapshot)? {
+                Some(super::cache_space::pin(root, &snapshot)?)
+            } else {
+                None
+            };
             let _slot = super::discovery::acquire(root, &mut db, &collection_id, slots, reserve)?;
             let expected = crate::snapshot::source_dir(root, &snapshot)?;
             if job.checkout != expected
@@ -199,9 +205,16 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             reason,
         } => super::control::request(root, &mut db, &key, &occupancy, &reason)?,
         Operation::Fence { grant } => super::recovery::fence(&mut db, &grant)?,
-        Operation::Disk { reserve } => AgentReply::Disk {
-            free_bytes: super::recovery::clean_acknowledged(root, &mut db, reserve)?,
-        },
+        Operation::ReleaseSource { token } => {
+            super::cache_space::release(&mut db, std::slice::from_ref(&token))?;
+            AgentReply::SourceReleased { token }
+        }
+        Operation::Disk { reserve, release } => {
+            super::cache_space::release(&mut db, &release)?;
+            AgentReply::Disk {
+                free_bytes: super::recovery::clean_acknowledged(root, &mut db, reserve)?,
+            }
+        }
         Operation::Fetch { key, name } => {
             let (file, object) = match open_artifact(root, &db, &key, &name) {
                 Ok(pair) => pair,
@@ -313,6 +326,17 @@ fn accept(
     let grant = grants
         .first()
         .ok_or_else(|| Error::Invalid("empty session".into()))?;
+    let _pin = if job.checkout.starts_with(root.join("code-cache/snapshots")) {
+        let hold = super::cache_space::pin(root, &grant.snapshot_id)?;
+        if job.checkout != super::source_cache::tree(root, &grant.snapshot_id)?
+            || !job.checkout.is_dir()
+        {
+            return Err(Error::Conflict("invalid cached start binding".into()));
+        }
+        Some(hold)
+    } else {
+        None
+    };
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     super::discovery::reap(&tx)?;
     for item in grants {
@@ -759,7 +783,13 @@ fn receive_source(
     let cache = target.parent().unwrap();
     crate::service::create_state(cache)?;
     if dst.is_dir() {
-        return protocol::write(out, &AgentReply::Source { path: dst });
+        return protocol::write(
+            out,
+            &AgentReply::Source {
+                path: dst,
+                reservation: None,
+            },
+        );
     }
     let tmp = tempfile::Builder::new()
         .prefix("receiving-")
@@ -781,12 +811,19 @@ fn receive_source(
         Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty && dst.is_dir() => (),
         Err(e) => return Err(e.into()),
     };
-    protocol::write(out, &AgentReply::Source { path: dst })
+    protocol::write(
+        out,
+        &AgentReply::Source {
+            path: dst,
+            reservation: None,
+        },
+    )
 }
 
 pub fn serve(root: &Path) -> Result<()> {
     let mut input = BufReader::new(std::io::stdin().lock());
     let mut out = std::io::stdout().lock();
+    let mut _source_pin = None;
     loop {
         let op = match protocol::read(&mut input) {
             Ok(Some(op)) => op,
@@ -805,17 +842,21 @@ pub fn serve(root: &Path) -> Result<()> {
             metadata_length,
             length,
             incremental,
+            reservation,
         } = op
         {
+            _source_pin.take();
             let received = if incremental {
                 super::source_cache::receive(
                     root,
                     &snapshot,
                     metadata_length,
                     length,
+                    reservation.as_ref(),
                     &mut input,
                     &mut out,
                 )
+                .map(|pin| _source_pin = Some(pin))
             } else {
                 receive_source(
                     root,
@@ -827,7 +868,11 @@ pub fn serve(root: &Path) -> Result<()> {
                 )
             };
             if let Err(e) = received {
-                failure(&mut out, &e)?;
+                if matches!(&e, Error::Io(io) if io.kind()==std::io::ErrorKind::StorageFull) {
+                    failure(&mut out, &Error::Conflict("disk_reserve".into()))?;
+                } else {
+                    failure(&mut out, &e)?;
+                }
                 return Ok(());
             }
             continue;

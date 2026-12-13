@@ -1,0 +1,351 @@
+//! References across SSH requests and disk-pressure reclamation on a single runner.
+use super::{agent, sandbox, source_cache};
+use crate::domain::{SnapshotId, is_digest};
+use crate::{Error, Result};
+use rusqlite::Connection;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, TryLockError};
+use std::io::ErrorKind;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+pub(super) const SCHEMA: &str =
+    "CREATE TABLE IF NOT EXISTS cache_reservations(token TEXT PRIMARY KEY, snapshot TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS cache_reserved_snapshot ON cache_reservations(snapshot);
+CREATE TABLE IF NOT EXISTS cache_cancelled_offers(token TEXT PRIMARY KEY);";
+
+fn release_in(db: &Connection, tokens: &[String]) -> Result<()> {
+    let list = serde_json::to_string(tokens)?;
+    // A previous connection can still be delivering an offer that another connection
+    // has already released. Only an unobserved (or replayed) release needs a tombstone.
+    db.execute(
+        "INSERT OR IGNORE INTO cache_cancelled_offers SELECT value FROM json_each(?)
+        WHERE NOT EXISTS (SELECT 1 FROM cache_reservations WHERE token=value)",
+        [&list],
+    )?;
+    db.execute(
+        "DELETE FROM cache_reservations WHERE token IN (SELECT value FROM json_each(?))",
+        [list],
+    )?;
+    Ok(())
+}
+
+pub(super) fn release(db: &mut Connection, tokens: &[String]) -> Result<()> {
+    if !tokens.is_empty() {
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        release_in(&tx, tokens)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+pub(super) fn reserve(
+    root: &Path,
+    id: &SnapshotId,
+    offer: &super::SourceReservation,
+) -> Result<()> {
+    if offer.token.len() != 32
+        || !offer.token.bytes().all(|b| b.is_ascii_hexdigit())
+        || offer.release.contains(&offer.token)
+    {
+        return Err(Error::Invalid("invalid source reservation".into()));
+    }
+    let mut db = agent::database(root)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if !offer.release.is_empty() {
+        release_in(&tx, &offer.release)?;
+    }
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM cache_cancelled_offers WHERE token=?)",
+        [&offer.token],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(Error::Conflict(
+            "source reservation already released".into(),
+        ));
+    }
+    let changed=tx.execute("INSERT INTO cache_reservations VALUES(?,?) ON CONFLICT(token) DO UPDATE SET snapshot=excluded.snapshot WHERE snapshot=excluded.snapshot",
+        rusqlite::params![offer.token,id.as_str()])?;
+    if changed != 1 {
+        return Err(Error::Conflict("source reservation already bound".into()));
+    }
+    Ok(tx.commit()?)
+}
+
+fn lock_file(path: &Path) -> Result<File> {
+    crate::service::create_state(path.parent().unwrap())?;
+    Ok(File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?)
+}
+
+fn pin_file(cache: &Path, id: &SnapshotId) -> Result<File> {
+    if !is_digest(id.as_str()) {
+        return Err(Error::Invalid("invalid snapshot reservation".into()));
+    }
+    lock_file(&cache.join("pins").join(id.as_str()))
+}
+
+// Readers keep the same inode from the source offer until the consuming job has taken over.
+pub(super) fn pin(root: &Path, id: &SnapshotId) -> Result<File> {
+    let file = pin_file(&root.join("code-cache"), id)?;
+    file.lock_shared()?;
+    match File::open(root.join("code-cache/snapshots").join(id.as_str())) {
+        Ok(dir) => dir.set_modified(SystemTime::now())?,
+        Err(e) if e.kind() == ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    Ok(file)
+}
+
+pub(super) fn transfer(root: &Path) -> Result<File> {
+    let f = lock_file(&root.join("code-cache/transfers.lock"))?;
+    f.lock_shared()?;
+    Ok(f)
+}
+
+fn exclusive(file: &File) -> Result<bool> {
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+fn entries(path: &Path) -> Result<Vec<fs::DirEntry>> {
+    match fs::read_dir(path) {
+        Ok(iter) => Ok(iter.collect::<std::io::Result<_>>()?),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Victim {
+    Snapshot(SnapshotId),
+    Object(PathBuf),
+}
+
+struct Inventory {
+    ordered: Vec<(SystemTime, Victim)>,
+    references: BTreeMap<String, usize>,
+}
+
+// A transfer drops its shared gate only to request reclamation. Keep the known
+// manifest objects reserved across that gap, also when a different collector wins.
+pub(super) fn demand<'a>(
+    root: &Path,
+    hashes: impl Iterator<Item = &'a String>,
+) -> Result<tempfile::NamedTempFile> {
+    let dir = root.join("code-cache/demands");
+    crate::service::create_state(&dir)?;
+    let f = tempfile::Builder::new()
+        .prefix("objects-")
+        .tempfile_in(dir)?;
+    f.as_file().lock_shared()?;
+    serde_json::to_writer(f.as_file(), &hashes.collect::<BTreeSet<_>>())?;
+    Ok(f)
+}
+
+fn inventory(cache: &Path) -> Result<Inventory> {
+    let mut order = Vec::new();
+    let mut references = BTreeMap::new();
+    for entry in entries(&cache.join("demands"))? {
+        if entry.file_type()?.is_file()
+            && entry
+                .file_name()
+                .to_str()
+                .is_some_and(|s| s.starts_with("objects-"))
+        {
+            let f = match File::open(entry.path()) {
+                Ok(f) => f,
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            };
+            if exclusive(&f)? {
+                match fs::remove_file(entry.path()) {
+                    Ok(()) => (),
+                    Err(e) if e.kind() == ErrorKind::NotFound => (),
+                    Err(e) => return Err(e.into()),
+                }
+            } else {
+                for hash in serde_json::from_reader::<_, BTreeSet<String>>(f)? {
+                    *references.entry(hash).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+
+    for entry in entries(&cache.join("snapshots"))? {
+        let name = entry.file_name();
+        let Some(key) = name.to_str().filter(|s| is_digest(s)) else {
+            continue;
+        };
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let id = SnapshotId::try_from(key.to_owned())?;
+        for hash in source_cache::contents(&entry.path(), &id)? {
+            *references.entry(hash).or_insert(0) += 1;
+        }
+        order.push((entry.metadata()?.modified()?, Victim::Snapshot(id)));
+    }
+    for kind in ["objects", "executables"] {
+        for entry in entries(&cache.join(kind))? {
+            let name = entry.file_name();
+            if name
+                .to_str()
+                .is_some_and(|s| is_digest(s) && !references.contains_key(s))
+                && entry.file_type()?.is_file()
+            {
+                order.push((entry.metadata()?.modified()?, Victim::Object(entry.path())));
+            }
+        }
+    }
+    order.sort_unstable();
+    Ok(Inventory {
+        ordered: order,
+        references,
+    })
+}
+
+fn unlink_unshared(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() && m.nlink() == 1 => {
+            fs::remove_file(path)?;
+            File::open(path.parent().unwrap())?.sync_all()?;
+            Ok(true)
+        }
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub(super) fn reclaim(root: &Path, db: &Connection, needed: u64) -> Result<u64> {
+    reclaim_with(root, db, needed, || sandbox::free_bytes(root))
+}
+
+pub(super) fn reclaim_with(
+    root: &Path,
+    db: &Connection,
+    needed: u64,
+    mut space: impl FnMut() -> Result<u64>,
+) -> Result<u64> {
+    let mut free = space()?;
+    let cache = root.join("code-cache");
+    if free >= needed || !cache.is_dir() {
+        return Ok(free);
+    }
+    // A transfer can reference verified objects before its tree exists. Other transfers
+    // proceed concurrently. Reclamation retries later if one still owns this lock.
+    let gate = lock_file(&cache.join("transfers.lock"))?;
+    if !exclusive(&gate)? {
+        return Ok(free);
+    }
+    // A killed publisher may have left private staging files. The exclusive gate
+    // proves that no producer can still be writing these names.
+    for (subdir, prefix, dirs) in [
+        ("objects", "pending-source-", false),
+        ("executables", "pending-source-", false),
+        ("snapshots", "receiving-", true),
+    ] {
+        let parent = cache.join(subdir);
+        for entry in entries(&parent)? {
+            if !entry
+                .file_name()
+                .to_str()
+                .is_some_and(|s| s.starts_with(prefix))
+            {
+                continue;
+            }
+            let ty = entry.file_type()?;
+            if dirs && ty.is_dir() {
+                fs::remove_dir_all(entry.path())?;
+            } else if !dirs && ty.is_file() {
+                fs::remove_file(entry.path())?;
+            } else {
+                continue;
+            }
+            File::open(&parent)?.sync_all()?;
+            free = space()?;
+            if free >= needed {
+                return Ok(free);
+            }
+        }
+    }
+    let retired = cache.join("retired");
+    for old in entries(&retired)? {
+        if old.file_type()?.is_dir() && old.file_name().to_str().is_some_and(is_digest) {
+            fs::remove_dir_all(old.path())?;
+            File::open(&retired)?.sync_all()?;
+            free = space()?;
+            if free >= needed {
+                return Ok(free);
+            }
+        }
+    }
+    let Inventory {
+        ordered: order,
+        references: mut refs,
+    } = inventory(&cache)?;
+    for (last_used, victim) in order {
+        if free >= needed {
+            break;
+        }
+        match victim {
+            Victim::Object(path) => {
+                if unlink_unshared(&path)? {
+                    free = space()?;
+                }
+            }
+            Victim::Snapshot(id) => {
+                let dir = cache.join("snapshots").join(id.as_str());
+                let lock = pin_file(&cache, &id)?;
+                if !exclusive(&lock)? || dir.metadata()?.modified()? != last_used {
+                    continue;
+                }
+                let active:bool=db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM cache_reservations WHERE snapshot=?1) OR EXISTS(SELECT 1 FROM jobs WHERE phase!='released' AND leader IS NULL AND json_extract(grant,'$.snapshot_id')=?1)",
+                    [id.as_str()],|r|r.get(0))?;
+                if active {
+                    continue;
+                }
+                let contents = source_cache::contents(&dir, &id)?;
+                crate::service::create_state(&retired)?;
+                let trash = retired.join(id.as_str());
+                fs::rename(&dir, &trash)?;
+                File::open(dir.parent().unwrap())?.sync_all()?;
+                File::open(&retired)?.sync_all()?;
+                fs::remove_dir_all(trash)?;
+                File::open(&retired)?.sync_all()?;
+                free = space()?;
+                for hash in contents {
+                    let count = refs.get_mut(&hash).expect("inventoried snapshot member");
+                    *count -= 1;
+                    if *count == 0 {
+                        for kind in ["executables", "objects"] {
+                            if free < needed && unlink_unshared(&cache.join(kind).join(&hash))? {
+                                free = space()?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(free)
+}
+
+pub(super) fn require_for_transfer(root: &Path, needed: u64) -> Result<()> {
+    if sandbox::free_bytes(root)? < needed
+        && reclaim(root, &agent::database(root)?, needed)? < needed
+    {
+        return Err(Error::Conflict("disk_reserve".into()));
+    }
+    Ok(())
+}

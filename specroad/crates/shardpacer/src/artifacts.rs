@@ -117,7 +117,13 @@ impl Objects {
         permissions: Option<std::fs::Permissions>,
     ) -> Result<()> {
         let final_path = self.path(&object.sha256)?;
-        let mut tmp = NamedTempFile::new_in(&self.directory)?;
+        let mut tmp = if permissions.is_some() {
+            tempfile::Builder::new()
+                .prefix("pending-source-")
+                .tempfile_in(&self.directory)?
+        } else {
+            NamedTempFile::new_in(&self.directory)?
+        };
         let mut hasher = Sha256::new();
         let mut reader = source.take(object.length);
         let progress = (object.length > 0).then(|| self.streams.observe(&object.sha256));

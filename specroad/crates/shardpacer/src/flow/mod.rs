@@ -288,10 +288,15 @@ impl Engine {
             )));
         }
         let hosts = self.runners.list()?;
-        let slots: Vec<_> = hosts
+        let mut slots: Vec<_> = hosts
             .into_iter()
-            .filter(|h| h.status == "ready" && h.free_slots > 0 && !q.delays.contains_key(&h.host))
+            .filter(|h| {
+                matches!(h.status.as_str(), "ready" | "disk_reserve")
+                    && h.occupied < h.slots
+                    && !q.delays.contains_key(&h.host)
+            })
             .collect();
+        slots.sort_by_key(|host| host.status == "disk_reserve");
         let mut free = None;
         for host in slots {
             let live: u32 = q.busy.iter().filter(|(h, _)| h == &host.host).count() as u32;
@@ -367,7 +372,30 @@ impl Engine {
         match task {
             Task::Discover(id, w) => {
                 let response = self.discover(&slot, id, &w);
-                let _ = w.reply.send(response);
+                if matches!(&response,Err(Error::Conflict(reason)) if reason=="disk_reserve" || reason=="conflict: disk_reserve")
+                {
+                    let mut q = self.queue.lock().unwrap();
+                    if !q.stopped {
+                        let priority = w.query.priority;
+                        match self.store.write(move |db| {
+                            db.execute(
+                                "INSERT INTO collection_queue VALUES(?,?)",
+                                params![id, priority],
+                            )?;
+                            Ok(())
+                        }) {
+                            Ok(()) => {
+                                q.waiting.insert(id, w);
+                                retry = true;
+                            }
+                            Err(e) => {
+                                let _ = w.reply.send(Err(e));
+                            }
+                        }
+                    }
+                } else {
+                    let _ = w.reply.send(response);
+                }
             }
             Task::Run {
                 batch,
@@ -448,10 +476,10 @@ impl Engine {
         let result = (|| -> Result<Reply> {
             let source = self.remember_source(snapshot::capture(&self.root, &q.repo, &q.revision)?);
             let snapshot = &source.snapshot;
-            let checkout = self.runners.prepare(&slot.0, snapshot, &self.root)?;
+            let reserved = self.runners.reserve_source(&slot.0, snapshot, &self.root)?;
             let python = PathBuf::from(&q.environment);
             let job = Job {
-                checkout,
+                checkout: reserved.path.clone(),
                 python: python.clone(),
             };
             let result = self.runners.collect(
@@ -461,6 +489,7 @@ impl Engine {
                 snapshot.id.clone(),
                 q.selection.clone().unwrap_or_default(),
             )?;
+            drop(reserved);
             let col = match result {
                 Collected::Failed(e) => {
                     return Ok(Reply::CollectionFailed {
@@ -533,9 +562,9 @@ impl Engine {
         purpose: Purpose,
     ) -> Result<()> {
         let source = self.verified_source(&program.snapshot)?;
-        let checkout = self
+        let reserved = self
             .runners
-            .prepare(&slot.0, &source.snapshot, &self.root)?;
+            .reserve_source(&slot.0, &source.snapshot, &self.root)?;
         let adapter = crate::pytest::execution::AssignedPytest {
             items: data,
             batch: self.store.batch(batch)?,
@@ -545,7 +574,7 @@ impl Engine {
             slot,
             clock: &self.clock,
             generation: self.store.focus()?.generation,
-            checkout,
+            checkout: reserved.path.clone(),
             runners: &self.runners,
             manifest: &source.identity,
         };

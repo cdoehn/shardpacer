@@ -1,5 +1,6 @@
 use crate::store::RunnerReceipt;
 mod optional;
+mod reservation;
 use super::{AgentReply, HostStatus, Job, Operation, Registration};
 use crate::clock::{Clock, Stamp};
 use crate::domain::{AttemptId, HostId, Start, digest};
@@ -18,6 +19,8 @@ CREATE TABLE IF NOT EXISTS runner_hosts(host TEXT PRIMARY KEY, registration TEXT
     mode TEXT NOT NULL,reason TEXT);
 CREATE TABLE IF NOT EXISTS runner_bookings(attempt TEXT PRIMARY KEY,host TEXT NOT NULL,slot TEXT NOT NULL,
     occupancy TEXT NOT NULL UNIQUE, job TEXT NOT NULL, active INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS runner_source_offers(token TEXT PRIMARY KEY,host TEXT NOT NULL,snapshot TEXT NOT NULL,releasing INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS outstanding_source_offers ON runner_source_offers(host,releasing);
 CREATE TABLE IF NOT EXISTS runner_waits(attempt TEXT PRIMARY KEY,reason TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS runner_active_slot ON runner_bookings(host,slot) WHERE active=1;";
 
@@ -104,6 +107,17 @@ struct Channel {
     mux: Arc<tempfile::TempDir>,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
+}
+pub(crate) struct PreparedSource {
+    pub path: PathBuf,
+    channel: Channel,
+    offer: reservation::Offer,
+}
+
+impl Drop for PreparedSource {
+    fn drop(&mut self) {
+        self.offer.release(&mut self.channel);
+    }
 }
 impl Drop for Channel {
     fn drop(&mut self) {
@@ -274,6 +288,15 @@ impl Runners {
     pub fn new(state: &Path, store: Store) -> Result<Self> {
         let pins = state.join("host-keys");
         crate::service::create_state(&pins)?;
+        // A new controller holds the service lock. In-flight durable bookings still
+        // protect their snapshot when pending releases are selected for replay.
+        store.write(|db| {
+            db.execute(
+                "UPDATE runner_source_offers SET releasing=1 WHERE releasing=0",
+                [],
+            )?;
+            Ok(())
+        })?;
         Ok(Self {
             store,
             pins,
@@ -305,15 +328,26 @@ impl Runners {
         source: &crate::snapshot::Snapshot,
         root: &Path,
     ) -> Result<PathBuf> {
+        Ok(self.reserve_source(host, source, root)?.path.clone())
+    }
+
+    pub(crate) fn reserve_source(
+        &self,
+        host: &HostId,
+        source: &crate::snapshot::Snapshot,
+        root: &Path,
+    ) -> Result<PreparedSource> {
         let (_, mut channel) = self.channel(host, true)?;
         let dir = root.join(source.id.as_str());
         let mut raw = std::fs::File::open(dir.join("manifest"))?;
         let mut bytes = std::fs::File::open(dir.join("bytes"))?;
+        let mut lease = reservation::Offer::new(&self.store, host, &source.id)?;
         let offer = Operation::Source {
             snapshot: source.id.clone(),
             metadata_length: raw.metadata()?.len(),
             length: bytes.metadata()?.len(),
             incremental: true,
+            reservation: Some(lease.message.clone()),
         };
         let mut reply = channel.exchange(&offer)?;
         if matches!(reply, AgentReply::SendManifest) {
@@ -335,11 +369,36 @@ impl Runners {
                 .ok_or_else(|| Error::Conflict("snapshot transfer interrupted".into()))?;
         }
         match reply {
-            AgentReply::Source { path } => Ok(path),
-            AgentReply::Failure { message } => Err(Error::Conflict(message)),
+            AgentReply::Source { path, reservation } => {
+                lease.acknowledged(reservation.as_deref())?;
+                Ok(PreparedSource {
+                    path,
+                    channel,
+                    offer: lease,
+                })
+            }
+            AgentReply::Failure { message } => {
+                if message == "conflict: disk_reserve" {
+                    self.disk_status(host, false)?;
+                }
+                Err(Error::Conflict(message))
+            }
             _ => Err(Error::Conflict("invalid snapshot response".into())),
         }
     }
+
+    fn disk_status(&self, host: &HostId, available: bool) -> Result<()> {
+        let host = host.as_str().to_owned();
+        self.store.write(move|db|{
+            if available {
+                db.execute("UPDATE runner_hosts SET mode='ready',reason=NULL WHERE host=? AND mode='disk_reserve'",[host])?;
+            } else {
+                db.execute("UPDATE runner_hosts SET mode='disk_reserve',reason='disk_reserve' WHERE host=? AND mode='ready'",[host])?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn collect(
         &self,
         host: &HostId,
@@ -358,7 +417,16 @@ impl Runners {
             slots: reg.slots,
         };
         match channel.exchange(&op)? {
-            AgentReply::Collected(c) => Ok(*c),
+            AgentReply::Collected(c) => {
+                if self.config(host)?.1 == "disk_reserve" {
+                    self.disk_status(host, true)?;
+                }
+                Ok(*c)
+            }
+            AgentReply::Failure { message } if message == "conflict: disk_reserve" => {
+                self.disk_status(host, false)?;
+                Err(Error::Conflict("disk_reserve".into()))
+            }
             AgentReply::Failure { message } => Err(Error::Conflict(message)),
             _ => Err(Error::Conflict("invalid collection response".into())),
         }
@@ -705,15 +773,16 @@ impl Runners {
                 &path,
                 &Operation::Disk {
                     reserve: reg.min_free_bytes,
+                    release: reservation::pending(&self.store, &grant.host_id)?,
                 },
                 |r, _| Ok(r),
             )?;
             if !matches!(disk,AgentReply::Disk{free_bytes} if free_bytes>=reg.min_free_bytes) {
-                self.recorded(&grant.host_id, "disk_reserve", Some("disk_reserve".into()))?;
+                self.disk_status(&grant.host_id, false)?;
                 return Err(Error::Conflict("disk_reserve".into()));
             }
             if mode == "disk_reserve" {
-                self.recorded(&grant.host_id, "ready", None)?;
+                self.disk_status(&grant.host_id, true)?;
             }
             self.store.record_grants(
                 grants.clone(),

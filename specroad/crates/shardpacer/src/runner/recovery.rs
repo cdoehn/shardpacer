@@ -172,6 +172,9 @@ pub fn clean_acknowledged(root: &Path, db: &mut Connection, reserve: u64) -> Res
             }
         }
     }
+    if free < reserve {
+        return super::cache_space::reclaim(root, db, reserve);
+    }
     Ok(free)
 }
 pub fn synced_removal(root: &Path, grant: &AttemptKey) -> Result<()> {

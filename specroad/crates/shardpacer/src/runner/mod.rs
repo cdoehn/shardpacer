@@ -1,6 +1,7 @@
 //! Runner control travels over an authenticated OpenSSH connection.
 pub mod agent;
 pub mod boundary;
+mod cache_space;
 mod control;
 mod discovery;
 pub mod recovery;
@@ -23,6 +24,13 @@ pub struct Job {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SourceReservation {
+    pub token: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Operation {
     Check,
@@ -32,6 +40,11 @@ pub enum Operation {
         length: u64,
         #[serde(default)]
         incremental: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reservation: Option<SourceReservation>,
+    },
+    ReleaseSource {
+        token: String,
     },
     Collect {
         job: Job,
@@ -49,6 +62,8 @@ pub enum Operation {
     },
     Disk {
         reserve: u64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        release: Vec<String>,
     },
     Fence {
         grant: Box<Start>,
@@ -108,6 +123,11 @@ pub enum AgentReply {
     },
     Source {
         path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reservation: Option<String>,
+    },
+    SourceReleased {
+        token: String,
     },
     Collected(Box<crate::pytest::Collected>),
     Capacity {
