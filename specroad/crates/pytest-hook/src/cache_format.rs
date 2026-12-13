@@ -12,9 +12,17 @@ pub fn source_path(path: &Path) -> Option<&Path> {
     .then_some(relative)
 }
 
-pub fn entry(root: &Path, profile: &str, relative: &Path) -> PathBuf {
+pub fn entry_name(relative: &Path) -> String {
     let file = Sha256::digest(relative.as_os_str().as_encoded_bytes());
-    root.join(profile).join(format!("{file:x}.pyc"))
+    format!("{file:x}.pyc")
+}
+
+pub fn entry(root: &Path, profile: &str, relative: &Path) -> PathBuf {
+    root.join(profile).join(entry_name(relative))
+}
+
+pub fn checked_hash_bytecode(pyc: &[u8]) -> bool {
+    pyc.len() > 16 && pyc[4..8] == 3u32.to_le_bytes()
 }
 
 pub fn seal(profile: &str, relative: &Path, pyc: &[u8]) -> [u8; 32] {
@@ -30,6 +38,5 @@ pub fn seal(profile: &str, relative: &Path, pyc: &[u8]) -> [u8; 32] {
 
 pub fn verified<'a>(profile: &str, relative: &Path, file: &'a [u8]) -> Option<&'a [u8]> {
     let (pyc, signature) = file.split_at_checked(file.len().checked_sub(32)?)?;
-    (pyc.len() > 16 && pyc[4..8] == 3u32.to_le_bytes() && seal(profile, relative, pyc) == signature)
-        .then_some(pyc)
+    (checked_hash_bytecode(pyc) && seal(profile, relative, pyc) == signature).then_some(pyc)
 }

@@ -181,12 +181,8 @@ pub(super) fn compile(config: &Bound<'_, PyAny>) -> PyResult<i32> {
         }
         let hash = util.call_method1("source_hash", (path.call_method0("read_bytes")?,))?;
         let pyc = pack.call1((code, hash, true))?;
-        let name = format!(
-            "{:x}.pyc",
-            Sha256::digest(rel.as_os_str().as_encoded_bytes())
-        );
         std::fs::write(
-            Path::new("/artifacts").join(name),
+            Path::new("/artifacts").join(cache_format::entry_name(rel)),
             pyc.extract::<Vec<u8>>()?,
         )?;
     }

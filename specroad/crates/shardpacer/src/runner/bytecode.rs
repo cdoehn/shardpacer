@@ -70,17 +70,15 @@ impl<'a> Cache<'a> {
             id INTEGER PRIMARY KEY CHECK(id=1), hits INTEGER NOT NULL,
             misses INTEGER NOT NULL, recompilations INTEGER NOT NULL)",
         )?;
-        let hits = imports.iter().filter(|e| e.hit).count();
-        let compiled = imports.iter().filter(|e| e.compiled).count();
-        db.execute(
-            "INSERT INTO snapshot_bytecode_stats VALUES(1,?1,?2,?3)
-            ON CONFLICT(id) DO UPDATE SET hits=hits+excluded.hits,
-            misses=misses+excluded.misses,recompilations=recompilations+excluded.recompilations",
-            [hits as i64, (imports.len() - hits) as i64, compiled as i64],
-        )?;
         let mut groups = BTreeMap::<(&str, u8), BTreeMap<&Path, &Path>>::new();
         let mut rewrites = BTreeMap::<(&str, u8, bool), BTreeMap<&Path, &str>>::new();
+        let mut hits = 0i64;
+        let mut misses = 0i64;
+        let mut compiled = 0i64;
         for entry in imports {
+            hits += i64::from(entry.hit);
+            misses += i64::from(!entry.hit);
+            compiled += i64::from(entry.compiled);
             let Some(source) = cache_format::source_path(&entry.source) else {
                 continue;
             };
@@ -127,6 +125,12 @@ impl<'a> Cache<'a> {
                 .or_default()
                 .insert(source, pyc);
         }
+        db.execute(
+            "INSERT INTO snapshot_bytecode_stats VALUES(1,?1,?2,?3)
+            ON CONFLICT(id) DO UPDATE SET hits=hits+excluded.hits,
+            misses=misses+excluded.misses,recompilations=recompilations+excluded.recompilations",
+            [hits, misses, compiled],
+        )?;
         for ((profile, optimize), files) in groups {
             self.publish(area, python, profile, optimize, &files)?;
         }
@@ -202,10 +206,7 @@ impl<'a> Cache<'a> {
                 .status()?;
             if status.success() {
                 for source in files.keys() {
-                    let name = format!(
-                        "{}.pyc",
-                        crate::domain::digest(source.as_os_str().as_encoded_bytes())
-                    );
+                    let name = cache_format::entry_name(source);
                     self.publish_file(profile, source, &area.join("artifacts").join(name))?;
                 }
             }
@@ -219,7 +220,7 @@ impl<'a> Cache<'a> {
         let Ok(bytes) = fs::read(output) else {
             return Ok(());
         };
-        if bytes.len() <= 16 || bytes[4..8] != 3u32.to_le_bytes() {
+        if !cache_format::checked_hash_bytecode(&bytes) {
             return Ok(());
         }
         let path = cache_format::entry(&self.directory, profile, source);

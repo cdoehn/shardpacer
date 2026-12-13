@@ -121,6 +121,9 @@ fn separate_batches_reuse_only_imported_snapshot_bytecode() {
     )
     .unwrap();
     let reference = checked(Command::new(&python).args(["-c", "import json,pytest; print('normal_paths='+'|'.join((json.__cached__,pytest.__cached__)))"]).output().unwrap());
+    let root = f.registration.state.as_ref().unwrap();
+    let db = rusqlite::Connection::open(root.join("runner.sqlite3")).unwrap();
+    let mut measurements = Vec::new();
     for expected in ["observed_compiled", "observed_loaded"] {
         let id = complete(&f, &repo, &python, &[]);
         let records = rows(&f, &id);
@@ -130,20 +133,20 @@ fn separate_batches_reuse_only_imported_snapshot_bytecode() {
             delivery.contains(expected) && delivery.contains(reference.trim()),
             "{delivery}"
         );
+        // A bytecode hit measures an import. Reused SSH bytes measure source
+        // content, including files that Python never imported.
+        let counts: (i64,i64,i64,i64,i64) = db.query_row(
+            "SELECT hits,misses,recompilations,transferred,reused FROM snapshot_bytecode_stats CROSS JOIN source_cache_bytes",
+            [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
+        ).unwrap();
+        measurements.push(counts);
     }
-    let root = f.registration.state.as_ref().unwrap();
-    let db = rusqlite::Connection::open(root.join("runner.sqlite3")).unwrap();
-    let totals: (usize, usize, usize) = db
-        .query_row(
-            "SELECT hits,misses,recompilations FROM snapshot_bytecode_stats",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
-    assert!(
-        totals.0 >= 1 && totals.1 >= 1 && totals.2 >= 1,
-        "{totals:?}"
-    );
+    let [cold, warm] = measurements.as_slice() else {
+        unreachable!()
+    };
+    assert!(cold.1 > 0 && cold.2 > 0 && cold.3 > 0, "{cold:?}");
+    assert!(warm.0 > cold.0 && warm.4 > cold.4, "{cold:?} -> {warm:?}");
+    assert_eq!(cold.3, warm.3, "warm batch transferred new source bytes");
     let snapshot = fs::read_dir(root.join("code-cache/snapshots"))
         .unwrap()
         .next()

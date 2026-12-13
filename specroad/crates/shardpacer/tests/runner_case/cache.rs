@@ -126,6 +126,10 @@ fn discovery_waits_for_disk_then_finishes_with_its_original_priority() {
     let repo = f.root.join("application");
     fs::create_dir(&repo).unwrap();
     fs::write(repo.join("test_disk.py"),"def test_private_disk():\n    from pathlib import Path\n    p = Path('large-output')\n    p.write_bytes(b'x' * (2**20))\n    assert p.stat().st_size == 2**20\n").unwrap();
+    // Two profile runs may share this user-state filesystem. Releasing another
+    // run's ballast would satisfy this run's reserve before its observation.
+    let disk_probe = fs::File::open(f.root.parent().unwrap()).unwrap();
+    disk_probe.lock().unwrap();
     let ballast = f.root.join("unrelated-disk-use");
     let file = fs::File::create(&ballast).unwrap();
     let size = (free_bytes(&f.root).unwrap() / 8).min(256 * 1024 * 1024);
