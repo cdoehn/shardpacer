@@ -34,6 +34,11 @@ pub struct Submission {
     pub groups: Vec<Vec<String>>,
     #[serde(default)]
     pub single_session: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::pytest::RetryPolicy::is_default"
+    )]
+    pub pytest_retry: crate::pytest::RetryPolicy,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Batch {
@@ -227,6 +232,17 @@ impl Store {
                 return Err(Error::Invalid("empty or incomplete selection".into()));
             }
             let members: HashSet<_> = upload.resolved.iter().collect();
+            if header
+                .pytest_retry
+                .excluded
+                .iter()
+                .any(|id| !members.contains(id))
+                || (header.pytest_retry.disabled && !header.pytest_retry.excluded.is_empty())
+            {
+                return Err(Error::Invalid(
+                    "invalid retry exclusion for the batch selection".into(),
+                ));
+            }
             if header
                 .groups
                 .iter()

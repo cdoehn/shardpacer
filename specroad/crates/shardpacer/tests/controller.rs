@@ -79,6 +79,7 @@ fn register(c: &Controller, priority: i64) -> Start {
         request_id: None,
         groups: vec![],
         single_session: false,
+        pytest_retry: Default::default(),
     };
     g.key.batch_id = service::submit_collected(
         &c.socket,
@@ -123,6 +124,20 @@ fn cli_recovers_attempt_result_and_original_artifact() {
         Reply::Error { .. }
     ));
     assert!(matches!(c.upload(&meta, b"wrong"), Reply::Error { .. }));
+    for restart in [false, true] {
+        if restart {
+            c.cli(&["server", "stop"]);
+            c.cli(&["server", "start"]);
+        }
+        let pending: Value =
+            serde_json::from_slice(&c.cli(&["attempt", "show", "attempt-one"])).unwrap();
+        assert_eq!(
+            pending["record"]["pending_delivery"],
+            serde_json::to_value(&delivery).unwrap()
+        );
+        assert!(pending["record"]["result"].is_null());
+        assert!(pending["record"]["ack"].is_null());
+    }
     assert!(matches!(c.upload(&meta,bytes),Reply::ArtifactStored(a) if a==meta));
     let Reply::Ack(ack) = c.call(Request::Result(delivery.clone())) else {
         panic!("missing ack")
@@ -141,6 +156,7 @@ fn cli_recovers_attempt_result_and_original_artifact() {
         serde_json::to_value(delivery).unwrap()
     );
     assert_eq!(record["record"]["ack"], serde_json::to_value(ack).unwrap());
+    assert!(record["record"].get("pending_delivery").is_none());
     for name in ["received", "ready", "grant_sent", "result_durable"] {
         assert!(record["record"][name]["nanos"].as_u64().unwrap() > 0);
     }
@@ -192,23 +208,35 @@ fn identity_follows_code_and_typed_parameters_across_submissions() {
 #[test]
 fn fragmented_coalesced_unknown_and_unterminated_frames() {
     let c = Controller::new();
-    let grant = register(&c, 0);
+    let mut grant = register(&c, 0);
+    grant.required.push("Prüfbericht".into());
     let mut full = vec![];
     protocol::write(&mut full, &Request::RequestStart(grant.clone())).unwrap();
-    let mut incomplete = UnixStream::connect(&c.socket).unwrap();
-    incomplete.write_all(&full[..full.len() - 1]).unwrap();
-    incomplete.shutdown(std::net::Shutdown::Write).unwrap();
-    assert!(
-        protocol::read::<Reply>(&mut BufReader::new(incomplete))
-            .unwrap()
-            .is_none()
-    );
-    assert!(matches!(
-        c.call(Request::AttemptShow {
-            attempt_id: grant.key.attempt_id.clone()
-        }),
-        Reply::Error { .. }
-    ));
+    let split = full
+        .windows(2)
+        .position(|bytes| bytes == "ü".as_bytes())
+        .unwrap()
+        + 1;
+    let absent = || {
+        matches!(
+            c.call(Request::AttemptShow {
+                attempt_id: grant.key.attempt_id.clone()
+            }),
+            Reply::Error { .. }
+        )
+    };
+    for end in [split, full.len() - 1] {
+        let mut incomplete = UnixStream::connect(&c.socket).unwrap();
+        incomplete.write_all(&full[..end]).unwrap();
+        assert!(absent());
+        incomplete.shutdown(std::net::Shutdown::Write).unwrap();
+        assert!(
+            protocol::read::<Reply>(&mut BufReader::new(incomplete))
+                .unwrap()
+                .is_none()
+        );
+        assert!(absent());
+    }
     let mut socket = UnixStream::connect(&c.socket).unwrap();
     let mut r = BufReader::new(socket.try_clone().unwrap());
     let mut bad: Value = serde_json::from_slice(&full).unwrap();
@@ -216,17 +244,12 @@ fn fragmented_coalesced_unknown_and_unterminated_frames() {
     writeln!(socket, "{bad}").unwrap();
     assert!(matches!(
         protocol::read(&mut r).unwrap(),
-        Some(Reply::Error { .. })
+        Some(Reply::Error { code: 2, message }) if message.contains("unsupported protocol version")
     ));
-    assert!(matches!(
-        c.call(Request::AttemptShow {
-            attempt_id: grant.key.attempt_id.clone()
-        }),
-        Reply::Error { .. }
-    ));
-    let half = full.len() / 2;
-    socket.write_all(&full[..half]).unwrap();
-    let mut packet = full[half..].to_vec();
+    assert!(absent());
+    socket.write_all(&full[..split]).unwrap();
+    assert!(absent());
+    let mut packet = full[split..].to_vec();
     protocol::write(&mut packet, &Request::Status).unwrap();
     socket.write_all(&packet).unwrap();
     assert!(matches!(protocol::read(&mut r).unwrap(),Some(Reply::Start(a)) if *a==grant));
@@ -234,6 +257,135 @@ fn fragmented_coalesced_unknown_and_unterminated_frames() {
         protocol::read(&mut r).unwrap(),
         Some(Reply::Status { running: true })
     ));
+    let reply = c.call(Request::RequestStart(grant.clone()));
+    assert!(matches!(reply, Reply::Start(actual) if *actual == grant));
+    let db = rusqlite::Connection::open(c.dir.path().join("shardpacer.sqlite3")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM attempts", [], |row| row
+            .get::<_, u64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn live_transfer_limit_backpressures_uploads_and_survives_restart() {
+    use std::time::{Duration, Instant};
+    let c = Controller::new();
+    let key = "transfer_concurrency_limit";
+    let limit = |args: &[&str]| {
+        serde_json::from_slice::<Value>(&c.cli(args)).unwrap()["values"][key]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(limit(&["config", "list"]), 4);
+    assert_eq!(limit(&["config", "set", key, "1"]), 1);
+    for args in [
+        ["config", "set", key, "0"],
+        ["config", "set", key, "-3"],
+        ["config", "set", "unrecognized", "2"],
+    ] {
+        assert_eq!(c.cmd(&args).status.code(), Some(2));
+    }
+    let start = |bytes: &[u8], send: usize| {
+        let mut socket = UnixStream::connect(&c.socket).unwrap();
+        let object = Artifact {
+            sha256: digest(bytes),
+            length: bytes.len() as u64,
+        };
+        protocol::write(&mut socket, &Request::ArtifactUpload(object)).unwrap();
+        socket.write_all(&bytes[..send]).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        socket
+    };
+    let first = start(b"unfinished", 1);
+    let end = Instant::now() + Duration::from_secs(8);
+    while std::fs::read_dir(c.dir.path().join("objects"))
+        .unwrap()
+        .next()
+        .is_none()
+    {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let waiting = |socket: &UnixStream| {
+        let mut fds = [rustix::event::PollFd::new(
+            socket,
+            rustix::event::PollFlags::IN,
+        )];
+        assert_eq!(
+            rustix::event::poll(
+                &mut fds,
+                Some(&rustix::time::Timespec {
+                    tv_sec: 0,
+                    tv_nsec: 150_000_000
+                })
+            )
+            .unwrap(),
+            0
+        );
+    };
+    let stored = |socket| {
+        matches!(
+            protocol::read(&mut BufReader::new(socket)).unwrap(),
+            Some(Reply::ArtifactStored(_))
+        )
+    };
+    let second = start(b"two", 3);
+    waiting(&second);
+    assert_eq!(limit(&["config", "set", key, "2"]), 2);
+    assert!(stored(second));
+    assert_eq!(limit(&["config", "set", key, "1"]), 1);
+    let third = start(b"three", 5);
+    waiting(&third);
+    first.shutdown(std::net::Shutdown::Write).unwrap();
+    assert!(matches!(
+        protocol::read(&mut BufReader::new(first)).unwrap(),
+        Some(Reply::Error { .. })
+    ));
+    assert!(stored(third));
+    c.cli(&["server", "stop"]);
+    c.cli(&["server", "start"]);
+    assert_eq!(limit(&["config", "get", key]), 1);
+}
+
+#[test]
+fn runner_reports_an_unknown_version_before_changing_state() {
+    use shardpacer::runner::{AgentReply, Operation};
+    use std::process::Stdio;
+    let state = tempfile::tempdir().unwrap();
+    let exchange = |bytes: &[u8]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_shardpacer"))
+            .arg("runner-agent")
+            .arg("--state")
+            .arg(state.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(bytes).unwrap();
+        let output = child.wait_with_output().unwrap();
+        protocol::read::<AgentReply>(&mut output.stdout.as_slice()).unwrap()
+    };
+    let mut frame = vec![];
+    protocol::write(&mut frame, &Operation::Drain).unwrap();
+    let mut unknown: Value = serde_json::from_slice(&frame).unwrap();
+    unknown["version"] = json!(2);
+    let response = exchange(format!("{unknown}\n").as_bytes());
+    assert!(
+        matches!(response, Some(AgentReply::Failure { message }) if message.contains("unsupported protocol version"))
+    );
+    assert!(exchange(&frame[..frame.len() - 1]).is_none());
+    assert!(!state.path().join("runner.sqlite3").exists());
+    assert!(exchange(&frame).is_some());
+    let db = rusqlite::Connection::open(state.path().join("runner.sqlite3")).unwrap();
+    assert!(
+        db.query_row("SELECT draining FROM settings", [], |row| row
+            .get::<_, bool>(0))
+            .unwrap()
+    );
 }
 #[test]
 fn clock_domains_and_measurement_qualities_survive_reopen() {

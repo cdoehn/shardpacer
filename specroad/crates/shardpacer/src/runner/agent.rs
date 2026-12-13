@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -29,7 +30,7 @@ pub(super) fn area(root: &Path, key: &AttemptKey) -> PathBuf {
     ))
 }
 
-fn file_artifact(path: &Path) -> Result<Artifact> {
+pub(super) fn file_artifact(path: &Path) -> Result<Artifact> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let length = std::io::copy(&mut file, &mut hasher)?;
@@ -196,24 +197,54 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             free_bytes: super::recovery::clean_acknowledged(root, &mut db, reserve)?,
         },
         Operation::Fetch { key, name } => {
-            let (_, result) = record(&db, &key)?;
-            let finish = result.ok_or_else(|| Error::Conflict("result_pending".into()))?;
-            let object = finish
-                .artifacts
-                .get(&name)
-                .ok_or_else(|| Error::Missing("artifact".into()))?;
-            let path = artifact_path(&area(root, &key), &name)?;
-            let mut file = File::open(path)?;
-            protocol::write(out, &AgentReply::Bytes(object.clone()))?;
-            std::io::copy(&mut file, out)?;
-            out.flush()?;
-            return Ok(());
+            let (file, object) = match open_artifact(root, &db, &key, &name) {
+                Ok(pair) => pair,
+                Err(e) => return failure(out, &e),
+            };
+            return stream_artifact(file, object, out);
         }
         Operation::Confirm { ack, occupancy } => {
             super::recovery::release(root, &mut db, &ack, &occupancy)?
         }
     };
     protocol::write(out, &response)
+}
+
+fn open_artifact(
+    root: &Path,
+    db: &Connection,
+    key: &AttemptKey,
+    name: &str,
+) -> Result<(File, Artifact)> {
+    let (_, result) = record(db, key)?;
+    let mut finish = result.ok_or_else(|| Error::Conflict("result_pending".into()))?;
+    let object = finish
+        .artifacts
+        .remove(name)
+        .ok_or_else(|| Error::Missing("artifact".into()))?;
+    let file = File::open(artifact_path(&area(root, key), name)?)?;
+    if file.metadata()?.len() != object.length {
+        return Err(Error::Conflict("runner artifact length changed".into()));
+    }
+    Ok((file, object))
+}
+
+fn stream_artifact(file: impl Read, object: Artifact, out: &mut impl Write) -> Result<()> {
+    let length = object.length;
+    protocol::write(out, &AgentReply::Bytes(object))?;
+    if std::io::copy(&mut file.take(length), out)? != length {
+        return Err(Error::Io(std::io::ErrorKind::UnexpectedEof.into()));
+    }
+    Ok(out.flush()?)
+}
+
+fn failure(out: &mut impl Write, e: &Error) -> Result<()> {
+    protocol::write(
+        out,
+        &AgentReply::Failure {
+            message: e.to_string(),
+        },
+    )
 }
 
 fn artifact_path(area: &Path, name: &str) -> Result<PathBuf> {
@@ -420,11 +451,11 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         let lease = OpenOptions::new()
             .create_new(true)
             .write(true)
-            .open(dir.join("supervisor.lock"))?;
+            .open(dir.join("execution.lock"))?;
         lease.lock()?;
         Ok(lease)
     })();
-    let _lease = match setup {
+    let lease = match setup {
         Ok(file) => file,
         Err(e) => {
             for item in &grants {
@@ -451,6 +482,11 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         let source = dir.join("source");
         prepare_source(&job.checkout, &source, &grant.identity)?;
         let mut cmd = sandbox::command(&dir, &source)?;
+        // Bubblewrap keeps this same open-file description in its namespace supervisor.
+        // A reconnect can acquire the lock only after both supervisors have let it go.
+        let namespace_lease = lease.try_clone()?;
+        cmd.arg("--sync-fd")
+            .arg(namespace_lease.as_raw_fd().to_string());
         crate::pytest::mount_environment(&mut cmd, &dir, &job.python)?;
         if let Some(gate) = &gate {
             gate.mount(&mut cmd);
@@ -497,11 +533,14 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             .args(selectors);
         let listener = super::control::AbortListener::bind(&dir)?;
         let start = Instant::now();
+        rustix::io::fcntl_setfd(&namespace_lease, rustix::io::FdFlags::empty())
+            .map_err(std::io::Error::from)?;
         let child = cmd
             .stdin(Stdio::null())
             .stdout(File::create(dir.join("stdout"))?)
             .stderr(File::create(dir.join("stderr"))?)
             .spawn()?;
+        drop(namespace_lease);
         let status = listener.wait(child, super::control::reason(&db, &grant.key)?.is_some())?;
         let aborted = super::control::reason(&db, &grant.key)?;
         if aborted.is_none() && fs::read(&marker)? != b"entered" {
@@ -707,15 +746,16 @@ fn receive_source(
 pub fn serve(root: &Path) -> Result<()> {
     let mut input = BufReader::new(std::io::stdin().lock());
     let mut out = std::io::stdout().lock();
-    while let Some(op) = protocol::read(&mut input)? {
+    loop {
+        let op = match protocol::read(&mut input) {
+            Ok(Some(op)) => op,
+            Ok(None) => return Ok(()),
+            Err(e @ (Error::Invalid(_) | Error::Json(_))) => return failure(&mut out, &e),
+            Err(e) => return Err(e),
+        };
         if let Operation::Boundaries { leader } = op {
             if let Err(e) = super::boundary::drive(root, &leader, &mut input, &mut out) {
-                protocol::write(
-                    &mut out,
-                    &AgentReply::Failure {
-                        message: e.to_string(),
-                    },
-                )?;
+                failure(&mut out, &e)?;
             }
             return Ok(());
         }
@@ -733,31 +773,48 @@ pub fn serve(root: &Path) -> Result<()> {
                 &mut input,
                 &mut out,
             ) {
-                protocol::write(
-                    &mut out,
-                    &AgentReply::Failure {
-                        message: e.to_string(),
-                    },
-                )?;
+                failure(&mut out, &e)?;
                 return Ok(());
             }
             continue;
         }
+        let binary_response = matches!(op, Operation::Fetch { .. });
         if let Err(e) = dispatch(root, op, &mut out) {
-            protocol::write(
-                &mut out,
-                &AgentReply::Failure {
-                    message: e.to_string(),
-                },
-            )?;
+            if binary_response {
+                // A short binary payload ends the channel at EOF. JSON would be read as payload.
+                return Err(e);
+            }
+            failure(&mut out, &e)?;
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn binary_transfer_obeys_its_header_when_the_file_changes_during_read() {
+        let content = b"abc";
+        let meta = Artifact {
+            sha256: digest(content),
+            length: 3,
+        };
+        for (input, delivered, complete) in [
+            (&b"ab"[..], &b"ab"[..], false),
+            (&b"abc"[..], &b"abc"[..], true),
+            (&b"abcde"[..], &b"abc"[..], true),
+        ] {
+            let mut wire = vec![];
+            let result = stream_artifact(input, meta.clone(), &mut wire);
+            assert_eq!(result.is_ok(), complete);
+            let mut wire = wire.as_slice();
+            assert!(
+                matches!(protocol::read(&mut wire).unwrap(), Some(AgentReply::Bytes(header)) if header == meta)
+            );
+            assert_eq!(wire, delivered);
+        }
+    }
+
     #[test]
     fn actual_enospc_keeps_attempt_and_phase_until_matching_acknowledgement() {
         let temp = tempfile::tempdir().unwrap();

@@ -102,6 +102,7 @@ fn fixture(socket: &Path) -> (Start, Finish, Vec<u8>) {
         request_id: None,
         groups: vec![],
         single_session: false,
+        pytest_retry: Default::default(),
     };
     start.key.batch_id = crate::service::submit_collected(
         socket,
@@ -232,9 +233,21 @@ fn recovers_at_both_sides_of_commit_without_duplicate_results() {
             assert_eq!(observed.result_durable, verified.result_durable);
             assert_eq!(observed.ack, verified.ack);
         }
+        let mut changed_file = finish.clone();
+        changed_file.artifacts.get_mut("report").unwrap().sha256 = digest(b"never uploaded");
+        let mut changed_outcome = finish.clone();
+        changed_outcome.outcome = Outcome::Failed;
+        for changed in [changed_file, changed_outcome] {
+            let reply = request(&socket, &Request::Result(changed)).unwrap();
+            assert!(
+                matches!(&reply, Reply::Error { code: 2, message } if message == "conflict: different content for completed attempt"),
+                "unexpected response to conflicting replay: {reply:?}"
+            );
+        }
         assert!(
             matches!(request(&socket,&Request::Result(finish.clone())).unwrap(),Reply::Ack(a) if a==ack)
         );
+        assert_eq!(get().result.as_ref(), Some(&finish));
         assert_eq!(counts(&db), vec![1; 4]);
         let destination = root.join("received");
         crate::service::download(&socket, digest(&bytes), &destination).unwrap();

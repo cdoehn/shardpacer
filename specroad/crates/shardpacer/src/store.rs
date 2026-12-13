@@ -18,12 +18,15 @@ pub struct Store {
     objects: Objects,
     clock: Clock,
     ingress: std::sync::Arc<std::sync::atomic::AtomicI64>,
+    pub(crate) transfers: std::sync::Arc<crate::transfer::Transfers>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AttemptRecord {
     pub start: Start,
     pub result: Option<Finish>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_delivery: Option<Finish>,
     pub ack: Option<Ack>,
     pub received: Stamp,
     pub ready: Stamp,
@@ -47,6 +50,7 @@ CREATE TABLE IF NOT EXISTS artifact_refs(
     PRIMARY KEY(attempt_id,name)
 );
 CREATE TABLE IF NOT EXISTS timings(attempt_id TEXT PRIMARY KEY REFERENCES results,runtime TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pending_deliveries(attempt_id TEXT PRIMARY KEY REFERENCES attempts,delivery TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS winners(batch_id TEXT NOT NULL,test_id TEXT NOT NULL,attempt_id TEXT NOT NULL REFERENCES results,PRIMARY KEY(batch_id,test_id));
 ";
 pub(crate) fn json<T: Serialize>(v: &T) -> Result<String> {
@@ -66,6 +70,7 @@ impl Store {
         tx.execute_batch(crate::flow::SCHEMA)?;
         tx.execute_batch(crate::runner::transport::SCHEMA)?;
         let last_sequence = crate::batch::upgrade(&tx)?;
+        let transfers = crate::transfer::Transfers::load(&tx)?;
         tx.commit()?;
         let objects = Objects::open(root)?;
         let (writer, jobs) = mpsc::channel::<Job>();
@@ -83,6 +88,7 @@ impl Store {
             objects,
             clock: Clock::linux()?,
             ingress: std::sync::Arc::new(std::sync::atomic::AtomicI64::new(last_sequence)),
+            transfers: std::sync::Arc::new(transfers),
         })
     }
     pub(crate) fn next_sequence(&self) -> i64 {
@@ -153,7 +159,18 @@ impl Store {
             let tx=db.transaction()?;
             let first=&grants[0];
             if let Some(unit)=unit {
-                let items:String=tx.query_row("SELECT items FROM prepared_units WHERE batch_id=? AND unit_no=? AND state='dispatching'",params![first.key.batch_id.as_str(),unit],|r|r.get(0))?;
+                let (items, is_retry): (String, bool) = tx.query_row("SELECT u.items, t.unit_no IS NOT NULL FROM prepared_units u LEFT JOIN pytest_retries t USING(batch_id,unit_no) WHERE u.batch_id=? AND u.unit_no=? AND u.state='dispatching'",params![first.key.batch_id.as_str(),unit],|r|Ok((r.get(0)?,r.get(1)?)))?;
+                if grants.iter().any(|grant| (grant.purpose == Purpose::Retry) != is_retry) {
+                    return Err(Error::Conflict("unexpected purpose for execution unit".into()));
+                }
+                if is_retry {
+                    let mut settled = tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM winners WHERE batch_id=?1 AND test_id=?2) OR EXISTS(SELECT 1 FROM batch_omissions WHERE batch_id=?1 AND selector=?3)")?;
+                    for grant in &grants {
+                        if settled.query_row(params![grant.key.batch_id.as_str(),grant.key.test_id.as_str(),grant.selector],|r|r.get::<_,bool>(0))? {
+                            return Err(Error::Conflict("replacement already settled".into()));
+                        }
+                    }
+                }
                 let expected:Vec<crate::pytest::Item>=serde_json::from_str(&items)?;
                 if !expected.iter().map(|i|Some(i.nodeid.as_str())).eq(grants.iter().map(|g|g.selector.as_deref())) {
                     return Err(Error::Conflict("start differs from bound execution unit".into()));
@@ -224,8 +241,9 @@ impl Store {
     pub fn attempt(&self, id: &AttemptId) -> Result<AttemptRecord> {
         let conn = self.read()?;
         let select =
-            "SELECT a.start, a.received, a.ready, a.grant_sent, r.delivery, r.binding, r.durable
-                      FROM attempts a LEFT JOIN results r USING(attempt_id) WHERE a.attempt_id=?";
+            "SELECT a.start, a.received, a.ready, a.grant_sent, r.delivery, r.binding, r.durable, p.delivery
+             FROM attempts a LEFT JOIN results r USING(attempt_id)
+             LEFT JOIN pending_deliveries p USING(attempt_id) WHERE a.attempt_id=?";
         let row = conn
             .query_row(select, [id.as_str()], |row| {
                 Ok((
@@ -236,11 +254,12 @@ impl Store {
                     row.get::<_, Option<String>>(4)?,
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, Option<String>>(6)?,
+                    row.get::<_, Option<String>>(7)?,
                 ))
             })
             .optional()?
             .ok_or_else(|| Error::Missing("attempt".into()))?;
-        let (start, received, ready, sent, delivery, binding, durable) = row;
+        let (start, received, ready, sent, delivery, binding, durable, pending) = row;
         let start: Start = serde_json::from_str(&start)?;
         let ack = binding.map(|binding_sha256| Ack {
             key: start.key.clone(),
@@ -253,23 +272,63 @@ impl Store {
             ready: serde_json::from_str(&ready)?,
             grant_sent: sent.as_deref().map(serde_json::from_str).transpose()?,
             result: delivery.as_deref().map(serde_json::from_str).transpose()?,
+            pending_delivery: pending.as_deref().map(serde_json::from_str).transpose()?,
             result_durable_missing_reason: (delivery.is_some() && durable.is_none())
                 .then(|| "commit_timestamp_unobserved".to_owned()),
             result_durable: durable.as_deref().map(serde_json::from_str).transpose()?,
         })
     }
     pub fn finish(&self, finish: Finish) -> Result<Ack> {
-        let start = self.attempt(&finish.key.attempt_id)?.start;
+        self.finish_after(finish, |_, _, _| Ok(self.transfers.acquire()))
+    }
+
+    pub(crate) fn finish_after<'a>(
+        &'a self,
+        finish: Finish,
+        prepare: impl FnOnce(&Finish, &Start, bool) -> Result<crate::transfer::Permit<'a>>,
+    ) -> Result<Ack> {
+        let record = self.attempt(&finish.key.attempt_id)?;
+        let raw = json(&finish)?;
+        let binding = digest(raw.as_bytes());
+        if let Some(ack) = &record.ack
+            && ack.binding_sha256 != binding
+        {
+            return Err(Error::Conflict(
+                "different content for completed attempt".into(),
+            ));
+        }
+        let start = record.start;
         finish.validate_for(&start)?;
-        let useful = finish.outcome.is_test_result();
+        if record.ack.is_none()
+            && record.pending_delivery.as_ref() != Some(&finish)
+            && finish
+                .artifacts
+                .values()
+                .any(|object| self.objects.require(object).is_err())
+        {
+            let attempt = finish.key.attempt_id.clone();
+            let pending = raw.clone();
+            self.write(move |db| {
+                db.execute(
+                    "INSERT INTO pending_deliveries(attempt_id,delivery)
+                     SELECT ?1,?2 WHERE NOT EXISTS (SELECT 1 FROM results WHERE attempt_id=?1)
+                     ON CONFLICT(attempt_id) DO UPDATE SET delivery=excluded.delivery",
+                    params![attempt.as_str(), pending],
+                )?;
+                Ok(())
+            })?;
+        }
+        let _permit = prepare(&finish, &start, record.ack.is_some())?;
         for object in finish.artifacts.values() {
             self.objects.require(object)?;
         }
+        if let Some(ack) = record.ack {
+            return Ok(ack);
+        }
+        let useful = finish.outcome.is_test_result();
         let clock = self.clock.clone();
         self.write(move |db| {
-            let raw = json(&finish)?;
             let a = finish.key.attempt_id.as_str();
-            let binding = digest(raw.as_bytes());
             let tx = db.transaction()?;
             let prior: Option<String> = tx
                 .prepare_cached("SELECT delivery FROM results WHERE attempt_id=?")?
@@ -286,6 +345,8 @@ impl Store {
                     "INSERT INTO results(attempt_id,delivery,binding) VALUES(?,?,?)",
                 )?
                 .execute(params![a, raw, binding])?;
+                tx.prepare_cached("DELETE FROM pending_deliveries WHERE attempt_id=?")?
+                    .execute([a])?;
                 for (name, object) in &finish.artifacts {
                     tx.prepare_cached("INSERT INTO artifact_refs VALUES(?,?,?,?)")?
                         .execute(params![a, name, object.sha256, object.length])?;

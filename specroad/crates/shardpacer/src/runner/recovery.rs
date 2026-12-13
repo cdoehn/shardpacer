@@ -1,6 +1,6 @@
 //! Durable facts distinguish an unused grant, a live attempt and an acknowledged cleanup.
 use super::{AgentReply, agent, sandbox};
-use crate::domain::{Ack, AttemptKey, OccupancyId, Start, digest};
+use crate::domain::{Ack, AttemptKey, Finish, OccupancyId, Outcome, Runtime, Start, digest};
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::fs::TryLockError;
@@ -76,11 +76,16 @@ pub fn observe(root: &Path, db: &Connection, key: &AttemptKey, wait: bool) -> Re
     if state != "running" || result.is_some() {
         return agent::inspect(db, key);
     }
-    let file = match File::open(
-        agent::area(root, &super::session::leader_key(db, key)?).join("supervisor.lock"),
-    ) {
-        Ok(file) => file,
-        Err(e) if e.kind() == ErrorKind::NotFound => return agent::inspect(db, key),
+    let dir = agent::area(root, &super::session::leader_key(db, key)?);
+    let (file, proves_process_exit) = match File::open(dir.join("execution.lock")) {
+        Ok(file) => (file, true),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            match File::open(dir.join("supervisor.lock")) {
+                Ok(file) => (file, false),
+                Err(e) if e.kind() == ErrorKind::NotFound => return agent::inspect(db, key),
+                Err(e) => return Err(e.into()),
+            }
+        }
         Err(e) => return Err(e.into()),
     };
     if wait {
@@ -94,8 +99,34 @@ pub fn observe(root: &Path, db: &Connection, key: &AttemptKey, wait: bool) -> Re
     }
     let (state, result) = agent::record(db, key)?;
     if state == "running" && result.is_none() {
-        // Loss of the supervisor cannot prove where a test stopped. Keep its booking
-        // and any original files until an authoritative outcome can be recovered.
+        if proves_process_exit {
+            let mut artifacts = std::collections::BTreeMap::new();
+            for name in ["stdout", "stderr"] {
+                match agent::file_artifact(&agent::area(root, key).join(name)) {
+                    Ok(object) => {
+                        artifacts.insert(name.to_owned(), object);
+                    }
+                    Err(Error::Io(e)) if e.kind() == ErrorKind::NotFound => (),
+                    Err(e) => return Err(e),
+                }
+            }
+            let finish = Finish {
+                key: key.clone(),
+                outcome: Outcome::InfrastructureError,
+                artifacts,
+                runtime: Runtime::Incomplete {
+                    lower_bound_nanos: 0,
+                },
+                phases: vec![],
+                adapter_report: None,
+                phase: Some("runner_recovery".into()),
+                reason: Some("execution ended without a durable pytest outcome".into()),
+            };
+            db.execute("UPDATE jobs SET phase='finished',result=? WHERE attempt=? AND phase='running' AND result IS NULL",
+                params![serde_json::to_string(&finish)?,key.attempt_id.as_str()])?;
+            return agent::inspect(db, key);
+        }
+        // A legacy lease covered only the supervising process.
         return Ok(AgentReply::Attempt {
             state: "process_outcome_unknown".into(),
             result: None,

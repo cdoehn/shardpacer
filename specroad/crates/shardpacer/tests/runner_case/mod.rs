@@ -2,6 +2,7 @@ mod collection;
 mod delivery;
 mod failfast;
 mod profiles;
+mod retry;
 use shardpacer::protocol::{Reply, Request};
 use shardpacer::runner::Registration;
 use shardpacer::{batch, domain::*, service};
@@ -286,6 +287,7 @@ impl Fixture {
                 request_id: None,
                 groups: vec![],
                 single_session: false,
+                pytest_retry: Default::default(),
             },
             std::slice::from_ref(&selector),
             std::slice::from_ref(&selector),

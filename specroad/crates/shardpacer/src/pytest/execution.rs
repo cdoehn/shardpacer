@@ -14,6 +14,7 @@ pub struct AssignedPytest<'a> {
     pub batch: Batch,
     pub program: &'a Program,
     pub unit: i64,
+    pub purpose: Purpose,
     pub slot: &'a (HostId, String),
     pub generation: u64,
     pub clock: &'a Clock,
@@ -41,7 +42,9 @@ impl TestAdapter for AssignedPytest<'_> {
         Ok(vec![ExecutionUnit {
             tests,
             eligible_hosts: vec![self.slot.0.clone()],
-            repeat_safe: false,
+            repeat_safe: selectors
+                .iter()
+                .all(|id| self.batch.submission.pytest_retry.allows(id)),
             parallel_safe: false,
         }])
     }
@@ -52,6 +55,9 @@ impl TestAdapter for AssignedPytest<'_> {
     ) -> Result<()> {
         if !unit.eligible_hosts.contains(&self.slot.0) {
             return Err(Error::Conflict("ineligible runner".into()));
+        }
+        if self.purpose == Purpose::Retry && !unit.repeat_safe {
+            return Err(Error::Conflict("pytest_retry_excluded".into()));
         }
         let b = &self.batch.batch_id;
         let occupancy = OccupancyId::try_from(format!(
@@ -75,7 +81,7 @@ impl TestAdapter for AssignedPytest<'_> {
                 worker_id: self.slot.1.clone().try_into()?,
                 block_id: format!("block-{}-{}", b.as_str(), self.unit).try_into()?,
                 occupancy_id: occupancy.clone(),
-                purpose: Purpose::Regular,
+                purpose: self.purpose,
                 generation: Some(self.generation),
                 selector: Some(selected.selector.clone()),
                 required: vec!["stdout".into(), "stderr".into()],

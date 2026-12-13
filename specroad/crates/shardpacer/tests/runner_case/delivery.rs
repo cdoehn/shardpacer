@@ -91,6 +91,112 @@ fn second_client_recovers_durable_binary_artifact_and_detects_same_length_corrup
 }
 
 #[test]
+fn restarted_server_checks_the_original_binding_before_requesting_runner_files() {
+    use shardpacer::domain::{Finish, Outcome, digest};
+    use shardpacer::protocol::{Reply, Request};
+    let f = Fixture::new(1);
+    f.add();
+    let (a, job) = f.grant("def test_case(): pass", "replay", "slot");
+    let root = f.root.join("runner");
+    let runner = rusqlite::Connection::open(root.join("runner.sqlite3")).unwrap();
+    runner.execute_batch("CREATE TRIGGER withhold_ack BEFORE UPDATE OF ack ON jobs BEGIN SELECT RAISE(ABORT,'withheld ACK'); END;").unwrap();
+    f.start_attempt(&a, &job);
+    let request = Request::RunnerReconcile {
+        attempt_id: a.key.attempt_id.clone(),
+    };
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        match f.call(&request) {
+            Reply::Error { message, .. } if message.contains("withheld ACK") => break,
+            Reply::RunnerAttempt {
+                response: shardpacer::runner::AgentReply::Attempt { result: None, .. },
+            } => (),
+            other => panic!("unexpected initial delivery {other:?}"),
+        }
+        assert!(std::time::Instant::now() < end);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let db = database(&f);
+    let delivery = || {
+        db.query_row("SELECT delivery,binding FROM results", [], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .unwrap()
+    };
+    let before = delivery();
+    let original: Finish = serde_json::from_str(&before.0).unwrap();
+    let area = root.join(format!(
+        "attempt-{}",
+        digest(a.key.attempt_id.as_str().as_bytes())
+    ));
+    let file = area.join("stdout");
+    let pending = area.join("held-stdout");
+    let expected = fs::read(&file).unwrap();
+    assert!(!expected.is_empty());
+    fs::rename(&file, &pending).unwrap();
+    f.stop_controller();
+    f.start_controller();
+    let runner_result = |result: &Finish| {
+        runner
+            .execute(
+                "UPDATE jobs SET result=? WHERE attempt='replay'",
+                [serde_json::to_string(result).unwrap()],
+            )
+            .unwrap();
+    };
+    let mut changed_file = original.clone();
+    changed_file.artifacts.get_mut("stdout").unwrap().sha256 = digest(b"different");
+    let mut changed_outcome = original.clone();
+    changed_outcome.outcome = Outcome::Failed;
+    for changed in [changed_file, changed_outcome] {
+        runner_result(&changed);
+        let reply = f.call(&request);
+        assert!(
+            matches!(&reply,Reply::Error { code: 2, message } if message == "conflict: different content for completed attempt"),
+            "{reply:?}"
+        );
+        assert_eq!(delivery(), before);
+    }
+    runner_result(&original);
+    runner.execute_batch("DROP TRIGGER withhold_ack").unwrap();
+    let central = f
+        .root
+        .join("controller/objects")
+        .join(&original.artifacts["stdout"].sha256);
+    fs::write(&central, vec![0; expected.len()]).unwrap();
+    assert!(matches!(f.call(&request), Reply::Error { .. }));
+    assert!(
+        runner
+            .query_row(
+                "SELECT ack IS NULL FROM jobs WHERE attempt='replay'",
+                [],
+                |row| row.get::<_, bool>(0)
+            )
+            .unwrap()
+    );
+    fs::rename(pending, file).unwrap();
+    f.until_released(&a);
+    f.until_released(&a);
+    let ack: String = runner
+        .query_row(
+            "SELECT ack FROM jobs WHERE attempt='replay' AND phase='released'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(ack, before.1);
+    assert_eq!(delivery(), before);
+    assert_eq!(fs::read(central).unwrap(), expected);
+    assert!(!area.exists());
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM winners", [], |row| row
+            .get::<_, u64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
 fn explicit_pytest_exit_preserves_results_and_stops_the_whole_batch() {
     let python =
         std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
@@ -400,4 +506,50 @@ fn explicit_pytest_exit_reaches_wait_while_an_earlier_result_is_blocked() {
     await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active=1", 0);
     await_value(&f, "SELECT count(*) FROM results", 2);
     assert_eq!(cli(&f, &["batch", "wait", &id]).status.code(), Some(4));
+}
+
+#[test]
+fn blocked_confirmation_does_not_hold_another_slot_on_the_same_runner() {
+    use shardpacer::domain::digest;
+    use std::{fs::OpenOptions, sync::mpsc, time::Duration};
+    let f = Fixture::new(2);
+    f.add();
+    let (a, ja) = f.grant("def test_case(): pass", "first", "slot-a");
+    f.start_attempt(&a, &ja);
+    let lock_file = f.root.join("runner/slot-locks").join(digest(b"slot-a"));
+    let guard = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_file)
+        .unwrap();
+    guard.lock().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| f.until_released(&a));
+        await_value(&f, "SELECT count(*) FROM results", 1);
+        let (done, ready) = mpsc::channel();
+        let f = &f;
+        scope.spawn(move || {
+            let (b, jb) = f.grant("def test_case(): pass", "second", "slot-b");
+            f.start_attempt(&b, &jb);
+            f.until_released(&b);
+            f.verify_pass(&b);
+            done.send(()).ok();
+        });
+        let independent = ready.recv_timeout(Duration::from_secs(8));
+        let active: u32 = database(f)
+            .query_row(
+                "SELECT count(*) FROM runner_bookings WHERE active=1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        drop(guard);
+        assert!(
+            independent.is_ok(),
+            "the second slot waited for the first ACK"
+        );
+        assert_eq!(active, 1);
+    });
+    f.verify_pass(&a);
 }

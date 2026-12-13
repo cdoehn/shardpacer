@@ -280,16 +280,14 @@ impl Runners {
     fn link(&self, id: &HostId) -> Arc<Mutex<Link>> {
         Arc::clone(self.links.lock().unwrap().entry(id.clone()).or_default())
     }
-    fn channel(&self, id: &HostId) -> Result<(Registration, Channel)> {
+    fn channel(&self, id: &HostId, needs_isolation: bool) -> Result<(Registration, Channel)> {
         let holder = self.link(id);
         let mut link = holder.lock().unwrap();
         let (reg, _, _) = self.config(id)?;
         let path = self.key_path(id);
         if link.channel.is_none() {
             link.call(&reg, &path, &Operation::Check, |r, _| match r {
-                AgentReply::Capacity {
-                    isolation: true, ..
-                } => Ok(()),
+                AgentReply::Capacity { isolation, .. } if isolation || !needs_isolation => Ok(()),
                 _ => Err(Error::Conflict("runner isolation unavailable".into())),
             })?;
         }
@@ -303,7 +301,7 @@ impl Runners {
         source: &crate::snapshot::Snapshot,
         root: &Path,
     ) -> Result<PathBuf> {
-        let (_, mut channel) = self.channel(host)?;
+        let (_, mut channel) = self.channel(host, true)?;
         let dir = root.join(source.id.as_str());
         let mut raw = std::fs::File::open(dir.join("manifest"))?;
         let mut bytes = std::fs::File::open(dir.join("bytes"))?;
@@ -334,7 +332,7 @@ impl Runners {
         snapshot: crate::domain::SnapshotId,
         selectors: Vec<String>,
     ) -> Result<crate::pytest::Collected> {
-        let (reg, mut channel) = self.channel(host)?;
+        let (reg, mut channel) = self.channel(host, true)?;
         let op = Operation::Collect {
             job,
             collection_id,
@@ -350,7 +348,7 @@ impl Runners {
         }
     }
     pub fn drive_boundaries(&self, grant: &Start) -> Result<()> {
-        let (_, mut channel) = self.channel(&grant.host_id)?;
+        let (_, mut channel) = self.channel(&grant.host_id, false)?;
         protocol::write(
             &mut channel.input,
             &Operation::Boundaries {
@@ -370,7 +368,7 @@ impl Runners {
         }
     }
     pub fn wait_result(&self, grant: &Start) -> Result<AgentReply> {
-        let (_, mut channel) = self.channel(&grant.host_id)?;
+        let (_, mut channel) = self.channel(&grant.host_id, false)?;
         match channel.exchange(&Operation::Inspect {
             key: grant.key.clone(),
             wait: true,
@@ -733,21 +731,28 @@ impl Runners {
         };
         self.complete_observation(&grant, observed)
     }
-    fn receive_artifacts(&self, grant: &Start, finish: &crate::domain::Finish) -> Result<()> {
+    fn receive_artifacts(
+        &self,
+        grant: &Start,
+        finish: &crate::domain::Finish,
+        channel: &mut Option<Channel>,
+    ) -> Result<()> {
         let objects = self.store.objects();
-        let mut channel = None;
         for (name, object) in &finish.artifacts {
             if objects.require(object).is_ok() {
                 continue;
             }
             if channel.is_none() {
-                channel = Some(self.channel(&grant.host_id)?.1);
+                *channel = Some(self.channel(&grant.host_id, false)?.1);
             }
             let data = channel.as_mut().unwrap();
             let response = data.exchange(&Operation::Fetch {
                 key: grant.key.clone(),
                 name: name.clone(),
             })?;
+            if let AgentReply::Failure { message } = response {
+                return Err(Error::Conflict(message));
+            }
             if !matches!(response,AgentReply::Bytes(ref meta) if meta==object) {
                 return Err(Error::Conflict("unexpected runner artifact".into()));
             }
@@ -757,23 +762,29 @@ impl Runners {
     }
     pub fn complete_observation(&self, grant: &Start, observed: AgentReply) -> Result<AgentReply> {
         let id = &grant.key.attempt_id;
+        let mut channel = None;
         let ack = match observed {
             AgentReply::Omitted(ref omission) if omission.key == grant.key => {
                 self.store.confirm_omission(omission.clone())?
             }
             AgentReply::Attempt {
                 ref state,
-                result: Some(ref finish),
+                result: Some(finish),
             } if finish.key == grant.key => {
-                if finish.outcome == crate::domain::Outcome::Aborted
-                    && let Some(exit) = crate::pytest::SessionExit::from_finish(finish)?
-                {
-                    self.store.observe_interrupted_test(finish, grant, exit)?;
-                }
-                if state != "released" {
-                    self.receive_artifacts(grant, finish)?;
-                }
-                self.store.finish((**finish).clone())?
+                self.store
+                    .finish_after(*finish, |finish, start, already_committed| {
+                        if !already_committed
+                            && finish.outcome == crate::domain::Outcome::Aborted
+                            && let Some(exit) = crate::pytest::SessionExit::from_finish(finish)?
+                        {
+                            self.store.observe_interrupted_test(finish, start, exit)?;
+                        }
+                        let permit = self.store.transfers.acquire();
+                        if state != "released" {
+                            self.receive_artifacts(start, finish, &mut channel)?;
+                        }
+                        Ok(permit)
+                    })?
             }
             AgentReply::Attempt {
                 ref state,
@@ -791,19 +802,20 @@ impl Runners {
         };
         self.store.wake_waiters();
 
-        let holder = self.link(&grant.host_id);
-        let mut link = holder.lock().unwrap();
-        let (reg, _, _) = self.config(&grant.host_id)?;
-        let path = self.key_path(&grant.host_id);
-        let released = link.call(
-            &reg,
-            &path,
-            &Operation::Confirm {
+        // Cleanup can block on this occupancy. Keep the host control channel available.
+        let released = (|| {
+            let mut channel = match channel {
+                Some(channel) => channel,
+                None => self.channel(&grant.host_id, false)?.1,
+            };
+            match channel.exchange(&Operation::Confirm {
                 ack,
                 occupancy: grant.occupancy_id.clone(),
-            },
-            |r, _| Ok(r),
-        );
+            })? {
+                AgentReply::Failure { message } => Err(Error::Conflict(message)),
+                reply => Ok(reply),
+            }
+        })();
         let released = match released {
             Ok(reply) => reply,
             Err(e) => {
@@ -824,7 +836,10 @@ impl Runners {
         );
         self.store.write(move |db|{
             let tx=db.transaction()?;
-            tx.execute("UPDATE runner_bookings SET active=0 WHERE (attempt=?1 OR attempt=(SELECT leader FROM runner_parts WHERE attempt=?1)) AND occupancy=?2",params![attempt,occ])?;
+            let leader: Option<String> = tx.query_row("UPDATE runner_bookings SET active=0 WHERE active=1 AND (attempt=?1 OR attempt=(SELECT leader FROM runner_parts WHERE attempt=?1)) AND occupancy=?2 RETURNING attempt",params![attempt,occ],|row|row.get(0)).optional()?;
+            if let Some(leader) = leader {
+                crate::flow::retry::released(&tx,&leader)?;
+            }
             tx.execute("DELETE FROM runner_waits WHERE attempt=?",[attempt])?;
             tx.execute("UPDATE runner_hosts SET mode='removed',reason=NULL WHERE host=?1 AND mode='draining' AND NOT EXISTS(SELECT 1 FROM runner_bookings WHERE host=?1 AND active=1)",[host])?;
             tx.commit()?;Ok(())

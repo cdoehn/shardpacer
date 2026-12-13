@@ -11,6 +11,7 @@ fn header(source: &str, request: Option<&str>, priority: i64) -> Submission {
         request_id: request.map(str::to_owned),
         groups: vec![],
         single_session: false,
+        pytest_retry: Default::default(),
     }
 }
 fn transmit(

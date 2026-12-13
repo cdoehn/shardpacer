@@ -13,6 +13,7 @@ pub mod runner;
 pub mod service;
 pub mod snapshot;
 pub mod store;
+mod transfer;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

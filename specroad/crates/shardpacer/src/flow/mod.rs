@@ -1,4 +1,5 @@
 //! Admission and execution share the runner limit. Work is reconsidered on events.
+pub(crate) mod retry;
 use crate::batch::{Submission, Upload};
 use crate::clock::{Clock, Stamp};
 use crate::domain::*;
@@ -19,6 +20,8 @@ CREATE TABLE IF NOT EXISTS prepared_units(batch_id TEXT,unit_no INTEGER,items TE
 CREATE TABLE IF NOT EXISTS runner_parts(attempt TEXT PRIMARY KEY,leader TEXT NOT NULL,batch_id TEXT NOT NULL,unit_no INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS unit_attempts ON runner_parts(batch_id,unit_no);
 CREATE INDEX IF NOT EXISTS next_unit ON prepared_units(batch_id,state,unit_no);
+CREATE TABLE IF NOT EXISTS pytest_retries(batch_id TEXT NOT NULL,unit_no INTEGER NOT NULL,
+    previous_leader TEXT NOT NULL UNIQUE,depth INTEGER NOT NULL,available_ms INTEGER NOT NULL,PRIMARY KEY(batch_id,unit_no));
 CREATE TABLE IF NOT EXISTS collection_queue(sequence INTEGER PRIMARY KEY, priority INTEGER);
 CREATE INDEX IF NOT EXISTS collection_order ON collection_queue(priority DESC, sequence);
 CREATE TABLE IF NOT EXISTS collection_slots(id TEXT PRIMARY KEY,host TEXT NOT NULL,slot TEXT NOT NULL,UNIQUE(host,slot));";
@@ -32,6 +35,11 @@ pub struct Inquiry {
     pub groups: Vec<Vec<String>>,
     pub single_session: bool,
     pub request_id: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::pytest::RetryPolicy::is_default"
+    )]
+    pub pytest_retry: crate::pytest::RetryPolicy,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Program {
@@ -58,6 +66,7 @@ struct Queue {
     busy: BTreeSet<(HostId, String)>,
     units: BTreeSet<(BatchId, i64)>,
     delays: BTreeMap<HostId, Instant>,
+    retry_deadline: Option<Instant>,
 }
 pub struct Engine {
     pub runners: Arc<Runners>,
@@ -75,6 +84,7 @@ enum Task {
         data: Vec<Item>,
         program: Program,
         saved: Option<Vec<Start>>,
+        purpose: Purpose,
     },
 }
 type Slot = (HostId, String);
@@ -88,11 +98,13 @@ impl Engine {
         let root = state.join("snapshots");
         std::fs::create_dir_all(&root)?;
         store.write(|db| {
-            db.execute_batch(SCHEMA)?;
-            db.execute_batch("DELETE FROM collection_slots; DELETE FROM collection_queue;
+            let tx = db.transaction()?;
+            tx.execute_batch(SCHEMA)?;
+            tx.execute_batch("DELETE FROM collection_slots; DELETE FROM collection_queue;
                 UPDATE prepared_units SET state=CASE WHEN EXISTS(SELECT 1 FROM runner_parts p WHERE p.batch_id=prepared_units.batch_id AND p.unit_no=prepared_units.unit_no) THEN 'resume' ELSE 'ready' END WHERE state='dispatching';
                 UPDATE prepared_units SET state='resume' WHERE state='blocked' AND EXISTS(SELECT 1 FROM runner_parts p JOIN runner_bookings b ON b.attempt=p.leader WHERE p.batch_id=prepared_units.batch_id AND p.unit_no=prepared_units.unit_no AND b.active);")?;
-            Ok(())
+            retry::restore(&tx)?;
+            Ok(tx.commit()?)
         })?;
         Ok(Arc::new(Self {
             runners,
@@ -159,7 +171,7 @@ impl Engine {
         loop {
             let mut q = self.queue.lock().unwrap();
             while !q.stopped && observed == Some(q.epoch) {
-                let deadline = q.delays.values().min().copied();
+                let deadline = q.delays.values().copied().chain(q.retry_deadline).min();
                 if let Some(at) = deadline {
                     let left = at.saturating_duration_since(Instant::now());
                     if left.is_zero() {
@@ -189,6 +201,7 @@ impl Engine {
         }
     }
     fn next(&self, q: &mut Queue) -> Result<Option<(Slot, Task)>> {
+        q.retry_deadline = None;
         let db = self.store.read()?;
         // A live booking keeps its slot across a controller restart. Reattach to the same
         // supervisor even when all physical slots are occupied.
@@ -229,6 +242,10 @@ impl Engine {
                     unit,
                     data: Vec::new(),
                     program,
+                    purpose: saved
+                        .first()
+                        .ok_or_else(|| Error::Conflict("missing stored grants".into()))?
+                        .purpose,
                     saved: Some(saved),
                 },
             )));
@@ -257,13 +274,20 @@ impl Engine {
             }
         }
         let Some(slot) = free else { return Ok(None) };
-        let next= db.query_row("SELECT b.batch_id,b.priority,u.unit_no,u.items,p.program FROM queue_focus q JOIN batches b ON b.batch_id=q.batch_id JOIN prepared_batches p ON p.batch_id=b.batch_id JOIN prepared_units u ON u.batch_id=b.batch_id WHERE u.state='ready' ORDER BY u.unit_no LIMIT 1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?))).optional()?;
+        let next= db.query_row("SELECT b.batch_id,b.priority,u.unit_no,u.items,p.program,t.unit_no IS NOT NULL FROM queue_focus q JOIN batches b ON b.batch_id=q.batch_id JOIN prepared_batches p ON p.batch_id=b.batch_id JOIN prepared_units u ON u.batch_id=b.batch_id LEFT JOIN pytest_retries t ON t.batch_id=u.batch_id AND t.unit_no=u.unit_no WHERE u.state='ready' AND (t.available_ms IS NULL OR t.available_ms<=unixepoch('subsec')*1000) ORDER BY u.unit_no LIMIT 1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,bool>(5)?))).optional()?;
+        if next.is_none() {
+            let wait: Option<i64> = db.query_row("SELECT min(t.available_ms)-CAST(unixepoch('subsec')*1000 AS INTEGER)
+                FROM queue_focus q JOIN pytest_retries t ON t.batch_id=q.batch_id
+                JOIN prepared_units u ON u.batch_id=t.batch_id AND u.unit_no=t.unit_no WHERE u.state='ready'",[], |r|r.get(0))?;
+            q.retry_deadline =
+                wait.map(|ms| Instant::now() + Duration::from_millis(ms.clamp(1, 30_000) as u64));
+        }
         let pending=db.query_row("SELECT sequence,priority FROM collection_queue ORDER BY priority DESC,sequence LIMIT 1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?))).optional()?;
-        let take_run = next.as_ref().is_some_and(|(_, rank, _, _, _)| {
+        let take_run = next.as_ref().is_some_and(|(_, rank, _, _, _, _)| {
             pending.and_then(|(_, p)| p).is_none_or(|p| *rank >= p)
         });
         let task = if take_run {
-            let (id, _, unit, items, raw) = next.unwrap();
+            let (id, _, unit, items, raw, is_retry) = next.unwrap();
             let batch: BatchId = id.clone().try_into()?;
             if q.units.contains(&(batch.clone(), unit)) {
                 return Ok(None);
@@ -283,6 +307,11 @@ impl Engine {
                 data,
                 program,
                 saved: None,
+                purpose: if is_retry {
+                    Purpose::Retry
+                } else {
+                    Purpose::Regular
+                },
             }
         } else if let Some((id, _)) = pending {
             self.store.write(move |db| {
@@ -309,13 +338,14 @@ impl Engine {
                 data,
                 program,
                 saved,
+                purpose,
             } => {
                 let result = match saved {
                     Some(grants) => self.collect_results(
                         &grants,
                         grants.len() > 1 || program.fingerprint.maxfail > 0,
                     ),
-                    None => self.execute(&slot, &batch, unit, &data, &program),
+                    None => self.execute(&slot, &batch, unit, &data, &program, purpose),
                 };
                 let mut status = if result.is_ok() { "done" } else { "blocked" };
                 let reason = result.err().map(|e| e.to_string());
@@ -462,6 +492,7 @@ impl Engine {
         unit: i64,
         data: &[Item],
         program: &Program,
+        purpose: Purpose,
     ) -> Result<()> {
         let snapshot: Snapshot = serde_json::from_reader(std::fs::File::open(
             self.root.join(program.snapshot.as_str()).join("manifest"),
@@ -473,6 +504,7 @@ impl Engine {
             batch: self.store.batch(batch)?,
             program,
             unit,
+            purpose,
             slot,
             clock: &self.clock,
             generation: self.store.focus()?.generation,
@@ -520,6 +552,7 @@ fn header(q: &Inquiry) -> Submission {
         request_id: q.request_id.clone(),
         groups: q.groups.clone(),
         single_session: q.single_session,
+        pytest_retry: q.pytest_retry.clone(),
     }
 }
 fn requested(q: &Inquiry) -> Vec<String> {

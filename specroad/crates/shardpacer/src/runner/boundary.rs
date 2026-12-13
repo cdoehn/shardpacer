@@ -84,7 +84,11 @@ fn persist(path: &Path, data: &[u8]) -> Result<()> {
         Err(e) => Err(e.error.into()),
     }
 }
-fn until<T>(dir: &Path, mut check: impl FnMut() -> Result<Option<T>>) -> Result<T> {
+fn until<T>(
+    dir: &Path,
+    lease: Option<&Path>,
+    mut check: impl FnMut() -> Result<Option<T>>,
+) -> Result<T> {
     if let Some(value) = check()? {
         return Ok(value);
     }
@@ -98,6 +102,16 @@ fn until<T>(dir: &Path, mut check: impl FnMut() -> Result<Option<T>>) -> Result<
             | inotify::WatchFlags::DELETE_SELF,
     )
     .map_err(std::io::Error::from)?;
+    if let Some(path) = lease {
+        match inotify::add_watch(
+            &fd,
+            path,
+            inotify::WatchFlags::CLOSE_WRITE | inotify::WatchFlags::DELETE_SELF,
+        ) {
+            Ok(_) | Err(rustix::io::Errno::NOENT) => (),
+            Err(e) => return Err(std::io::Error::from(e).into()),
+        }
+    }
     let mut buffer = [MaybeUninit::uninit(); 1024];
     let mut reader = inotify::Reader::new(fd, &mut buffer);
     loop {
@@ -163,7 +177,7 @@ impl Gate {
                 )?;
                 let decision = if needs_response {
                     let reply = base.join(format!("reply-{number}"));
-                    until(&base, || {
+                    until(&base, None, || {
                         if reply.exists() {
                             Ok(Some(serde_json::from_slice(&fs::read(&reply)?)?))
                         } else if base.join("done").exists() {
@@ -229,21 +243,45 @@ pub fn drive(
         return Err(Error::Conflict("invalid session owner".into()));
     }
     if !dir.is_dir() {
-        let (state, _) = agent::record(&db, leader)?;
-        if state == "running" || state == "accepted" {
+        let observation = super::recovery::observe(root, &db, leader, false)?;
+        if matches!(observation,AgentReply::Attempt{result:None,ref state} if matches!(state.as_str(),"running"|"accepted"|"start_uncertain"|"process_outcome_unknown"))
+        {
             return Err(Error::Conflict("session journal unavailable".into()));
         }
         return protocol::write(out, &AgentReply::BoundariesEnded);
     }
+    let area = agent::area(root, leader);
+    let mut lease_path = area.join("execution.lock");
+    if !lease_path.try_exists()? {
+        lease_path = area.join("supervisor.lock");
+    }
+    let lease = match File::open(&lease_path) {
+        Ok(file) => Some(file),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
     for number in 1u64.. {
         let path = dir.join(format!("event-{number}"));
-        let event = until(&dir, || {
+        let event = until(&dir, lease.as_ref().map(|_| lease_path.as_path()), || {
             if path.exists() {
                 Ok(Some(Some(serde_json::from_slice::<Event>(&fs::read(
                     &path,
                 )?)?)))
             } else if dir.join("done").exists() {
                 Ok(Some(None))
+            } else if let Some(file) = &lease {
+                match file.try_lock_shared() {
+                    Ok(()) => {
+                        // A final event can be published between the first read and lock acquisition.
+                        match fs::read(&path) {
+                            Ok(bytes) => Ok(Some(Some(serde_json::from_slice::<Event>(&bytes)?))),
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(None)),
+                            Err(e) => Err(e.into()),
+                        }
+                    }
+                    Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+                    Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
+                }
             } else {
                 Ok(None)
             }

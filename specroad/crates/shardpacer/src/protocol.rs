@@ -7,6 +7,10 @@ use std::io::{BufRead, Write};
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     Status,
+    Config {
+        key: Option<String>,
+        value: Option<String>,
+    },
     Inquire(crate::flow::Inquiry),
     Stop,
     RequestStart(Start),
@@ -85,6 +89,9 @@ pub enum Request {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
+    Settings {
+        values: std::collections::BTreeMap<String, u32>,
+    },
     Status {
         running: bool,
     },

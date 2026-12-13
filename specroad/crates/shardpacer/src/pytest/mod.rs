@@ -6,11 +6,29 @@ use crate::runner::{Job, sandbox};
 use crate::{Error, Result, protocol};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RetryPolicy {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub excluded: BTreeSet<String>,
+}
+
+impl RetryPolicy {
+    pub fn is_default(&self) -> bool {
+        !self.disabled && self.excluded.is_empty()
+    }
+
+    pub(crate) fn allows(&self, selector: &str) -> bool {
+        !self.disabled && !self.excluded.contains(selector)
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Item {

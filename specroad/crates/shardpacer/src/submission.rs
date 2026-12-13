@@ -35,6 +35,7 @@ impl Source {
             groups: Vec::new(),
             single_session: false,
             request_id: None,
+            pytest_retry: Default::default(),
         })
     }
 }
@@ -64,6 +65,12 @@ pub struct Submit {
     /// Run the entire selection in a single pytest process.
     #[arg(long)]
     single_session: bool,
+    /// Disable automatic replacement attempts for this batch.
+    #[arg(long, conflicts_with = "no_retry_test")]
+    no_retry: bool,
+    /// Exclude this exact pytest node ID from automatic replacement attempts. Repeatable.
+    #[arg(long)]
+    no_retry_test: Vec<String>,
     /// Recover the same batch ID on an identical retry.
     #[arg(long)]
     request_id: Option<String>,
@@ -107,6 +114,8 @@ impl Submit {
         }
         query.priority = Some(self.priority);
         query.single_session = self.single_session;
+        query.pytest_retry.disabled = self.no_retry;
+        query.pytest_retry.excluded = self.no_retry_test.into_iter().collect();
         query.request_id = self.request_id;
         Ok(query)
     }

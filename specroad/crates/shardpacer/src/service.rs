@@ -103,11 +103,13 @@ impl Service {
                     return Ok(());
                 }
                 Request::ArtifactUpload(obj) => {
-                    let r = self
-                        .store
-                        .objects()
-                        .receive(&obj, &mut reader)
-                        .map(|()| Reply::ArtifactStored(obj));
+                    let r = {
+                        let _transfer = self.store.transfers.acquire();
+                        self.store
+                            .objects()
+                            .receive(&obj, &mut reader)
+                            .map(|()| Reply::ArtifactStored(obj))
+                    };
                     protocol::write(&mut output, &r.unwrap_or_else(Reply::from))?;
                     return Ok(());
                 }
@@ -154,6 +156,11 @@ impl Service {
         match request {
             Request::Inquire(q) => self.engine.inquire(q, received),
             Request::Status => Ok(Reply::Status { running: true }),
+            Request::Config { key, value } => Ok(Reply::Settings {
+                values: self
+                    .store
+                    .transfer_settings(key.as_deref(), value.as_deref())?,
+            }),
             Request::BatchSetPriority { batch_id, priority } => Ok(Reply::PrioritySet {
                 focus: self.store.set_priority(batch_id.clone(), priority)?,
                 batch_id,

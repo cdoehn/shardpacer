@@ -347,7 +347,12 @@ impl Store {
     pub fn batch_tests(&self, id: &BatchId) -> Result<Vec<TestState>> {
         let db = self.read()?;
         self.batch_exit(id)?;
-        let mut stmt=db.prepare("SELECT j.value,o.reason,a.attempt_id,json_extract(s.delivery,'$.outcome'),(p.attempt IS NOT NULL) FROM batches b,json_each(b.selection) j LEFT JOIN batch_omissions o ON o.batch_id=b.batch_id AND o.selector=j.value LEFT JOIN reservations r ON r.batch_id=b.batch_id AND r.selector=j.value LEFT JOIN attempts a ON a.attempt_id=r.attempt_id LEFT JOIN results s ON s.attempt_id=a.attempt_id LEFT JOIN permitted_tests p ON p.attempt=a.attempt_id WHERE b.batch_id=? ORDER BY j.key")?;
+        let mut stmt=db.prepare("SELECT j.value,o.reason,a.attempt_id,json_extract(s.delivery,'$.outcome'),(p.attempt IS NOT NULL),
+            CASE WHEN u.state='blocked' AND u.reason IN ('pytest_retry_excluded','required_group_cannot_retry_intact')
+                  AND json_extract(s.delivery,'$.outcome') IN ('aborted','infrastructure_error') THEN u.reason END
+            FROM batches b,json_each(b.selection) j LEFT JOIN batch_omissions o ON o.batch_id=b.batch_id AND o.selector=j.value LEFT JOIN reservations r ON r.batch_id=b.batch_id AND r.selector=j.value LEFT JOIN attempts a ON a.attempt_id=r.attempt_id LEFT JOIN results s ON s.attempt_id=a.attempt_id LEFT JOIN permitted_tests p ON p.attempt=a.attempt_id
+            LEFT JOIN runner_parts part ON part.attempt=a.attempt_id LEFT JOIN prepared_units u ON u.batch_id=part.batch_id AND u.unit_no=part.unit_no
+            WHERE b.batch_id=? ORDER BY j.key")?;
         Ok(stmt
             .query_map([id.as_str()], |r| {
                 let selector = r.get(0)?;
@@ -370,7 +375,7 @@ impl Store {
                     selector,
                     status,
                     attempt_id: if reason.is_some() { None } else { attempt },
-                    reason,
+                    reason: reason.or(r.get(5)?),
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)

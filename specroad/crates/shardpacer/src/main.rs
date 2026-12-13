@@ -20,6 +20,11 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Inspect or change the controller's effective settings.
+    Config {
+        #[command(subcommand)]
+        command: Config,
+    },
     /// Register and inspect authenticated SSH runners.
     Runner {
         #[command(subcommand)]
@@ -65,6 +70,15 @@ enum Action {
         #[command(subcommand)]
         command: Artifact,
     },
+}
+#[derive(Subcommand)]
+enum Config {
+    /// List the available settings and their effective values.
+    List,
+    /// Read a service-wide setting.
+    Get { key: String },
+    /// Change a service-wide setting while the controller is running.
+    Set { key: String, value: String },
 }
 #[derive(Subcommand)]
 enum Runner {
@@ -186,6 +200,14 @@ fn run(cli: Cli) -> Result<i32> {
     let root = state()?;
     let socket = cli.server.unwrap_or_else(|| root.join("controller.sock"));
     let reply = match cli.action {
+        Action::Config { command } => {
+            let (key, value) = match command {
+                Config::List => (None, None),
+                Config::Get { key } => (Some(key), None),
+                Config::Set { key, value } => (Some(key), Some(value)),
+            };
+            service::request(&socket, &Request::Config { key, value })?
+        }
         Action::RunnerAgent { state: explicit } => {
             shardpacer::runner::agent::serve(&explicit.unwrap_or_else(|| root.join("runner")))?;
             return Ok(0);
@@ -333,6 +355,11 @@ fn run(cli: Cli) -> Result<i32> {
         }
     } else {
         match &reply {
+            Reply::Settings { values } => {
+                for (key, value) in values {
+                    println!("{key} = {value}");
+                }
+            }
             Reply::Status { running: true } => println!("running"),
             Reply::Accepted { batch_id } => println!("{}", batch_id.as_str()),
             Reply::Listed { selectors } => {
