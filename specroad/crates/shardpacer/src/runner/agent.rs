@@ -103,20 +103,13 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             reserve,
             slots,
         } => {
-            let _pin = if job.checkout == super::source_cache::tree(root, &snapshot)? {
-                Some(super::cache_space::pin(root, &snapshot)?)
-            } else {
-                None
-            };
-            let _slot = super::discovery::acquire(root, &mut db, &collection_id, slots, reserve)?;
-            let expected = crate::snapshot::source_dir(root, &snapshot)?;
-            if job.checkout != expected
-                && job.checkout != super::source_cache::tree(root, &snapshot)?
-            {
+            let pin = super::source_cache::pin_checkout(root, &job.checkout, &snapshot)?;
+            if pin.is_none() && job.checkout != crate::snapshot::source_dir(root, &snapshot)? {
                 return Err(Error::Conflict(
                     "collection source differs from bound snapshot".into(),
                 ));
             }
+            let _slot = super::discovery::acquire(root, &mut db, &collection_id, slots, reserve)?;
             match super::session::resolve_python(root, &job.python) {
                 Ok(python) => job.python = python,
                 Err(e) => {
@@ -326,17 +319,7 @@ fn accept(
     let grant = grants
         .first()
         .ok_or_else(|| Error::Invalid("empty session".into()))?;
-    let _pin = if job.checkout.starts_with(root.join("code-cache/snapshots")) {
-        let hold = super::cache_space::pin(root, &grant.snapshot_id)?;
-        if job.checkout != super::source_cache::tree(root, &grant.snapshot_id)?
-            || !job.checkout.is_dir()
-        {
-            return Err(Error::Conflict("invalid cached start binding".into()));
-        }
-        Some(hold)
-    } else {
-        None
-    };
+    let _pin = super::source_cache::pin_checkout(root, &job.checkout, &grant.snapshot_id)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     super::discovery::reap(&tx)?;
     for item in grants {
@@ -788,6 +771,7 @@ fn receive_source(
             &AgentReply::Source {
                 path: dst,
                 reservation: None,
+                bytes: None,
             },
         );
     }
@@ -816,6 +800,7 @@ fn receive_source(
         &AgentReply::Source {
             path: dst,
             reservation: None,
+            bytes: None,
         },
     )
 }

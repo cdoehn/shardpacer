@@ -73,6 +73,7 @@ struct Queue {
 }
 struct VerifiedSource {
     snapshot: Snapshot,
+    distinct_bytes: u64,
     identity: BTreeMap<String, String>,
 }
 pub struct Engine {
@@ -131,11 +132,12 @@ impl Engine {
         recent.push_front(Arc::clone(&hit));
         Some(hit)
     }
-    fn remember_source(&self, snapshot: Snapshot) -> Arc<VerifiedSource> {
+    fn remember_source(&self, snapshot: Snapshot) -> Result<Arc<VerifiedSource>> {
         if let Some(hit) = self.cached_source(&snapshot.id) {
-            return hit;
+            return Ok(hit);
         }
         let source = Arc::new(VerifiedSource {
+            distinct_bytes: snapshot.distinct_source_bytes()?,
             identity: snapshot.identity_manifest(),
             snapshot,
         });
@@ -144,13 +146,13 @@ impl Engine {
         recent.push_front(Arc::clone(&source));
         // Bound only resident metadata. Other verified revisions remain available on disk.
         recent.truncate(64);
-        source
+        Ok(source)
     }
     fn verified_source(&self, id: &SnapshotId) -> Result<Arc<VerifiedSource>> {
         if let Some(hit) = self.cached_source(id) {
             return Ok(hit);
         }
-        Ok(self.remember_source(Snapshot::load(&self.root, id)?))
+        self.remember_source(Snapshot::load(&self.root, id)?)
     }
     pub fn notify(&self) {
         let mut q = self.queue.lock().unwrap();
@@ -474,9 +476,15 @@ impl Engine {
             Ok(())
         })?;
         let result = (|| -> Result<Reply> {
-            let source = self.remember_source(snapshot::capture(&self.root, &q.repo, &q.revision)?);
+            let source =
+                self.remember_source(snapshot::capture(&self.root, &q.repo, &q.revision)?)?;
             let snapshot = &source.snapshot;
-            let reserved = self.runners.reserve_source(&slot.0, snapshot, &self.root)?;
+            let reserved = self.runners.reserve_source(
+                &slot.0,
+                snapshot,
+                &self.root,
+                source.distinct_bytes,
+            )?;
             let python = PathBuf::from(&q.environment);
             let job = Job {
                 checkout: reserved.path.clone(),
@@ -562,9 +570,12 @@ impl Engine {
         purpose: Purpose,
     ) -> Result<()> {
         let source = self.verified_source(&program.snapshot)?;
-        let reserved = self
-            .runners
-            .reserve_source(&slot.0, &source.snapshot, &self.root)?;
+        let reserved = self.runners.reserve_source(
+            &slot.0,
+            &source.snapshot,
+            &self.root,
+            source.distinct_bytes,
+        )?;
         let adapter = crate::pytest::execution::AssignedPytest {
             items: data,
             batch: self.store.batch(batch)?,

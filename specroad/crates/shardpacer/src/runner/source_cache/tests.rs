@@ -1,0 +1,263 @@
+use super::*;
+use std::io::BufReader;
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixStream;
+use std::time::Duration;
+
+fn disk_temp() -> tempfile::TempDir {
+    let root = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap()).join(".local/state"));
+    fs::create_dir_all(&root).unwrap();
+    tempfile::tempdir_in(root).unwrap()
+}
+fn offer(host: &Path, packs: &Path, snap: &Snapshot) -> (PathBuf, Option<Vec<usize>>, Vec<u8>) {
+    let header = serde_json::to_vec(snap).unwrap();
+    let mut pack = File::open(packs.join(snap.id.as_str()).join("bytes")).unwrap();
+    let length = pack.metadata().unwrap().len();
+    let (agent, mut peer) = UnixStream::pair().unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+    let mut response = BufReader::new(peer.try_clone().unwrap());
+    std::thread::scope(|scope| {
+        let size = header.len() as u64;
+        let receiving = scope.spawn(move || {
+            receive(
+                host,
+                &snap.id,
+                size,
+                length,
+                None,
+                &mut BufReader::new(agent.try_clone().unwrap()),
+                &mut &agent,
+            )
+        });
+        let mut first = protocol::read(&mut response).unwrap().unwrap();
+        let mut sent = Vec::new();
+        let mut asked = None;
+        if matches!(first, AgentReply::SendManifest) {
+            peer.write_all(&header).unwrap();
+            let Some(AgentReply::MissingSource { members }) =
+                protocol::read(&mut response).unwrap()
+            else {
+                panic!("missing source selection");
+            };
+            snap.send_members(&mut pack, &members, &mut sent).unwrap();
+            peer.write_all(&sent).unwrap();
+            asked = Some(members);
+            first = protocol::read(&mut response).unwrap().unwrap();
+        }
+        receiving.join().unwrap().unwrap();
+        let AgentReply::Source {
+            path,
+            bytes: Some(bytes),
+            ..
+        } = first
+        else {
+            panic!("missing published snapshot");
+        };
+        let distinct: BTreeMap<_, _> = snap
+            .manifest
+            .files
+            .values()
+            .map(|m| (&m.digest, m.length))
+            .collect();
+        assert_eq!(bytes.transferred, sent.len() as u64);
+        assert_eq!(
+            bytes.transferred + bytes.reused,
+            distinct.values().sum::<u64>()
+        );
+        (path, asked, sent)
+    })
+}
+
+#[test]
+fn cold_warm_and_new_revision_transfer_only_missing_source_bytes() {
+    let tmp = disk_temp();
+    let host = tmp.path().join("host");
+    fs::create_dir(&host).unwrap();
+    let repo = tmp.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    let packs = tmp.path().join("packs");
+    fs::write(repo.join("a"), b"shared").unwrap();
+    fs::write(repo.join("b"), b"old").unwrap();
+    fs::write(repo.join("copy"), b"shared").unwrap();
+    symlink("a", repo.join("link")).unwrap();
+    let a = crate::snapshot::capture(&packs, &repo, "WORKTREE").unwrap();
+    let (first, missing, bytes) = offer(&host, &packs, &a);
+    assert_eq!(missing, Some(vec![0, 1, 3]));
+    assert_eq!(bytes, b"sharedolda");
+    // A snapshot published before byte accounting can be reused without retransmitting it.
+    let metadata = first.with_file_name("binding");
+    let mut legacy: serde_json::Value =
+        serde_json::from_slice(&fs::read(&metadata).unwrap()).unwrap();
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("distinct_bytes")
+        .unwrap();
+    fs::write(&metadata, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let (again, request, warm) = offer(&host, &packs, &a);
+    assert_eq!(first, again);
+    assert_eq!(request, None);
+    assert!(warm.is_empty());
+    fs::write(repo.join("b"), b"new!").unwrap();
+    fs::set_permissions(repo.join("copy"), fs::Permissions::from_mode(0o755)).unwrap();
+    let b = crate::snapshot::capture(&packs, &repo, "WORKTREE").unwrap();
+    let (second, changed, bytes) = offer(&host, &packs, &b);
+    assert_ne!(first, second);
+    assert_eq!(changed, Some(vec![1]));
+    assert_eq!(bytes, b"new!");
+    assert_eq!(fs::read(first.join("b")).unwrap(), b"old");
+    assert_eq!(fs::read(second.join("b")).unwrap(), b"new!");
+    assert_eq!(fs::read(second.join("link")).unwrap(), b"shared");
+    assert_ne!(fs::metadata(second.join("copy")).unwrap().mode() & 0o111, 0);
+    assert_eq!(fs::metadata(first.join("copy")).unwrap().mode() & 0o111, 0);
+    let shared = fs::metadata(first.join("a")).unwrap();
+    for path in [
+        first.join("copy"),
+        second.join("a"),
+        host.join("code-cache/objects").join(digest(b"shared")),
+    ] {
+        let object = fs::metadata(path).unwrap();
+        assert_eq!((object.dev(), object.ino()), (shared.dev(), shared.ino()));
+    }
+    let (back, request, bytes) = offer(&host, &packs, &a);
+    assert_eq!(back, first);
+    assert!(request.is_none() && bytes.is_empty());
+    let db = super::super::agent::database(&host).unwrap();
+    let totals: (u64, u64) = db
+        .query_row(
+            "SELECT transferred,reused FROM source_cache_bytes WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(totals, (14, 27));
+    fs::write(first.join("a"), b"broken").unwrap();
+    assert!(binding(&first, &a.id).is_err());
+    assert!(binding(&second, &b.id).is_err());
+}
+#[test]
+fn reclamation_rechecks_space_and_preserves_reservations_across_restart() {
+    use super::super::{agent, cache_space};
+    use std::time::{Duration, UNIX_EPOCH};
+    let tmp = disk_temp();
+    let host = tmp.path().join("host");
+    let repo = tmp.path().join("repo");
+    let packs = tmp.path().join("packs");
+    fs::create_dir(&host).unwrap();
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("copy"), b"shared contents").unwrap();
+    fs::set_permissions(repo.join("copy"), fs::Permissions::from_mode(0o755)).unwrap();
+    symlink("copy", repo.join("link")).unwrap();
+    let db = agent::database(&host).unwrap();
+    let mut available = Vec::new();
+    for (i, word) in ["active", "reserved", "old", "new", "last"]
+        .iter()
+        .enumerate()
+    {
+        fs::write(repo.join("version"), word).unwrap();
+        let snap = crate::snapshot::capture(&packs, &repo, "WORKTREE").unwrap();
+        let (path, _, _) = offer(&host, &packs, &snap);
+        File::open(path.parent().unwrap())
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(i as u64 + 1))
+            .unwrap();
+        available.push((snap, path));
+    }
+    let env = host.join("environments/still-in-use");
+    fs::create_dir_all(env.parent().unwrap()).unwrap();
+    fs::write(&env, b"registered interpreter").unwrap();
+    db.execute("INSERT INTO jobs(attempt,occupancy,slot,grant,job,phase) VALUES('attempt','book','1',?,?,'finished')",
+        rusqlite::params![serde_json::json!({"snapshot_id":available[0].0.id}).to_string(),serde_json::json!({"python":env}).to_string()]).unwrap();
+    drop(db);
+    let reopened = agent::database(&host).unwrap();
+    let reservation = cache_space::pin(&host, &available[1].0.id).unwrap();
+    let old = &available[2].1;
+    let old_bytes = host.join("code-cache/objects").join(digest(b"old"));
+    let new_bytes = host.join("code-cache/objects").join(digest(b"new"));
+    let threshold = super::super::DEFAULT_RESERVE;
+    let mut observed = Vec::new();
+    let mut newly_reserved = None;
+    let free = cache_space::reclaim_with(&host, &reopened, threshold, || {
+        if !old.exists() && newly_reserved.is_none() {
+            newly_reserved = Some(cache_space::pin(&host, &available[3].0.id)?);
+        }
+        observed.push((old.exists(), old_bytes.exists()));
+        Ok(if old_bytes.exists() {
+            threshold - 1
+        } else {
+            threshold
+        })
+    })
+    .unwrap();
+    assert_eq!(free, 10_000_000_000);
+    assert!(observed.contains(&(false, true)) && observed.last() == Some(&(false, false)));
+    assert!(new_bytes.exists());
+    assert_eq!(fs::read(available[0].1.join("version")).unwrap(), b"active");
+    assert_eq!(fs::read(&env).unwrap(), b"registered interpreter");
+    assert_eq!(
+        fs::read(available[1].1.join("version")).unwrap(),
+        b"reserved"
+    );
+    assert_eq!(
+        fs::read(available[3].1.join("link")).unwrap(),
+        b"shared contents"
+    );
+    let always_low = || Ok(0);
+    assert_eq!(
+        cache_space::reclaim_with(&host, &reopened, 1, always_low).unwrap(),
+        0
+    );
+    assert!(available[0].1.exists() && available[1].1.exists() && available[3].1.exists());
+    assert!(!available[4].1.exists());
+    let objects = host.join("code-cache/objects");
+    assert_eq!(fs::read(objects.join(digest(b"copy"))).unwrap(), b"copy");
+    assert_eq!(
+        fs::read(objects.join(digest(b"shared contents"))).unwrap(),
+        b"shared contents"
+    );
+    drop((reservation, newly_reserved));
+    reopened
+        .execute(
+            "UPDATE jobs SET phase='released' WHERE attempt='attempt'",
+            [],
+        )
+        .unwrap();
+    cache_space::reclaim_with(&host, &reopened, 1, always_low).unwrap();
+    assert!(!available.iter().any(|(_, p)| p.exists()));
+    assert!(!objects.join(digest(b"shared contents")).exists());
+    assert!(env.exists());
+}
+
+#[test]
+fn equal_bytes_from_different_sources_keep_distinct_bindings_and_one_object() {
+    let tmp = disk_temp();
+    let host = tmp.path().join("host");
+    fs::create_dir(&host).unwrap();
+    let packs = tmp.path().join("packs");
+    let mut seen = Vec::new();
+    for name in ["repo-1", "repo-2"] {
+        let repo = tmp.path().join(name);
+        fs::create_dir(&repo).unwrap();
+        fs::write(repo.join("model.py"), b"number = 5").unwrap();
+        let snap = crate::snapshot::capture(&packs, &repo, "WORKTREE").unwrap();
+        let (path, asked, bytes) = offer(&host, &packs, &snap);
+        if seen.is_empty() {
+            assert_eq!(bytes, b"number = 5");
+        } else {
+            assert_eq!(asked, Some(vec![]));
+            assert!(bytes.is_empty());
+        }
+        seen.push((snap, path));
+    }
+    let (a, pa) = &seen[0];
+    let (b, pb) = &seen[1];
+    assert_ne!(a.id, b.id);
+    assert_ne!(a.manifest.source, b.manifest.source);
+    assert!(binding(pa, &b.id).is_err() && binding(pb, &a.id).is_err());
+    assert_eq!(
+        fs::metadata(pa.join("model.py")).unwrap().ino(),
+        fs::metadata(pb.join("model.py")).unwrap().ino()
+    );
+}

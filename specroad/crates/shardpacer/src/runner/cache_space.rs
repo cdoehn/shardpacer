@@ -13,7 +13,8 @@ use std::time::SystemTime;
 pub(super) const SCHEMA: &str =
     "CREATE TABLE IF NOT EXISTS cache_reservations(token TEXT PRIMARY KEY, snapshot TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS cache_reserved_snapshot ON cache_reservations(snapshot);
-CREATE TABLE IF NOT EXISTS cache_cancelled_offers(token TEXT PRIMARY KEY);";
+CREATE TABLE IF NOT EXISTS cache_cancelled_offers(token TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS source_cache_bytes(id INTEGER PRIMARY KEY CHECK(id=1),transferred INTEGER NOT NULL,reused INTEGER NOT NULL);";
 
 fn release_in(db: &Connection, tokens: &[String]) -> Result<()> {
     let list = serde_json::to_string(tokens)?;
@@ -41,7 +42,7 @@ pub(super) fn release(db: &mut Connection, tokens: &[String]) -> Result<()> {
 }
 
 pub(super) fn reserve(
-    root: &Path,
+    db: &mut Connection,
     id: &SnapshotId,
     offer: &super::SourceReservation,
 ) -> Result<()> {
@@ -51,7 +52,6 @@ pub(super) fn reserve(
     {
         return Err(Error::Invalid("invalid source reservation".into()));
     }
-    let mut db = agent::database(root)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if !offer.release.is_empty() {
         release_in(&tx, &offer.release)?;

@@ -80,6 +80,22 @@ impl Snapshot {
         Ok(stored)
     }
 
+    pub(crate) fn distinct_source_bytes(&self) -> Result<u64> {
+        let mut lengths = BTreeMap::new();
+        for m in self.manifest.files.values() {
+            if lengths
+                .insert(&m.digest, m.length)
+                .is_some_and(|previous| previous != m.length)
+            {
+                return Err(error("inconsistent source object length"));
+            }
+        }
+        lengths
+            .into_values()
+            .try_fold(0u64, u64::checked_add)
+            .ok_or_else(|| error("source length overflow"))
+    }
+
     pub fn identity_manifest(&self) -> BTreeMap<String, String> {
         self.manifest
             .files
@@ -92,8 +108,9 @@ impl Snapshot {
         pack: &mut File,
         requested: &[usize],
         output: &mut impl Write,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         let mut offset = 0u64;
+        let mut sent = 0u64;
         let mut indices = requested.iter().copied().peekable();
         for (index, member) in self.manifest.files.values().enumerate() {
             if indices.next_if_eq(&index).is_some() {
@@ -103,6 +120,9 @@ impl Snapshot {
                 {
                     return Err(error("incomplete source pack"));
                 }
+                sent = sent
+                    .checked_add(member.length)
+                    .ok_or_else(|| error("source length overflow"))?;
             }
             offset = offset
                 .checked_add(member.length)
@@ -111,7 +131,7 @@ impl Snapshot {
         if indices.next().is_some() {
             return Err(error("invalid source object selection"));
         }
-        Ok(())
+        Ok(sent)
     }
 
     pub fn check(&self) -> Result<()> {

@@ -328,7 +328,10 @@ impl Runners {
         source: &crate::snapshot::Snapshot,
         root: &Path,
     ) -> Result<PathBuf> {
-        Ok(self.reserve_source(host, source, root)?.path.clone())
+        Ok(self
+            .reserve_source(host, source, root, source.distinct_source_bytes()?)?
+            .path
+            .clone())
     }
 
     pub(crate) fn reserve_source(
@@ -336,6 +339,7 @@ impl Runners {
         host: &HostId,
         source: &crate::snapshot::Snapshot,
         root: &Path,
+        distinct_bytes: u64,
     ) -> Result<PreparedSource> {
         let (_, mut channel) = self.channel(host, true)?;
         let dir = root.join(source.id.as_str());
@@ -349,6 +353,7 @@ impl Runners {
             incremental: true,
             reservation: Some(lease.message.clone()),
         };
+        let mut transferred = 0;
         let mut reply = channel.exchange(&offer)?;
         if matches!(reply, AgentReply::SendManifest) {
             std::io::copy(&mut raw, &mut channel.input)?;
@@ -356,7 +361,7 @@ impl Runners {
             reply = protocol::read(&mut channel.output)?
                 .ok_or_else(|| Error::Conflict("source manifest transfer interrupted".into()))?;
             if let AgentReply::MissingSource { members } = &reply {
-                source.send_members(&mut bytes, members, &mut channel.input)?;
+                transferred = source.send_members(&mut bytes, members, &mut channel.input)?;
                 channel.input.flush()?;
                 reply = protocol::read(&mut channel.output)?
                     .ok_or_else(|| Error::Conflict("source object transfer interrupted".into()))?;
@@ -369,7 +374,19 @@ impl Runners {
                 .ok_or_else(|| Error::Conflict("snapshot transfer interrupted".into()))?;
         }
         match reply {
-            AgentReply::Source { path, reservation } => {
+            AgentReply::Source {
+                path,
+                reservation,
+                bytes,
+            } => {
+                if bytes.is_some_and(|b| {
+                    b.transferred != transferred
+                        || b.transferred.checked_add(b.reused) != Some(distinct_bytes)
+                }) {
+                    return Err(Error::Conflict(
+                        "source byte receipt differs from SSH payload".into(),
+                    ));
+                }
                 lease.acknowledged(reservation.as_deref())?;
                 Ok(PreparedSource {
                     path,

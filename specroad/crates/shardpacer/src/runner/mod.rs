@@ -23,6 +23,12 @@ pub struct Job {
     pub python: PathBuf,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SourceBytes {
+    pub transferred: u64,
+    pub reused: u64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SourceReservation {
     pub token: String,
@@ -125,6 +131,8 @@ pub enum AgentReply {
         path: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reservation: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bytes: Option<SourceBytes>,
     },
     SourceReleased {
         token: String,
