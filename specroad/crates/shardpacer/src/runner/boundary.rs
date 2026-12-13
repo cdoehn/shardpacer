@@ -140,24 +140,38 @@ fn socket_path(directory: &File) -> PathBuf {
         directory.as_raw_fd()
     ))
 }
+#[derive(Serialize, Deserialize)]
+struct StoredEvent {
+    #[serde(flatten)]
+    event: Event,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ready: Option<AttemptKey>,
+}
+
 pub struct Gate {
     dir: PathBuf,
     directory: File,
     thread: Option<std::thread::JoinHandle<Result<()>>>,
 }
 impl Gate {
-    pub fn open(area: &Path, grants: &[Start]) -> Result<Self> {
+    pub fn open(root: &Path, area: &Path, grants: std::sync::Arc<Vec<Start>>) -> Result<Self> {
         let dir = area.join("boundaries");
         fs::create_dir(&dir)?;
         let directory = File::open(&dir)?;
         let listener = UnixListener::bind(socket_path(&directory))?;
         let members: BTreeMap<_, _> = grants
             .iter()
-            .filter_map(|s| Some((s.selector.clone()?, s.key.clone())))
+            .enumerate()
+            .filter_map(|(i, s)| Some((s.selector.clone()?, i)))
             .collect();
+        let root = root.to_path_buf();
+        let log = area.join("pytest-events.jsonl");
         let base = dir.clone();
         let thread = std::thread::spawn(move || -> Result<()> {
             let mut number = 1u64;
+            let db = agent::database(&root)?;
+            let mut previous: Option<usize> = None;
+            let mut journal = None;
             loop {
                 let (mut client, _) = listener.accept()?;
                 if base.join("done").exists() {
@@ -168,20 +182,53 @@ impl Gate {
                 else {
                     continue;
                 };
-                let key = members
+                let index = *members
                     .get(notice.selector())
-                    .ok_or_else(|| Error::Conflict("unknown session selector".into()))?
-                    .clone();
+                    .ok_or_else(|| Error::Conflict("unknown session selector".into()))?;
+                let key = grants[index].key.clone();
+                let mut ready = None;
+                if grants.len() > 1 && matches!(notice, Notice::Start { .. }) {
+                    if let Some(prior) = previous {
+                        let member = &grants[prior];
+                        if journal.is_none() {
+                            journal = Some(crate::pytest::MemberJournal::open(&log)?);
+                        }
+                        let state = journal
+                            .as_mut()
+                            .expect("opened event reader")
+                            .completed(member.selector.as_deref().expect("bound member"))?;
+                        if let Some(state) = state
+                            && super::control::reason(&db, &member.key)?.is_none()
+                        {
+                            // Failures in optional early delivery leave normal session completion available.
+                            match agent::save_member(
+                                &root,
+                                &db,
+                                &grants,
+                                member,
+                                &state,
+                                agent::MemberEnd::AtBoundary,
+                            ) {
+                                Ok(()) => ready = Some(member.key.clone()),
+                                Err(error) => eprintln!("deferred member outcome: {error}"),
+                            }
+                        }
+                    }
+                    previous = Some(index);
+                }
                 let needs_response = !matches!(
                     notice,
                     Notice::Failures { .. } | Notice::SharedTeardown { .. }
                 );
                 persist(
                     &base.join(format!("event-{number}")),
-                    &serde_json::to_vec(&Event {
-                        number,
-                        key,
-                        notice,
+                    &serde_json::to_vec(&StoredEvent {
+                        event: Event {
+                            number,
+                            key,
+                            notice,
+                        },
+                        ready,
                     })?,
                 )?;
                 let decision = if needs_response {
@@ -273,9 +320,9 @@ pub fn drive(
         let path = dir.join(format!("event-{number}"));
         let event = until(&dir, lease.as_ref().map(|_| lease_path.as_path()), || {
             if path.exists() {
-                Ok(Some(Some(serde_json::from_slice::<Event>(&fs::read(
-                    &path,
-                )?)?)))
+                Ok(Some(Some(serde_json::from_slice::<StoredEvent>(
+                    &fs::read(&path)?,
+                )?)))
             } else if dir.join("done").exists() {
                 Ok(Some(None))
             } else if let Some(file) = &lease {
@@ -283,7 +330,9 @@ pub fn drive(
                     Ok(()) => {
                         // A final event can be published between the first read and lock acquisition.
                         match fs::read(&path) {
-                            Ok(bytes) => Ok(Some(Some(serde_json::from_slice::<Event>(&bytes)?))),
+                            Ok(bytes) => {
+                                Ok(Some(Some(serde_json::from_slice::<StoredEvent>(&bytes)?)))
+                            }
                             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(None)),
                             Err(e) => Err(e.into()),
                         }
@@ -298,7 +347,20 @@ pub fn drive(
         let Some(event) = event else {
             break;
         };
-        protocol::write(out, &AgentReply::Boundary(event))?;
+        let completed = event
+            .ready
+            .as_ref()
+            .map(|key| agent::record(&db, key))
+            .transpose()?
+            .and_then(|(_, finish)| finish)
+            .map(Box::new);
+        protocol::write(
+            out,
+            &AgentReply::Boundary {
+                event: event.event,
+                completed,
+            },
+        )?;
         let decision = protocol::read::<Decision>(input)?.ok_or(Error::Closed)?;
         let Decision::BoundaryDecision {
             number: observed, ..

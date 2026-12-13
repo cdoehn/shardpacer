@@ -454,6 +454,164 @@ pub fn exec_pytest(python: &Path, selectors: &[String]) -> Result<()> {
     )
 }
 
+pub(super) enum MemberEnd<'a> {
+    AtBoundary,
+    Session(std::process::ExitStatus, u64),
+    Aborted(&'a str, u64),
+}
+
+impl MemberEnd<'_> {
+    fn has_reports(&self) -> bool {
+        matches!(self, Self::AtBoundary)
+            || matches!(self,Self::Session(s,_) if matches!(s.code(),Some(0|1)))
+    }
+    fn status(&self) -> Option<std::process::ExitStatus> {
+        match self {
+            Self::Session(s, _) => Some(*s),
+            _ => None,
+        }
+    }
+    fn elapsed(&self) -> u64 {
+        match self {
+            Self::Session(_, n) | Self::Aborted(_, n) => *n,
+            Self::AtBoundary => 0,
+        }
+    }
+}
+
+/// Keep the immutable outcome and its artifact bytes identical for early and
+/// end-of-process delivery. A replay must never recreate an acknowledged file.
+pub(super) fn save_member(
+    root: &Path,
+    db: &Connection,
+    grants: &[Start],
+    member: &Start,
+    session: &crate::pytest::Session,
+    end: MemberEnd<'_>,
+) -> Result<()> {
+    let sealed: bool = db.query_row(
+        "SELECT result IS NOT NULL FROM jobs WHERE attempt=?",
+        [member.key.attempt_id.as_str()],
+        |r| r.get(0),
+    )?;
+    if sealed {
+        return Ok(());
+    }
+    let dir = area(root, &grants[0].key);
+    let private = area(root, &member.key);
+    let mut phases = Vec::new();
+    let mut adapter_report = None;
+    let (outcome, reason, runtime) = if let MemberEnd::Aborted(reason, nanos) = end {
+        (
+            Outcome::Aborted,
+            Some(reason.to_owned()),
+            Runtime::Incomplete {
+                lower_bound_nanos: nanos,
+            },
+        )
+    } else if session.explicit_exit.is_some() || end.has_reports() {
+        let (mut report, outcome, intervals, measured) = session.for_grant(member)?;
+        let interrupted = report.session_exit.is_some();
+        if grants.len() > 1 || interrupted {
+            for name in ["stdout", "stderr"] {
+                let mut file = OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .append(grants.len() == 1)
+                    .truncate(grants.len() > 1)
+                    .open(private.join(name))?;
+                if interrupted
+                    && let Some(sections) = session.interrupted_output.get(&report.nodeid)
+                {
+                    for (_, kind, data) in sections {
+                        if kind == name {
+                            file.write_all(data.as_bytes())?;
+                        }
+                    }
+                } else if grants.len() > 1 {
+                    let mut seen = std::collections::BTreeSet::new();
+                    for (label, data) in report.reports.iter().flat_map(|r| &r.sections) {
+                        if label.starts_with(&format!("Captured {name} ")) && seen.insert(label) {
+                            file.write_all(data.as_bytes())?;
+                        }
+                    }
+                }
+            }
+        }
+        phases = intervals;
+        let (reason, runtime) = match &report.session_exit {
+            Some(exit) => (
+                Some(format!("pytest.exit: {}", exit.reason)),
+                Runtime::Incomplete {
+                    lower_bound_nanos: measured,
+                },
+            ),
+            None => (None, Runtime::Measured { nanos: measured }),
+        };
+        // A repository hook may exit after reporting the last item in this unit.
+        // Deliver that report first, so a fully completed batch keeps its regular code.
+        if grants.last().is_some_and(|last| last.key == member.key) {
+            report.session_exit = session.explicit_exit.clone();
+        }
+        adapter_report = Some(serde_json::to_value(report)?);
+        (outcome, reason, runtime)
+    } else {
+        (
+            Outcome::InfrastructureError,
+            Some(format!(
+                "pytest execution {}",
+                end.status().expect("failed child")
+            )),
+            Runtime::Incomplete {
+                lower_bound_nanos: end.elapsed(),
+            },
+        )
+    };
+    if let Some(span) = member
+        .selector
+        .as_ref()
+        .and_then(|id| session.raw_output.get(id))
+    {
+        super::session::copy_raw_output(&dir, &private, span)?;
+    }
+    let mut files = std::collections::BTreeMap::new();
+    for name in member
+        .required
+        .iter()
+        .filter(|_| outcome.is_test_result())
+        .map(String::as_str)
+        .chain(["stdout", "stderr"])
+    {
+        let path = artifact_path(&private, name)?;
+        if !path.exists() && matches!(name, "stdout" | "stderr") {
+            File::create(&path)?;
+        }
+        files.insert(name.to_owned(), file_artifact(&path)?);
+    }
+    let finish = Finish {
+        key: member.key.clone(),
+        outcome,
+        optional_artifacts: super::sidecar::discover(&private).unwrap_or_else(|error| {
+            eprintln!("optional artifact discovery: {error}");
+            Default::default()
+        }),
+        artifacts: files,
+        runtime,
+        phases,
+        adapter_report,
+        phase: reason.as_ref().map(|_| "execution".into()),
+        reason,
+    };
+    db.execute(
+                    "UPDATE jobs SET phase='finished',result=? WHERE attempt=? AND phase='running' AND result IS NULL",
+                    params![
+                        serde_json::to_string(&finish)?,
+                        member.key.attempt_id.as_str()
+                    ],
+                )?;
+    Ok(())
+}
+
 pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
     rustix::process::setsid().map_err(std::io::Error::from)?;
     let db = database(root)?;
@@ -464,11 +622,11 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
     )?;
     let grant: Start = serde_json::from_str(&raw)?;
     let job: Job = serde_json::from_str(&job)?;
-    let grants = super::session::grants(&db, attempt)?;
+    let grants = std::sync::Arc::new(super::session::grants(&db, attempt)?);
     let expected = super::session::environment(&db, attempt)?;
     let dir = area(root, &grant.key);
     let setup = (|| -> Result<File> {
-        for item in &grants {
+        for item in grants.iter() {
             sandbox::create(&area(root, &item.key))?;
         }
         let lease = OpenOptions::new()
@@ -481,7 +639,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
     let lease = match setup {
         Ok(file) => file,
         Err(e) => {
-            for item in &grants {
+            for item in grants.iter() {
                 record_error(&db, item, "prepare", &e)?;
             }
             return Ok(());
@@ -498,7 +656,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         let gate = expected
             .as_ref()
             .filter(|env| env.maxfail > 0 || grants.len() > 1)
-            .map(|_| super::boundary::Gate::open(&dir, &grants))
+            .map(|_| super::boundary::Gate::open(root, &dir, grants.clone()))
             .transpose()?;
         println!("READY");
         std::io::stdout().flush()?;
@@ -509,7 +667,15 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             prepare_source(&job.checkout, &private, &grant.identity)?;
             private
         };
-        let mut cmd = sandbox::command(&dir, &source)?;
+        let mut cmd = if grants.len() > 1 {
+            // Each member owns its SHARDPACER_ARTIFACTS. An absolute path in
+            // the common namespace remains usable by the group until its end.
+            let shared_artifacts = dir.join("session-artifacts");
+            fs::create_dir(&shared_artifacts)?;
+            sandbox::command_with_artifacts(&dir, &source, &shared_artifacts)?
+        } else {
+            sandbox::command(&dir, &source)?
+        };
         // Bubblewrap keeps this same open-file description in its namespace supervisor.
         // A reconnect can acquire the lock only after both supervisors have let it go.
         let namespace_lease = lease.try_clone()?;
@@ -591,7 +757,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         {
             eprintln!("optional snapshot bytecode: {error}");
         }
-        for member in &grants {
+        for member in grants.iter() {
             if aborted.is_none()
                 && (session.explicit_exit.is_some()
                     || session.deferred
@@ -628,123 +794,11 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
                 tx.commit()?;
                 continue;
             }
-            let private = area(root, &member.key);
-            let result = (|| -> Result<()> {
-                let mut phases = Vec::new();
-                let mut adapter_report = None;
-                let (outcome, reason, runtime) = if let Some(reason) = aborted.clone() {
-                    (
-                        Outcome::Aborted,
-                        Some(reason),
-                        Runtime::Incomplete {
-                            lower_bound_nanos: nanos,
-                        },
-                    )
-                } else if session.explicit_exit.is_some() || matches!(status.code(), Some(0 | 1)) {
-                    let (mut report, outcome, intervals, measured) = session.for_grant(member)?;
-                    let interrupted = report.session_exit.is_some();
-                    if grants.len() > 1 || interrupted {
-                        for name in ["stdout", "stderr"] {
-                            let mut file = OpenOptions::new()
-                                .create(true)
-                                .write(true)
-                                .append(grants.len() == 1)
-                                .truncate(grants.len() > 1)
-                                .open(private.join(name))?;
-                            if interrupted
-                                && let Some(sections) =
-                                    session.interrupted_output.get(&report.nodeid)
-                            {
-                                for (_, kind, data) in sections {
-                                    if kind == name {
-                                        file.write_all(data.as_bytes())?;
-                                    }
-                                }
-                            } else if grants.len() > 1 {
-                                let mut seen = std::collections::BTreeSet::new();
-                                for (label, data) in report.reports.iter().flat_map(|r| &r.sections)
-                                {
-                                    if label.starts_with(&format!("Captured {name} "))
-                                        && seen.insert(label)
-                                    {
-                                        file.write_all(data.as_bytes())?;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    phases = intervals;
-                    let (reason, runtime) = match &report.session_exit {
-                        Some(exit) => (
-                            Some(format!("pytest.exit: {}", exit.reason)),
-                            Runtime::Incomplete {
-                                lower_bound_nanos: measured,
-                            },
-                        ),
-                        None => (None, Runtime::Measured { nanos: measured }),
-                    };
-                    // A repository hook may exit after reporting the last item in this unit.
-                    // Deliver that report first, so a fully completed batch keeps its regular code.
-                    if grants.last().is_some_and(|last| last.key == member.key) {
-                        report.session_exit = session.explicit_exit.clone();
-                    }
-                    adapter_report = Some(serde_json::to_value(report)?);
-                    (outcome, reason, runtime)
-                } else {
-                    (
-                        Outcome::InfrastructureError,
-                        Some(format!("pytest execution {status}")),
-                        Runtime::Incomplete {
-                            lower_bound_nanos: nanos,
-                        },
-                    )
-                };
-                if let Some(span) = member
-                    .selector
-                    .as_ref()
-                    .and_then(|id| session.raw_output.get(id))
-                {
-                    super::session::copy_raw_output(&dir, &private, span)?;
-                }
-                let mut files = std::collections::BTreeMap::new();
-                for name in member
-                    .required
-                    .iter()
-                    .filter(|_| outcome.is_test_result())
-                    .map(String::as_str)
-                    .chain(["stdout", "stderr"])
-                {
-                    let path = artifact_path(&private, name)?;
-                    if !path.exists() && matches!(name, "stdout" | "stderr") {
-                        File::create(&path)?;
-                    }
-                    files.insert(name.to_owned(), file_artifact(&path)?);
-                }
-                let finish = Finish {
-                    key: member.key.clone(),
-                    outcome,
-                    optional_artifacts: super::sidecar::discover(&private).unwrap_or_else(
-                        |error| {
-                            eprintln!("optional artifact discovery: {error}");
-                            Default::default()
-                        },
-                    ),
-                    artifacts: files,
-                    runtime,
-                    phases,
-                    adapter_report,
-                    phase: reason.as_ref().map(|_| "execution".into()),
-                    reason,
-                };
-                db.execute(
-                    "UPDATE jobs SET phase='finished',result=? WHERE attempt=?",
-                    params![
-                        serde_json::to_string(&finish)?,
-                        member.key.attempt_id.as_str()
-                    ],
-                )?;
-                Ok(())
-            })();
+            let end = match aborted.as_deref() {
+                Some(reason) => MemberEnd::Aborted(reason, nanos),
+                None => MemberEnd::Session(status, nanos),
+            };
+            let result = save_member(root, &db, &grants, member, &session, end);
             if let Err(e) = result {
                 record_error(&db, member, "runner_execution", &e)?;
             }
@@ -752,7 +806,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         Ok(())
     })();
     if let Err(e) = outcome {
-        for member in &grants {
+        for member in grants.iter() {
             record_error(&db, member, "runner_execution", &e)?;
         }
     }

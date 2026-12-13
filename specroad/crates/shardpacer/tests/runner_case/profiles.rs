@@ -154,8 +154,19 @@ fn separate_batches_reuse_only_imported_snapshot_bytecode() {
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    assert_eq!(profiles.len(), 1);
-    assert_eq!(fs::read_dir(profiles[0].path()).unwrap().count(), 1);
+    let mut regular = 0;
+    for profile in profiles {
+        let entries = profile.path();
+        let name = entries.file_name().unwrap().to_str().unwrap();
+        let root = snapshot.join("bytecode");
+        if shardpacer_pytest::cache_format::entry(&root, name, Path::new("regular.py")).is_file() {
+            regular += 1;
+        }
+        assert!(
+            !shardpacer_pytest::cache_format::entry(&root, name, Path::new("unused.py")).exists()
+        );
+    }
+    assert_eq!(regular, 1);
     assert!(!snapshot.join("tree/__pycache__").exists());
     assert!(!repo.join("__pycache__").exists());
 }

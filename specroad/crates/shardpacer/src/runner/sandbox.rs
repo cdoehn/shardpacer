@@ -41,6 +41,10 @@ pub fn create(area: &Path) -> Result<()> {
 }
 
 pub fn command(area: &Path, snapshot: &Path) -> Result<Command> {
+    command_with_artifacts(area, snapshot, &area.join("artifacts"))
+}
+
+pub fn command_with_artifacts(area: &Path, snapshot: &Path, artifacts: &Path) -> Result<Command> {
     let mut cmd = Command::new("bwrap");
     cmd.args([
         "--unshare-user",
@@ -81,7 +85,12 @@ pub fn command(area: &Path, snapshot: &Path) -> Result<Command> {
         .arg(area.join("overlay-work"))
         .arg("/work");
     for (name, mount) in WRITABLE {
-        cmd.arg("--bind").arg(area.join(name)).arg(mount);
+        let source = if *mount == "/artifacts" {
+            artifacts.to_owned()
+        } else {
+            area.join(name)
+        };
+        cmd.arg("--bind").arg(source).arg(mount);
     }
     cmd.args([
         "--remount-ro",
@@ -166,7 +175,7 @@ pub fn bind_interpreter(cmd: &mut Command, python: &Path) -> Result<()> {
     Ok(())
 }
 
-// Only called for a private attempt or probe after its isolated processes have ended.
+// Remove an owned tree at its cleanup boundary; links are removed as entries.
 pub fn remove_tree(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let metadata = fs::symlink_metadata(path)?;

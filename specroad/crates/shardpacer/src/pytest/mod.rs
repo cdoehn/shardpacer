@@ -106,6 +106,9 @@ enum Event {
         #[serde(default)]
         raw_start: Option<[u64; 2]>,
     },
+    MemberClosed {
+        nodeid: String,
+    },
     RawOutputEnd {
         nodeid: String,
         end: [u64; 2],
@@ -131,6 +134,7 @@ pub(crate) struct OutputSpan {
 #[derive(Default, Debug)]
 pub struct Session {
     pub(crate) imports: Vec<crate::runner::bytecode::Import>,
+    closed_members: BTreeSet<String>,
     pub(crate) raw_output: BTreeMap<String, OutputSpan>,
     pub environment: Option<Environment>,
     pub items: Vec<Item>,
@@ -147,28 +151,37 @@ pub fn read_events(file: &Path) -> Result<Session> {
     let mut reader = BufReader::new(File::open(file)?);
     let mut session = Session::default();
     while let Some(event) = protocol::read(&mut reader)? {
+        session.observe(event);
+    }
+    Ok(session)
+}
+
+impl Session {
+    fn observe(&mut self, event: Event) {
         match event {
-            Event::SnapshotImport(import) => session.imports.push(import),
-            Event::Environment(e) => session.environment = Some(e),
-            Event::Item(i) => session.items.push(i),
-            Event::Report(r) => session.reports.push(r),
+            Event::SnapshotImport(import) => self.imports.push(import),
+            Event::MemberClosed { nodeid } => {
+                self.closed_members.insert(nodeid);
+            }
+            Event::Environment(e) => self.environment = Some(e),
+            Event::Item(i) => self.items.push(i),
+            Event::Report(r) => self.reports.push(r),
             Event::CollectionError { origin, diagnostic } => {
-                session.collection_errors.push((origin, diagnostic))
+                self.collection_errors.push((origin, diagnostic))
             }
             Event::InterruptedOutput { nodeid, sections } => {
-                session.interrupted_output.insert(nodeid, sections);
+                self.interrupted_output.insert(nodeid, sections);
             }
-            Event::ExplicitExit(exit) => session.explicit_exit = Some(exit),
+            Event::ExplicitExit(exit) => self.explicit_exit = Some(exit),
             Event::Started { nodeid, raw_start } => {
                 if let Some(start) = raw_start {
-                    session
-                        .raw_output
+                    self.raw_output
                         .insert(nodeid.clone(), OutputSpan { start, end: None });
                 }
-                session.started.insert(nodeid);
+                self.started.insert(nodeid);
             }
             Event::RawOutputEnd { nodeid, end } => {
-                if let Some(span) = session.raw_output.get_mut(&nodeid) {
+                if let Some(span) = self.raw_output.get_mut(&nodeid) {
                     span.end = Some(end);
                 }
             }
@@ -177,14 +190,61 @@ pub fn read_events(file: &Path) -> Result<Session> {
                 stopped_at_limit,
                 deferred,
             } => {
-                session.code = Some(code);
-                session.stopped_at_limit = stopped_at_limit;
-                session.deferred = deferred;
+                self.code = Some(code);
+                self.stopped_at_limit = stopped_at_limit;
+                self.deferred = deferred;
             }
         }
     }
-    Ok(session)
 }
+
+/// Each test boundary consumes only the events written since the previous one.
+/// Collection metadata is read once for the lifetime of the Pytest process.
+pub(crate) struct MemberJournal {
+    input: BufReader<File>,
+    environment: Option<Environment>,
+    items: BTreeMap<String, Item>,
+    collection_failed: bool,
+}
+
+impl MemberJournal {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        Ok(Self {
+            input: BufReader::new(File::open(path)?),
+            environment: None,
+            items: BTreeMap::new(),
+            collection_failed: false,
+        })
+    }
+
+    pub(crate) fn completed(&mut self, nodeid: &str) -> Result<Option<Session>> {
+        let mut session = Session::default();
+        while let Some(event) = protocol::read(&mut self.input)? {
+            match event {
+                Event::Environment(env) => self.environment = Some(env),
+                Event::Item(item) => {
+                    self.items.insert(item.nodeid.clone(), item);
+                }
+                Event::CollectionError { .. } => self.collection_failed = true,
+                Event::SnapshotImport(_) => (),
+                event => session.observe(event),
+            }
+        }
+        let item = self.items.remove(nodeid);
+        if self.collection_failed
+            || !session.closed_members.contains(nodeid)
+            || !session.started.contains(nodeid)
+            || session.explicit_exit.is_some()
+        {
+            return Ok(None);
+        }
+        let Some(item) = item else { return Ok(None) };
+        session.environment = self.environment.clone();
+        session.items.push(item);
+        Ok(Some(session))
+    }
+}
+
 pub fn plugin_path() -> Result<PathBuf> {
     let executable = std::env::current_exe()?;
     let bin = executable
@@ -398,7 +458,9 @@ impl Session {
                 "pytest did not collect the bound test {selector}"
             )));
         }
-        if self.code.is_none() || !self.collection_errors.is_empty() {
+        if (self.code.is_none() && !self.closed_members.contains(selector))
+            || !self.collection_errors.is_empty()
+        {
             return Err(Error::Conflict("pytest session incomplete".into()));
         }
         let environment = self

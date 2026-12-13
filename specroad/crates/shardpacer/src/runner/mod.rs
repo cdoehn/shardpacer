@@ -117,7 +117,12 @@ pub enum Operation {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentReply {
-    Boundary(boundary::Event),
+    Boundary {
+        #[serde(flatten)]
+        event: boundary::Event,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        completed: Option<Box<Finish>>,
+    },
     BoundariesEnded,
     UnitResultsEnd {
         count: usize,

@@ -37,39 +37,51 @@ struct Loader {
     optimize: u8,
 }
 
-impl Loader {
-    fn cached<'py>(
-        &self,
-        py: Python<'py>,
-        name: &Bound<'py, PyAny>,
-        path: &str,
-        rel: &Path,
-    ) -> PyResult<Option<Bound<'py, PyAny>>> {
-        let file = cache_format::entry(Path::new("/run/shardpacer/bytecode"), &self.profile, rel);
-        let Ok(raw) = std::fs::read(&file) else {
-            return Ok(None);
-        };
-        let Some(pyc) = cache_format::verified(&self.profile, rel, &raw) else {
-            return Ok(None);
-        };
-        let Ok(source) = std::fs::read(path) else {
-            return Ok(None);
-        };
-        let data = PyBytes::new(py, pyc);
-        let details = PyDict::new(py);
-        details.set_item("name", name)?;
-        details.set_item("path", path)?;
-        let api = py.import("importlib._bootstrap_external")?;
-        api.call_method1("_classify_pyc", (&data, name, &details))?;
-        let source_hash = py
-            .import("importlib.util")?
-            .call_method1("source_hash", (PyBytes::new(py, &source),))?;
-        api.call_method1("_validate_hash_pyc", (&data, source_hash, name, &details))?;
-        let code = api.call_method1(
-            "_compile_bytecode",
-            (PyBytes::new(py, &pyc[16..]), name, file, path),
-        )?;
-        Ok(Some(code))
+fn load_verified<'py>(
+    profile: &str,
+    py: Python<'py>,
+    name: &Bound<'py, PyAny>,
+    path: &str,
+    rel: &Path,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let file = cache_format::entry(Path::new("/run/shardpacer/bytecode"), profile, rel);
+    let Ok(raw) = std::fs::read(&file) else {
+        return Ok(None);
+    };
+    let Some(pyc) = cache_format::verified(profile, rel, &raw) else {
+        return Ok(None);
+    };
+    let Ok(source) = std::fs::read(path) else {
+        return Ok(None);
+    };
+    let data = PyBytes::new(py, pyc);
+    let details = PyDict::new(py);
+    details.set_item("name", name)?;
+    details.set_item("path", path)?;
+    let api = py.import("importlib._bootstrap_external")?;
+    api.call_method1("_classify_pyc", (&data, name, &details))?;
+    let source_hash = py
+        .import("importlib.util")?
+        .call_method1("source_hash", (PyBytes::new(py, &source),))?;
+    api.call_method1("_validate_hash_pyc", (&data, source_hash, name, &details))?;
+    let code = api.call_method1(
+        "_compile_bytecode",
+        (PyBytes::new(py, &pyc[16..]), name, file, path),
+    )?;
+    Ok(Some(code))
+}
+
+pub(super) fn load<'py>(
+    py: Python<'py>,
+    profile: &str,
+    name: &Bound<'py, PyAny>,
+    path: &str,
+    relative: &Path,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    match load_verified(profile, py, name, path, relative) {
+        Ok(code) => Ok(code),
+        Err(e) if e.is_instance_of::<pyo3::exceptions::PyException>(py) => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -93,11 +105,7 @@ impl Loader {
         if !sys.getattr("pycache_prefix")?.is_none() {
             return fallback();
         }
-        let cached = match self.cached(py, name, &path, rel) {
-            Ok(code) => code,
-            Err(e) if e.is_instance_of::<pyo3::exceptions::PyException>(py) => None,
-            Err(e) => return Err(e),
-        };
+        let cached = load(py, &self.profile, name, &path, rel)?;
         if let Some(code) = cached {
             message(
                 json!({"type":"snapshot_import","profile":self.profile,"source":path,"hit":true}),
@@ -143,7 +151,11 @@ impl Loader {
     }
 }
 
-pub fn install(sys: &Bound<'_, PyModule>, environment: &serde_json::Value) -> PyResult<()> {
+pub fn install(
+    sys: &Bound<'_, PyModule>,
+    config: &Bound<'_, PyAny>,
+    environment: &serde_json::Value,
+) -> PyResult<()> {
     let Ok(snapshot) = std::env::var("SHARDPACER_BYTECODE_SNAPSHOT") else {
         return Ok(());
     };
@@ -170,6 +182,7 @@ pub fn install(sys: &Bound<'_, PyModule>, environment: &serde_json::Value) -> Py
         environment
     ]);
     let profile = format!("{:x}", Sha256::digest(key.to_string().as_bytes()));
+    crate::rewrite::install(config, &profile, optimize)?;
     let loader = py
         .import("importlib.machinery")?
         .getattr("SourceFileLoader")?;

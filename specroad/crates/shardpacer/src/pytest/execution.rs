@@ -112,18 +112,45 @@ pub fn collect_results(
     boundaries: bool,
     report: &mut dyn FnMut(Finish) -> Result<()>,
 ) -> Result<()> {
+    let mut early = std::collections::BTreeMap::new();
     if boundaries {
         let first = grants
             .first()
             .ok_or_else(|| Error::Conflict("missing session owner".into()))?;
-        runners.drive_boundaries(first)?;
+        let members: std::collections::BTreeMap<_, _> =
+            grants.iter().map(|g| (&g.key.attempt_id, g)).collect();
+        runners.drive_boundaries(first, |finish| {
+            let grant = members
+                .get(&finish.key.attempt_id)
+                .ok_or_else(|| Error::Conflict("unknown completed session member".into()))?;
+            finish.validate_for(grant)?;
+            let signature = crate::domain::digest(&serde_json::to_vec(&finish)?);
+            if let Some(old) = early.insert(finish.key.attempt_id.clone(), signature.clone()) {
+                return if old == signature {
+                    Ok(())
+                } else {
+                    Err(Error::Conflict("conflicting early member outcome".into()))
+                };
+            }
+            report(finish)
+        })?;
     }
     runners.unit_results(grants, |grant, observation| {
         match observation {
             AgentReply::Attempt {
                 result: Some(result),
                 ..
-            } if result.key == grant.key => report(*result)?,
+            } if result.key == grant.key => {
+                if let Some(expected) = early.remove(&grant.key.attempt_id) {
+                    if expected != crate::domain::digest(&serde_json::to_vec(&result)?) {
+                        return Err(Error::Conflict(
+                            "completed member changed at session end".into(),
+                        ));
+                    }
+                } else {
+                    report(*result)?;
+                }
+            }
             AgentReply::Omitted(ref omission) if omission.key == grant.key => {
                 runners.complete_observation(grant, observation)?;
             }

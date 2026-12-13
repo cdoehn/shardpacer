@@ -1,7 +1,9 @@
+mod bytecode;
 mod cache;
 mod collection;
 mod delivery;
 mod failfast;
+mod group_workspace;
 mod install;
 mod optional;
 mod profiles;

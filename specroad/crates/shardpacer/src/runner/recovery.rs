@@ -178,20 +178,48 @@ pub fn clean_acknowledged(root: &Path, db: &mut Connection, reserve: u64) -> Res
     Ok(free)
 }
 pub fn synced_removal(root: &Path, grant: &AttemptKey) -> Result<()> {
-    let path = agent::area(root, grant);
-    match sandbox::remove_tree(&path) {
+    remove_checked(&agent::area(root, grant))?;
+    File::open(root)?.sync_all()?;
+    Ok(())
+}
+
+fn remove_checked(path: &Path) -> Result<()> {
+    match sandbox::remove_tree(path) {
         Ok(()) => (),
         Err(e) if e.kind() == ErrorKind::NotFound => (),
         Err(e) => return Err(e.into()),
     }
-    match fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == ErrorKind::NotFound => (),
-        Err(e) => return Err(e.into()),
-        Ok(_) => return Err(Error::Conflict("cleanup_failed".into())),
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+        Ok(_) => Err(Error::Conflict("cleanup_failed".into())),
     }
-    File::open(root)?.sync_all()?;
+}
+
+// The first grant also owns the shared namespace, its journal and its lease.
+fn clean_member(root: &Path, key: &AttemptKey, keep_session: bool) -> Result<()> {
+    if !keep_session {
+        return synced_removal(root, key);
+    }
+    let dir = agent::area(root, key);
+    for name in ["stdout", "stderr", "artifacts"] {
+        remove_checked(&dir.join(name))?;
+    }
+    File::open(dir)?.sync_all()?;
     Ok(())
 }
+
+fn record_cleanup(db: &Connection, key: &AttemptKey, cleanup: Result<()>) -> Result<()> {
+    if let Err(e) = cleanup {
+        db.execute(
+            "UPDATE jobs SET phase='cleanup_failed' WHERE attempt=? AND phase='cleanup'",
+            [key.attempt_id.as_str()],
+        )?;
+        return Err(Error::Conflict(format!("cleanup_failed: {e}")));
+    }
+    Ok(())
+}
+
 pub(super) fn release(
     root: &Path,
     db: &mut Connection,
@@ -257,21 +285,21 @@ pub(super) fn release(
     )?;
     tx.commit()?;
     if outstanding {
-        if ack.key != leader {
-            synced_removal(root, &ack.key)?;
-        }
+        record_cleanup(
+            db,
+            &ack.key,
+            clean_member(root, &ack.key, ack.key == leader),
+        )?;
         return Ok(AgentReply::Confirmed {
             occupancy: occupancy.clone(),
         });
     }
-    for member in super::session::grants(db, leader.attempt_id.as_str())? {
-        if let Err(e) = synced_removal(root, &member.key) {
-            db.execute(
-                "UPDATE jobs SET phase='cleanup_failed' WHERE attempt=? AND phase='cleanup'",
-                [member.key.attempt_id.as_str()],
-            )?;
-            return Err(Error::Conflict(format!("cleanup_failed: {e}")));
-        }
+    let members = super::session::grants(db, leader.attempt_id.as_str())?;
+    for member in &members {
+        record_cleanup(db, &member.key, synced_removal(root, &member.key))?;
+    }
+    if let Some(first) = members.first() {
+        super::bytecode::cleanup(root, &first.snapshot_id)?;
     }
     db.execute(
         "UPDATE jobs SET phase='released' WHERE occupancy=? AND ack IS NOT NULL",

@@ -3,6 +3,7 @@ mod bytecode;
 pub mod cache_format;
 mod compatible;
 mod profile;
+mod rewrite;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule, PyTuple};
@@ -41,25 +42,75 @@ fn failure_limit(config: &Bound<'_, PyAny>) -> PyResult<i64> {
         .unwrap_or_default()
         .max(0))
 }
-// A fixture-free compatible pair needs no extra journal message. Pytest's active
-// request also contains fixtures obtained dynamically with getfixturevalue().
-fn has_shared_fixture(item: &Bound<'_, PyAny>) -> PyResult<bool> {
-    let Some(request) = item.getattr("_request").ok() else {
-        return Ok(false);
-    };
-    let Some(defs) = request.getattr("_fixture_defs").ok() else {
-        return Ok(false);
-    };
-    for fixture in defs.call_method0("values")?.try_iter()? {
-        if let Ok(scope) = fixture?
-            .getattr("scope")
-            .and_then(|v| v.extract::<String>())
-            && matches!(scope.as_str(), "class" | "module" | "package" | "session")
+// Newer pytest versions register the post-finalizer hook itself in every
+// FixtureDef. Identify its actual code object once; user callbacks stay pending.
+fn builtin_post_finalizer(py: Python<'_>) -> PyResult<Option<Bound<'_, PyAny>>> {
+    let execute = py
+        .import("_pytest.fixtures")?
+        .getattr("FixtureDef")?
+        .getattr("execute")?;
+    for constant in execute
+        .getattr("__code__")?
+        .getattr("co_consts")?
+        .try_iter()?
+    {
+        let code = constant?;
+        if code
+            .getattr("co_names")
+            .and_then(|n| n.extract::<Vec<String>>())
+            .is_ok_and(|names| names == ["node", "ihook", "pytest_fixture_post_finalizer"])
         {
-            return Ok(true);
+            return Ok(Some(code));
         }
     }
-    Ok(false)
+    Ok(None)
+}
+// A fixture-free compatible pair needs no extra journal message. Pytest's active
+// request also contains fixtures obtained dynamically with getfixturevalue().
+fn shared_teardown(item: &Bound<'_, PyAny>) -> PyResult<(bool, bool)> {
+    let Some(defs) = item
+        .getattr("_request")
+        .ok()
+        .and_then(|r| r.getattr("_fixture_defs").ok())
+    else {
+        return Ok((false, false));
+    };
+    let mut shared = false;
+    for fixture in defs.call_method0("values")?.try_iter()? {
+        let fixture = fixture?;
+        let scope = fixture.getattr("scope")?.extract::<String>()?;
+        if matches!(scope.as_str(), "class" | "module" | "package" | "session") {
+            shared = true;
+            let Ok(finalizers) = fixture.getattr("_finalizers") else {
+                return Ok((true, true));
+            };
+            let builtin = item
+                .py()
+                .import("_shardpacer_pytest")?
+                .getattr("_builtin_post_finalizer")?;
+            for callback in finalizers.try_iter()? {
+                if !callback?.getattr("__code__").is_ok_and(|c| c.is(&builtin)) {
+                    return Ok((true, true));
+                }
+            }
+        }
+    }
+    if shared {
+        let hook = item
+            .getattr("ihook")?
+            .getattr("pytest_fixture_post_finalizer")?;
+        for entry in hook.call_method0("get_hookimpls")?.try_iter()? {
+            let function = entry?.getattr("function")?;
+            if !function
+                .getattr("__module__")
+                .and_then(|m| m.extract::<String>())
+                .is_ok_and(|m| m.starts_with("_pytest."))
+            {
+                return Ok((true, true));
+            }
+        }
+    }
+    Ok((shared, false))
 }
 // With pytest -s, report sections cannot reconstruct binary output. Record offsets
 // in the original process streams so each group member keeps its own raw bytes.
@@ -266,8 +317,18 @@ impl NativeHook {
         &self.name
     }
     #[pyo3(signature=(*args))]
-    fn __call__(&self, args: &Bound<'_, PyTuple>) -> PyResult<()> {
+    fn __call__(&self, args: &Bound<'_, PyTuple>) -> PyResult<Option<i32>> {
         let obj = args.get_item(0)?;
+        if self.name == "pytest_cmdline_main" {
+            return crate::rewrite::compile(&obj).map(Some);
+        }
+        self.observe(args, &obj)?;
+        Ok(None)
+    }
+}
+
+impl NativeHook {
+    fn observe(&self, args: &Bound<'_, PyTuple>, obj: &Bound<'_, PyAny>) -> PyResult<()> {
         match self.name.as_str() {
             "pytest_sessionstart" => {
                 let py = args.py();
@@ -291,7 +352,13 @@ impl NativeHook {
                 let fingerprint = profile::fingerprint(&config, &sys)?;
                 let maxfail = failure_limit(&obj.getattr("config")?)?;
                 let native = py.import("_shardpacer_pytest")?;
-                native.setattr("_session", &obj)?;
+                native.setattr("_session", obj)?;
+                if std::env::var_os("SHARDPACER_CHECK_TEARDOWN").is_some() {
+                    native.setattr(
+                        "_builtin_post_finalizer",
+                        builtin_post_finalizer(py).unwrap_or(None),
+                    )?;
+                }
                 let paths = PyDict::new(py);
                 if let Ok(raw) = std::env::var("SHARDPACER_ARTIFACT_MAP") {
                     let entries: std::collections::BTreeMap<String, String> =
@@ -334,12 +401,12 @@ impl NativeHook {
                         ));
                     }
                 }
-                bytecode::install(&sys, &environment)?;
+                bytecode::install(&sys, &config, &environment)?;
                 environment["type"] = "environment".into();
                 message(environment)
             }
             "pytest_runtest_logstart" => {
-                let nodeid = text(&obj)?;
+                let nodeid = text(obj)?;
                 let decision = boundary(json!({"type":"start","nodeid":nodeid}))?;
                 if !matches!(decision, Permission::Allowed) {
                     let py = args.py();
@@ -365,6 +432,7 @@ impl NativeHook {
                 if std::env::var_os("SHARDPACER_CHECK_TEARDOWN").is_some() {
                     let native = args.py().import("_shardpacer_pytest")?;
                     native.setattr("_last_item", native.getattr("_nodes")?.get_item(&nodeid)?)?;
+                    native.setattr("_pending_shared_teardown", true)?;
                 }
                 let py = args.py();
                 let native = py.import("_shardpacer_pytest")?;
@@ -383,8 +451,15 @@ impl NativeHook {
             }
             "pytest_runtest_logfinish" => {
                 let py = args.py();
-                if let Some(end) = raw_offsets(py, &py.import("_shardpacer_pytest")?)? {
-                    message(json!({"type":"raw_output_end","nodeid":text(&obj)?,"end":end}))?;
+                let native = py.import("_shardpacer_pytest")?;
+                if let Some(end) = raw_offsets(py, &native)? {
+                    message(json!({"type":"raw_output_end","nodeid":text(obj)?,"end":end}))?;
+                }
+                if std::env::var_os("SHARDPACER_CHECK_TEARDOWN").is_some()
+                    && !native.getattr("_pending_shared_teardown")?.is_truthy()?
+                    && native.getattr("_completed")?.contains(obj)?
+                {
+                    message(json!({"type":"member_closed","nodeid":text(obj)?}))?;
                 }
                 Ok(())
             }
@@ -438,19 +513,19 @@ impl NativeHook {
             "pytest_collectreport" => {
                 if obj.getattr("failed")?.is_truthy()? {
                     message(
-                        json!({"type":"collection_error","origin":attr(&obj,"nodeid")?,"diagnostic":attr(&obj,"longrepr")?}),
+                        json!({"type":"collection_error","origin":attr(obj,"nodeid")?,"diagnostic":attr(obj,"longrepr")?}),
                     )?;
                 }
                 Ok(())
             }
             "pytest_runtest_logreport" => {
-                let report = report_event(&obj)?;
+                let report = report_event(obj)?;
                 if std::env::var_os("SHARDPACER_BOUNDARY_SOCKET").is_some() {
                     let native = args.py().import("_shardpacer_pytest")?;
                     if report["when"] == "teardown" && report.get("subtest").is_none() {
                         native
                             .getattr("_completed")?
-                            .call_method1("add", (attr(&obj, "nodeid")?,))?;
+                            .call_method1("add", (attr(obj, "nodeid")?,))?;
                     }
                     let total = native
                         .getattr("_session")?
@@ -471,7 +546,8 @@ impl NativeHook {
                 {
                     let native = args.py().import("_shardpacer_pytest")?;
                     let item = native.getattr("_last_item")?;
-                    let shared = has_shared_fixture(&item)?;
+                    let (shared, pending) = shared_teardown(&item)?;
+                    native.setattr("_pending_shared_teardown", pending)?;
                     if native.getattr("_maxfail")?.is_truthy()? {
                         let mut notice =
                             json!({"type":"before_teardown","nodeid":report["nodeid"]});
@@ -566,17 +642,23 @@ impl NativeHook {
 #[pymodule(name = "_shardpacer_pytest")]
 fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = module.py();
+    let compiler = std::env::var_os("SHARDPACER_COMPILE_REWRITES").is_some();
     let spec = py.import("_pytest.hookspec")?;
-    for name in [
-        "pytest_sessionstart",
-        "pytest_collectreport",
-        "pytest_collection_finish",
-        "pytest_runtest_logstart",
-        "pytest_runtest_logfinish",
-        "pytest_runtest_logreport",
-        "pytest_keyboard_interrupt",
-        "pytest_sessionfinish",
-    ] {
+    let hooks: &[&str] = if compiler {
+        &["pytest_cmdline_main"]
+    } else {
+        &[
+            "pytest_sessionstart",
+            "pytest_collectreport",
+            "pytest_collection_finish",
+            "pytest_runtest_logstart",
+            "pytest_runtest_logfinish",
+            "pytest_runtest_logreport",
+            "pytest_keyboard_interrupt",
+            "pytest_sessionfinish",
+        ]
+    };
+    for &name in hooks {
         let native = Py::new(
             py,
             NativeHook {
@@ -588,7 +670,14 @@ fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
             .import("builtins")?
             .getattr("staticmethod")?
             .call1((native,))?;
-        let marked = py.import("pytest")?.getattr("hookimpl")?.call1((method,))?;
+        let marker = py.import("pytest")?.getattr("hookimpl")?;
+        let marked = if compiler {
+            let options = PyDict::new(py);
+            options.set_item("tryfirst", true)?;
+            marker.call((), Some(&options))?.call1((method,))?
+        } else {
+            marker.call1((method,))?
+        };
         module.add(name, marked)?;
     }
     Ok(())

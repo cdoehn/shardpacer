@@ -448,7 +448,11 @@ impl Runners {
             _ => Err(Error::Conflict("invalid collection response".into())),
         }
     }
-    pub fn drive_boundaries(&self, grant: &Start) -> Result<()> {
+    pub(crate) fn drive_boundaries(
+        &self,
+        grant: &Start,
+        mut report: impl FnMut(crate::domain::Finish) -> Result<()>,
+    ) -> Result<()> {
         let (_, mut channel) = self.channel(&grant.host_id, false)?;
         protocol::write(
             &mut channel.input,
@@ -458,9 +462,12 @@ impl Runners {
         )?;
         loop {
             match protocol::read::<AgentReply>(&mut channel.output)?.ok_or(Error::Closed)? {
-                AgentReply::Boundary(event) => {
+                AgentReply::Boundary { event, completed } => {
                     let decision = self.store.boundary(grant.key.attempt_id.clone(), event)?;
                     protocol::write(&mut channel.input, &decision)?;
+                    if let Some(finish) = completed {
+                        report(*finish)?;
+                    }
                 }
                 AgentReply::BoundariesEnded => return Ok(()),
                 AgentReply::Failure { message } => return Err(Error::Conflict(message)),
