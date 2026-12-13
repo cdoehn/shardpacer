@@ -1,4 +1,6 @@
 //! The native plugin observes the repository's ordinary pytest session.
+mod bytecode;
+pub mod cache_format;
 mod compatible;
 mod profile;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -332,6 +334,7 @@ impl NativeHook {
                         ));
                     }
                 }
+                bytecode::install(&sys, &environment)?;
                 environment["type"] = "environment".into();
                 message(environment)
             }

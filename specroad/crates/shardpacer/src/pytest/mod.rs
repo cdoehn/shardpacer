@@ -94,6 +94,7 @@ pub struct TestReport {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Event {
     Environment(Environment),
+    SnapshotImport(crate::runner::bytecode::Import),
     Item(Item),
     Report(Report),
     CollectionError {
@@ -129,6 +130,7 @@ pub(crate) struct OutputSpan {
 }
 #[derive(Default, Debug)]
 pub struct Session {
+    pub(crate) imports: Vec<crate::runner::bytecode::Import>,
     pub(crate) raw_output: BTreeMap<String, OutputSpan>,
     pub environment: Option<Environment>,
     pub items: Vec<Item>,
@@ -146,6 +148,7 @@ pub fn read_events(file: &Path) -> Result<Session> {
     let mut session = Session::default();
     while let Some(event) = protocol::read(&mut reader)? {
         match event {
+            Event::SnapshotImport(import) => session.imports.push(import),
             Event::Environment(e) => session.environment = Some(e),
             Event::Item(i) => session.items.push(i),
             Event::Report(r) => session.reports.push(r),
@@ -309,6 +312,8 @@ pub fn collect(
     let run = (|| -> Result<Collected> {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         mount_environment(&mut cmd, &area, &job.python)?;
+        let cache =
+            crate::runner::bytecode::Cache::mount(root, &job.checkout, snapshot_id, &mut cmd)?;
         let process = invocation(&job.python, Mode::Collect, selectors);
         let output = cmd
             .args(["--remount-ro", "/", "--"])
@@ -317,6 +322,11 @@ pub fn collect(
             .stdin(Stdio::null())
             .output()?;
         let session = read_events(&area.join("pytest-events.jsonl"))?;
+        if let Some(cache) = cache
+            && let Err(error) = cache.finish(&area, &job.python, &session.imports)
+        {
+            eprintln!("optional snapshot bytecode: {error}");
+        }
         if session.collection_errors.is_empty()
             && matches!(output.status.code(), Some(0 | 5))
             && session.code == output.status.code()

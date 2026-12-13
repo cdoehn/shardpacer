@@ -88,6 +88,79 @@ fn rows(f: &Fixture, id: &str) -> Vec<(String, String, Value, Value)> {
         .collect()
 }
 #[test]
+fn separate_batches_reuse_only_imported_snapshot_bytecode() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("plain-python");
+    fs::create_dir(&repo).unwrap();
+    let python =
+        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    fs::write(
+        repo.join("regular.py"),
+        "def value():\n    return 'snapshot-code-probe-751'\n",
+    )
+    .unwrap();
+    fs::write(repo.join("unused.py"), "unused = True\n").unwrap();
+    fs::write(
+        repo.join("test_import.py"),
+        r#"def test_import():
+    import json, pytest, sys
+    calls = []
+    def observe(event, args):
+        if event == 'compile' and str(args[1]).endswith('/regular.py'):
+            calls.append('compiled')
+        if event == 'marshal.loads' and b'snapshot-code-probe-751' in args[0]:
+            calls.append('loaded')
+    sys.addaudithook(observe)
+    import regular
+    assert regular.value() == 'snapshot-code-probe-751'
+    assert len(calls) == 1, calls
+    print('observed_' + calls[0])
+    print('normal_paths=' + '|'.join((json.__cached__, pytest.__cached__)))
+"#,
+    )
+    .unwrap();
+    let reference = checked(Command::new(&python).args(["-c", "import json,pytest; print('normal_paths='+'|'.join((json.__cached__,pytest.__cached__)))"]).output().unwrap());
+    for expected in ["observed_compiled", "observed_loaded"] {
+        let id = complete(&f, &repo, &python, &[]);
+        let records = rows(&f, &id);
+        assert_eq!(records.len(), 1);
+        let delivery = records[0].3.to_string();
+        assert!(
+            delivery.contains(expected) && delivery.contains(reference.trim()),
+            "{delivery}"
+        );
+    }
+    let root = f.registration.state.as_ref().unwrap();
+    let db = rusqlite::Connection::open(root.join("runner.sqlite3")).unwrap();
+    let totals: (usize, usize, usize) = db
+        .query_row(
+            "SELECT hits,misses,recompilations FROM snapshot_bytecode_stats",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert!(
+        totals.0 >= 1 && totals.1 >= 1 && totals.2 >= 1,
+        "{totals:?}"
+    );
+    let snapshot = fs::read_dir(root.join("code-cache/snapshots"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let profiles = fs::read_dir(snapshot.join("bytecode"))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(fs::read_dir(profiles[0].path()).unwrap().count(), 1);
+    assert!(!snapshot.join("tree/__pycache__").exists());
+    assert!(!repo.join("__pycache__").exists());
+}
+
+#[test]
 fn registered_interpreters_preserve_reference_semantics_and_distinct_runtime_profiles() {
     let f = Fixture::new(1);
     f.add();

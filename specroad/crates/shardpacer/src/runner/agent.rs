@@ -516,6 +516,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         cmd.arg("--sync-fd")
             .arg(namespace_lease.as_raw_fd().to_string());
         crate::pytest::mount_environment(&mut cmd, &dir, &job.python)?;
+        let cache = super::bytecode::Cache::mount(root, &source, &grant.snapshot_id, &mut cmd)?;
         if let Some(gate) = &gate {
             gate.mount(&mut cmd);
             if grants.len() > 1 {
@@ -585,6 +586,11 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         }
         let nanos = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let session = crate::pytest::read_events(&dir.join("pytest-events.jsonl"))?;
+        if let Some(cache) = cache
+            && let Err(error) = cache.finish(&dir, &job.python, &session.imports)
+        {
+            eprintln!("optional snapshot bytecode: {error}");
+        }
         for member in &grants {
             if aborted.is_none()
                 && (session.explicit_exit.is_some()

@@ -1,6 +1,7 @@
 //! Runner control travels over an authenticated OpenSSH connection.
 pub mod agent;
 pub mod boundary;
+pub(crate) mod bytecode;
 mod cache_space;
 mod control;
 mod discovery;

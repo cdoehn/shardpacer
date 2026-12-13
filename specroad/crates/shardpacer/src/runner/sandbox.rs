@@ -153,10 +153,14 @@ pub fn bind_interpreter(cmd: &mut Command, python: &Path) -> Result<()> {
         } else {
             &exe
         };
-        if mounted.insert(target.to_owned()) {
-            cmd.arg("--ro-bind")
-                .arg(fs::canonicalize(target)?)
-                .arg(target);
+        let actual = fs::canonicalize(target)?;
+        if !actual.starts_with("/usr") && mounted.insert(actual.clone()) {
+            cmd.arg("--ro-bind").arg(&actual).arg(&actual);
+        }
+        // Keep registered aliases resolvable to the same physical installation as
+        // outside the namespace. Python derives its stdlib and pyc paths from it.
+        if actual != target && mounted.insert(target.to_owned()) {
+            cmd.arg("--symlink").arg(&actual).arg(target);
         }
     }
     Ok(())
