@@ -6,6 +6,7 @@ mod discovery;
 pub mod recovery;
 pub mod sandbox;
 mod session;
+mod sidecar;
 pub mod transport;
 
 use crate::domain::{Ack, Artifact, AttemptKey, Finish, HostId, OccupancyId, Start};
@@ -36,6 +37,9 @@ pub enum Operation {
         selectors: Vec<String>,
         reserve: u64,
         slots: u32,
+    },
+    UnitResults {
+        leader: AttemptKey,
     },
     Boundaries {
         leader: AttemptKey,
@@ -72,6 +76,11 @@ pub enum Operation {
         key: AttemptKey,
         name: String,
     },
+    ConfirmOptional {
+        key: AttemptKey,
+        name: String,
+        object: Artifact,
+    },
     Confirm {
         ack: Ack,
         occupancy: OccupancyId,
@@ -85,6 +94,9 @@ pub enum Operation {
 pub enum AgentReply {
     Boundary(boundary::Event),
     BoundariesEnded,
+    UnitResultsEnd {
+        count: usize,
+    },
     Omitted(crate::failfast::Omission),
     SendSource,
     Source {
@@ -102,6 +114,11 @@ pub enum AgentReply {
         result: Option<Box<Finish>>,
     },
     Bytes(Artifact),
+    OptionalStored {
+        key: AttemptKey,
+        name: String,
+        object: Artifact,
+    },
     Disk {
         free_bytes: u64,
     },

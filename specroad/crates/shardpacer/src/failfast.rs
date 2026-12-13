@@ -217,7 +217,12 @@ impl Store {
                     record_pytest_exit(&tx,&event.key,&crate::pytest::SessionExit{code,reason})?;
                     true
                 }
-                Notice::BeforeTeardown{..}=>!stopped(&tx,id)?,
+                Notice::BeforeTeardown{shared,..}=>{
+                    if shared { crate::progress::await_teardown(&tx,&event.key)?; }
+                    !stopped(&tx,id)?
+                }
+                Notice::SharedTeardown{..}=>{crate::progress::await_teardown(&tx,&event.key)?;true}
+
                 Notice::Start{..}=>{
                     let stopped=stopped(&tx,id)?;
                     deferred=!stopped && yield_slot(&tx,&start)?;

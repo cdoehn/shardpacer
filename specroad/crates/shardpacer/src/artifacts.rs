@@ -13,6 +13,8 @@ use tempfile::NamedTempFile;
 #[derive(Clone)]
 pub struct Objects {
     directory: PathBuf,
+    streams: crate::progress::Streams,
+    publish: Arc<crate::progress::Latency>,
     verified: Arc<Mutex<BTreeMap<String, FileState>>>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -43,6 +45,8 @@ impl Objects {
         }
         Ok(Self {
             directory: path,
+            streams: Default::default(),
+            publish: Default::default(),
             verified: Arc::default(),
         })
     }
@@ -85,11 +89,30 @@ impl Objects {
         }
         Ok(())
     }
+    pub(crate) fn publication_latency(&self) -> Option<std::time::Duration> {
+        self.publish.get()
+    }
+    pub(crate) fn transfer_remaining(&self, object: &Artifact) -> Option<std::time::Duration> {
+        self.streams.remaining(object)
+    }
+    pub(crate) fn verified_here(&self, object: &Artifact) -> bool {
+        let cached = self.verified.lock().unwrap().get(&object.sha256).copied();
+        cached.is_some_and(|state| {
+            state.length == object.length
+                && self
+                    .path(&object.sha256)
+                    .ok()
+                    .and_then(|path| File::open(path).ok())
+                    .and_then(|file| FileState::read(&file).ok())
+                    == Some(state)
+        })
+    }
     pub fn receive(&self, object: &Artifact, source: &mut impl Read) -> Result<()> {
         let final_path = self.path(&object.sha256)?;
         let mut tmp = NamedTempFile::new_in(&self.directory)?;
         let mut hasher = Sha256::new();
         let mut reader = source.take(object.length);
+        let progress = (object.length > 0).then(|| self.streams.observe(&object.sha256));
         let mut buf = [0u8; 65536];
         loop {
             let n = reader.read(&mut buf)?;
@@ -98,7 +121,11 @@ impl Objects {
             }
             tmp.write_all(&buf[..n])?;
             hasher.update(&buf[..n]);
+            if let Some(stream) = &progress {
+                stream.advanced(n as u64);
+            }
         }
+        let publish_at = std::time::Instant::now();
         if reader.limit() != 0 || format!("{:x}", hasher.finalize()) != object.sha256 {
             return Err(Error::Invalid(
                 "incomplete artifact or digest mismatch".into(),
@@ -121,6 +148,7 @@ impl Objects {
                 .insert(object.sha256.clone(), FileState::read(&file)?);
         }
         File::open(&self.directory)?.sync_all()?;
+        self.publish.record(publish_at.elapsed());
         Ok(())
     }
 }

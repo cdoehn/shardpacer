@@ -44,6 +44,8 @@ pub struct Submission {
 pub struct Batch {
     pub batch_id: BatchId,
     pub submission: Submission,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion: Option<crate::progress::Completion>,
     pub resolved_snapshot: SnapshotId,
     pub selection: Vec<String>,
     #[serde(rename = "batch_priority")]
@@ -306,7 +308,16 @@ impl Store {
         read_focus(&self.read()?)
     }
     pub fn batch(&self, id: &BatchId) -> Result<Batch> {
-        let conn = self.read()?;
+        Self::batch_from(&self.read()?, id)
+    }
+    pub(crate) fn batch_status(&self, id: &BatchId) -> Result<Batch> {
+        let mut db = self.read()?;
+        let tx = db.transaction()?;
+        let mut batch = Self::batch_from(&tx, id)?;
+        batch.completion = Some(self.completion(&tx, id)?);
+        Ok(batch)
+    }
+    fn batch_from(conn: &Connection, id: &BatchId) -> Result<Batch> {
         let select = "SELECT requested, snapshot, selection, priority, received FROM batches WHERE batch_id=?";
         let (header, snapshot, ids, priority, received) = conn
             .query_row(select, [id.as_str()], |row| {
@@ -321,6 +332,7 @@ impl Store {
             .optional()?
             .ok_or_else(|| Error::Missing("batch".into()))?;
         Ok(Batch {
+            completion: None,
             batch_id: id.clone(),
             submission: serde_json::from_str::<Binding>(&header)?.header,
             resolved_snapshot: snapshot.try_into()?,

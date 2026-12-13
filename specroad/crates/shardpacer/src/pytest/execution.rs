@@ -118,8 +118,7 @@ pub fn collect_results(
             .ok_or_else(|| Error::Conflict("missing session owner".into()))?;
         runners.drive_boundaries(first)?;
     }
-    for grant in grants {
-        let observation = runners.wait_result(grant)?;
+    runners.unit_results(grants, |grant, observation| {
         match observation {
             AgentReply::Attempt {
                 result: Some(result),
@@ -134,6 +133,6 @@ pub fn collect_results(
                 )));
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }

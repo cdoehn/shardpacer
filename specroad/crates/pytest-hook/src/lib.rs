@@ -39,6 +39,46 @@ fn failure_limit(config: &Bound<'_, PyAny>) -> PyResult<i64> {
         .unwrap_or_default()
         .max(0))
 }
+// A fixture-free compatible pair needs no extra journal message. Pytest's active
+// request also contains fixtures obtained dynamically with getfixturevalue().
+fn has_shared_fixture(item: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let Some(request) = item.getattr("_request").ok() else {
+        return Ok(false);
+    };
+    let Some(defs) = request.getattr("_fixture_defs").ok() else {
+        return Ok(false);
+    };
+    for fixture in defs.call_method0("values")?.try_iter()? {
+        if let Ok(scope) = fixture?
+            .getattr("scope")
+            .and_then(|v| v.extract::<String>())
+            && matches!(scope.as_str(), "class" | "module" | "package" | "session")
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+// With pytest -s, report sections cannot reconstruct binary output. Record offsets
+// in the original process streams so each group member keeps its own raw bytes.
+fn raw_offsets(py: Python<'_>, native: &Bound<'_, PyModule>) -> PyResult<Option<[u64; 2]>> {
+    if !native.getattr("_uncaptured_group")?.is_truthy()? {
+        return Ok(None);
+    }
+    let sys = py.import("sys")?;
+    for name in ["stdout", "stderr"] {
+        if let Ok(stream) = sys.getattr(name) {
+            let _ = stream.call_method0("flush");
+        }
+    }
+    let position = |fd| {
+        std::fs::metadata(format!("/proc/self/fd/{fd}"))
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+    };
+    Ok(position(1).zip(position(2)).map(|(out, err)| [out, err]))
+}
 fn boundary(notice: Value) -> PyResult<Permission> {
     use std::io::{BufRead, BufReader};
     use std::os::unix::net::UnixStream;
@@ -250,6 +290,22 @@ impl NativeHook {
                 let maxfail = failure_limit(&obj.getattr("config")?)?;
                 let native = py.import("_shardpacer_pytest")?;
                 native.setattr("_session", &obj)?;
+                let paths = PyDict::new(py);
+                if let Ok(raw) = std::env::var("SHARDPACER_ARTIFACT_MAP") {
+                    let entries: std::collections::BTreeMap<String, String> =
+                        serde_json::from_str(&raw)
+                            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+                    for (node, path) in entries {
+                        paths.set_item(node, path)?;
+                    }
+                }
+                let uncaptured_group = !paths.is_empty()
+                    && config
+                        .call_method1("getoption", ("capture",))?
+                        .extract::<String>()?
+                        == "no";
+                native.setattr("_artifact_paths", paths)?;
+                native.setattr("_uncaptured_group", uncaptured_group)?;
                 native.setattr("_reported", 0)?;
                 if std::env::var_os("SHARDPACER_BOUNDARY_SOCKET").is_some() {
                     native.setattr("_completed", pyo3::types::PySet::empty(py)?)?;
@@ -307,17 +363,25 @@ impl NativeHook {
                     let native = args.py().import("_shardpacer_pytest")?;
                     native.setattr("_last_item", native.getattr("_nodes")?.get_item(&nodeid)?)?;
                 }
-                message(json!({"type":"started","nodeid":nodeid}))?;
-                if let Ok(raw) = std::env::var("SHARDPACER_ARTIFACT_MAP") {
-                    let paths: std::collections::BTreeMap<String, String> =
-                        serde_json::from_str(&raw)
-                            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-                    if let Some(path) = paths.get(&text(&obj)?) {
-                        args.py()
-                            .import("os")?
-                            .getattr("environ")?
-                            .set_item("SHARDPACER_ARTIFACTS", path)?;
-                    }
+                let py = args.py();
+                let native = py.import("_shardpacer_pytest")?;
+                let mut event = json!({"type":"started","nodeid":nodeid});
+                if let Some(position) = raw_offsets(py, &native)? {
+                    event["raw_start"] = json!(position);
+                }
+                message(event)?;
+                let paths = native.getattr("_artifact_paths")?;
+                if let Some(path) = paths.cast::<PyDict>()?.get_item(&nodeid)? {
+                    py.import("os")?
+                        .getattr("environ")?
+                        .set_item("SHARDPACER_ARTIFACTS", path)?;
+                }
+                Ok(())
+            }
+            "pytest_runtest_logfinish" => {
+                let py = args.py();
+                if let Some(end) = raw_offsets(py, &py.import("_shardpacer_pytest")?)? {
+                    message(json!({"type":"raw_output_end","nodeid":text(&obj)?,"end":end}))?;
                 }
                 Ok(())
             }
@@ -401,21 +465,25 @@ impl NativeHook {
                 if std::env::var_os("SHARDPACER_CHECK_TEARDOWN").is_some()
                     && report["when"] == "call"
                     && report.get("subtest").is_none()
-                    && args
-                        .py()
-                        .import("_shardpacer_pytest")?
-                        .getattr("_maxfail")?
-                        .is_truthy()?
-                    && matches!(
-                        boundary(json!({"type":"before_teardown","nodeid":report["nodeid"]}))?,
-                        Permission::Stopped
-                    )
                 {
                     let native = args.py().import("_shardpacer_pytest")?;
-                    native.setattr("_limit_stop", true)?;
-                    native
-                        .getattr("_session")?
-                        .setattr("shouldfail", "ShardPacer batch maxfail")?;
+                    let item = native.getattr("_last_item")?;
+                    let shared = has_shared_fixture(&item)?;
+                    if native.getattr("_maxfail")?.is_truthy()? {
+                        let mut notice =
+                            json!({"type":"before_teardown","nodeid":report["nodeid"]});
+                        if shared {
+                            notice["shared"] = true.into();
+                        }
+                        if matches!(boundary(notice)?, Permission::Stopped) {
+                            native.setattr("_limit_stop", true)?;
+                            native
+                                .getattr("_session")?
+                                .setattr("shouldfail", "ShardPacer batch maxfail")?;
+                        }
+                    } else if shared {
+                        boundary(json!({"type":"shared_teardown","nodeid":report["nodeid"]}))?;
+                    }
                 }
                 message(report)
             }
@@ -501,6 +569,7 @@ fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
         "pytest_collectreport",
         "pytest_collection_finish",
         "pytest_runtest_logstart",
+        "pytest_runtest_logfinish",
         "pytest_runtest_logreport",
         "pytest_keyboard_interrupt",
         "pytest_sessionfinish",

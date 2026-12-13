@@ -1,0 +1,242 @@
+//! Measurements of live byte streams are volatile. A durable wait or result survives restart.
+use crate::clock::Stamp;
+use crate::domain::{Artifact, AttemptKey, BatchId, Finish};
+use crate::store::Store;
+use crate::{Error, Result};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS fixture_waits(
+    attempt_id TEXT PRIMARY KEY REFERENCES attempts, batch_id TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS batch_fixture_wait ON fixture_waits(batch_id);";
+pub(crate) fn await_teardown(db: &Connection, key: &AttemptKey) -> Result<()> {
+    db.prepare_cached("INSERT OR IGNORE INTO fixture_waits SELECT ?1,?2 WHERE NOT EXISTS(SELECT 1 FROM results WHERE attempt_id=?1)")?
+        .execute(params![key.attempt_id.as_str(),key.batch_id.as_str()])?;
+    Ok(())
+}
+
+/// Latest measured cost of the local publication or commit, sampled after success.
+#[derive(Default)]
+pub(crate) struct Latency(AtomicU64);
+impl Latency {
+    pub(crate) fn record(&self, elapsed: Duration) {
+        self.0.store(
+            elapsed.as_nanos().clamp(1, u128::from(u64::MAX)) as u64,
+            Ordering::Relaxed,
+        );
+    }
+    pub(crate) fn get(&self) -> Option<Duration> {
+        let nanos = self.0.load(Ordering::Relaxed);
+        (nanos != 0).then(|| Duration::from_nanos(nanos))
+    }
+}
+/// Parallel uploads become ready independently. Their commits use one writer.
+fn last_commit(mut ready: Vec<Duration>, commit: Duration) -> Duration {
+    ready.sort_unstable();
+    ready.into_iter().fold(Duration::ZERO, |done, at| {
+        done.max(at).saturating_add(commit)
+    })
+}
+#[derive(Default, Clone)]
+pub(crate) struct Streams(Arc<Mutex<BTreeMap<String, Vec<Arc<Sample>>>>>);
+struct Sample {
+    start: Instant,
+    bytes: AtomicU64,
+    last_ns: AtomicU64,
+}
+pub(crate) struct Observed<'a> {
+    streams: &'a Streams,
+    hash: &'a str,
+    sample: Arc<Sample>,
+}
+impl Streams {
+    pub(crate) fn observe<'a>(&'a self, hash: &'a str) -> Observed<'a> {
+        let sample = Arc::new(Sample {
+            start: Instant::now(),
+            bytes: AtomicU64::new(0),
+            last_ns: AtomicU64::new(0),
+        });
+        self.0
+            .lock()
+            .unwrap()
+            .entry(hash.into())
+            .or_default()
+            .push(sample.clone());
+        Observed {
+            streams: self,
+            hash,
+            sample,
+        }
+    }
+    pub(crate) fn remaining(&self, object: &Artifact) -> Option<Duration> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(&object.sha256)?
+            .iter()
+            .filter_map(|s| {
+                let bytes = s.bytes.load(Ordering::Acquire);
+                let elapsed = s.start.elapsed();
+                let last = Duration::from_nanos(s.last_ns.load(Ordering::Relaxed));
+                projected(elapsed, last, bytes, object.length)
+            })
+            .min()
+    }
+}
+fn projected(elapsed: Duration, last: Duration, bytes: u64, total: u64) -> Option<Duration> {
+    if bytes == 0 || bytes >= total || elapsed.saturating_sub(last) > Duration::from_secs(2) {
+        return None;
+    }
+    let nanos = elapsed
+        .as_nanos()
+        .saturating_mul(u128::from(total - bytes))
+        .div_ceil(u128::from(bytes));
+    Some(Duration::from_nanos(
+        nanos.clamp(1, u128::from(u64::MAX)) as u64
+    ))
+}
+impl Observed<'_> {
+    pub(crate) fn advanced(&self, bytes: u64) {
+        self.sample.last_ns.store(
+            self.sample
+                .start
+                .elapsed()
+                .as_nanos()
+                .min(u128::from(u64::MAX)) as u64,
+            Ordering::Relaxed,
+        );
+        self.sample.bytes.fetch_add(bytes, Ordering::Release);
+    }
+}
+impl Drop for Observed<'_> {
+    fn drop(&mut self) {
+        let mut streams = self.streams.0.lock().unwrap();
+        if let Some(active) = streams.get_mut(self.hash) {
+            active.retain(|sample| !Arc::ptr_eq(sample, &self.sample));
+            if active.is_empty() {
+                streams.remove(self.hash);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Completion {
+    pub remaining_tests: u64,
+    pub server_transfers: crate::transfer::TransferStatus,
+    pub estimated_finish_unix_ms: Option<u64>,
+    pub remaining_ms: Option<u64>,
+    pub wait_reason: Option<String>,
+    pub last_required_result: Option<Stamp>,
+    pub occupied_after_completion: u32,
+}
+
+impl Store {
+    pub(crate) fn completion(&self, db: &Connection, id: &BatchId) -> Result<Completion> {
+        let batch = id.as_str();
+        let (open,remaining):(bool,u64)=db.query_row("SELECT b.open,w.remaining FROM batches b JOIN batch_work w USING(batch_id) WHERE batch_id=?",[batch],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let mut status = Completion {
+            remaining_tests: remaining,
+            server_transfers: self.transfers.status(),
+            estimated_finish_unix_ms: None,
+            remaining_ms: None,
+            wait_reason: None,
+            last_required_result: None,
+            occupied_after_completion: 0,
+        };
+        if !open {
+            status.remaining_ms = Some(0);
+            let stamp:Option<String>=db.query_row("SELECT r.durable FROM winners w JOIN results r USING(attempt_id) JOIN batch_terminal t ON t.batch_id=w.batch_id WHERE w.batch_id=? AND t.exit_code IN (0,1) ORDER BY r.rowid DESC LIMIT 1",[batch],|r|r.get(0)).optional()?.flatten();
+            status.last_required_result = stamp.map(|s| serde_json::from_str(&s)).transpose()?;
+            status.occupied_after_completion=db.query_row("SELECT count(*) FROM runner_bookings k JOIN attempts a ON a.attempt_id=k.attempt WHERE a.batch_id=? AND k.active",[batch],|r|r.get(0))?;
+            return Ok(status);
+        }
+        let teardown:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM fixture_waits f JOIN attempts a USING(attempt_id) LEFT JOIN winners w ON w.batch_id=a.batch_id AND w.test_id=a.test_id LEFT JOIN pending_deliveries p USING(attempt_id) WHERE f.batch_id=? AND w.attempt_id IS NULL AND p.attempt_id IS NULL)",[batch],|r|r.get(0))?;
+        if teardown {
+            status.wait_reason = Some("shared_fixture_teardown".into());
+            return Ok(status);
+        }
+        let mut stmt=db.prepare("SELECT p.delivery FROM pending_deliveries p JOIN attempts a USING(attempt_id) LEFT JOIN winners w ON w.batch_id=a.batch_id AND w.test_id=a.test_id WHERE a.batch_id=? AND w.attempt_id IS NULL")?;
+        let mut estimates = BTreeMap::new();
+        let mut pending = false;
+        for raw in stmt.query_map([batch], |r| r.get::<_, String>(0))? {
+            let finish: Finish = serde_json::from_str(&raw?)?;
+            pending = true;
+            if !finish.outcome.is_test_result() {
+                continue;
+            }
+            let mut active = Vec::new();
+            for object in finish.artifacts.values() {
+                if !self.objects().verified_here(object) {
+                    active.push(self.objects().transfer_remaining(object));
+                }
+            }
+            if active.is_empty() || active.iter().any(Option::is_none) {
+                continue;
+            }
+            if let Some(publish) = self.objects().publication_latency() {
+                let at = active
+                    .into_iter()
+                    .flatten()
+                    .max()
+                    .unwrap()
+                    .saturating_add(publish);
+                estimates
+                    .entry(finish.key.test_id)
+                    .and_modify(|previous: &mut Duration| *previous = (*previous).min(at))
+                    .or_insert(at);
+            }
+        }
+        if pending
+            && estimates.len() as u64 == remaining
+            && let Some(commit) = self.receipt_latency.get()
+        {
+            let end = last_commit(estimates.into_values().collect(), commit);
+            let ms = end.as_nanos().div_ceil(1_000_000).min(u128::from(u64::MAX)) as u64;
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| Error::Invalid("system time before UNIX epoch".into()))?;
+            status.remaining_ms = Some(ms);
+            status.estimated_finish_unix_ms = Some((now.as_millis() as u64).saturating_add(ms));
+        } else {
+            status.wait_reason = Some(
+                if pending {
+                    "required_artifacts"
+                } else {
+                    "execution_pending"
+                }
+                .into(),
+            );
+        }
+        Ok(status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn estimate_reaches_the_last_durable_commit_after_concurrent_transfers() {
+        let ms = Duration::from_millis;
+        assert_eq!(
+            last_commit(vec![ms(100), ms(190), ms(100)], ms(15)),
+            ms(205)
+        );
+        assert_eq!(last_commit(vec![ms(100), ms(100)], ms(15)), ms(130));
+    }
+    #[test]
+    fn transfer_prediction_uses_remaining_bytes_and_expires_without_progress() {
+        let two = Duration::from_secs(2);
+        assert_eq!(
+            projected(two, two, 2000, 5000),
+            Some(Duration::from_secs(3))
+        );
+        assert_eq!(projected(two, two, 0, 5000), None);
+        assert_eq!(projected(Duration::from_secs(5), two, 2000, 5000), None);
+        assert_eq!(projected(two, two, 5000, 5000), None);
+    }
+}

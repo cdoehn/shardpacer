@@ -96,18 +96,30 @@ def test_two(subtests,shared):
     assert!(submit.trim().starts_with("b-"));
     await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active=0", 1);
     let db = database(&f);
-    let mut stmt = db
-        .prepare("SELECT delivery FROM results ORDER BY rowid")
+    let mut query = db
+        .prepare(
+            "SELECT a.start, r.delivery
+             FROM attempts a JOIN results r ON r.attempt_id = a.attempt_id
+             WHERE a.batch_id = ?",
+        )
         .unwrap();
-    let rows: Vec<Value> = stmt
-        .query_map([], |r| r.get::<_, String>(0))
-        .unwrap()
-        .map(|s| serde_json::from_str(&s.unwrap()).unwrap())
-        .collect();
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    let first = &rows[0]["adapter_report"];
-    let second = &rows[1]["adapter_report"];
-    assert_eq!(first["nodeid"], direct_ids[0]);
+    // A group runs in collection order, but each result commits when its own bytes arrive.
+    let mut reports = std::collections::BTreeMap::new();
+    let mut rows = query.query([submit.trim()]).unwrap();
+    while let Some(row) = rows.next().unwrap() {
+        let grant: String = row.get(0).unwrap();
+        let delivery: String = row.get(1).unwrap();
+        let start: shardpacer::domain::Start = serde_json::from_str(&grant).unwrap();
+        let result: shardpacer::domain::Finish = serde_json::from_str(&delivery).unwrap();
+        assert_eq!(result.key, start.key);
+        let selector = start.selector.expect("granted pytest selector");
+        let report = result.adapter_report.expect("pytest report");
+        assert_eq!(report["nodeid"], selector);
+        assert!(reports.insert(selector, report).is_none());
+    }
+    assert_eq!(reports.len(), 2, "{reports:?}");
+    let first = &reports[&direct_ids[0]];
+    let second = &reports[&direct_ids[1]];
     assert_eq!(first["outcome"], "passed");
     assert_eq!(second["outcome"], "failed");
     let reports = second["reports"].as_array().unwrap();

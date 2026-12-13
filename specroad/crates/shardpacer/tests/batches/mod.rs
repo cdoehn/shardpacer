@@ -188,6 +188,7 @@ fn focus_transcript_has_both_ties_replay_and_original_order() {
     let late = Finish {
         key: a1.key.clone(),
         outcome: Outcome::Passed,
+        optional_artifacts: Default::default(),
         artifacts: Default::default(),
         runtime: Runtime::Measured { nanos: 12 },
         adapter_report: None,

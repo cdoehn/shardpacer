@@ -1,8 +1,10 @@
 mod collection;
 mod delivery;
 mod failfast;
+mod optional;
 mod profiles;
 mod retry;
+mod teardown;
 use shardpacer::protocol::{Reply, Request};
 use shardpacer::runner::Registration;
 use shardpacer::{batch, domain::*, service};

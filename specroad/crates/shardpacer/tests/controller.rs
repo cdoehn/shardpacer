@@ -100,6 +100,7 @@ fn result(start: &Start, artifact: Artifact) -> Finish {
     Finish {
         key: start.key.clone(),
         outcome: Outcome::Passed,
+        optional_artifacts: Default::default(),
         artifacts: [("stdout".into(), artifact)].into(),
         runtime: Runtime::Measured { nanos: 750 },
         adapter_report: None,
@@ -300,6 +301,19 @@ fn live_transfer_limit_backpressures_uploads_and_survives_restart() {
             .unwrap();
         socket
     };
+    let complete = register(&c, 0);
+    assert!(matches!(
+        c.call(Request::RequestStart(complete.clone())),
+        Reply::Start(_)
+    ));
+    let known = Artifact {
+        sha256: digest(b"ready"),
+        length: 5,
+    };
+    assert!(matches!(
+        c.upload(&known, b"ready"),
+        Reply::ArtifactStored(_)
+    ));
     let first = start(b"unfinished", 1);
     let end = Instant::now() + Duration::from_secs(8);
     while std::fs::read_dir(c.dir.path().join("objects"))
@@ -335,6 +349,21 @@ fn live_transfer_limit_backpressures_uploads_and_survives_restart() {
     };
     let second = start(b"two", 3);
     waiting(&second);
+    let view: Value =
+        serde_json::from_slice(&c.cli(&["batch", "show", complete.key.batch_id.as_str()])).unwrap();
+    assert_eq!(
+        view["completion"]["server_transfers"],
+        json!({"limit":1,"active":1,"waiting":1})
+    );
+    let mut independent = UnixStream::connect(&c.socket).unwrap();
+    independent
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    protocol::write(&mut independent, &Request::Result(result(&complete, known))).unwrap();
+    assert!(matches!(
+        protocol::read::<Reply>(&mut BufReader::new(independent)).unwrap(),
+        Some(Reply::Ack(_))
+    ));
     assert_eq!(limit(&["config", "set", key, "2"]), 2);
     assert!(stored(second));
     assert_eq!(limit(&["config", "set", key, "1"]), 1);
@@ -439,6 +468,7 @@ fn clock_domains_and_measurement_qualities_survive_reopen() {
             },
             reason: Some("cancelled".into()),
             phase: Some("call".into()),
+            optional_artifacts: Default::default(),
             artifacts: Default::default(),
             runtime: q,
             adapter_report: None,
@@ -460,3 +490,171 @@ fn clock_domains_and_measurement_qualities_survive_reopen() {
 }
 
 mod batches;
+
+#[test]
+fn batch_show_tracks_the_last_required_stream_and_forgets_a_lost_connection() {
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    let c = Controller::new();
+    // Get real reference costs for durable file publication and the SQLite commit.
+    let mut warm = register(&c, 0);
+    warm.key.attempt_id = "warm-receipt".to_string().try_into().unwrap();
+    assert!(matches!(
+        c.call(Request::RequestStart(warm.clone())),
+        Reply::Start(_)
+    ));
+    let warm_file = Artifact {
+        sha256: digest(b"warm"),
+        length: 4,
+    };
+    assert!(matches!(
+        c.upload(&warm_file, b"warm"),
+        Reply::ArtifactStored(_)
+    ));
+    assert!(matches!(
+        c.call(Request::Result(result(&warm, warm_file))),
+        Reply::Ack(_)
+    ));
+    let grant = register(&c, 0);
+    assert!(matches!(
+        c.call(Request::RequestStart(grant.clone())),
+        Reply::Start(_)
+    ));
+    let data = vec![43u8; 2 * 1024 * 1024];
+    let object = Artifact {
+        sha256: digest(&data),
+        length: data.len() as u64,
+    };
+    let finish = result(&grant, object.clone());
+    assert!(matches!(
+        c.call(Request::Result(finish.clone())),
+        Reply::Error { .. }
+    ));
+    let read = || -> Value {
+        let raw = c.cli(&["batch", "show", grant.key.batch_id.as_str()]);
+        serde_json::from_slice::<Value>(&raw).unwrap()["completion"].clone()
+    };
+    let at_unknown = read();
+    assert_eq!(at_unknown["wait_reason"], "required_artifacts");
+    assert!(
+        at_unknown["estimated_finish_unix_ms"].is_null() && at_unknown["remaining_ms"].is_null()
+    );
+    let partial = || {
+        let mut stream = UnixStream::connect(&c.socket).unwrap();
+        protocol::write(&mut stream, &Request::ArtifactUpload(object.clone())).unwrap();
+        stream.write_all(&data[..64 * 1024]).unwrap();
+        stream
+    };
+    let stream = partial();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let before = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let progress = read();
+        if let Some(ms) = progress["remaining_ms"].as_u64() {
+            assert!(ms > 0);
+            let end = progress["estimated_finish_unix_ms"].as_u64().unwrap();
+            let after = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64;
+            assert!((before + ms..=after + ms).contains(&end));
+            assert_eq!(progress["server_transfers"]["active"], 1);
+            break;
+        }
+        assert!(Instant::now() < deadline, "{progress}");
+    }
+    drop(stream);
+    // Detached streams cannot supply a rate after the controller restarts.
+    c.cli(&["server", "stop"]);
+    c.cli(&["server", "start"]);
+    assert_eq!(read()["wait_reason"], "required_artifacts");
+    assert!(read()["remaining_ms"].is_null());
+    c.upload(&object, &data);
+    assert!(matches!(c.call(Request::Result(finish)), Reply::Ack(_)));
+    let final_state = read();
+    assert_eq!(final_state["remaining_ms"], 0);
+    assert!(
+        final_state["last_required_result"]["nanos"]
+            .as_u64()
+            .is_some()
+    );
+    c.cli(&["server", "stop"]);
+    c.cli(&["server", "start"]);
+    assert_eq!(
+        read()["last_required_result"],
+        final_state["last_required_result"]
+    );
+}
+
+#[test]
+fn paired_sqlite_measurement_uses_original_winners_and_counts_invalid_clock_samples() {
+    use rusqlite::{Connection, params};
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE batches(batch_id,received);
+      CREATE TABLE batch_terminal(batch_id,exit_code);
+      CREATE TABLE winners(batch_id,attempt_id);
+      CREATE TABLE results(attempt_id,durable);
+      CREATE TABLE attempts(batch_id,attempt_id,ready,grant_sent);",
+    )
+    .unwrap();
+    let stamp = |tick: i64| serde_json::json!({"nanos":tick,"domain":"boot-a"}).to_string();
+    db.execute("INSERT INTO batches VALUES('paired',?)", [stamp(10)])
+        .unwrap();
+    db.execute("INSERT INTO batch_terminal VALUES('paired',1)", [])
+        .unwrap();
+    db.execute(
+        "INSERT INTO results VALUES('winner',?),('late copy',?)",
+        [stamp(350), stamp(600)],
+    )
+    .unwrap();
+    db.execute("INSERT INTO winners VALUES('paired','winner')", [])
+        .unwrap();
+    for n in 1..=100 {
+        db.execute(
+            "INSERT INTO attempts VALUES('paired',?,?,?)",
+            params![format!("a-{n}"), stamp(30), stamp(30 + n)],
+        )
+        .unwrap();
+    }
+    db.execute("INSERT INTO attempts VALUES('paired','unsent',?,NULL),('paired','reboot',?,?),('paired','reversed',?,?)",params![stamp(30),stamp(30),r#"{"domain":"boot-b","nanos":90}"#,stamp(40),stamp(20)]).unwrap();
+    db.execute_batch("PRAGMA query_only=ON;").unwrap();
+    let sample = || {
+        let data: String = db
+            .query_row(
+                include_str!("../../../messungen/sqlite-paarlauf.sql"),
+                ["paired"],
+                |r| r.get(0),
+            )
+            .unwrap();
+        serde_json::from_str::<serde_json::Value>(&data).unwrap()
+    };
+    let observed = sample();
+    assert_eq!(observed["batch_ns"], 340);
+    assert_eq!(observed["valid_starts"], 100);
+    assert_eq!(observed["median_start_ns"], 50.5);
+    assert_eq!(observed["p95_start_ns"], 95);
+    assert_eq!(observed["p99_start_ns"], 99);
+    for (attempt, reason) in [
+        ("unsent", "missing_endpoint"),
+        ("reboot", "clock_domain_changed"),
+        ("reversed", "clock_reversed"),
+    ] {
+        let row = observed["starts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["attempt_id"] == attempt)
+            .unwrap();
+        assert_eq!(row["reason"], reason);
+        assert!(row["latency_ns"].is_null());
+    }
+    db.execute_batch(
+        "PRAGMA query_only=OFF; UPDATE batch_terminal SET exit_code=4; PRAGMA query_only=ON;",
+    )
+    .unwrap();
+    assert!(sample()["batch_ns"].is_null());
+    assert_eq!(sample()["batch_reason"], "nonregular_batch");
+}

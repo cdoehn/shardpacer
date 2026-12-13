@@ -18,6 +18,7 @@ pub(super) fn database(root: &Path) -> Result<Connection> {
         INSERT OR IGNORE INTO settings VALUES(1,0);")?;
     super::session::upgrade(&mut db)?;
     db.execute_batch(super::recovery::SCHEMA)?;
+    db.execute_batch(super::sidecar::SCHEMA)?;
     db.execute_batch(super::control::SCHEMA)?;
     db.execute_batch(super::discovery::SCHEMA)?;
     Ok(db)
@@ -186,6 +187,9 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
                 Some(&expected),
             )?
         }
+        Operation::UnitResults { leader } => {
+            return super::session::write_results(root, &db, &leader, out);
+        }
         Operation::Inspect { key, wait } => super::recovery::observe(root, &db, &key, wait)?,
         Operation::Abort {
             key,
@@ -203,6 +207,10 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             };
             return stream_artifact(file, object, out);
         }
+        Operation::ConfirmOptional { key, name, object } => {
+            super::sidecar::confirm(root, &db, &key, &name, &object)?;
+            AgentReply::OptionalStored { key, name, object }
+        }
         Operation::Confirm { ack, occupancy } => {
             super::recovery::release(root, &mut db, &ack, &occupancy)?
         }
@@ -218,6 +226,9 @@ fn open_artifact(
 ) -> Result<(File, Artifact)> {
     let (_, result) = record(db, key)?;
     let mut finish = result.ok_or_else(|| Error::Conflict("result_pending".into()))?;
+    if finish.optional_artifacts.contains(name) {
+        return super::sidecar::open(root, db, key, name);
+    }
     let object = finish
         .artifacts
         .remove(name)
@@ -393,6 +404,7 @@ fn store_failure(db: &Connection, grant: &Start, phase: &str, reason: &str) -> R
     let finish = Finish {
         key: grant.key.clone(),
         outcome: Outcome::InfrastructureError,
+        optional_artifacts: Default::default(),
         artifacts: Default::default(),
         runtime: Runtime::Incomplete {
             lower_bound_nanos: 0,
@@ -535,10 +547,17 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         let start = Instant::now();
         rustix::io::fcntl_setfd(&namespace_lease, rustix::io::FdFlags::empty())
             .map_err(std::io::Error::from)?;
+        let output = |name: &str| {
+            if grants.len() > 1 {
+                dir.join(format!("session-{name}"))
+            } else {
+                dir.join(name)
+            }
+        };
         let child = cmd
             .stdin(Stdio::null())
-            .stdout(File::create(dir.join("stdout"))?)
-            .stderr(File::create(dir.join("stderr"))?)
+            .stdout(File::create(output("stdout"))?)
+            .stderr(File::create(output("stderr"))?)
             .spawn()?;
         drop(namespace_lease);
         let status = listener.wait(child, super::control::reason(&db, &grant.key)?.is_some())?;
@@ -658,6 +677,13 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
                         },
                     )
                 };
+                if let Some(span) = member
+                    .selector
+                    .as_ref()
+                    .and_then(|id| session.raw_output.get(id))
+                {
+                    super::session::copy_raw_output(&dir, &private, span)?;
+                }
                 let mut files = std::collections::BTreeMap::new();
                 for name in member
                     .required
@@ -675,6 +701,12 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
                 let finish = Finish {
                     key: member.key.clone(),
                     outcome,
+                    optional_artifacts: super::sidecar::discover(&private).unwrap_or_else(
+                        |error| {
+                            eprintln!("optional artifact discovery: {error}");
+                            Default::default()
+                        },
+                    ),
                     artifacts: files,
                     runtime,
                     phases,

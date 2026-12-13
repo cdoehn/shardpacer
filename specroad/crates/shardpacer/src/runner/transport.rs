@@ -1,3 +1,4 @@
+mod optional;
 use super::{AgentReply, HostStatus, Job, Operation, Registration};
 use crate::clock::{Clock, Stamp};
 use crate::domain::{AttemptId, HostId, Start, digest};
@@ -263,6 +264,7 @@ impl Link {
 }
 type Links = Mutex<BTreeMap<HostId, Arc<Mutex<Link>>>>;
 pub struct Runners {
+    optional: optional::Wake,
     store: Store,
     pins: PathBuf,
     links: Links,
@@ -275,6 +277,7 @@ impl Runners {
             store,
             pins,
             links: Mutex::default(),
+            optional: Default::default(),
         })
     }
     fn link(&self, id: &HostId) -> Arc<Mutex<Link>> {
@@ -364,6 +367,66 @@ impl Runners {
                 AgentReply::BoundariesEnded => return Ok(()),
                 AgentReply::Failure { message } => return Err(Error::Conflict(message)),
                 _ => return Err(Error::Conflict("unexpected boundary message".into())),
+            }
+        }
+    }
+    pub(crate) fn unit_results(
+        &self,
+        grants: &[Start],
+        mut accept: impl FnMut(&Start, AgentReply) -> Result<()>,
+    ) -> Result<()> {
+        let leader = grants
+            .first()
+            .ok_or_else(|| Error::Invalid("empty result stream".into()))?;
+        if grants.len() == 1 {
+            return accept(leader, self.wait_result(leader)?);
+        }
+        let (_, mut channel) = self.channel(&leader.host_id, false)?;
+        protocol::write(
+            &mut channel.input,
+            &Operation::UnitResults {
+                leader: leader.key.clone(),
+            },
+        )?;
+        let mut received = 0;
+        loop {
+            let frame = protocol::read::<AgentReply>(&mut channel.output)?.ok_or(Error::Closed)?;
+            match frame {
+                AgentReply::UnitResultsEnd { count }
+                    if count == received && count == grants.len() =>
+                {
+                    return Ok(());
+                }
+                // A runner upgraded after the controller can still replay its old durable members.
+                AgentReply::Failure { message }
+                    if received == 0 && message.contains("unknown variant `unit_results`") =>
+                {
+                    drop(channel);
+                    for grant in grants {
+                        accept(grant, self.wait_result(grant)?)?;
+                    }
+                    return Ok(());
+                }
+                AgentReply::Failure { message } => return Err(Error::Conflict(message)),
+                frame => {
+                    let grant = grants
+                        .get(received)
+                        .ok_or_else(|| Error::Conflict("unexpected result stream member".into()))?;
+                    match &frame {
+                        AgentReply::Attempt {
+                            result: Some(finish),
+                            ..
+                        } if finish.key == grant.key => (),
+                        AgentReply::Omitted(omitted) if omitted.key == grant.key => (),
+                        _ => {
+                            return Err(Error::Conflict(
+                                "incomplete or out-of-order result stream".into(),
+                            ));
+                        }
+                    }
+                    accept(grant, frame)?;
+                    received += 1;
+                }
             }
         }
     }
@@ -761,6 +824,7 @@ impl Runners {
         Ok(())
     }
     pub fn complete_observation(&self, grant: &Start, observed: AgentReply) -> Result<AgentReply> {
+        let has_optional = matches!(&observed, AgentReply::Attempt{result:Some(finish),..} if !finish.optional_artifacts.is_empty());
         let id = &grant.key.attempt_id;
         let mut channel = None;
         let ack = match observed {
@@ -779,8 +843,13 @@ impl Runners {
                         {
                             self.store.observe_interrupted_test(finish, start, exit)?;
                         }
-                        let permit = self.store.transfers.acquire();
-                        if state != "released" {
+                        let missing = state != "released"
+                            && finish
+                                .artifacts
+                                .values()
+                                .any(|object| self.store.objects().require(object).is_err());
+                        let permit = missing.then(|| self.store.transfers.acquire());
+                        if missing {
                             self.receive_artifacts(start, finish, &mut channel)?;
                         }
                         Ok(permit)
@@ -823,6 +892,11 @@ impl Runners {
                 return Err(e);
             }
         };
+        if has_optional
+            && matches!(&released,AgentReply::Confirmed{occupancy}|AgentReply::Released{occupancy} if occupancy==&grant.occupancy_id)
+        {
+            self.optional_ready(grant)?;
+        }
         if matches!(&released,AgentReply::Confirmed{occupancy} if occupancy==&grant.occupancy_id) {
             return Ok(released);
         }

@@ -157,6 +157,9 @@ pub struct Finish {
     pub key: AttemptKey,
     pub outcome: Outcome,
     pub artifacts: BTreeMap<String, Artifact>,
+    /// Optional sidecars are named in the immutable finish and bound to bytes separately.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub optional_artifacts: std::collections::BTreeSet<String>,
     pub runtime: Runtime,
     #[serde(default)]
     pub phases: Vec<crate::clock::Interval>,
@@ -202,6 +205,14 @@ impl Finish {
         if self.key != start.key {
             return Err(Error::Conflict("result identity".into()));
         }
+        for name in &self.optional_artifacts {
+            optional_leaf(name)?;
+            if self.artifacts.contains_key(name) || start.required.contains(name) {
+                return Err(Error::Invalid(
+                    "artifact declared as both required and optional".into(),
+                ));
+            }
+        }
         if self.outcome.is_test_result() {
             if start
                 .required
@@ -228,4 +239,12 @@ impl Finish {
         }
         Ok(())
     }
+}
+
+pub(crate) fn optional_leaf(name: &str) -> Result<&str> {
+    let leaf = name.strip_prefix("optional/").unwrap_or("");
+    if leaf.is_empty() || leaf == "." || leaf == ".." || leaf.contains(['/', '\0']) {
+        return Err(Error::Invalid("invalid optional artifact name".into()));
+    }
+    Ok(leaf)
 }

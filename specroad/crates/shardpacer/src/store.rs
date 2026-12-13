@@ -18,6 +18,7 @@ pub struct Store {
     objects: Objects,
     clock: Clock,
     ingress: std::sync::Arc<std::sync::atomic::AtomicI64>,
+    pub(crate) receipt_latency: std::sync::Arc<crate::progress::Latency>,
     pub(crate) transfers: std::sync::Arc<crate::transfer::Transfers>,
 }
 
@@ -27,6 +28,8 @@ pub struct AttemptRecord {
     pub result: Option<Finish>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_delivery: Option<Finish>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_reason: Option<String>,
     pub ack: Option<Ack>,
     pub received: Stamp,
     pub ready: Stamp,
@@ -34,6 +37,14 @@ pub struct AttemptRecord {
     pub result_durable: Option<Stamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_durable_missing_reason: Option<String>,
+}
+struct CheckedDelivery {
+    finish: Finish,
+    start: Start,
+    previous: Option<Ack>,
+    raw: String,
+    binding: String,
+    needs_bytes: bool,
 }
 const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS test_proofs(test_id TEXT PRIMARY KEY,identity TEXT NOT NULL);
@@ -65,6 +76,8 @@ impl Store {
         )?;
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA)?;
+        tx.execute_batch(crate::optional::SCHEMA)?;
+        tx.execute_batch(crate::progress::SCHEMA)?;
         tx.execute_batch(crate::batch::SCHEMA)?;
         tx.execute_batch(crate::failfast::SCHEMA)?;
         tx.execute_batch(crate::flow::SCHEMA)?;
@@ -88,6 +101,7 @@ impl Store {
             objects,
             clock: Clock::linux()?,
             ingress: std::sync::Arc::new(std::sync::atomic::AtomicI64::new(last_sequence)),
+            receipt_latency: Default::default(),
             transfers: std::sync::Arc::new(transfers),
         })
     }
@@ -265,7 +279,21 @@ impl Store {
             key: start.key.clone(),
             binding_sha256,
         });
+        let pending_reason = if pending.is_some() {
+            Some("required_artifacts".into())
+        } else if delivery.is_none()
+            && conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM fixture_waits WHERE attempt_id=?)",
+                [id.as_str()],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            Some("shared_fixture_teardown".into())
+        } else {
+            None
+        };
         Ok(AttemptRecord {
+            pending_reason,
             start,
             ack,
             received: serde_json::from_str(&received)?,
@@ -279,14 +307,31 @@ impl Store {
         })
     }
     pub fn finish(&self, finish: Finish) -> Result<Ack> {
-        self.finish_after(finish, |_, _, _| Ok(self.transfers.acquire()))
+        self.finish_after(finish, |_, _, _| Ok(()))
     }
 
-    pub(crate) fn finish_after<'a>(
-        &'a self,
+    pub(crate) fn finish_after<P>(
+        &self,
         finish: Finish,
-        prepare: impl FnOnce(&Finish, &Start, bool) -> Result<crate::transfer::Permit<'a>>,
+        prepare: impl FnOnce(&Finish, &Start, bool) -> Result<P>,
     ) -> Result<Ack> {
+        let checked = self.check_delivery(finish)?;
+        let _permit = prepare(&checked.finish, &checked.start, checked.previous.is_some())?;
+        self.commit_delivery(checked)
+    }
+
+    /// Keep a block member's metadata durable while other members are delivered independently.
+    pub(crate) fn announce_member(&self, finish: Finish) -> Result<bool> {
+        let checked = self.check_delivery(finish)?;
+        if checked.needs_bytes {
+            return Ok(false);
+        }
+        self.commit_delivery(checked)?;
+        self.wake_waiters();
+        Ok(true)
+    }
+
+    fn check_delivery(&self, finish: Finish) -> Result<CheckedDelivery> {
         let record = self.attempt(&finish.key.attempt_id)?;
         let raw = json(&finish)?;
         let binding = digest(raw.as_bytes());
@@ -299,12 +344,11 @@ impl Store {
         }
         let start = record.start;
         finish.validate_for(&start)?;
-        if record.ack.is_none()
-            && record.pending_delivery.as_ref() != Some(&finish)
-            && finish
-                .artifacts
-                .values()
-                .any(|object| self.objects.require(object).is_err())
+        let needs_bytes = finish
+            .artifacts
+            .values()
+            .any(|object| self.objects.require(object).is_err());
+        if record.ack.is_none() && record.pending_delivery.as_ref() != Some(&finish) && needs_bytes
         {
             let attempt = finish.key.attempt_id.clone();
             let pending = raw.clone();
@@ -318,15 +362,34 @@ impl Store {
                 Ok(())
             })?;
         }
-        let _permit = prepare(&finish, &start, record.ack.is_some())?;
+        Ok(CheckedDelivery {
+            finish,
+            start,
+            previous: record.ack,
+            raw,
+            binding,
+            needs_bytes,
+        })
+    }
+    fn commit_delivery(&self, checked: CheckedDelivery) -> Result<Ack> {
+        let CheckedDelivery {
+            finish,
+            start,
+            previous,
+            raw,
+            binding,
+            ..
+        } = checked;
         for object in finish.artifacts.values() {
             self.objects.require(object)?;
         }
-        if let Some(ack) = record.ack {
+        if let Some(ack) = previous {
             return Ok(ack);
         }
         let useful = finish.outcome.is_test_result();
         let clock = self.clock.clone();
+        let entered = std::time::Instant::now();
+        let latency = self.receipt_latency.clone();
         self.write(move |db| {
             let a = finish.key.attempt_id.as_str();
             let tx = db.transaction()?;
@@ -347,6 +410,14 @@ impl Store {
                 .execute(params![a, raw, binding])?;
                 tx.prepare_cached("DELETE FROM pending_deliveries WHERE attempt_id=?")?
                     .execute([a])?;
+                tx.prepare_cached("DELETE FROM fixture_waits WHERE attempt_id=?")?
+                    .execute([a])?;
+                for name in &finish.optional_artifacts {
+                    tx.prepare_cached(
+                        "INSERT INTO optional_deliveries(attempt_id,name) VALUES(?,?)",
+                    )?
+                    .execute(params![a, name])?;
+                }
                 for (name, object) in &finish.artifacts {
                     tx.prepare_cached("INSERT INTO artifact_refs VALUES(?,?,?,?)")?
                         .execute(params![a, name, object.sha256, object.length])?;
@@ -376,6 +447,7 @@ impl Store {
                 #[cfg(test)]
                 crate::crash_test::checkpoint("commit_before_observation");
                 let durable = clock.now();
+                latency.record(entered.elapsed());
                 db.prepare_cached("UPDATE results SET durable=? WHERE attempt_id=?")?
                     .execute(params![json(&durable)?, a])?;
                 #[cfg(test)]

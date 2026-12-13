@@ -8,11 +8,14 @@ const DEFAULT: u32 = 4;
 pub(crate) struct Transfers {
     state: Mutex<State>,
     available: Condvar,
+    optional_available: Condvar,
 }
 
 struct State {
     limit: u32,
     active: u32,
+    waiting: u32,
+    optional_waiting: u32,
 }
 
 impl Transfers {
@@ -29,27 +32,70 @@ impl Transfers {
             |row| row.get(0),
         )?;
         Ok(Self {
-            state: Mutex::new(State { limit, active: 0 }),
+            state: Mutex::new(State {
+                limit,
+                active: 0,
+                waiting: 0,
+                optional_waiting: 0,
+            }),
             available: Condvar::new(),
+            optional_available: Condvar::new(),
         })
     }
 
     pub(crate) fn acquire(&self) -> Permit<'_> {
-        let mut state = self
+        let mut state = self.state.lock().unwrap();
+        state.waiting += 1;
+        state = self
             .available
-            .wait_while(self.state.lock().unwrap(), |s| s.active >= s.limit)
+            .wait_while(state, |s| s.active >= s.limit)
             .unwrap();
+        state.waiting -= 1;
+        state.active += 1;
+        if state.waiting == 0 && state.optional_waiting > 0 && state.active < state.limit {
+            self.optional_available.notify_one();
+        }
+        Permit(self)
+    }
+    pub(crate) fn acquire_optional(&self) -> Permit<'_> {
+        let mut state = self.state.lock().unwrap();
+        state.optional_waiting += 1;
+        state = self
+            .optional_available
+            .wait_while(state, |s| s.active >= s.limit || s.waiting > 0)
+            .unwrap();
+        state.optional_waiting -= 1;
         state.active += 1;
         Permit(self)
     }
+    pub(crate) fn status(&self) -> TransferStatus {
+        let state = self.state.lock().unwrap();
+        TransferStatus {
+            limit: state.limit,
+            active: state.active,
+            waiting: state.waiting + state.optional_waiting,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TransferStatus {
+    pub limit: u32,
+    pub active: u32,
+    pub waiting: u32,
 }
 
 pub(crate) struct Permit<'a>(&'a Transfers);
 
 impl Drop for Permit<'_> {
     fn drop(&mut self) {
-        self.0.state.lock().unwrap().active -= 1;
-        self.0.available.notify_one();
+        let mut state = self.0.state.lock().unwrap();
+        state.active -= 1;
+        if state.waiting > 0 {
+            self.0.available.notify_one();
+        } else if state.optional_waiting > 0 {
+            self.0.optional_available.notify_one();
+        }
     }
 }
 
@@ -73,6 +119,7 @@ impl Store {
                 db.execute("UPDATE transfer_policy SET capacity=? WHERE id=1", [limit])?;
                 transfers.state.lock().unwrap().limit = limit;
                 transfers.available.notify_all();
+                transfers.optional_available.notify_all();
                 Ok(())
             })?;
             limit

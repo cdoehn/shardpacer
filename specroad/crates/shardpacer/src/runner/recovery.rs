@@ -113,6 +113,7 @@ pub fn observe(root: &Path, db: &Connection, key: &AttemptKey, wait: bool) -> Re
             let finish = Finish {
                 key: key.clone(),
                 outcome: Outcome::InfrastructureError,
+                optional_artifacts: Default::default(),
                 artifacts,
                 runtime: Runtime::Incomplete {
                     lower_bound_nanos: 0,
@@ -207,26 +208,34 @@ pub(super) fn release(
         .write(true)
         .open(locks.join(digest(slot.as_bytes())))?;
     guard.lock()?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let (phase, result) = agent::record(&tx, &ack.key)?;
-    let own: String = tx.query_row(
-        "SELECT occupancy FROM jobs WHERE attempt=?",
+    // The slot lock serializes release and retries. File flushes must not own the
+    // runner database writer while another slot is ready to persist its ACK.
+    let (phase, result) = agent::record(db, &ack.key)?;
+    let (own, acknowledged): (String, bool) = db.query_row(
+        "SELECT occupancy,ack IS NOT NULL FROM jobs WHERE attempt=?",
         [ack.key.attempt_id.as_str()],
-        |r| r.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if own != occupancy.as_str() {
         return Err(Error::Conflict("stale occupancy".into()));
     }
-    let binding = if let Some(finish) = result {
-        digest(&serde_json::to_vec(&finish)?)
+    let binding = if let Some(finish) = &result {
+        digest(&serde_json::to_vec(finish)?)
     } else {
-        super::session::omission(&tx, &ack.key)?
+        super::session::omission(db, &ack.key)?
             .ok_or_else(|| Error::Conflict("result_pending".into()))?
             .binding()?
     };
     if binding != ack.binding_sha256 {
         return Err(Error::Conflict("unconfirmed result binding".into()));
     }
+    if !acknowledged
+        && let Some(finish) = &result
+        && !finish.optional_artifacts.is_empty()
+    {
+        super::sidecar::preserve(root, finish)?;
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let leader = super::session::leader_key(&tx, &ack.key)?;
     if phase != "released" {
         tx.execute(

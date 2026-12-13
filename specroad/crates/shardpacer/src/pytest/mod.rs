@@ -102,6 +102,12 @@ enum Event {
     },
     Started {
         nodeid: String,
+        #[serde(default)]
+        raw_start: Option<[u64; 2]>,
+    },
+    RawOutputEnd {
+        nodeid: String,
+        end: [u64; 2],
     },
     ExplicitExit(SessionExit),
     InterruptedOutput {
@@ -116,8 +122,14 @@ enum Event {
         deferred: bool,
     },
 }
+#[derive(Debug)]
+pub(crate) struct OutputSpan {
+    pub start: [u64; 2],
+    pub end: Option<[u64; 2]>,
+}
 #[derive(Default, Debug)]
 pub struct Session {
+    pub(crate) raw_output: BTreeMap<String, OutputSpan>,
     pub environment: Option<Environment>,
     pub items: Vec<Item>,
     pub reports: Vec<Report>,
@@ -144,8 +156,18 @@ pub fn read_events(file: &Path) -> Result<Session> {
                 session.interrupted_output.insert(nodeid, sections);
             }
             Event::ExplicitExit(exit) => session.explicit_exit = Some(exit),
-            Event::Started { nodeid } => {
+            Event::Started { nodeid, raw_start } => {
+                if let Some(start) = raw_start {
+                    session
+                        .raw_output
+                        .insert(nodeid.clone(), OutputSpan { start, end: None });
+                }
                 session.started.insert(nodeid);
+            }
+            Event::RawOutputEnd { nodeid, end } => {
+                if let Some(span) = session.raw_output.get_mut(&nodeid) {
+                    span.end = Some(end);
+                }
             }
             Event::Sessionfinish {
                 code,

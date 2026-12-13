@@ -1,4 +1,5 @@
 //! Admission and execution share the runner limit. Work is reconsidered on events.
+mod results;
 pub(crate) mod retry;
 use crate::batch::{Submission, Upload};
 use crate::clock::{Clock, Stamp};
@@ -521,7 +522,9 @@ impl Engine {
         let selected = units
             .pop()
             .ok_or_else(|| Error::Invalid("empty execution unit".into()))?;
-        adapter.execute(&selected, &mut |finish| self.report(finish))
+        self.with_reports(selected.tests.len(), |report| {
+            adapter.execute(&selected, report)
+        })
     }
     fn report(&self, finish: Finish) -> Result<()> {
         let start = self.store.attempt(&finish.key.attempt_id)?.start;
@@ -535,12 +538,9 @@ impl Engine {
         Ok(())
     }
     fn collect_results(&self, grants: &[Start], boundaries: bool) -> Result<()> {
-        crate::pytest::execution::collect_results(
-            &self.runners,
-            grants,
-            boundaries,
-            &mut |finish| self.report(finish),
-        )
+        self.with_reports(grants.len(), |report| {
+            crate::pytest::execution::collect_results(&self.runners, grants, boundaries, report)
+        })
     }
 }
 fn header(q: &Inquiry) -> Submission {

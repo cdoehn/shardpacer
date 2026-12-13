@@ -24,6 +24,11 @@ pub enum Notice {
     },
     BeforeTeardown {
         nodeid: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        shared: bool,
+    },
+    SharedTeardown {
+        nodeid: String,
     },
     Failures {
         nodeid: String,
@@ -39,7 +44,8 @@ impl Notice {
     pub fn selector(&self) -> &str {
         match self {
             Self::Start { nodeid }
-            | Self::BeforeTeardown { nodeid }
+            | Self::BeforeTeardown { nodeid, .. }
+            | Self::SharedTeardown { nodeid }
             | Self::Failures { nodeid, .. }
             | Self::SessionExit { nodeid, .. } => nodeid,
         }
@@ -166,7 +172,10 @@ impl Gate {
                     .get(notice.selector())
                     .ok_or_else(|| Error::Conflict("unknown session selector".into()))?
                     .clone();
-                let needs_response = !matches!(notice, Notice::Failures { .. });
+                let needs_response = !matches!(
+                    notice,
+                    Notice::Failures { .. } | Notice::SharedTeardown { .. }
+                );
                 persist(
                     &base.join(format!("event-{number}")),
                     &serde_json::to_vec(&Event {

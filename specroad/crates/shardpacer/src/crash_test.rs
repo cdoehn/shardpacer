@@ -121,6 +121,7 @@ fn fixture(socket: &Path) -> (Start, Finish, Vec<u8>) {
     let finish = Finish {
         key: start.key.clone(),
         outcome: Outcome::Passed,
+        optional_artifacts: Default::default(),
         artifacts: [(
             "report".into(),
             Artifact {

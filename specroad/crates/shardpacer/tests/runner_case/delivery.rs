@@ -553,3 +553,216 @@ fn blocked_confirmation_does_not_hold_another_slot_on_the_same_runner() {
     });
     f.verify_pass(&a);
 }
+
+#[test]
+fn complete_block_member_is_acknowledged_while_its_leader_waits_for_required_bytes() {
+    use shardpacer::domain::{Artifact, digest};
+    use shardpacer::protocol::{self, Reply, Request};
+    use std::{io::BufReader, os::unix::net::UnixStream};
+    let f = Fixture::new(1);
+    f.add();
+    checked(cli(
+        &f,
+        &["config", "set", "transfer_concurrency_limit", "1"],
+    ));
+    let upload = |bytes: &[u8]| {
+        let mut stream = UnixStream::connect(&f.socket).unwrap();
+        protocol::write(
+            &mut stream,
+            &Request::ArtifactUpload(Artifact {
+                sha256: digest(bytes),
+                length: bytes.len() as u64,
+            }),
+        )
+        .unwrap();
+        stream
+    };
+    assert!(matches!(
+        protocol::read::<Reply>(&mut BufReader::new(upload(b""))).unwrap(),
+        Some(Reply::ArtifactStored(_))
+    ));
+    // Only the session leader's stdout requires new bytes. Occupy the single data lane.
+    let held = upload(b"hold the only transfer");
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    fs::write(
+        repo.join("test_block.py"),
+        "def test_a(): print('leader-only output',flush=True)\ndef test_b(): pass\n",
+    )
+    .unwrap();
+    let python =
+        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    let id = checked(
+        command(&f, &repo, &python, &["batch", "submit"])
+            .args(["--all", "--single-session"])
+            .output()
+            .unwrap(),
+    )
+    .trim()
+    .to_owned();
+    await_value(&f, "SELECT count(*) FROM pending_deliveries", 1);
+    await_value(&f, "SELECT count(*) FROM winners", 1);
+    let runner = rusqlite::Connection::open(f.root.join("runner/runner.sqlite3")).unwrap();
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    let receipt = loop {
+        if let Some(binding) = runner
+            .query_row("SELECT ack FROM jobs WHERE ordinal=1", [], |row| {
+                row.get::<_, Option<String>>(0)
+            })
+            .unwrap()
+        {
+            break binding;
+        }
+        assert!(
+            std::time::Instant::now() < limit,
+            "the complete member waited for its leader's transfer permit"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let db = database(&f);
+    assert_eq!(
+        db.query_row("SELECT binding FROM results", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        receipt
+    );
+    let when: String = db
+        .query_row("SELECT durable FROM results", [], |r| r.get(0))
+        .unwrap();
+    let show: Value =
+        serde_json::from_str(&checked(cli(&f, &["--json", "batch", "show", &id]))).unwrap();
+    assert_eq!(show["completion"]["server_transfers"]["active"], 1);
+    assert!(
+        show["completion"]["server_transfers"]["waiting"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM runner_bookings WHERE active",
+            [],
+            |r| r.get::<_, usize>(0)
+        )
+        .unwrap(),
+        1
+    );
+    f.stop_controller();
+    drop(held);
+    f.start_controller();
+    checked(cli(&f, &["batch", "wait", &id]));
+    await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+    assert_eq!(
+        db.query_row(
+            "SELECT durable FROM results WHERE binding=?",
+            [&receipt],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        when
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM timings", [], |r| r.get::<_, usize>(0))
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        runner
+            .query_row(
+                "SELECT count(*) FROM jobs WHERE phase='released' AND ack IS NOT NULL",
+                [],
+                |r| r.get::<_, usize>(0)
+            )
+            .unwrap(),
+        2
+    );
+    let raw: String = db
+        .query_row(
+            include_str!("../../../../messungen/sqlite-paarlauf.sql"),
+            [&id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let sample: Value = serde_json::from_str(&raw).unwrap();
+    assert!(sample["batch_ns"].as_u64().unwrap() > 0);
+    assert_eq!(sample["starts"].as_array().unwrap().len(), 2);
+    assert_eq!(sample["valid_starts"], 2);
+    assert!(sample["p99_start_ns"].as_u64().is_some());
+    let hash:String=db.query_row("SELECT sha256 FROM artifact_refs JOIN attempts USING(attempt_id) WHERE json_extract(start,'$.selector') LIKE '%::test_a' AND name='stdout'",[],|r|r.get(0)).unwrap();
+    let bytes = fs::read(f.root.join("controller/objects").join(&hash)).unwrap();
+    assert_eq!(digest(&bytes), hash);
+    assert!(String::from_utf8_lossy(&bytes).contains("leader-only output"));
+}
+
+#[test]
+fn group_preserves_each_members_uncaptured_binary_output_including_pytest_exit() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("pytest.ini"), "[pytest]\naddopts=-s -q\n").unwrap();
+    fs::write(
+        repo.join("test_raw.py"),
+        r#"import os, pytest
+def test_alpha():
+    os.write(1,b'alpha-out\xff')
+    os.write(2,b'alpha-err\xfe')
+def test_beta():
+    os.write(1,b'beta-out\xfc')
+    os.write(2,b'beta-err\xfb')
+    pytest.exit('intentional exit')
+def test_unused(): assert False
+"#,
+    )
+    .unwrap();
+    let python =
+        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    let id = checked(
+        command(&f, &repo, &python, &["batch", "submit"])
+            .args(["--all", "--single-session"])
+            .output()
+            .unwrap(),
+    )
+    .trim()
+    .to_owned();
+    assert_eq!(cli(&f, &["batch", "wait", &id]).status.code(), Some(4));
+    await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+    let db = database(&f);
+    for (selector, stream, expected, foreign) in [
+        (
+            "test_alpha",
+            "stdout",
+            &b"alpha-out\xff"[..],
+            &b"beta-out\xfc"[..],
+        ),
+        (
+            "test_beta",
+            "stdout",
+            &b"beta-out\xfc"[..],
+            &b"alpha-out\xff"[..],
+        ),
+        (
+            "test_alpha",
+            "stderr",
+            &b"alpha-err\xfe"[..],
+            &b"beta-err\xfb"[..],
+        ),
+        (
+            "test_beta",
+            "stderr",
+            &b"beta-err\xfb"[..],
+            &b"alpha-err\xfe"[..],
+        ),
+    ] {
+        let hash:String=db.query_row("SELECT sha256 FROM artifact_refs JOIN attempts USING(attempt_id) WHERE json_extract(start,'$.selector')=? AND name=?",rusqlite::params![format!("test_raw.py::{selector}"),stream],|r|r.get(0)).unwrap();
+        let data = fs::read(f.root.join("controller/objects").join(&hash)).unwrap();
+        assert_eq!(shardpacer::domain::digest(&data), hash);
+        assert!(
+            data.windows(expected.len()).any(|x| x == expected),
+            "{selector} {stream}: {data:?}"
+        );
+        assert!(
+            !data.windows(foreign.len()).any(|x| x == foreign),
+            "{selector} {stream}: {data:?}"
+        );
+    }
+}

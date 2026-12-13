@@ -81,6 +81,11 @@ pub enum Request {
     AttemptShow {
         attempt_id: AttemptId,
     },
+    OptionalArtifact {
+        key: AttemptKey,
+        name: String,
+        object: Artifact,
+    },
     ArtifactUpload(Artifact),
     ArtifactGet {
         sha256: String,
@@ -139,6 +144,8 @@ pub enum Reply {
     Artifacts {
         key: crate::domain::AttemptKey,
         artifacts: std::collections::BTreeMap<String, crate::domain::Artifact>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pending_optional: Vec<String>,
     },
     Attempt {
         record: Box<crate::store::AttemptRecord>,

@@ -201,7 +201,7 @@ impl Service {
                 batch_id,
             }),
             Request::BatchShow { batch_id } => Ok(Reply::Batch {
-                batch: Box::new(self.store.batch(&batch_id)?),
+                batch: Box::new(self.store.batch_status(&batch_id)?),
             }),
             Request::RequestStart(start) => {
                 self.store
@@ -213,13 +213,11 @@ impl Service {
                 self.store.wake_waiters();
                 Ok(Reply::Ack(ack))
             }
-            Request::AttemptArtifacts { attempt_id } => {
-                let record = self.store.attempt(&attempt_id)?;
-                Ok(Reply::Artifacts {
-                    key: record.start.key,
-                    artifacts: record.result.map(|r| r.artifacts).unwrap_or_default(),
-                })
+            Request::OptionalArtifact { key, name, object } => {
+                self.store.bind_optional(&key, &name, &object)?;
+                Ok(Reply::ArtifactStored(object))
             }
+            Request::AttemptArtifacts { attempt_id } => self.store.attempt_artifacts(&attempt_id),
             Request::AttemptShow { attempt_id } => Ok(Reply::Attempt {
                 record: Box::new(self.store.attempt(&attempt_id)?),
             }),
@@ -282,6 +280,8 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
     let run = std::thread::scope(|scope| -> Result<()> {
         ready()?;
         scope.spawn(move || engine.run());
+        let sidecars = service.runners.clone();
+        scope.spawn(move || sidecars.deliver_optional());
         for (i, s) in listener.incoming().enumerate() {
             let stream = s?;
             if service.closing.load(Ordering::Acquire) {
@@ -303,6 +303,7 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
             });
         }
         service.engine.stop();
+        service.runners.stop_optional();
         for stream in clients.lock().unwrap().values() {
             let _ = stream.shutdown(Shutdown::Read);
         }

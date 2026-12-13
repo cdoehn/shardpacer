@@ -7,6 +7,8 @@ mod crash_test;
 pub mod domain;
 pub mod failfast;
 pub mod flow;
+mod optional;
+pub mod progress;
 pub mod protocol;
 pub mod pytest;
 pub mod runner;
