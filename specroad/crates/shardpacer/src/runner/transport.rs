@@ -908,16 +908,17 @@ impl Runners {
             grant.occupancy_id.as_str().to_owned(),
             grant.host_id.as_str().to_owned(),
         );
-        self.store.write(move |db|{
+        let closed=self.store.write(move |db|{
             let tx=db.transaction()?;
             let leader: Option<String> = tx.query_row("UPDATE runner_bookings SET active=0 WHERE active=1 AND (attempt=?1 OR attempt=(SELECT leader FROM runner_parts WHERE attempt=?1)) AND occupancy=?2 RETURNING attempt",params![attempt,occ],|row|row.get(0)).optional()?;
-            if let Some(leader) = leader {
-                crate::flow::retry::released(&tx,&leader)?;
-            }
+            let closed=match leader { Some(leader)=>crate::flow::retry::released(&tx,&leader)?, None=>false };
             tx.execute("DELETE FROM runner_waits WHERE attempt=?",[attempt])?;
             tx.execute("UPDATE runner_hosts SET mode='removed',reason=NULL WHERE host=?1 AND mode='draining' AND NOT EXISTS(SELECT 1 FROM runner_bookings WHERE host=?1 AND active=1)",[host])?;
-            tx.commit()?;Ok(())
+            tx.commit()?;Ok(closed)
         })?;
+        if closed {
+            self.store.wake_waiters();
+        }
         Ok(released)
     }
 }

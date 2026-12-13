@@ -1,9 +1,92 @@
 use crate::Result;
 use crate::pytest::{Item, RetryPolicy};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 
+const EXCLUDED: &str = "pytest_retry_excluded";
+const GROUP_BLOCKED: &str = "required_group_cannot_retry_intact";
+
+fn retry_policy(raw: Option<&str>) -> Result<RetryPolicy> {
+    Ok(raw
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default())
+}
+
+/// Run on the SQLite writer after the required failure bytes and their result are present.
+/// A still-possible delivery for the same logical test takes precedence over declaring it lost.
+pub(crate) fn assess_infrastructure(db: &Connection, attempt: &str) -> Result<bool> {
+    let mut query = db.prepare_cached(
+        "SELECT a.batch_id,r.selector,json_extract(b.requested,'$.header.pytest_retry'),
+                CASE WHEN o.unit_no IS NULL AND json_array_length(u.items)>1 THEN u.items END,
+                EXISTS(SELECT 1 FROM runner_parts m JOIN attempts g ON g.attempt_id=m.attempt
+                       JOIN winners w ON w.batch_id=g.batch_id AND w.test_id=g.test_id
+                       WHERE m.batch_id=p.batch_id AND m.unit_no=p.unit_no),
+                EXISTS(SELECT 1 FROM batch_failfast f WHERE f.batch_id=a.batch_id AND f.stopped)
+         FROM results s JOIN attempts a USING(attempt_id) JOIN batches b ON b.batch_id=a.batch_id AND b.open
+         JOIN reservations r ON r.attempt_id=a.attempt_id
+         LEFT JOIN runner_parts p ON p.attempt=a.attempt_id
+         LEFT JOIN prepared_units u ON u.batch_id=p.batch_id AND u.unit_no=p.unit_no
+         LEFT JOIN optional_sessions o ON o.batch_id=p.batch_id AND o.unit_no=p.unit_no
+         WHERE s.attempt_id=?1 AND json_extract(s.delivery,'$.outcome')='infrastructure_error'
+           AND json_extract(a.start,'$.identity.adapter')='pytest/v1'
+           AND NOT EXISTS(SELECT 1 FROM winners w WHERE w.batch_id=a.batch_id AND w.test_id=a.test_id)
+           AND NOT EXISTS(SELECT 1 FROM batch_omissions m WHERE m.batch_id=a.batch_id AND m.selector=r.selector)
+           AND NOT EXISTS(SELECT 1 FROM attempts other LEFT JOIN runner_parts part ON part.attempt=other.attempt_id
+                          JOIN runner_bookings k ON k.attempt=coalesce(part.leader,other.attempt_id) AND k.active
+                          LEFT JOIN results done ON done.attempt_id=other.attempt_id
+                          WHERE other.batch_id=a.batch_id AND other.test_id=a.test_id AND other.attempt_id<>?1
+                            AND done.attempt_id IS NULL)"
+    )?;
+    let candidate = query
+        .query_row([attempt], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, bool>(4)?,
+                row.get::<_, bool>(5)?,
+            ))
+        })
+        .optional()?;
+    let Some((batch, selector, policy, group, completed_member, failure_limit)) = candidate else {
+        return Ok(false);
+    };
+    let policy = retry_policy(policy.as_deref())?;
+    let group: Option<Vec<Item>> = group.as_deref().map(serde_json::from_str).transpose()?;
+    let reason = if group.is_some_and(|members| {
+        completed_member || members.iter().any(|m| !policy.allows(&m.nodeid))
+    }) {
+        GROUP_BLOCKED
+    } else if !policy.allows(&selector) {
+        EXCLUDED
+    } else if failure_limit {
+        crate::failfast::REASON
+    } else {
+        return Ok(false);
+    };
+    db.execute("UPDATE batches SET open=0 WHERE batch_id=?", [&batch])?;
+    db.execute("INSERT INTO batch_terminal VALUES(?,3)", [&batch])?;
+    db.execute(
+        "INSERT INTO batch_infrastructure_failures VALUES(?,?,?)",
+        params![batch, attempt, reason],
+    )?;
+    crate::failfast::stop_after_terminal(db, &batch, "infrastructure_error")?;
+    Ok(true)
+}
+
 pub(super) fn restore(db: &Connection) -> Result<()> {
+    // Older controllers could leave a non-repeatable, already reconciled failure open.
+    let mut failures=db.prepare("SELECT s.attempt_id FROM batches b JOIN reservations r USING(batch_id)
+        JOIN results s USING(attempt_id) WHERE b.open AND json_extract(s.delivery,'$.outcome')='infrastructure_error'
+        ORDER BY s.rowid")?;
+    let attempts = failures
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for attempt in attempts {
+        assess_infrastructure(db, &attempt)?;
+    }
     let mut query = db.prepare("SELECT DISTINCT p.leader FROM batches b
         JOIN reservations r USING(batch_id) JOIN runner_parts p ON p.attempt=r.attempt_id
         JOIN runner_bookings k ON k.attempt=p.leader JOIN results s USING(attempt_id)
@@ -18,12 +101,14 @@ pub(super) fn restore(db: &Connection) -> Result<()> {
 }
 
 /// Called in the same writer transaction that accepts proved cleanup of the old occupancy.
-pub(crate) fn released(db: &Connection, leader: &str) -> Result<()> {
+pub(crate) fn released(db: &Connection, leader: &str) -> Result<bool> {
     let mut query = db.prepare_cached("SELECT r.selector,p.attempt FROM runner_parts p
-        JOIN batches b ON b.batch_id=p.batch_id AND b.open
+        JOIN batches b ON b.batch_id=p.batch_id
         JOIN reservations r ON r.attempt_id=p.attempt JOIN attempts a ON a.attempt_id=p.attempt
         JOIN results s ON s.attempt_id=p.attempt
-        WHERE p.leader=?1 AND json_extract(s.delivery,'$.outcome') IN ('aborted','infrastructure_error')
+        WHERE p.leader=?1 AND (b.open OR EXISTS(
+            SELECT 1 FROM batch_infrastructure_failures f WHERE f.batch_id=b.batch_id AND f.attempt_id=p.attempt))
+        AND json_extract(s.delivery,'$.outcome') IN ('aborted','infrastructure_error')
         AND NOT EXISTS(SELECT 1 FROM winners w WHERE w.batch_id=b.batch_id AND w.test_id=a.test_id)
         AND NOT EXISTS(SELECT 1 FROM batch_omissions o WHERE o.batch_id=b.batch_id AND o.selector=r.selector)")?;
     let missing = query
@@ -32,7 +117,7 @@ pub(crate) fn released(db: &Connection, leader: &str) -> Result<()> {
         })?
         .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
     if missing.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let (batch, unit, raw_items, raw_policy, optional, depth): (String,i64,String,Option<String>,bool,u32) =
         db.prepare_cached("SELECT p.batch_id,p.unit_no,u.items,json_extract(b.requested,'$.header.pytest_retry'),
@@ -40,14 +125,21 @@ pub(crate) fn released(db: &Connection, leader: &str) -> Result<()> {
             FROM runner_parts p JOIN batches b USING(batch_id) JOIN prepared_units u USING(batch_id,unit_no)
             LEFT JOIN optional_sessions o USING(batch_id,unit_no) LEFT JOIN pytest_retries t USING(batch_id,unit_no)
             WHERE p.attempt=?")?.query_row([leader], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
-    if crate::failfast::stopped(db, &batch)? {
-        return Ok(());
+    // A companion in a required group may have succeeded since the failure was first stored.
+    let mut closed = false;
+    for attempt in missing.values() {
+        if assess_infrastructure(db, attempt)? {
+            closed = true;
+            break;
+        }
     }
-    let policy: RetryPolicy = raw_policy
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?
-        .unwrap_or_default();
+    if crate::failfast::stopped(db, &batch)? {
+        db.execute("UPDATE prepared_units SET state='blocked',reason=f.retry_block
+            FROM batch_infrastructure_failures f JOIN runner_parts p ON p.attempt=f.attempt_id
+            WHERE p.leader=?1 AND prepared_units.batch_id=p.batch_id AND prepared_units.unit_no=p.unit_no",[leader])?;
+        return Ok(closed);
+    }
+    let policy = retry_policy(raw_policy.as_deref())?;
     let items: Vec<Item> = serde_json::from_str(&raw_items)?;
     let required_group = !optional && items.len() > 1;
     let eligible: Vec<_> = items
@@ -55,9 +147,9 @@ pub(crate) fn released(db: &Connection, leader: &str) -> Result<()> {
         .filter(|item| missing.contains_key(&item.nodeid) && policy.allows(&item.nodeid))
         .collect();
     let why = if required_group && eligible.len() != items.len() {
-        Some("required_group_cannot_retry_intact")
+        Some(GROUP_BLOCKED)
     } else if eligible.len() != missing.len() {
-        Some("pytest_retry_excluded")
+        Some(EXCLUDED)
     } else {
         None
     };
@@ -71,7 +163,7 @@ pub(crate) fn released(db: &Connection, leader: &str) -> Result<()> {
         ],
     )?;
     if eligible.is_empty() || (required_group && why.is_some()) {
-        return Ok(());
+        return Ok(false);
     }
     let next: i64 = db
         .prepare_cached("SELECT coalesce(max(unit_no),-1)+1 FROM prepared_units WHERE batch_id=?")?
@@ -102,5 +194,5 @@ pub(crate) fn released(db: &Connection, leader: &str) -> Result<()> {
     for item in eligible {
         remove.execute([&missing[&item.nodeid]])?;
     }
-    Ok(())
+    Ok(false)
 }

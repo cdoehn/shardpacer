@@ -441,6 +441,11 @@ impl Store {
                 {
                     crate::failfast::record_pytest_exit(&tx, &finish.key, &exit)?;
                 }
+                if finish.outcome == crate::domain::Outcome::InfrastructureError
+                    && start.identity.adapter == "pytest/v1"
+                {
+                    crate::flow::retry::assess_infrastructure(&tx, a)?;
+                }
                 #[cfg(test)]
                 crate::crash_test::checkpoint("before_commit");
                 tx.commit()?;

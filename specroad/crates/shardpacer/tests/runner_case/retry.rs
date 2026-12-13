@@ -240,6 +240,24 @@ fn retry_exclusions_bind_to_the_submission_and_survive_restart() {
             1,
         );
         f.stop_controller();
+        if args == ["--no-retry"] {
+            // Previous releases kept this proved, non-repeatable failure in an open batch.
+            let mut db = database(&f);
+            let legacy = db.transaction().unwrap();
+            legacy
+                .execute(
+                    "DELETE FROM batch_infrastructure_failures WHERE batch_id=?",
+                    [&batch],
+                )
+                .unwrap();
+            legacy
+                .execute("DELETE FROM batch_terminal WHERE batch_id=?", [&batch])
+                .unwrap();
+            legacy
+                .execute("UPDATE batches SET open=1 WHERE batch_id=?", [&batch])
+                .unwrap();
+            legacy.commit().unwrap();
+        }
         f.start_controller();
         assert_eq!(checked(submit(&f, &path, &flags)).trim(), batch);
         assert_eq!(
@@ -257,6 +275,12 @@ fn retry_exclusions_bind_to_the_submission_and_survive_restart() {
         let tests: serde_json::Value = serde_json::from_str(&checked(out)).unwrap();
         assert_eq!(tests["tests"][0]["reason"], "pytest_retry_excluded");
         assert_eq!(tests["tests"][0]["status"], "infrastructure_error");
+        assert!(matches!(
+            f.call(&Request::BatchWait {
+                batch_id: batch.clone().try_into().unwrap()
+            }),
+            Reply::BatchFinished { exit_code: 3, .. }
+        ));
         let db = database(&f);
         for (table, n) in [
             ("attempts", 1),
@@ -386,13 +410,25 @@ def test_task():
     f.stop_controller();
     // A previous controller knew only the completed physical unit and its durable
     // infrastructure outcome. Its original batch header had no retry policy.
-    let db = database(&f);
-    db.execute("UPDATE batches SET requested=json_remove(requested,'$.header.pytest_retry') WHERE batch_id=?",[&batch]).unwrap();
-    db.execute(
-        "UPDATE prepared_units SET state='done',reason=NULL WHERE batch_id=?",
-        [&batch],
-    )
-    .unwrap();
+    let mut db = database(&f);
+    let legacy = db.transaction().unwrap();
+    legacy
+        .execute(
+            "DELETE FROM batch_infrastructure_failures WHERE batch_id=?",
+            [&batch],
+        )
+        .unwrap();
+    legacy
+        .execute("DELETE FROM batch_terminal WHERE batch_id=?", [&batch])
+        .unwrap();
+    legacy.execute("UPDATE batches SET open=1,requested=json_remove(requested,'$.header.pytest_retry') WHERE batch_id=?", [&batch]).unwrap();
+    legacy
+        .execute(
+            "UPDATE prepared_units SET state='done',reason=NULL WHERE batch_id=?",
+            [&batch],
+        )
+        .unwrap();
+    legacy.commit().unwrap();
     f.start_controller();
     let (_, mut replacement) = signal(&gate);
     f.stop_controller();

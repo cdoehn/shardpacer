@@ -23,6 +23,7 @@ CREATE INDEX IF NOT EXISTS unit_attempts ON runner_parts(batch_id,unit_no);
 CREATE INDEX IF NOT EXISTS next_unit ON prepared_units(batch_id,state,unit_no);
 CREATE TABLE IF NOT EXISTS pytest_retries(batch_id TEXT NOT NULL,unit_no INTEGER NOT NULL,
     previous_leader TEXT NOT NULL UNIQUE,depth INTEGER NOT NULL,available_ms INTEGER NOT NULL,PRIMARY KEY(batch_id,unit_no));
+CREATE TABLE IF NOT EXISTS batch_infrastructure_failures(batch_id TEXT PRIMARY KEY,attempt_id TEXT NOT NULL REFERENCES results(attempt_id),retry_block TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS collection_queue(sequence INTEGER PRIMARY KEY, priority INTEGER);
 CREATE INDEX IF NOT EXISTS collection_order ON collection_queue(priority DESC, sequence);
 CREATE TABLE IF NOT EXISTS collection_slots(id TEXT PRIMARY KEY,host TEXT NOT NULL,slot TEXT NOT NULL,UNIQUE(host,slot));";

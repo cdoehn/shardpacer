@@ -69,7 +69,7 @@ fn account_failures(db: &Connection, leader: &AttemptId, start: &Start, total: u
         "UPDATE batch_failfast SET failed=failed+? WHERE batch_id=?",
         params![total - previous, id],
     )?;
-    if db.execute("UPDATE batch_failfast SET stopped=1 WHERE batch_id=? AND maximum>0 AND failed>=maximum AND stopped=0",[id])?==1{
+    if db.execute("UPDATE batch_failfast SET stopped=1 WHERE batch_id=? AND maximum>0 AND failed>=maximum AND stopped=0 AND NOT EXISTS(SELECT 1 FROM batch_terminal WHERE batch_id=?1)",[id])?==1{
         stop_pending(db,id)?;
     }
     Ok(())
@@ -111,6 +111,26 @@ fn requeue_deferred(db: &Connection, start: &Start, selector: &str) -> Result<()
     }
     Ok(())
 }
+pub(crate) fn stop_after_terminal(db: &Connection, batch: &str, reason: &str) -> Result<()> {
+    // Single-test sessions without a boundary journal can already be running.
+    // Keep those reservations until their runner reports what happened.
+    db.execute(
+        "INSERT OR IGNORE INTO batch_omissions
+        SELECT m.batch_id,m.selector,?2 FROM batch_members m
+        LEFT JOIN reservations r ON r.batch_id=m.batch_id AND r.selector=m.selector
+        WHERE m.batch_id=?1 AND (r.attempt_id IS NULL OR (
+            NOT EXISTS(SELECT 1 FROM permitted_tests WHERE attempt=r.attempt_id)
+            AND NOT EXISTS(SELECT 1 FROM results WHERE attempt_id=r.attempt_id)
+            AND (EXISTS(SELECT 1 FROM batch_failfast WHERE batch_id=?1 AND maximum>0)
+                 OR EXISTS(SELECT 1 FROM runner_parts a JOIN runner_parts b
+                            ON b.batch_id=a.batch_id AND b.unit_no=a.unit_no AND b.leader=a.leader
+                            WHERE a.attempt=r.attempt_id AND b.attempt<>a.attempt))))",
+        params![batch, reason],
+    )?;
+    db.execute("UPDATE prepared_units SET state='not_run',reason=?2
+        WHERE batch_id=?1 AND (state='ready' OR (state='dispatching' AND NOT EXISTS(SELECT 1 FROM runner_parts p WHERE p.batch_id=?1 AND p.unit_no=prepared_units.unit_no)))",params![batch, reason])?;
+    batch::rerank(db)
+}
 pub(crate) fn record_pytest_exit(
     tx: &rusqlite::Transaction<'_>,
     key: &AttemptKey,
@@ -143,22 +163,7 @@ pub(crate) fn record_pytest_exit(
             "INSERT INTO batch_pytest_exits VALUES(?,?,?,?)",
             params![batch, attempt, exit.code, exit.reason],
         )?;
-        // Single-test sessions without a boundary journal can already be running.
-        // Keep those reservations until their runner reports what happened.
-        tx.execute("INSERT OR IGNORE INTO batch_omissions
-            SELECT m.batch_id,m.selector,?2 FROM batch_members m
-            LEFT JOIN reservations r ON r.batch_id=m.batch_id AND r.selector=m.selector
-            WHERE m.batch_id=?1 AND (r.attempt_id IS NULL OR (
-                NOT EXISTS(SELECT 1 FROM permitted_tests WHERE attempt=r.attempt_id)
-                AND NOT EXISTS(SELECT 1 FROM results WHERE attempt_id=r.attempt_id)
-                AND (EXISTS(SELECT 1 FROM batch_failfast WHERE batch_id=?1 AND maximum>0)
-                     OR EXISTS(SELECT 1 FROM runner_parts a JOIN runner_parts b
-                                ON b.batch_id=a.batch_id AND b.unit_no=a.unit_no AND b.leader=a.leader
-                                WHERE a.attempt=r.attempt_id AND b.attempt<>a.attempt))))",
-            params![batch, SESSION_EXIT])?;
-        tx.execute("UPDATE prepared_units SET state='not_run',reason=?2
-            WHERE batch_id=?1 AND (state='ready' OR (state='dispatching' AND NOT EXISTS(SELECT 1 FROM runner_parts p WHERE p.batch_id=?1 AND p.unit_no=prepared_units.unit_no)))",params![batch, SESSION_EXIT])?;
-        batch::rerank(tx)?;
+        stop_after_terminal(tx, batch, SESSION_EXIT)?;
     }
     Ok(())
 }
@@ -353,10 +358,11 @@ impl Store {
         let db = self.read()?;
         self.batch_exit(id)?;
         let mut stmt=db.prepare("SELECT j.value,o.reason,a.attempt_id,json_extract(s.delivery,'$.outcome'),(p.attempt IS NOT NULL),
-            CASE WHEN u.state='blocked' AND u.reason IN ('pytest_retry_excluded','required_group_cannot_retry_intact')
-                  AND json_extract(s.delivery,'$.outcome') IN ('aborted','infrastructure_error') THEN u.reason END
+            coalesce(f.retry_block, CASE WHEN u.state='blocked' AND u.reason IN ('pytest_retry_excluded','required_group_cannot_retry_intact')
+                  AND json_extract(s.delivery,'$.outcome') IN ('aborted','infrastructure_error') THEN u.reason END)
             FROM batches b,json_each(b.selection) j LEFT JOIN batch_omissions o ON o.batch_id=b.batch_id AND o.selector=j.value LEFT JOIN reservations r ON r.batch_id=b.batch_id AND r.selector=j.value LEFT JOIN attempts a ON a.attempt_id=r.attempt_id LEFT JOIN results s ON s.attempt_id=a.attempt_id LEFT JOIN permitted_tests p ON p.attempt=a.attempt_id
             LEFT JOIN runner_parts part ON part.attempt=a.attempt_id LEFT JOIN prepared_units u ON u.batch_id=part.batch_id AND u.unit_no=part.unit_no
+            LEFT JOIN batch_infrastructure_failures f ON f.batch_id=b.batch_id AND f.attempt_id=a.attempt_id
             WHERE b.batch_id=? ORDER BY j.key")?;
         Ok(stmt
             .query_map([id.as_str()], |r| {

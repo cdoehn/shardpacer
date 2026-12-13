@@ -315,32 +315,25 @@ fn live_transfer_limit_backpressures_uploads_and_survives_restart() {
         Reply::ArtifactStored(_)
     ));
     let first = start(b"unfinished", 1);
-    let end = Instant::now() + Duration::from_secs(8);
-    while std::fs::read_dir(c.dir.path().join("objects"))
-        .unwrap()
-        .next()
-        .is_none()
-    {
-        assert!(Instant::now() < end);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let waiting = |socket: &UnixStream| {
-        let mut fds = [rustix::event::PollFd::new(
-            socket,
-            rustix::event::PollFlags::IN,
-        )];
-        assert_eq!(
-            rustix::event::poll(
-                &mut fds,
-                Some(&rustix::time::Timespec {
-                    tv_sec: 0,
-                    tv_nsec: 150_000_000
-                })
-            )
-            .unwrap(),
-            0
-        );
+    let wait_for_transfers = |waiting: usize| {
+        let end = Instant::now() + Duration::from_secs(8);
+        let expected = json!({"limit":1,"active":1,"waiting":waiting});
+        loop {
+            let view: Value =
+                serde_json::from_slice(&c.cli(&["batch", "show", complete.key.batch_id.as_str()]))
+                    .unwrap();
+            let transfers = &view["completion"]["server_transfers"];
+            if transfers == &expected {
+                break;
+            }
+            assert!(
+                Instant::now() < end,
+                "expected {expected}, observed {transfers}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
     };
+    wait_for_transfers(0);
     let stored = |socket| {
         matches!(
             protocol::read(&mut BufReader::new(socket)).unwrap(),
@@ -348,13 +341,7 @@ fn live_transfer_limit_backpressures_uploads_and_survives_restart() {
         )
     };
     let second = start(b"two", 3);
-    waiting(&second);
-    let view: Value =
-        serde_json::from_slice(&c.cli(&["batch", "show", complete.key.batch_id.as_str()])).unwrap();
-    assert_eq!(
-        view["completion"]["server_transfers"],
-        json!({"limit":1,"active":1,"waiting":1})
-    );
+    wait_for_transfers(1);
     let mut independent = UnixStream::connect(&c.socket).unwrap();
     independent
         .set_read_timeout(Some(Duration::from_secs(3)))
@@ -368,7 +355,7 @@ fn live_transfer_limit_backpressures_uploads_and_survives_restart() {
     assert!(stored(second));
     assert_eq!(limit(&["config", "set", key, "1"]), 1);
     let third = start(b"three", 5);
-    waiting(&third);
+    wait_for_transfers(1);
     first.shutdown(std::net::Shutdown::Write).unwrap();
     assert!(matches!(
         protocol::read(&mut BufReader::new(first)).unwrap(),

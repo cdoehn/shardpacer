@@ -766,3 +766,225 @@ def test_unused(): assert False
         );
     }
 }
+
+#[test]
+fn first_durable_batch_outcome_survives_a_real_pytest_infrastructure_failure() {
+    use shardpacer::domain::{Finish, digest};
+    use shardpacer::protocol::{Reply, Request};
+    use std::{io::Write, net::TcpListener};
+
+    for infrastructure_first in [true, false] {
+        let f = Fixture::new(2);
+        f.add();
+        let gate = TcpListener::bind("127.0.0.1:0").unwrap();
+        gate.set_nonblocking(true).unwrap();
+        let port = gate.local_addr().unwrap().port();
+        let repo = f.root.join("application");
+        fs::create_dir(&repo).unwrap();
+        fs::write(repo.join("pytest.ini"), "[pytest]\naddopts=-x -s\n").unwrap();
+        fs::write(repo.join("conftest.py"), format!(r#"import os, socket
+def wait_for(label):
+    with socket.create_connection(('127.0.0.1',{port}),timeout=60) as peer:
+        peer.sendall((label+'\n').encode())
+        assert peer.recv(1)==b'1'
+def pytest_collection_finish(session):
+    if not session.config.option.collectonly and [i.name for i in session.items]==['test_transport']:
+        wait_for('transport')
+        os._exit(25)
+"#)).unwrap();
+        fs::write(
+            repo.join("test_race.py"),
+            r#"from conftest import wait_for
+import sys
+def test_final():
+    wait_for('regular')
+    sys.stderr.buffer.write(b'original-result-bytes\x00\xff')
+    sys.stderr.flush()
+    assert False, 'regular test failure'
+def test_transport(): assert False, 'the pytest process must have exited during setup'
+def test_never_started(): assert False, 'no grant after batch termination'
+"#,
+        )
+        .unwrap();
+        let python =
+            std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+        let id = checked(
+            command(&f, &repo, &python, &["batch", "submit"])
+                .args(["--all", "--no-retry-test", "test_race.py::test_transport"])
+                .output()
+                .unwrap(),
+        )
+        .trim()
+        .to_owned();
+        let mut peers = std::collections::BTreeMap::from([
+            super::failfast::signal(&gate),
+            super::failfast::signal(&gate),
+        ]);
+        let (first, last, expected) = if infrastructure_first {
+            ("transport", "regular", 3)
+        } else {
+            ("regular", "transport", 1)
+        };
+        let runner = rusqlite::Connection::open(f.root.join("runner/runner.sqlite3")).unwrap();
+        if infrastructure_first {
+            runner
+                .execute_batch(
+                    "CREATE TRIGGER withhold_infra_ack BEFORE UPDATE OF ack ON jobs
+                WHEN json_extract(NEW.result,'$.outcome')='infrastructure_error'
+                BEGIN SELECT RAISE(ABORT,'withheld ACK'); END;",
+                )
+                .unwrap();
+        }
+        let mut waiter = Command::new(binary())
+            .arg("--server")
+            .arg(&f.socket)
+            .args(["batch", "wait", &id])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        peers.remove(first).unwrap().write_all(b"1").unwrap();
+        await_value(&f, "SELECT count(*) FROM batch_terminal", 1);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        let exit = loop {
+            if let Some(exit) = waiter.try_wait().unwrap() {
+                break exit;
+            }
+            if std::time::Instant::now() >= deadline {
+                waiter.kill().unwrap();
+                waiter.wait().unwrap();
+                panic!("batch wait slept past the durable terminal transition");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(exit.code(), Some(expected));
+        let db = database(&f);
+        let counts = || {
+            db.query_row(
+                "SELECT (SELECT count(*) FROM attempts),(SELECT count(*) FROM permitted_tests)",
+                [],
+                |r| Ok((r.get::<_, usize>(0)?, r.get::<_, usize>(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(counts(), (2, 1));
+        f.stop_controller();
+        f.start_controller();
+        assert_eq!(
+            cli(&f, &["batch", "wait", &id]).status.code(),
+            Some(expected)
+        );
+        if infrastructure_first {
+            assert_eq!(
+                runner
+                    .query_row(
+                        "SELECT count(*) FROM jobs WHERE ack IS NOT NULL",
+                        [],
+                        |row| row.get::<_, usize>(0)
+                    )
+                    .unwrap(),
+                0
+            );
+            runner
+                .execute_batch("DROP TRIGGER withhold_infra_ack")
+                .unwrap();
+        }
+        peers.remove(last).unwrap().write_all(b"1").unwrap();
+        await_value(&f, "SELECT count(*) FROM results", 2);
+        await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+
+        let mut stmt = db
+            .prepare("SELECT delivery,binding,durable FROM results ORDER BY rowid")
+            .unwrap();
+        let rows: Vec<(Finish, String, String)> = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(|r| {
+                let (raw, binding, stamp) = r.unwrap();
+                (serde_json::from_str(&raw).unwrap(), binding, stamp)
+            })
+            .collect();
+        assert_eq!(
+            rows[0].0.outcome == shardpacer::domain::Outcome::InfrastructureError,
+            infrastructure_first
+        );
+        let regular = &rows[usize::from(infrastructure_first)].0;
+        let failure = &rows[usize::from(!infrastructure_first)].0;
+        assert_eq!(regular.outcome, shardpacer::domain::Outcome::Failed);
+        assert_eq!(
+            failure.outcome,
+            shardpacer::domain::Outcome::InfrastructureError
+        );
+        let bytes = b"original-result-bytes\x00\xff";
+        let hash = &regular.artifacts["stderr"].sha256;
+        assert_eq!(hash, &digest(bytes));
+        let path = f.root.join("download");
+        checked(cli(
+            &f,
+            &["artifact", "get", hash, "--output", path.to_str().unwrap()],
+        ));
+        assert_eq!(fs::read(path).unwrap(), bytes);
+        f.stop_controller();
+        f.start_controller();
+        for (finish, binding, stamp) in rows.iter() {
+            let Reply::Ack(ack) = f.call(&Request::Result(finish.clone())) else {
+                panic!("missing replay acknowledgement")
+            };
+            assert_eq!(ack.key, finish.key);
+            assert_eq!(&ack.binding_sha256, binding);
+            let recorded: String = db
+                .query_row(
+                    "SELECT durable FROM results WHERE attempt_id=?",
+                    [finish.key.attempt_id.as_str()],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(&recorded, stamp);
+            assert_eq!(
+                runner
+                    .query_row(
+                        "SELECT ack FROM jobs WHERE attempt=? AND phase='released'",
+                        [finish.key.attempt_id.as_str()],
+                        |r| r.get::<_, String>(0)
+                    )
+                    .unwrap(),
+                *binding
+            );
+        }
+        let show: Value =
+            serde_json::from_str(&checked(cli(&f, &["--json", "batch", "show", &id]))).unwrap();
+        if infrastructure_first {
+            let diagnostic = &show["infrastructure_failure"];
+            assert_eq!(diagnostic["attempt_id"], failure.key.attempt_id.as_str());
+            assert_eq!(diagnostic["reason"], failure.reason.as_deref().unwrap());
+            assert_eq!(diagnostic["phase"], failure.phase.as_deref().unwrap());
+            assert_eq!(diagnostic["retry_block"], "pytest_retry_excluded");
+            assert!(show["completion"]["last_required_result"].is_null());
+        } else {
+            assert!(show.get("infrastructure_failure").is_none());
+            assert!(!show["completion"]["last_required_result"].is_null());
+        }
+        let tests: Value =
+            serde_json::from_str(&checked(cli(&f, &["--json", "batch", "tests", &id]))).unwrap();
+        assert_eq!(tests["tests"][2]["status"], "not_run");
+        assert_eq!(
+            tests["tests"][2]["reason"],
+            if infrastructure_first {
+                "infrastructure_error"
+            } else {
+                "pytest_maxfail"
+            }
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM winners", [], |row| row
+                .get::<_, usize>(0))
+                .unwrap(),
+            1
+        );
+        assert!(tests["tests"][2].get("attempt_id").is_none());
+        assert_eq!(counts(), (2, 1));
+        assert_eq!(
+            cli(&f, &["batch", "wait", &id]).status.code(),
+            Some(expected)
+        );
+    }
+}

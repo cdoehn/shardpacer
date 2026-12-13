@@ -52,7 +52,16 @@ pub struct Batch {
     pub priority: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pytest_exit: Option<crate::pytest::SessionExit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub infrastructure_failure: Option<InfrastructureFailure>,
     pub received: Stamp,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct InfrastructureFailure {
+    pub attempt_id: String,
+    pub reason: String,
+    pub phase: String,
+    pub retry_block: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Focus {
@@ -339,6 +348,12 @@ impl Store {
             selection: serde_json::from_str(&ids)?,
             priority,
             received: serde_json::from_str(&received)?,
+            infrastructure_failure: conn.prepare_cached(
+                "SELECT f.attempt_id, json_extract(r.delivery,'$.reason'), json_extract(r.delivery,'$.phase'), f.retry_block
+                 FROM batch_infrastructure_failures f JOIN results r USING(attempt_id) WHERE f.batch_id=?"
+            )?.query_row([id.as_str()], |row| Ok(InfrastructureFailure {
+                attempt_id:row.get(0)?, reason:row.get(1)?, phase:row.get(2)?, retry_block:row.get(3)?
+            })).optional()?,
             pytest_exit: conn
                 .query_row(
                     "SELECT code,reason FROM batch_pytest_exits WHERE batch_id=?",

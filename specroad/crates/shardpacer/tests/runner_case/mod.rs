@@ -1,6 +1,7 @@
 mod collection;
 mod delivery;
 mod failfast;
+mod install;
 mod optional;
 mod profiles;
 mod retry;
@@ -47,6 +48,9 @@ pub struct Fixture {
 }
 impl Fixture {
     pub fn new(slots: u32) -> Self {
+        Self::with_binary(slots, binary())
+    }
+    fn with_binary(slots: u32, program: &str) -> Self {
         let state = std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
@@ -135,11 +139,11 @@ impl Fixture {
             slots,
             min_free_bytes: 10_000_000_000,
             known_hosts: pins,
-            binary: binary().into(),
+            binary: program.into(),
             state: Some(root.join("runner")),
         };
         let socket = runtime.path().join("controller.sock");
-        let start = Command::new(binary())
+        let start = Command::new(program)
             .args(["--server"])
             .arg(&socket)
             .args(["server", "start"])
@@ -166,7 +170,7 @@ impl Fixture {
         assert!(matches!(self.call(&Request::Stop), Reply::Stopped));
     }
     pub fn start_controller(&self) {
-        let start = Command::new(binary())
+        let start = Command::new(&self.registration.binary)
             .arg("--server")
             .arg(&self.socket)
             .args(["server", "start"])
