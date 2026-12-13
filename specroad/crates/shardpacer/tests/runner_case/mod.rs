@@ -1,3 +1,4 @@
+mod cache;
 mod collection;
 mod delivery;
 mod failfast;

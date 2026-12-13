@@ -313,9 +313,21 @@ impl Runners {
             snapshot: source.id.clone(),
             metadata_length: raw.metadata()?.len(),
             length: bytes.metadata()?.len(),
+            incremental: true,
         };
         let mut reply = channel.exchange(&offer)?;
-        if matches!(reply, AgentReply::SendSource) {
+        if matches!(reply, AgentReply::SendManifest) {
+            std::io::copy(&mut raw, &mut channel.input)?;
+            channel.input.flush()?;
+            reply = protocol::read(&mut channel.output)?
+                .ok_or_else(|| Error::Conflict("source manifest transfer interrupted".into()))?;
+            if let AgentReply::MissingSource { members } = &reply {
+                source.send_members(&mut bytes, members, &mut channel.input)?;
+                channel.input.flush()?;
+                reply = protocol::read(&mut channel.output)?
+                    .ok_or_else(|| Error::Conflict("source object transfer interrupted".into()))?;
+            }
+        } else if matches!(reply, AgentReply::SendSource) {
             std::io::copy(&mut raw, &mut channel.input)?;
             std::io::copy(&mut bytes, &mut channel.input)?;
             channel.input.flush()?;

@@ -11,7 +11,7 @@ use crate::store::Store;
 use crate::{Error, Result, protocol::Reply};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -71,10 +71,15 @@ struct Queue {
     delays: BTreeMap<HostId, Instant>,
     retry_deadline: Option<Instant>,
 }
+struct VerifiedSource {
+    snapshot: Snapshot,
+    identity: BTreeMap<String, String>,
+}
 pub struct Engine {
     pub runners: Arc<Runners>,
     store: Store,
     root: PathBuf,
+    sources: Mutex<VecDeque<Arc<VerifiedSource>>>,
     clock: Clock,
     queue: Mutex<Queue>,
     wake: Condvar,
@@ -113,10 +118,39 @@ impl Engine {
             runners,
             store,
             root,
+            sources: Mutex::default(),
             clock,
             queue: Mutex::default(),
             wake: Condvar::new(),
         }))
+    }
+    fn cached_source(&self, id: &SnapshotId) -> Option<Arc<VerifiedSource>> {
+        let mut recent = self.sources.lock().unwrap();
+        let pos = recent.iter().position(|v| &v.snapshot.id == id)?;
+        let hit = recent.remove(pos)?;
+        recent.push_front(Arc::clone(&hit));
+        Some(hit)
+    }
+    fn remember_source(&self, snapshot: Snapshot) -> Arc<VerifiedSource> {
+        if let Some(hit) = self.cached_source(&snapshot.id) {
+            return hit;
+        }
+        let source = Arc::new(VerifiedSource {
+            identity: snapshot.identity_manifest(),
+            snapshot,
+        });
+        let mut recent = self.sources.lock().unwrap();
+        recent.retain(|v| v.snapshot.id != source.snapshot.id);
+        recent.push_front(Arc::clone(&source));
+        // Bound only resident metadata. Other verified revisions remain available on disk.
+        recent.truncate(64);
+        source
+    }
+    fn verified_source(&self, id: &SnapshotId) -> Result<Arc<VerifiedSource>> {
+        if let Some(hit) = self.cached_source(id) {
+            return Ok(hit);
+        }
+        Ok(self.remember_source(Snapshot::load(&self.root, id)?))
     }
     pub fn notify(&self) {
         let mut q = self.queue.lock().unwrap();
@@ -412,8 +446,9 @@ impl Engine {
             Ok(())
         })?;
         let result = (|| -> Result<Reply> {
-            let snapshot = snapshot::capture(&self.root, &q.repo, &q.revision)?;
-            let checkout = self.runners.prepare(&slot.0, &snapshot, &self.root)?;
+            let source = self.remember_source(snapshot::capture(&self.root, &q.repo, &q.revision)?);
+            let snapshot = &source.snapshot;
+            let checkout = self.runners.prepare(&slot.0, snapshot, &self.root)?;
             let python = PathBuf::from(&q.environment);
             let job = Job {
                 checkout,
@@ -473,7 +508,7 @@ impl Engine {
             };
             let batch = self.store.accept_prepared(
                 upload,
-                snapshot.id,
+                snapshot.id.clone(),
                 Some(Prepared {
                     program,
                     units,
@@ -497,11 +532,10 @@ impl Engine {
         program: &Program,
         purpose: Purpose,
     ) -> Result<()> {
-        let snapshot: Snapshot = serde_json::from_reader(std::fs::File::open(
-            self.root.join(program.snapshot.as_str()).join("manifest"),
-        )?)?;
-        snapshot.check()?;
-        let checkout = self.runners.prepare(&slot.0, &snapshot, &self.root)?;
+        let source = self.verified_source(&program.snapshot)?;
+        let checkout = self
+            .runners
+            .prepare(&slot.0, &source.snapshot, &self.root)?;
         let adapter = crate::pytest::execution::AssignedPytest {
             items: data,
             batch: self.store.batch(batch)?,
@@ -513,7 +547,7 @@ impl Engine {
             generation: self.store.focus()?.generation,
             checkout,
             runners: &self.runners,
-            manifest: snapshot.identity_manifest(),
+            manifest: &source.identity,
         };
         use crate::adapter::TestAdapter;
         let selectors = data

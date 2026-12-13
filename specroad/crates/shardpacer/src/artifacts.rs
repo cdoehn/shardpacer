@@ -50,7 +50,7 @@ impl Objects {
             verified: Arc::default(),
         })
     }
-    fn path(&self, hash: &str) -> Result<PathBuf> {
+    pub(crate) fn path(&self, hash: &str) -> Result<PathBuf> {
         if !is_digest(hash) {
             return Err(Error::Invalid("invalid SHA-256".into()));
         }
@@ -108,6 +108,14 @@ impl Objects {
         })
     }
     pub fn receive(&self, object: &Artifact, source: &mut impl Read) -> Result<()> {
+        self.receive_with_permissions(object, source, None)
+    }
+    pub(crate) fn receive_with_permissions(
+        &self,
+        object: &Artifact,
+        source: &mut impl Read,
+        permissions: Option<std::fs::Permissions>,
+    ) -> Result<()> {
         let final_path = self.path(&object.sha256)?;
         let mut tmp = NamedTempFile::new_in(&self.directory)?;
         let mut hasher = Sha256::new();
@@ -130,6 +138,9 @@ impl Objects {
             return Err(Error::Invalid(
                 "incomplete artifact or digest mismatch".into(),
             ));
+        }
+        if let Some(permissions) = permissions {
+            tmp.as_file().set_permissions(permissions)?;
         }
         tmp.as_file().sync_all()?;
         let published = match tmp.persist_noclobber(&final_path) {

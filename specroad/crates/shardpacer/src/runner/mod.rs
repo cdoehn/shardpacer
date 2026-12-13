@@ -7,6 +7,7 @@ pub mod recovery;
 pub mod sandbox;
 mod session;
 mod sidecar;
+mod source_cache;
 pub mod transport;
 
 use crate::domain::{Ack, Artifact, AttemptKey, Finish, HostId, OccupancyId, Start};
@@ -29,6 +30,8 @@ pub enum Operation {
         snapshot: crate::domain::SnapshotId,
         metadata_length: u64,
         length: u64,
+        #[serde(default)]
+        incremental: bool,
     },
     Collect {
         job: Job,
@@ -99,6 +102,10 @@ pub enum AgentReply {
     },
     Omitted(crate::failfast::Omission),
     SendSource,
+    SendManifest,
+    MissingSource {
+        members: Vec<usize>,
+    },
     Source {
         path: PathBuf,
     },

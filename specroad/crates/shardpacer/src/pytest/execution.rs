@@ -20,7 +20,7 @@ pub struct AssignedPytest<'a> {
     pub clock: &'a Clock,
     pub checkout: PathBuf,
     pub runners: &'a Runners,
-    pub manifest: BTreeMap<String, String>,
+    pub manifest: &'a BTreeMap<String, String>,
 }
 impl TestAdapter for AssignedPytest<'_> {
     fn resolve(&self, selectors: &[String]) -> Result<Vec<ExecutionUnit>> {
@@ -34,7 +34,7 @@ impl TestAdapter for AssignedPytest<'_> {
                 selector: item.nodeid.clone(),
                 identity: item.identity(
                     &self.batch.submission.source,
-                    &self.manifest,
+                    self.manifest,
                     &self.program.occurrence,
                 ),
             })

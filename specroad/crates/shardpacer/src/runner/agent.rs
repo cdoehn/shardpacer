@@ -104,7 +104,9 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
         } => {
             let _slot = super::discovery::acquire(root, &mut db, &collection_id, slots, reserve)?;
             let expected = crate::snapshot::source_dir(root, &snapshot)?;
-            if job.checkout != expected {
+            if job.checkout != expected
+                && job.checkout != super::source_cache::tree(root, &snapshot)?
+            {
                 return Err(Error::Conflict(
                     "collection source differs from bound snapshot".into(),
                 ));
@@ -318,6 +320,8 @@ fn accept(
         if item.key.test_id != item.identity.id()?
             || item.selector.is_none()
             || item.occupancy_id != grant.occupancy_id
+            || item.identity.source != grant.identity.source
+            || item.identity.manifest != grant.identity.manifest
             || item.snapshot_id != grant.snapshot_id
             || item.worker_id != grant.worker_id
             || item.key.batch_id != grant.key.batch_id
@@ -491,8 +495,13 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             .transpose()?;
         println!("READY");
         std::io::stdout().flush()?;
-        let source = dir.join("source");
-        prepare_source(&job.checkout, &source, &grant.identity)?;
+        let source = if super::source_cache::bound(root, &job.checkout, &grant)? {
+            job.checkout.clone()
+        } else {
+            let private = dir.join("source");
+            prepare_source(&job.checkout, &private, &grant.identity)?;
+            private
+        };
         let mut cmd = sandbox::command(&dir, &source)?;
         // Bubblewrap keeps this same open-file description in its namespace supervisor.
         // A reconnect can acquire the lock only after both supervisors have let it go.
@@ -795,16 +804,29 @@ pub fn serve(root: &Path) -> Result<()> {
             snapshot,
             metadata_length,
             length,
+            incremental,
         } = op
         {
-            if let Err(e) = receive_source(
-                root,
-                &snapshot,
-                metadata_length,
-                length,
-                &mut input,
-                &mut out,
-            ) {
+            let received = if incremental {
+                super::source_cache::receive(
+                    root,
+                    &snapshot,
+                    metadata_length,
+                    length,
+                    &mut input,
+                    &mut out,
+                )
+            } else {
+                receive_source(
+                    root,
+                    &snapshot,
+                    metadata_length,
+                    length,
+                    &mut input,
+                    &mut out,
+                )
+            };
+            if let Err(e) = received {
                 failure(&mut out, &e)?;
                 return Ok(());
             }

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -67,6 +67,19 @@ pub fn identity_digest(mode: u32, sha: &str) -> String {
     }
 }
 impl Snapshot {
+    pub(crate) fn load(root: &Path, id: &SnapshotId) -> Result<Self> {
+        if !is_digest(id.as_str()) {
+            return Err(error("invalid stored snapshot id"));
+        }
+        let stored: Self =
+            serde_json::from_reader(File::open(root.join(id.as_str()).join("manifest"))?)?;
+        stored.check()?;
+        if &stored.id != id {
+            return Err(error("stored snapshot identity mismatch"));
+        }
+        Ok(stored)
+    }
+
     pub fn identity_manifest(&self) -> BTreeMap<String, String> {
         self.manifest
             .files
@@ -74,6 +87,33 @@ impl Snapshot {
             .map(|(p, m)| (p.clone(), identity_digest(m.mode, &m.digest)))
             .collect()
     }
+    pub(crate) fn send_members(
+        &self,
+        pack: &mut File,
+        requested: &[usize],
+        output: &mut impl Write,
+    ) -> Result<()> {
+        let mut offset = 0u64;
+        let mut indices = requested.iter().copied().peekable();
+        for (index, member) in self.manifest.files.values().enumerate() {
+            if indices.next_if_eq(&index).is_some() {
+                pack.seek(SeekFrom::Start(offset))?;
+                if std::io::copy(&mut Read::by_ref(pack).take(member.length), output)?
+                    != member.length
+                {
+                    return Err(error("incomplete source pack"));
+                }
+            }
+            offset = offset
+                .checked_add(member.length)
+                .ok_or_else(|| error("source length overflow"))?;
+        }
+        if indices.next().is_some() {
+            return Err(error("invalid source object selection"));
+        }
+        Ok(())
+    }
+
     pub fn check(&self) -> Result<()> {
         if self.id.as_str() != digest(&serde_json::to_vec(&self.manifest)?)
             || self.manifest.files.is_empty()
@@ -283,10 +323,6 @@ pub fn capture(root: &Path, repo: &Path, requested: &str) -> Result<Snapshot> {
         return Err(error("missing requested revision"));
     }
     fs::create_dir_all(root)?;
-    let tmp = tempfile::Builder::new()
-        .prefix("capture-")
-        .tempdir_in(root)?;
-    let mut pack = File::create(tmp.path().join("bytes"))?;
     let common = git_text(
         &base,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -297,12 +333,13 @@ pub fn capture(root: &Path, repo: &Path, requested: &str) -> Result<Snapshot> {
         .filter(|s| !s.is_empty())
         .or(common.clone())
         .unwrap_or_else(|| base.to_string_lossy().into_owned());
-    let (revision, files) = if requested.eq_ignore_ascii_case("worktree")
-        || (common.is_none() && requested == "HEAD")
-    {
-        ("WORKTREE".into(), disk_members(&base, &mut pack)?)
+    let source = format!("repo-{}", digest(source.as_bytes()));
+    let worktree =
+        requested.eq_ignore_ascii_case("worktree") || (common.is_none() && requested == "HEAD");
+    let revision = if worktree {
+        "WORKTREE".to_owned()
     } else {
-        let rev = git_text(
+        git_text(
             &base,
             &[
                 "rev-parse",
@@ -310,12 +347,44 @@ pub fn capture(root: &Path, repo: &Path, requested: &str) -> Result<Snapshot> {
                 "--end-of-options",
                 &format!("{requested}^{{commit}}"),
             ],
-        )?;
-        let files = git_members(&base, &rev, &mut pack)?;
-        (rev, files)
+        )?
+    };
+    // Git commits are immutable. Mutable worktrees must be read again on each submission.
+    let mut index = None;
+    if !worktree {
+        let revisions = root.join("revisions");
+        fs::create_dir_all(&revisions)?;
+        let key = digest(&serde_json::to_vec(&(&source, &revision))?);
+        let mut file = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(revisions.join(key))?;
+        file.lock()?;
+        let mut recorded = String::new();
+        file.read_to_string(&mut recorded)?;
+        if is_digest(&recorded) {
+            let id: SnapshotId = recorded.try_into()?;
+            let saved = Snapshot::load(root, &id)?;
+            if saved.manifest.source != source || saved.manifest.revision != revision {
+                return Err(error("cached revision binding mismatch"));
+            }
+            return Ok(saved);
+        }
+        index = Some((file, revisions));
+    }
+    let tmp = tempfile::Builder::new()
+        .prefix("capture-")
+        .tempdir_in(root)?;
+    let mut pack = File::create(tmp.path().join("bytes"))?;
+    let files = if worktree {
+        disk_members(&base, &mut pack)?
+    } else {
+        git_members(&base, &revision, &mut pack)?
     };
     let manifest = Manifest {
-        source: format!("repo-{}", digest(source.as_bytes())),
+        source,
         revision,
         files,
     };
@@ -342,6 +411,13 @@ pub fn capture(root: &Path, repo: &Path, requested: &str) -> Result<Snapshot> {
         }
         Err(e) => return Err(e.into()),
     };
+    if let Some((mut file, revisions)) = index {
+        file.rewind()?;
+        file.set_len(0)?;
+        file.write_all(snapshot.id.as_str().as_bytes())?;
+        file.sync_all()?;
+        File::open(revisions)?.sync_all()?;
+    }
     Ok(snapshot)
 }
 pub fn unpack(snap: &Snapshot, input: &mut impl Read, dst: &Path) -> Result<()> {
@@ -384,4 +460,62 @@ pub fn source_dir(root: &Path, id: &SnapshotId) -> Result<PathBuf> {
         return Err(error("invalid snapshot id"));
     }
     Ok(root.join("sources").join(id.as_str()).join("tree"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_git_revision_and_mutable_worktree_use_separate_bindings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let store = tmp.path().join("store");
+        fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q"]).unwrap();
+        fs::write(repo.join("value"), "A").unwrap();
+        git(&repo, &["add", "value"]).unwrap();
+        let commit = |label| {
+            git(
+                &repo,
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@localhost",
+                    "commit",
+                    "-qm",
+                    label,
+                ],
+            )
+            .unwrap()
+        };
+        commit("A");
+        let a = capture(&store, &repo, "HEAD").unwrap();
+        let version = a.manifest.revision.clone();
+        let bindings = || fs::read_dir(store.join("revisions")).unwrap().count();
+        assert_eq!(bindings(), 1);
+        fs::write(repo.join("value"), "B").unwrap();
+        let warm = capture(&store, &repo, "HEAD").unwrap();
+        assert_eq!(a.id, warm.id);
+        let work = capture(&store, &repo, "WORKTREE").unwrap();
+        assert_ne!(work.id, a.id);
+        assert_eq!(bindings(), 1);
+        git(&repo, &["add", "value"]).unwrap();
+        commit("B");
+        let b = capture(&store, &repo, "HEAD").unwrap();
+        assert_ne!(a.id, b.id);
+        assert_ne!(work.id, b.id);
+        assert_eq!(bindings(), 2);
+        let back = capture(&store, &repo, &version).unwrap();
+        assert_eq!(a.id, back.id);
+        assert_eq!(
+            fs::read(store.join(back.id.as_str()).join("bytes")).unwrap(),
+            b"A"
+        );
+        assert_eq!(
+            fs::read(store.join(b.id.as_str()).join("bytes")).unwrap(),
+            b"B"
+        );
+    }
 }
