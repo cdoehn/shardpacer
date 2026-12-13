@@ -162,7 +162,7 @@ impl Store {
                 || start.generation != first.generation
                 || start.snapshot_id != first.snapshot_id
                 || start.environment != first.environment
-                || start.block_id != first.block_id
+                || (unit.is_none() && start.block_id != first.block_id)
             {
                 return Err(Error::Invalid(
                     "unverified identity or inconsistent session grant".into(),

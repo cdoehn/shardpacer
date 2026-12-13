@@ -95,7 +95,7 @@ pub enum Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
     Settings {
-        values: std::collections::BTreeMap<String, u32>,
+        values: std::collections::BTreeMap<String, u64>,
     },
     Status {
         running: bool,

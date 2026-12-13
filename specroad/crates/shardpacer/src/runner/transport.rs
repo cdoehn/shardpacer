@@ -1,5 +1,7 @@
 use crate::store::RunnerReceipt;
 mod optional;
+mod preloading;
+pub(crate) use preloading::binding as preview_binding;
 mod reservation;
 use super::{AgentReply, HostStatus, Job, Operation, Registration};
 use crate::clock::{Clock, Stamp};
@@ -103,6 +105,7 @@ fn remote_arg(value: &str) -> String {
 }
 
 struct Channel {
+    block_delivery: bool,
     child: Child,
     mux: Arc<tempfile::TempDir>,
     input: ChildStdin,
@@ -207,6 +210,7 @@ impl Channel {
             .stderr(Stdio::inherit())
             .spawn()?;
         Ok(Self {
+            block_delivery: false,
             mux,
             input: child.stdin.take().unwrap(),
             output: BufReader::new(child.stdout.take().unwrap()),
@@ -215,9 +219,11 @@ impl Channel {
     }
     fn exchange(&mut self, operation: &Operation) -> Result<AgentReply> {
         protocol::write(&mut self.input, operation)?;
-        protocol::read(&mut self.output)?
-            .ok_or_else(|| std::io::ErrorKind::UnexpectedEof.into())
-            .map_err(Error::Io)
+        let reply = protocol::read(&mut self.output)?.ok_or(Error::Closed)?;
+        if let AgentReply::Capacity { block_delivery, .. } = &reply {
+            self.block_delivery = *block_delivery;
+        }
+        Ok(reply)
     }
 }
 #[derive(Default)]
@@ -283,6 +289,7 @@ pub struct Runners {
     store: Store,
     pins: PathBuf,
     links: Links,
+    previews: Mutex<BTreeMap<HostId, preloading::Pending>>,
 }
 impl Runners {
     pub fn new(state: &Path, store: Store) -> Result<Self> {
@@ -301,6 +308,7 @@ impl Runners {
             store,
             pins,
             links: Mutex::default(),
+            previews: Mutex::default(),
             optional: Default::default(),
         })
     }
@@ -318,8 +326,9 @@ impl Runners {
                 _ => Err(Error::Conflict("runner isolation unavailable".into())),
             })?;
         }
-        let mux = link.channel.as_ref().unwrap().mux.clone();
-        let channel = Channel::open(&reg, &path, Some(mux))?;
+        let master = link.channel.as_ref().unwrap();
+        let mut channel = Channel::open(&reg, &path, Some(master.mux.clone()))?;
+        channel.block_delivery = master.block_delivery;
         Ok((reg, channel))
     }
     pub fn prepare(
@@ -346,11 +355,13 @@ impl Runners {
         let mut raw = std::fs::File::open(dir.join("manifest"))?;
         let mut bytes = std::fs::File::open(dir.join("bytes"))?;
         let mut lease = reservation::Offer::new(&self.store, host, &source.id)?;
+        let maximum = self.store.transfers.block_limits().max_bytes;
         let offer = Operation::Source {
             snapshot: source.id.clone(),
             metadata_length: raw.metadata()?.len(),
             length: bytes.metadata()?.len(),
             incremental: true,
+            max_payload: Some(maximum),
             reservation: Some(lease.message.clone()),
         };
         let mut transferred = 0;
@@ -360,15 +371,24 @@ impl Runners {
             channel.input.flush()?;
             reply = protocol::read(&mut channel.output)?
                 .ok_or_else(|| Error::Conflict("source manifest transfer interrupted".into()))?;
-            if let AgentReply::MissingSource { members } = &reply {
-                transferred = source.send_members(&mut bytes, members, &mut channel.input)?;
+            if let AgentReply::MissingPackets { members } | AgentReply::MissingSource { members } =
+                &reply
+            {
+                transferred = if matches!(reply, AgentReply::MissingPackets { .. }) {
+                    let mut packets =
+                        super::packets::PacketWriter::new(&mut channel.input, maximum);
+                    source.send_members(&mut bytes, members, &mut packets)?
+                } else {
+                    source.send_members(&mut bytes, members, &mut channel.input)?
+                };
                 channel.input.flush()?;
                 reply = protocol::read(&mut channel.output)?
                     .ok_or_else(|| Error::Conflict("source object transfer interrupted".into()))?;
             }
         } else if matches!(reply, AgentReply::SendSource) {
             std::io::copy(&mut raw, &mut channel.input)?;
-            std::io::copy(&mut bytes, &mut channel.input)?;
+            let all = (0..source.manifest.files.len()).collect::<Vec<_>>();
+            transferred = source.send_members(&mut bytes, &all, &mut channel.input)?;
             channel.input.flush()?;
             reply = protocol::read(&mut channel.output)?
                 .ok_or_else(|| Error::Conflict("snapshot transfer interrupted".into()))?;
@@ -449,10 +469,58 @@ impl Runners {
         }
     }
     pub(crate) fn drive_boundaries(
-        &self,
-        grant: &Start,
+        self: &Arc<Self>,
+        grants: &[Start],
         mut report: impl FnMut(crate::domain::Finish) -> Result<()>,
     ) -> Result<()> {
+        let grant = grants
+            .first()
+            .ok_or_else(|| Error::Invalid("empty session".into()))?;
+        let blocks = grants
+            .chunk_by(|a, b| a.block_id == b.block_id)
+            .collect::<Vec<_>>();
+        let starts: BTreeMap<_, _> = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (&b[0].key.attempt_id, i))
+            .collect();
+        let fingerprint = if blocks.len() > 1 {
+            let raw: String = self.store.read()?.query_row(
+                "SELECT program FROM prepared_batches WHERE batch_id=?",
+                [grant.key.batch_id.as_str()],
+                |r| r.get(0),
+            )?;
+            let program: crate::flow::Program = serde_json::from_str(&raw)?;
+            digest(&serde_json::to_vec(&program.fingerprint)?)
+        } else {
+            String::new()
+        };
+        let preview = |block: &[Start]| -> Result<_> {
+            let first = &block[0];
+            let names = block
+                .iter()
+                .map(|g| {
+                    g.selector
+                        .as_deref()
+                        .ok_or_else(|| Error::Invalid("unbound selection".into()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let bytes = serde_json::to_vec(&names)?;
+            let limits = self.store.transfers.block_limits();
+            let binding = super::prefetch::Binding {
+                batch: first.key.batch_id.clone(),
+                host: first.host_id.clone(),
+                block: first.block_id.clone(),
+                snapshot: first.snapshot_id.clone(),
+                adapter: first.identity.adapter.clone(),
+                repository: first.identity.source.clone(),
+                environment: fingerprint.clone(),
+                focus_generation: self.store.focus()?.generation,
+                plan_generation: limits.plan_generation,
+                selection_sha256: digest(&bytes),
+            };
+            Ok((binding, bytes))
+        };
         let (_, mut channel) = self.channel(&grant.host_id, false)?;
         protocol::write(
             &mut channel.input,
@@ -463,8 +531,46 @@ impl Runners {
         loop {
             match protocol::read::<AgentReply>(&mut channel.output)?.ok_or(Error::Closed)? {
                 AgentReply::Boundary { event, completed } => {
+                    let entering = if matches!(event.notice, super::boundary::Notice::Start { .. })
+                    {
+                        starts.get(&event.key.attempt_id).copied()
+                    } else {
+                        None
+                    };
                     let decision = self.store.boundary(grant.key.attempt_id.clone(), event)?;
-                    protocol::write(&mut channel.input, &decision)?;
+                    let mut delivery = None;
+                    let mut claimed = None;
+                    if decision.allow()
+                        && let Some(i) = entering
+                    {
+                        if i > 0 {
+                            let (binding, _) = preview(blocks[i])?;
+                            claimed = self.claim_preview(&binding).unwrap_or(None);
+                            let mut manifest =
+                                super::blocks::Manifest::from_grants(blocks[i], &fingerprint)?;
+                            if claimed.is_some() {
+                                manifest.omit_selectors();
+                            }
+                            delivery = Some(manifest);
+                        }
+                        if let Some(next) = blocks.get(i + 1) {
+                            let (binding, bytes) = preview(next)?;
+                            self.offer_preview(
+                                binding,
+                                bytes,
+                                None,
+                                self.pins.with_file_name("snapshots"),
+                            );
+                        }
+                    }
+                    protocol::write(
+                        &mut channel.input,
+                        &super::boundary::WireDecision {
+                            decision,
+                            delivery,
+                            claimed,
+                        },
+                    )?;
                     if let Some(finish) = completed {
                         report(*finish)?;
                     }
@@ -756,6 +862,57 @@ impl Runners {
     ) -> Result<AgentReply> {
         self.start_unit(vec![grant], job, received, clock, None)
     }
+    pub(crate) fn bind_blocks(&self, grants: &mut [Start]) -> Result<()> {
+        let limits = self.store.transfers.block_limits();
+        let windows = usize::try_from(limits.max_tests).unwrap_or(usize::MAX);
+        let mut elapsed = 0u64;
+        let mut size = 0usize;
+        let mut number = 0usize;
+        let mut estimates = BTreeMap::new();
+        if limits.target_ms > 0 && !grants.is_empty() {
+            let ids = grants
+                .iter()
+                .map(|g| g.key.test_id.as_str())
+                .collect::<Vec<_>>();
+            let db = self.store.read()?;
+            let mut query = db.prepare("SELECT a.test_id,json_extract(t.runtime,'$.nanos') FROM json_each(?1) i
+                JOIN attempts a ON a.test_id=i.value JOIN timings t USING(attempt_id)
+                WHERE json_extract(t.runtime,'$.quality')='measured' AND json_extract(a.start,'$.host_id')=?2
+                AND json_extract(a.start,'$.environment')=?3 ORDER BY a.rowid")?;
+            for row in query.query_map(
+                params![
+                    serde_json::to_string(&ids)?,
+                    grants[0].host_id.as_str(),
+                    grants[0].environment
+                ],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)),
+            )? {
+                let (id, nanos) = row?;
+                estimates.insert(id, nanos);
+            }
+        }
+        let target = limits.target_ms.saturating_mul(1_000_000);
+        for grant in grants {
+            let nanos = estimates
+                .get(grant.key.test_id.as_str())
+                .copied()
+                .unwrap_or(0);
+            if size == windows
+                || (target > 0 && size != 0 && elapsed.saturating_add(nanos) > target)
+            {
+                size = 0;
+                elapsed = 0;
+                number += 1;
+            }
+            if number != 0 {
+                grant.block_id = format!("{}-{number}", grant.block_id.as_str()).try_into()?;
+            }
+            size += 1;
+            elapsed = elapsed.saturating_add(nanos);
+        }
+        Ok(())
+    }
+
     pub fn start_unit(
         &self,
         grants: Vec<Start>,
@@ -763,6 +920,22 @@ impl Runners {
         received: Stamp,
         clock: &Clock,
         unit: Option<(i64, crate::pytest::Environment)>,
+    ) -> Result<AgentReply> {
+        self.start_deliveries(
+            grants,
+            job,
+            received,
+            clock,
+            unit.map(|(i, e)| (i, e, None)),
+        )
+    }
+    pub(crate) fn start_deliveries(
+        &self,
+        grants: Vec<Start>,
+        job: Job,
+        received: Stamp,
+        clock: &Clock,
+        unit: Option<(i64, crate::pytest::Environment, Option<String>)>,
     ) -> Result<AgentReply> {
         let grant = grants
             .first()
@@ -828,28 +1001,70 @@ impl Runners {
                 |r, _| Ok(r),
             );
         }
-        let op = match unit {
-            Some((_, expected)) => Operation::Unit {
-                grants: grants.clone(),
-                job,
-                slots: reg.slots,
-                reserve: reg.min_free_bytes,
-                expected,
-            },
-            None => Operation::Start {
+        let mux = link.channel.as_ref().map(|ch| ch.mux.clone());
+        let block_delivery = link.channel.as_ref().is_some_and(|c| c.block_delivery);
+        drop(link);
+        let response = if let Some((_, expected, claimed)) = unit {
+            let mut data = Channel::open(&reg, &path, mux)?;
+            if !block_delivery {
+                // Older v1 agents already implement the session, member receipts and boundary grants.
+                match data.exchange(&Operation::Unit {
+                    grants: grants.clone(),
+                    job,
+                    slots: reg.slots,
+                    reserve: reg.min_free_bytes,
+                    expected,
+                })? {
+                    AgentReply::Failure { message } => Err(Error::Conflict(message)),
+                    reply => Ok(reply),
+                }
+            } else {
+                let fingerprint = digest(&serde_json::to_vec(&expected)?);
+                let session = Operation::BlockSession {
+                    claimed: claimed.clone(),
+                    template: Box::new(grant.clone()),
+                    count: grants.len(),
+                    job,
+                    slots: reg.slots,
+                    reserve: reg.min_free_bytes,
+                    expected,
+                };
+                match data.exchange(&session)? {
+                    AgentReply::SendBlocks => {
+                        for block in grants.chunk_by(|a, b| a.block_id == b.block_id) {
+                            let mut manifest =
+                                super::blocks::Manifest::from_grants(block, &fingerprint)?;
+                            if claimed.is_some() && block[0].block_id == grant.block_id {
+                                manifest.omit_selectors();
+                            }
+                            protocol::write(&mut data.input, &manifest)?;
+                        }
+                        match protocol::read(&mut data.output)?.ok_or(Error::Closed)? {
+                            AgentReply::Failure { message } => Err(Error::Conflict(message)),
+                            response => Ok(response),
+                        }
+                    }
+                    AgentReply::Failure { message } => Err(Error::Conflict(message)),
+                    _ => Err(Error::Conflict(
+                        "runner did not accept transport blocks".into(),
+                    )),
+                }
+            }
+        } else {
+            let op = Operation::Start {
                 grant: Box::new(grant.clone()),
                 job,
                 slots: reg.slots,
                 reserve: reg.min_free_bytes,
-            },
+            };
+            holder.lock().unwrap().call(&reg, &path, &op, |r, _| Ok(r))
         };
-        let response = link.call(&reg, &path, &op, |r, _| Ok(r));
         let response = match response {
             Ok(r) => r,
             Err(Error::Conflict(reason))
                 if reason == "disk_reserve" || reason == "runner_capacity_or_draining" =>
             {
-                self.fence(&mut link, &reg, &grant)?;
+                self.fence(&mut holder.lock().unwrap(), &reg, &grant)?;
                 return Err(Error::Conflict(reason));
             }
             Err(e) => return Err(e),

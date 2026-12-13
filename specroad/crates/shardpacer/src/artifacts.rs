@@ -116,7 +116,6 @@ impl Objects {
         source: &mut impl Read,
         permissions: Option<std::fs::Permissions>,
     ) -> Result<()> {
-        let final_path = self.path(&object.sha256)?;
         let mut tmp = if permissions.is_some() {
             tempfile::Builder::new()
                 .prefix("pending-source-")
@@ -145,6 +144,34 @@ impl Objects {
                 "incomplete artifact or digest mismatch".into(),
             ));
         }
+        self.publish_temp(object, tmp, permissions, publish_at)
+    }
+
+    pub(crate) fn publish_prefetched(
+        &self,
+        received: &crate::runner::prefetch::Received,
+        permissions: std::fs::Permissions,
+    ) -> Result<()> {
+        let mut tmp = tempfile::Builder::new()
+            .prefix("pending-source-")
+            .tempfile_in(&self.directory)?;
+        tmp.write_all(&received.data)?;
+        self.publish_temp(
+            &received.object,
+            tmp,
+            Some(permissions),
+            std::time::Instant::now(),
+        )
+    }
+
+    fn publish_temp(
+        &self,
+        object: &Artifact,
+        tmp: NamedTempFile,
+        permissions: Option<std::fs::Permissions>,
+        publish_at: std::time::Instant,
+    ) -> Result<()> {
+        let final_path = self.path(&object.sha256)?;
         if let Some(permissions) = permissions {
             tmp.as_file().set_permissions(permissions)?;
         }

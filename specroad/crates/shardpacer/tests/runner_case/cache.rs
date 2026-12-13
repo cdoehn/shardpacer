@@ -11,6 +11,14 @@ use std::time::{Duration, Instant};
 fn two_ssh_slots_share_the_verified_source_and_keep_private_writes() {
     let f = Fixture::new(2);
     f.add();
+    checked(
+        Command::new(binary())
+            .arg("--server")
+            .arg(&f.socket)
+            .args(["config", "set", "test_block_max_bytes", "7"])
+            .output()
+            .unwrap(),
+    );
     let repo = f.root.join("application");
     fs::create_dir(&repo).unwrap();
     fs::write(repo.join("shared.txt"), b"unchanged").unwrap();
@@ -232,6 +240,7 @@ fn interrupted_source_is_invisible_and_a_second_agent_reuses_only_verified_bytes
                 metadata_length: header.len() as u64,
                 length: snap.manifest.files.values().map(|m| m.length).sum(),
                 incremental: true,
+                max_payload: None,
                 reservation: (snap.id == first.id).then(|| shardpacer::runner::SourceReservation {
                     token: token.clone(),
                     release: vec![],

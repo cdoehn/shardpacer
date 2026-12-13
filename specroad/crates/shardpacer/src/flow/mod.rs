@@ -72,7 +72,7 @@ struct Queue {
     retry_deadline: Option<Instant>,
 }
 struct VerifiedSource {
-    snapshot: Snapshot,
+    snapshot: Arc<Snapshot>,
     distinct_bytes: u64,
     identity: BTreeMap<String, String>,
 }
@@ -139,7 +139,7 @@ impl Engine {
         let source = Arc::new(VerifiedSource {
             distinct_bytes: snapshot.distinct_source_bytes()?,
             identity: snapshot.identity_manifest(),
-            snapshot,
+            snapshot: Arc::new(snapshot),
         });
         let mut recent = self.sources.lock().unwrap();
         recent.retain(|v| v.snapshot.id != source.snapshot.id);
@@ -234,10 +234,63 @@ impl Engine {
                     std::thread::spawn(move || engine.work(slot, task));
                     observed = None;
                 }
-                Ok(None) => (),
+                Ok(None) => {
+                    if let Err(e) = self.offer_previews() {
+                        eprintln!("prefetch: {e}");
+                    }
+                }
                 Err(e) => eprintln!("dispatch: {e}"),
             }
         }
+    }
+    fn offer_previews(&self) -> Result<()> {
+        let limits = self.store.transfers.block_limits();
+        if !limits.prefetch || limits.ram_bytes == 0 {
+            return Ok(());
+        }
+        let db = self.store.read()?;
+        let mut hosts=db.prepare("SELECT DISTINCT h.host FROM runner_hosts h JOIN runner_bookings b ON b.host=h.host AND b.active WHERE h.mode='ready' ORDER BY h.host")?;
+        let busy = hosts
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if busy.is_empty() {
+            return Ok(());
+        }
+        let mut next=db.prepare("SELECT b.batch_id,u.unit_no,u.items,p.program,b.source,q.generation FROM queue_focus q
+            JOIN batches b ON b.batch_id=q.batch_id JOIN prepared_batches p USING(batch_id) JOIN prepared_units u USING(batch_id)
+            WHERE u.state='ready' ORDER BY u.unit_no LIMIT ?")?;
+        let rows = next.query_map([busy.len()], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, u64>(5)?,
+            ))
+        })?;
+        for (host, row) in busy.into_iter().zip(rows) {
+            let (id, unit, raw, program, repo, generation) = row?;
+            let items: Vec<Item> = serde_json::from_str(&raw)?;
+            let program: Program = serde_json::from_str(&program)?;
+            let (binding, names) = crate::runner::transport::preview_binding(
+                &host.try_into()?,
+                (&id.try_into()?, unit),
+                &program,
+                &repo,
+                generation,
+                limits,
+                &items,
+            )?;
+            let source = self.verified_source(&program.snapshot)?;
+            self.runners.offer_preview(
+                binding,
+                names,
+                Some(source.snapshot.clone()),
+                self.root.clone(),
+            );
+        }
+        Ok(())
     }
     fn next(&self, q: &mut Queue) -> Result<Option<(Slot, Task)>> {
         q.retry_deadline = None;
@@ -525,9 +578,16 @@ impl Engine {
                 .map(|h| u64::from(h.slots))
                 .sum::<u64>()
                 == 1;
-            let (units, optional_sessions) = crate::pytest::compatible_pairs(
+            let policy = self.store.transfers.block_limits();
+            let maximum = if policy.shared {
+                usize::MAX
+            } else {
+                policy.max_tests as usize
+            };
+            let (units, optional_sessions) = crate::pytest::compatible_sessions(
                 separate,
                 single_slot && !q.single_session && q.groups.is_empty(),
+                maximum,
             );
             let resolved = selected.iter().map(|i| i.nodeid.clone()).collect();
             let upload = Upload {
@@ -570,6 +630,30 @@ impl Engine {
         purpose: Purpose,
     ) -> Result<()> {
         let source = self.verified_source(&program.snapshot)?;
+        let info = self.store.batch(batch)?;
+        let generation = self.store.focus()?.generation;
+        let (binding, _) = crate::runner::transport::preview_binding(
+            &slot.0,
+            (batch, unit),
+            program,
+            &info.submission.source,
+            generation,
+            self.store.transfers.block_limits(),
+            data,
+        )?;
+        let claimed = if self
+            .store
+            .eligibility(batch, generation)?
+            .wait_reason
+            .is_none()
+        {
+            self.runners
+                .claim_preview(&binding)
+                .unwrap_or(None)
+                .map(|token| (token, binding.selection_sha256.clone()))
+        } else {
+            None
+        };
         let reserved = self.runners.reserve_source(
             &slot.0,
             &source.snapshot,
@@ -578,13 +662,15 @@ impl Engine {
         )?;
         let adapter = crate::pytest::execution::AssignedPytest {
             items: data,
-            batch: self.store.batch(batch)?,
+            batch: info,
             program,
             unit,
             purpose,
             slot,
             clock: &self.clock,
-            generation: self.store.focus()?.generation,
+            generation,
+            after_start: &|| self.notify(),
+            claimed,
             checkout: reserved.path.clone(),
             runners: &self.runners,
             manifest: &source.identity,

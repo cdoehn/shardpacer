@@ -115,10 +115,10 @@ impl Snapshot {
         for (index, member) in self.manifest.files.values().enumerate() {
             if indices.next_if_eq(&index).is_some() {
                 pack.seek(SeekFrom::Start(offset))?;
-                if std::io::copy(&mut Read::by_ref(pack).take(member.length), output)?
-                    != member.length
-                {
-                    return Err(error("incomplete source pack"));
+                let (length, sha256) =
+                    transfer(&mut Read::by_ref(pack).take(member.length), output)?;
+                if length != member.length || sha256 != member.digest {
+                    return Err(error("source pack differs from its manifest"));
                 }
                 sent = sent
                     .checked_add(member.length)
@@ -485,6 +485,34 @@ pub fn source_dir(root: &Path, id: &SnapshotId) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_source_objects_are_hashed_as_they_are_sent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let store = tmp.path().join("store");
+        fs::create_dir(&repo).unwrap();
+        fs::write(repo.join("a"), b"skip").unwrap();
+        fs::write(repo.join("b"), b"selected").unwrap();
+        let snapshot = capture(&store, &repo, "WORKTREE").unwrap();
+        let path = store.join(snapshot.id.as_str()).join("bytes");
+        let mut output = Vec::new();
+        assert_eq!(
+            snapshot
+                .send_members(&mut File::open(&path).unwrap(), &[1], &mut output)
+                .unwrap(),
+            8
+        );
+        assert_eq!(output, b"selected");
+        for bad in [b"skipchanged!".as_slice(), b"skipshort"] {
+            fs::write(&path, bad).unwrap();
+            assert!(
+                snapshot
+                    .send_members(&mut File::open(&path).unwrap(), &[1], &mut Vec::new())
+                    .is_err()
+            );
+        }
+    }
 
     #[test]
     fn pinned_git_revision_and_mutable_worktree_use_separate_bindings() {

@@ -92,7 +92,19 @@ fn prepare_source(checkout: &Path, destination: &Path, identity: &TestIdentity) 
 pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Result<()> {
     let mut db = database(root)?;
     let response = match operation {
-        Operation::Boundaries { .. } | Operation::Source { .. } => {
+        Operation::PrefetchState => AgentReply::PrefetchStatus {
+            reservation: super::prefetch::status(root)?,
+        },
+        Operation::PrefetchPolicy { policy } => {
+            super::prefetch::apply_policy(root, policy)?;
+            AgentReply::PrefetchPolicySet
+        }
+        Operation::Prefetch { .. }
+        | Operation::ClaimPrefetch { .. }
+        | Operation::PrefetchInventory { .. }
+        | Operation::Boundaries { .. }
+        | Operation::Source { .. }
+        | Operation::BlockSession { .. } => {
             return Err(Error::Invalid("binary snapshot requires a stream".into()));
         }
         Operation::Collect {
@@ -139,6 +151,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             let occupied = db.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
             let isolation = sandbox::probe(root);
             AgentReply::Capacity {
+                block_delivery: true,
                 occupied,
                 free_bytes: sandbox::free_bytes(root).unwrap_or(0),
                 isolation: isolation.is_ok(),
@@ -150,6 +163,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             db.execute("UPDATE settings SET draining=? WHERE id=1", [draining])?;
             let occupied = db.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
             AgentReply::Capacity {
+                block_delivery: true,
                 occupied,
                 free_bytes: sandbox::free_bytes(root)?,
                 isolation: true,
@@ -869,6 +883,7 @@ pub fn serve(root: &Path) -> Result<()> {
     let mut input = BufReader::new(std::io::stdin().lock());
     let mut out = std::io::stdout().lock();
     let mut _source_pin = None;
+    let mut preview_inventory = None;
     loop {
         let op = match protocol::read(&mut input) {
             Ok(Some(op)) => op,
@@ -876,6 +891,86 @@ pub fn serve(root: &Path) -> Result<()> {
             Err(e @ (Error::Invalid(_) | Error::Json(_))) => return failure(&mut out, &e),
             Err(e) => return Err(e),
         };
+        if let Operation::Prefetch { offer } = op {
+            if let Err(e) = super::prefetch::receive(
+                root,
+                &offer,
+                preview_inventory.as_ref(),
+                &mut input,
+                &mut out,
+            ) {
+                failure(&mut out, &e)?;
+            }
+            return Ok(());
+        }
+        if let Operation::PrefetchInventory { snapshot } = op {
+            match super::prefetch::inventory(root, &snapshot, &mut input, &mut out) {
+                Ok(snapshot) => preview_inventory = snapshot,
+                Err(e) => {
+                    failure(&mut out, &e)?;
+                    return Ok(());
+                }
+            }
+            continue;
+        }
+        if let Operation::BlockSession {
+            claimed,
+            template,
+            count,
+            mut job,
+            slots,
+            reserve,
+            expected,
+        } = op
+        {
+            // The first complete block must also carry the session owner. A
+            // disconnected sender never publishes a partially received group.
+            let received = (|| -> Result<()> {
+                if count == 0 {
+                    return Err(Error::Invalid("empty block session".into()));
+                }
+                protocol::write(&mut out, &AgentReply::SendBlocks)?;
+                let fingerprint = digest(&serde_json::to_vec(&expected)?);
+                let mut db = database(root)?;
+                let mut grants = Vec::new();
+                let mut ids = std::collections::BTreeSet::new();
+                while grants.len() < count {
+                    let mut block: super::blocks::Manifest =
+                        protocol::read(&mut input)?.ok_or(Error::Closed)?;
+                    if block.members.len() > count - grants.len()
+                        || !ids.insert(block.block_id.clone())
+                    {
+                        return Err(Error::Conflict(
+                            "invalid membership of block session".into(),
+                        ));
+                    }
+                    if grants.is_empty()
+                        && let Some(token) = &claimed
+                    {
+                        block.use_claim(&db, token)?;
+                    }
+                    block.restore(&template, &fingerprint, &mut grants)?;
+                }
+                if grants.first() != Some(&template) {
+                    return Err(Error::Conflict("different block session owner".into()));
+                }
+                job.python = super::session::resolve_python(root, &job.python)?;
+                let response = accept(
+                    root,
+                    &mut db,
+                    &grants,
+                    &job,
+                    slots,
+                    reserve,
+                    Some(&expected),
+                )?;
+                protocol::write(&mut out, &response)
+            })();
+            if let Err(e) = received {
+                failure(&mut out, &e)?;
+            }
+            return Ok(());
+        }
         if let Operation::Boundaries { leader } = op {
             if let Err(e) = super::boundary::drive(root, &leader, &mut input, &mut out) {
                 failure(&mut out, &e)?;
@@ -883,29 +978,30 @@ pub fn serve(root: &Path) -> Result<()> {
             return Ok(());
         }
         if let Operation::Source {
-            snapshot,
+            ref snapshot,
             metadata_length,
             length,
             incremental,
-            reservation,
+            max_payload: packet_limit,
+            ref reservation,
         } = op
         {
             _source_pin.take();
             let received = if incremental {
-                super::source_cache::receive(
+                super::source_cache::receive_wire(
                     root,
-                    &snapshot,
+                    snapshot,
                     metadata_length,
                     length,
                     reservation.as_ref(),
-                    &mut input,
+                    (packet_limit, &mut input),
                     &mut out,
                 )
                 .map(|pin| _source_pin = Some(pin))
             } else {
                 receive_source(
                     root,
-                    &snapshot,
+                    snapshot,
                     metadata_length,
                     length,
                     &mut input,

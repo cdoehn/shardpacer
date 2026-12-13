@@ -1,12 +1,77 @@
 use crate::{Error, Result, store::Store};
+use rusqlite::params;
 use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex};
 
 const KEY: &str = "transfer_concurrency_limit";
 const DEFAULT: u32 = 4;
 
+// Durations in the CLI are milliseconds. Zero disables the optional target.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BlockLimits {
+    pub revision: u64,
+    pub plan_generation: u64,
+    pub max_tests: u32,
+    pub max_bytes: u64,
+    pub target_ms: u64,
+    pub prefetch: bool,
+    pub shared: bool,
+    pub ram_bytes: u64,
+}
+
+impl BlockLimits {
+    fn settings(self) -> BTreeMap<String, u64> {
+        BTreeMap::from([
+            ("test_block_max_tests".into(), u64::from(self.max_tests)),
+            ("test_block_max_bytes".into(), self.max_bytes),
+            ("test_block_target_duration".into(), self.target_ms),
+            ("prefetch_enabled".into(), u64::from(self.prefetch)),
+            (
+                "test_block_shared_pytest_session".into(),
+                u64::from(self.shared),
+            ),
+            ("prefetch_host_ram_budget".into(), self.ram_bytes),
+        ])
+    }
+
+    fn set(&mut self, key: &str, value: &str) -> Result<()> {
+        let invalid = || Error::Invalid(format!("invalid value for {key}"));
+        let n = || {
+            value
+                .parse::<u64>()
+                .ok()
+                .filter(|n| *n <= i64::MAX as u64)
+                .ok_or_else(invalid)
+        };
+        let positive = || n().and_then(|v| if v > 0 { Ok(v) } else { Err(invalid()) });
+        match key {
+            "test_block_max_tests" => {
+                self.max_tests = u32::try_from(positive()?).map_err(|_| invalid())?
+            }
+            "test_block_max_bytes" => self.max_bytes = positive()?,
+            "test_block_target_duration" => self.target_ms = n()?,
+            "prefetch_host_ram_budget" => self.ram_bytes = n()?,
+            "prefetch_enabled" | "test_block_shared_pytest_session" => {
+                let yes = match value {
+                    "true" | "1" => true,
+                    "false" | "0" => false,
+                    _ => return Err(invalid()),
+                };
+                if key == "prefetch_enabled" {
+                    self.prefetch = yes;
+                } else {
+                    self.shared = yes;
+                }
+            }
+            _ => return Err(Error::Invalid("unknown service setting".into())),
+        }
+        Ok(())
+    }
+}
+
 pub(crate) struct Transfers {
     state: Mutex<State>,
+    blocks: Mutex<BlockLimits>,
     available: Condvar,
     optional_available: Condvar,
 }
@@ -31,7 +96,33 @@ impl Transfers {
             [],
             |row| row.get(0),
         )?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS block_policy (
+            id INTEGER PRIMARY KEY CHECK(id=1), tests INTEGER NOT NULL, bytes INTEGER NOT NULL,
+            target_ms INTEGER NOT NULL, prefetch INTEGER NOT NULL, ram INTEGER NOT NULL);
+            INSERT OR IGNORE INTO block_policy VALUES(1,32,8388608,0,1,33554432);
+            CREATE TABLE IF NOT EXISTS block_revision(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
+            INSERT OR IGNORE INTO block_revision VALUES(1,1);
+            CREATE TABLE IF NOT EXISTS block_plan(id INTEGER PRIMARY KEY CHECK(id=1), plan_gen INTEGER NOT NULL);
+            INSERT OR IGNORE INTO block_plan VALUES(1,1);
+            CREATE TABLE IF NOT EXISTS block_session_policy(id INTEGER PRIMARY KEY CHECK(id=1), share INTEGER NOT NULL);
+            INSERT OR IGNORE INTO block_session_policy VALUES(1,1);",
+        )?;
+        let limits = tx.query_row(
+            "SELECT tests,bytes,target_ms,prefetch,ram,revision,plan_gen,share FROM block_policy JOIN block_revision USING(id) JOIN block_plan USING(id) JOIN block_session_policy USING(id) WHERE id=1",
+            [],
+            |row| {
+                Ok(BlockLimits {
+                    revision: row.get(5)?, plan_generation:row.get(6)?, shared:row.get(7)?, max_tests: row.get(0)?,
+                    max_bytes: row.get(1)?,
+                    target_ms: row.get(2)?,
+                    prefetch: row.get(3)?,
+                    ram_bytes: row.get(4)?,
+                })
+            },
+        )?;
         Ok(Self {
+            blocks: Mutex::new(limits),
             state: Mutex::new(State {
                 limit,
                 active: 0,
@@ -41,6 +132,10 @@ impl Transfers {
             available: Condvar::new(),
             optional_available: Condvar::new(),
         })
+    }
+
+    pub(crate) fn block_limits(&self) -> BlockLimits {
+        *self.blocks.lock().unwrap()
     }
 
     pub(crate) fn acquire(&self) -> Permit<'_> {
@@ -104,9 +199,40 @@ impl Store {
         &self,
         key: Option<&str>,
         value: Option<&str>,
-    ) -> Result<BTreeMap<String, u32>> {
-        if key.is_some_and(|key| key != KEY) || (value.is_some() && key.is_none()) {
-            return Err(Error::Invalid("unknown service setting".into()));
+    ) -> Result<BTreeMap<String, u64>> {
+        if let Some(key) = key.filter(|k| *k != KEY) {
+            if let Some(value) = value {
+                let transfers = self.transfers.clone();
+                let (key, value) = (key.to_owned(), value.to_owned());
+                self.write(move |db| {
+                    let mut guard = transfers.blocks.lock().unwrap();
+                    let mut next = *guard;
+                    next.set(&key, &value)?;
+                    let tx = db.transaction()?;
+                    tx.execute("UPDATE block_revision SET revision=revision+1 WHERE id=1",[])?;
+                    next.revision += 1;
+                    if next.shared!=guard.shared || next.max_tests!=guard.max_tests || next.max_bytes!=guard.max_bytes || next.target_ms!=guard.target_ms {
+                        tx.execute("UPDATE block_plan SET plan_gen=plan_gen+1 WHERE id=1",[])?;
+                        next.plan_generation+=1;
+                    }
+                    tx.execute("UPDATE block_policy SET tests=?,bytes=?,target_ms=?,prefetch=?,ram=? WHERE id=1",
+                        params![next.max_tests,next.max_bytes,next.target_ms,next.prefetch,next.ram_bytes])?;
+                    tx.execute("UPDATE block_session_policy SET share=? WHERE id=1",[next.shared])?;
+                    tx.commit()?;
+                    *guard = next;
+                    Ok(())
+                })?;
+            }
+            let v = self
+                .transfers
+                .block_limits()
+                .settings()
+                .remove(key)
+                .ok_or_else(|| Error::Invalid("unknown service setting".into()))?;
+            return Ok(BTreeMap::from([(key.to_owned(), v)]));
+        }
+        if value.is_some() && key.is_none() {
+            return Err(Error::Invalid("setting requires a key".into()));
         }
         let limit = if let Some(value) = value {
             let limit = value
@@ -126,6 +252,12 @@ impl Store {
         } else {
             self.transfers.state.lock().unwrap().limit
         };
-        Ok(BTreeMap::from([(KEY.to_owned(), limit)]))
+        let mut settings = if key.is_none() {
+            self.transfers.block_limits().settings()
+        } else {
+            BTreeMap::new()
+        };
+        settings.insert(KEY.to_owned(), limit.into());
+        Ok(settings)
     }
 }

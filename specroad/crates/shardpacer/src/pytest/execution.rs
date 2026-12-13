@@ -19,7 +19,9 @@ pub struct AssignedPytest<'a> {
     pub generation: u64,
     pub clock: &'a Clock,
     pub checkout: PathBuf,
-    pub runners: &'a Runners,
+    pub runners: &'a std::sync::Arc<Runners>,
+    pub after_start: &'a dyn Fn(),
+    pub claimed: Option<(String, String)>,
     pub manifest: &'a BTreeMap<String, String>,
 }
 impl TestAdapter for AssignedPytest<'_> {
@@ -87,17 +89,30 @@ impl TestAdapter for AssignedPytest<'_> {
                 required: vec!["stdout".into(), "stderr".into()],
             })
         }
+        self.runners.bind_blocks(&mut grants)?;
         let job = Job {
             checkout: self.checkout.clone(),
             python: self.program.python.clone(),
         };
-        self.runners.start_unit(
+        self.runners.start_deliveries(
             grants.clone(),
             job,
             self.clock.now(),
             self.clock,
-            Some((self.unit, self.program.fingerprint.clone())),
+            Some((
+                self.unit,
+                self.program.fingerprint.clone(),
+                self.claimed.as_ref().and_then(|(token, hash)| {
+                    let first = grants.chunk_by(|a, b| a.block_id == b.block_id).next()?;
+                    let selectors = first
+                        .iter()
+                        .map(|g| g.selector.as_deref())
+                        .collect::<Option<Vec<_>>>()?;
+                    (digest(&serde_json::to_vec(&selectors).ok()?) == *hash).then(|| token.clone())
+                }),
+            )),
         )?;
+        (self.after_start)();
         collect_results(
             self.runners,
             &grants,
@@ -107,19 +122,16 @@ impl TestAdapter for AssignedPytest<'_> {
     }
 }
 pub fn collect_results(
-    runners: &Runners,
+    runners: &std::sync::Arc<Runners>,
     grants: &[Start],
     boundaries: bool,
     report: &mut dyn FnMut(Finish) -> Result<()>,
 ) -> Result<()> {
     let mut early = std::collections::BTreeMap::new();
     if boundaries {
-        let first = grants
-            .first()
-            .ok_or_else(|| Error::Conflict("missing session owner".into()))?;
         let members: std::collections::BTreeMap<_, _> =
             grants.iter().map(|g| (&g.key.attempt_id, g)).collect();
-        runners.drive_boundaries(first, |finish| {
+        runners.drive_boundaries(grants, |finish| {
             let grant = members
                 .get(&finish.key.attempt_id)
                 .ok_or_else(|| Error::Conflict("unknown completed session member".into()))?;

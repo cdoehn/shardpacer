@@ -1,10 +1,13 @@
 //! Runner control travels over an authenticated OpenSSH connection.
 pub mod agent;
+pub mod blocks;
 pub mod boundary;
 pub(crate) mod bytecode;
 mod cache_space;
 mod control;
 mod discovery;
+mod packets;
+pub mod prefetch;
 pub mod recovery;
 pub mod sandbox;
 mod session;
@@ -48,6 +51,8 @@ pub enum Operation {
         #[serde(default)]
         incremental: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_payload: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         reservation: Option<SourceReservation>,
     },
     ReleaseSource {
@@ -60,6 +65,21 @@ pub enum Operation {
         selectors: Vec<String>,
         reserve: u64,
         slots: u32,
+    },
+    PrefetchInventory {
+        snapshot: crate::domain::SnapshotId,
+    },
+    Prefetch {
+        offer: Box<prefetch::Offer>,
+    },
+    PrefetchPolicy {
+        policy: prefetch::Policy,
+    },
+    PrefetchState,
+    ClaimPrefetch {
+        binding: prefetch::Binding,
+        token: String,
+        reserve: u64,
     },
     UnitResults {
         leader: AttemptKey,
@@ -80,6 +100,16 @@ pub enum Operation {
         job: Job,
         slots: u32,
         reserve: u64,
+    },
+    BlockSession {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        claimed: Option<String>,
+        template: Box<Start>,
+        count: usize,
+        job: Job,
+        slots: u32,
+        reserve: u64,
+        expected: crate::pytest::Environment,
     },
     Unit {
         grants: Vec<Start>,
@@ -128,8 +158,28 @@ pub enum AgentReply {
         count: usize,
     },
     Omitted(crate::failfast::Omission),
+    PrefetchMissing {
+        members: Vec<usize>,
+    },
+    PrefetchData,
+    Buffered {
+        bytes: u64,
+    },
+    PrefetchClaimed {
+        selectors: String,
+        bytes: u64,
+    },
+    PrefetchStatus {
+        reservation: Option<prefetch::Reservation>,
+    },
+    PrefetchSkipped,
+    PrefetchPolicySet,
+    SendBlocks,
     SendSource,
     SendManifest,
+    MissingPackets {
+        members: Vec<usize>,
+    },
     MissingSource {
         members: Vec<usize>,
     },
@@ -145,6 +195,8 @@ pub enum AgentReply {
     },
     Collected(Box<crate::pytest::Collected>),
     Capacity {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        block_delivery: bool,
         occupied: u32,
         free_bytes: u64,
         isolation: bool,

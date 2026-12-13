@@ -281,6 +281,9 @@ fn publish(
         distinct_bytes: Some(distinct_bytes),
         members,
     };
+    let raw = File::create(tmp.path().join("manifest"))?;
+    serde_json::to_writer(&raw, snapshot)?;
+    raw.sync_all()?;
     let file = File::create(tmp.path().join("binding"))?;
     serde_json::to_writer(&file, &saved)?;
     file.sync_all()?;
@@ -359,6 +362,54 @@ fn missing_objects(
     })
 }
 
+pub(super) fn publish_received(
+    root: &Path,
+    snapshot: Option<&Snapshot>,
+    received: &[super::prefetch::Received],
+    reserve: u64,
+) -> Result<()> {
+    let Some(snap) = snapshot else {
+        return Ok(());
+    };
+    let dst = tree(root, &snap.id)?;
+    let _pin = super::cache_space::pin(root, &snap.id)?;
+    let cache = root.join("code-cache");
+    let _lock = publication_lock(&cache, &snap.id)?;
+    if binding(&dst, &snap.id)?.is_some() {
+        return Ok(());
+    }
+    let objects = Objects::open(&cache)?;
+    let _transfer = super::cache_space::transfer(root)?;
+    let length = sum_bytes(snap.manifest.files.values().map(|m| m.length))?;
+    let selection = missing_objects(snap, &objects, &cache, length)?;
+    let free = super::sandbox::free_bytes(root)?;
+    if free < selection.space || free - selection.space < reserve {
+        return Err(Error::Conflict("disk_reserve".into()));
+    }
+    let available: std::collections::BTreeMap<_, _> =
+        received.iter().map(|r| (&r.object.sha256, r)).collect();
+    for object in &selection.missing {
+        if let Some(data) = available.get(&object.sha256) {
+            objects.publish_prefetched(data, fs::Permissions::from_mode(0o644))?;
+        }
+    }
+    if selection
+        .missing
+        .iter()
+        .all(|o| available.contains_key(&o.sha256))
+    {
+        publish(
+            snap,
+            &objects,
+            &cache,
+            dst.parent().unwrap(),
+            snap.distinct_source_bytes()?,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 pub(super) fn receive(
     root: &Path,
     id: &SnapshotId,
@@ -368,6 +419,26 @@ pub(super) fn receive(
     input: &mut impl BufRead,
     out: &mut impl Write,
 ) -> Result<File> {
+    receive_wire(
+        root,
+        id,
+        metadata_length,
+        length,
+        reservation,
+        (None, input),
+        out,
+    )
+}
+
+pub(super) fn receive_wire(
+    root: &Path,
+    id: &SnapshotId,
+    metadata_length: u64,
+    length: u64,
+    reservation: Option<&super::SourceReservation>,
+    wire: (Option<u64>, &mut impl BufRead),
+    out: &mut impl Write,
+) -> Result<File> {
     let dst = tree(root, id)?;
     let pin = super::cache_space::pin(root, id)?;
     let mut db = super::agent::database(root)?;
@@ -375,12 +446,28 @@ pub(super) fn receive(
         super::cache_space::reserve(&mut db, id, record)?;
     }
     let bytes = if let Some(saved) = binding(&dst, id)? {
+        let manifest = dst.with_file_name("manifest");
+        if wire.0.is_some() && !manifest.is_file() {
+            protocol::write(out, &AgentReply::SendManifest)?;
+            let mut raw = wire.1.take(metadata_length);
+            let snap: Snapshot = serde_json::from_reader(&mut raw)?;
+            if raw.limit() != 0 || snap.id != *id {
+                return Err(Error::Conflict("wrong cached manifest".into()));
+            }
+            snap.check()?;
+            let dir = manifest.parent().unwrap();
+            let temp = tempfile::NamedTempFile::new_in(dir)?;
+            serde_json::to_writer(temp.as_file(), &snap)?;
+            temp.as_file().sync_all()?;
+            temp.persist(&manifest).map_err(|e| e.error)?;
+            File::open(dir)?.sync_all()?;
+        }
         SourceBytes {
             transferred: 0,
             reused: saved.distinct_bytes.expect("validated binding"),
         }
     } else {
-        materialize(root, id, &dst, metadata_length, length, input, out)?
+        materialize(root, id, &dst, metadata_length, length, wire, out)?
     };
     db.execute("INSERT INTO source_cache_bytes(id,transferred,reused) VALUES(1,?,?)
         ON CONFLICT(id) DO UPDATE SET transferred=transferred+excluded.transferred,reused=reused+excluded.reused",
@@ -396,17 +483,8 @@ pub(super) fn receive(
     Ok(pin)
 }
 
-fn materialize(
-    root: &Path,
-    id: &SnapshotId,
-    dst: &Path,
-    metadata_length: u64,
-    length: u64,
-    input: &mut impl BufRead,
-    out: &mut impl Write,
-) -> Result<SourceBytes> {
-    let cache = root.join("code-cache");
-    crate::service::create_state(&cache)?;
+fn publication_lock(cache: &Path, id: &SnapshotId) -> Result<File> {
+    crate::service::create_state(cache)?;
     let snapshots = cache.join("snapshots");
     crate::service::create_state(&snapshots)?;
     let locks = cache.join("locks");
@@ -417,6 +495,21 @@ fn materialize(
         .write(true)
         .open(locks.join(id.as_str()))?;
     lock.lock()?;
+    Ok(lock)
+}
+
+fn materialize(
+    root: &Path,
+    id: &SnapshotId,
+    dst: &Path,
+    metadata_length: u64,
+    length: u64,
+    wire: (Option<u64>, &mut impl BufRead),
+    out: &mut impl Write,
+) -> Result<SourceBytes> {
+    let (packet_limit, input) = wire;
+    let cache = root.join("code-cache");
+    let _lock = publication_lock(&cache, id)?;
     if let Some(saved) = binding(dst, id)? {
         return Ok(SourceBytes {
             transferred: 0,
@@ -445,14 +538,29 @@ fn materialize(
             return Err(Error::Conflict("disk_reserve".into()));
         }
     }
-    protocol::write(
-        out,
-        &AgentReply::MissingSource {
+    let missing = if packet_limit.is_some() {
+        AgentReply::MissingPackets {
             members: selection.members,
-        },
-    )?;
+        }
+    } else {
+        AgentReply::MissingSource {
+            members: selection.members,
+        }
+    };
+    protocol::write(out, &missing)?;
+    let mut packets;
+    let mut stream: &mut dyn Read = if let Some(limit) = packet_limit {
+        packets = super::packets::PacketReader::new(input, limit, selection.bytes.transferred);
+        &mut packets
+    } else {
+        input
+    };
     for object in &selection.missing {
-        objects.receive_with_permissions(object, input, Some(fs::Permissions::from_mode(0o644)))?;
+        objects.receive_with_permissions(
+            object,
+            &mut stream,
+            Some(fs::Permissions::from_mode(0o644)),
+        )?;
     }
     let bytes = selection.bytes;
     publish(

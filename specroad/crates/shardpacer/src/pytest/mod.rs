@@ -613,24 +613,35 @@ pub fn units(items: &[Item], groups: &[Vec<String>], single: bool) -> Result<Vec
     Ok(output)
 }
 
-/// The first reuse path only combines proven short tests when a single runner slot is available.
+/// Preserve the original pairing entry point for callers that request pairs.
 pub fn compatible_pairs(
     units: Vec<Vec<Item>>,
     enabled: bool,
+) -> (Vec<Vec<Item>>, std::collections::BTreeSet<usize>) {
+    compatible_sessions(units, enabled, 2)
+}
+
+/// Only the adapter's positive proof permits an independent test to join a session.
+pub(crate) fn compatible_sessions(
+    units: Vec<Vec<Item>>,
+    enabled: bool,
+    maximum: usize,
 ) -> (Vec<Vec<Item>>, std::collections::BTreeSet<usize>) {
     let mut result = Vec::with_capacity(units.len());
     let mut optional = std::collections::BTreeSet::new();
     let mut waiting = units.into_iter().peekable();
     while let Some(mut first) = waiting.next() {
-        if enabled
-            && first.len() == 1
-            && first[0].compatible_module.is_some()
-            && waiting.peek().is_some_and(|next| {
-                next.len() == 1 && next[0].compatible_module == first[0].compatible_module
-            })
-        {
-            first.extend(waiting.next().unwrap());
-            optional.insert(result.len());
+        if enabled && first.len() == 1 && first[0].compatible_module.is_some() {
+            while first.len() < maximum
+                && waiting.peek().is_some_and(|next| {
+                    next.len() == 1 && next[0].compatible_module == first[0].compatible_module
+                })
+            {
+                first.extend(waiting.next().expect("peeked unit"));
+            }
+            if first.len() > 1 {
+                optional.insert(result.len());
+            }
         }
         result.push(first);
     }

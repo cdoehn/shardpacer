@@ -6,6 +6,7 @@ mod failfast;
 mod group_workspace;
 mod install;
 mod optional;
+mod prefetch;
 mod profiles;
 mod retry;
 mod teardown;

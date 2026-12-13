@@ -67,6 +67,15 @@ pub enum Decision {
         deferred: bool,
     },
 }
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct WireDecision {
+    #[serde(flatten)]
+    pub decision: Decision,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<super::blocks::Manifest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed: Option<String>,
+}
 impl Decision {
     pub fn allow(&self) -> bool {
         matches!(self, Self::BoundaryDecision { allow: true, .. })
@@ -306,6 +315,22 @@ pub fn drive(
         }
         return protocol::write(out, &AgentReply::BoundariesEnded);
     }
+    let grants = super::session::grants(&db, leader.attempt_id.as_str())?;
+    let blocks = grants
+        .chunk_by(|a, b| a.block_id == b.block_id)
+        .collect::<Vec<_>>();
+    let next_blocks = blocks
+        .iter()
+        .skip(1)
+        .map(|b| (&b[0].key.attempt_id, *b))
+        .collect::<BTreeMap<_, _>>();
+    let fingerprint = if next_blocks.is_empty() {
+        String::new()
+    } else {
+        let env = super::session::environment(&db, leader.attempt_id.as_str())?
+            .ok_or_else(|| Error::Conflict("missing session fingerprint".into()))?;
+        crate::domain::digest(&serde_json::to_vec(&env)?)
+    };
     let area = agent::area(root, leader);
     let mut lease_path = area.join("execution.lock");
     if !lease_path.try_exists()? {
@@ -354,6 +379,11 @@ pub fn drive(
             .transpose()?
             .and_then(|(_, finish)| finish)
             .map(Box::new);
+        let entering = if matches!(event.event.notice, Notice::Start { .. }) {
+            next_blocks.get(&event.event.key.attempt_id).copied()
+        } else {
+            None
+        };
         protocol::write(
             out,
             &AgentReply::Boundary {
@@ -361,7 +391,28 @@ pub fn drive(
                 completed,
             },
         )?;
-        let decision = protocol::read::<Decision>(input)?.ok_or(Error::Closed)?;
+        let wire = protocol::read::<WireDecision>(input)?.ok_or(Error::Closed)?;
+        let decision = wire.decision;
+        if let Some(block) = entering
+            && decision.allow()
+        {
+            let mut delivered = wire
+                .delivery
+                .ok_or_else(|| Error::Conflict("missing follow-up transport block".into()))?;
+            if let Some(token) = wire.claimed {
+                delivered.use_claim(&db, &token)?;
+            }
+            let expected = super::blocks::Manifest::from_grants(block, &fingerprint)?;
+            if delivered != expected {
+                return Err(Error::Conflict(
+                    "follow-up delivery differs from session selection".into(),
+                ));
+            }
+            persist(
+                &dir.join(format!("block-{}", block[0].key.attempt_id.as_str())),
+                &serde_json::to_vec(&delivered)?,
+            )?;
+        }
         let Decision::BoundaryDecision {
             number: observed, ..
         } = decision;

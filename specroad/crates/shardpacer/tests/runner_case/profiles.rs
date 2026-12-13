@@ -501,3 +501,146 @@ def pytest_runtest_logreport(report):
         source
     );
 }
+
+#[test]
+fn explicit_group_keeps_pytest_state_and_member_receipts_across_transport_blocks() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("transport-group");
+    fs::create_dir(&repo).unwrap();
+    let python =
+        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    fs::write(
+        repo.join("test_packets.py"),
+        r#"import os, pytest
+from pathlib import Path
+@pytest.fixture(scope="session")
+def group():
+    yield [os.getpid(), []]
+@pytest.mark.parametrize("i", range(20))
+def test_item(i, group):
+    assert group[0] == os.getpid()
+    assert group[1] == list(range(i))
+    group[1].append(i)
+    print(f"member-{i}")
+"#,
+    )
+    .unwrap();
+    let direct = checked(
+        Command::new(&python)
+            .current_dir(&repo)
+            .args(["-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"])
+            .output()
+            .unwrap(),
+    );
+    assert!(direct.contains("20 passed"), "{direct}");
+    for (limit, sizes) in [("32", vec![20]), ("8", vec![8, 8, 4])] {
+        checked(
+            Command::new(binary())
+                .arg("--server")
+                .arg(&f.socket)
+                .args(["config", "set", "test_block_max_tests", limit])
+                .output()
+                .unwrap(),
+        );
+        let id = complete(&f, &repo, &python, &["--single-session"]);
+        let db = database(&f);
+        let mut stmt = db.prepare("SELECT count(*) FROM attempts a JOIN winners w USING(attempt_id)
+            JOIN results r USING(attempt_id) WHERE a.batch_id=? AND json_extract(r.delivery,'$.outcome')='passed'
+            AND json_extract(r.delivery,'$.runtime.quality')='measured'
+            AND json_extract(r.delivery,'$.artifacts.stdout.sha256') IS NOT NULL
+            AND json_extract(r.delivery,'$.artifacts.stderr.sha256') IS NOT NULL
+            GROUP BY json_extract(a.start,'$.block_id') ORDER BY min(a.rowid)").unwrap();
+        let delivered = stmt
+            .query_map([&id], |r| r.get::<_, usize>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(delivered, sizes);
+        let occupancies: usize = db
+            .query_row(
+                "SELECT count(DISTINCT json_extract(start,'$.occupancy_id'))
+            FROM attempts WHERE batch_id=?",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(occupancies, 1);
+    }
+}
+
+#[test]
+fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("compatible");
+    fs::create_dir(&repo).unwrap();
+    fs::write(
+        repo.join("pytest.ini"),
+        "[pytest]\naddopts=--disable-plugin-autoload\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("test_quick.py"),
+        (0..12)
+            .map(|i| format!("def test_{i:02}(): assert True\n"))
+            .collect::<String>(),
+    )
+    .unwrap();
+    let python =
+        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    let cfg = |k: &str, v: &str| {
+        checked(
+            Command::new(binary())
+                .arg("--server")
+                .arg(&f.socket)
+                .args(["config", "set", k, v])
+                .output()
+                .unwrap(),
+        )
+    };
+    cfg("test_block_max_tests", "4");
+    let direct = checked(
+        Command::new(&python)
+            .current_dir(&repo)
+            .args(["-B", "-m", "pytest", "-p", "no:cacheprovider", "-q"])
+            .output()
+            .unwrap(),
+    );
+    assert!(direct.contains("12 passed"), "{direct}");
+    for (mode, n) in [("0", 3usize), ("1", 1)] {
+        cfg("test_block_shared_pytest_session", mode);
+        let id = complete(&f, &repo, &python, &[]);
+        let db = database(&f);
+        let actual:(usize,usize,usize,usize)=db.query_row("SELECT count(*),count(DISTINCT occupancy),count(DISTINCT block),sum(allowed) FROM (
+            SELECT json_extract(a.start,'$.occupancy_id') occupancy,json_extract(a.start,'$.block_id') block,
+            EXISTS(SELECT 1 FROM permitted_tests t WHERE t.attempt=a.attempt_id) allowed FROM attempts a JOIN winners w USING(attempt_id)
+            WHERE a.batch_id=?)",[&id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+        assert_eq!(actual, (12, n, 3, 12));
+        let snap: String = db
+            .query_row(
+                "SELECT snapshot FROM batches WHERE batch_id=?",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let manifest: shardpacer::snapshot::Snapshot = serde_json::from_reader(
+            fs::File::open(
+                f.registration
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .join("code-cache/snapshots")
+                    .join(&snap)
+                    .join("manifest"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        manifest.check().unwrap();
+        let raw = fs::read(repo.join("test_quick.py")).unwrap();
+        let file = &manifest.manifest.files["test_quick.py"];
+        assert_eq!(file.digest, shardpacer::domain::digest(&raw));
+        assert_eq!(file.length, raw.len() as u64);
+    }
+}

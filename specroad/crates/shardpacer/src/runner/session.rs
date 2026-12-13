@@ -18,6 +18,7 @@ pub fn upgrade(db: &mut Connection) -> Result<()> {
     CREATE UNIQUE INDEX IF NOT EXISTS session_occupancy ON jobs(occupancy) WHERE leader IS NULL;
     CREATE INDEX IF NOT EXISTS members_of_session ON jobs(leader,ordinal);
     CREATE TABLE IF NOT EXISTS session_omissions(attempt TEXT PRIMARY KEY,payload TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS claimed_blocks(token TEXT PRIMARY KEY, binding TEXT NOT NULL, selectors TEXT NOT NULL, bytes INTEGER NOT NULL, occupancy TEXT);
     CREATE TABLE IF NOT EXISTS session_env(leader TEXT PRIMARY KEY,expected TEXT NOT NULL);")?;
     if legacy {
         tx.execute_batch("INSERT INTO jobs(attempt,occupancy,slot,grant,job,phase,result,ack) SELECT attempt,occupancy,slot,grant,job,phase,result,ack FROM single_jobs; DROP TABLE single_jobs;")?;

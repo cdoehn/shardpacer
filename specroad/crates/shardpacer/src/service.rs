@@ -25,6 +25,7 @@ pub struct Service {
     socket: PathBuf,
     closing: AtomicBool,
     stops: Mutex<Vec<UnixStream>>,
+    prefetch_changes: Mutex<()>,
 }
 impl Service {
     fn connection(&self, mut output: UnixStream) -> Result<()> {
@@ -156,11 +157,26 @@ impl Service {
         match request {
             Request::Inquire(q) => self.engine.inquire(q, received),
             Request::Status => Ok(Reply::Status { running: true }),
-            Request::Config { key, value } => Ok(Reply::Settings {
-                values: self
+            Request::Config { key, value } => {
+                let updates_prefetch = value.is_some()
+                    && matches!(
+                        key.as_deref(),
+                        Some("prefetch_enabled" | "prefetch_host_ram_budget")
+                    );
+                // A later enable must not overtake an unacknowledged disable.
+                // Results, test boundaries and reads do not take this lock.
+                let _ordered = updates_prefetch.then(|| self.prefetch_changes.lock().unwrap());
+                let values = self
                     .store
-                    .transfer_settings(key.as_deref(), value.as_deref())?,
-            }),
+                    .transfer_settings(key.as_deref(), value.as_deref())?;
+                if value.is_some() {
+                    if updates_prefetch {
+                        self.runners.refresh_prefetch_policy()?;
+                    }
+                    self.engine.notify();
+                }
+                Ok(Reply::Settings { values })
+            }
             Request::BatchSetPriority { batch_id, priority } => Ok(Reply::PrioritySet {
                 focus: self.store.set_priority(batch_id.clone(), priority)?,
                 batch_id,
@@ -273,6 +289,7 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
         socket: socket.into(),
         closing: AtomicBool::new(false),
         stops: Mutex::new(Vec::new()),
+        prefetch_changes: Mutex::new(()),
     };
     let listener = bind(socket)?;
     fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
