@@ -1,8 +1,14 @@
 //! Keep a block's metadata stream independent of byte transfers and remote cleanup.
 use super::Engine;
 use crate::domain::{AttemptId, Finish};
+use crate::store::RunnerReceipt;
 use crate::{Error, Result};
 use std::sync::{Mutex, mpsc};
+
+enum Member {
+    Confirmed(RunnerReceipt),
+    Pending(AttemptId),
+}
 
 impl Engine {
     pub(super) fn with_reports(
@@ -42,8 +48,11 @@ impl Engine {
                 }
                 let id = finish.key.attempt_id.clone();
                 match self.store.announce_member(finish) {
-                    Ok(present) => (if present { &ready } else { &missing })
-                        .send(id)
+                    Ok(Some(receipt)) => ready
+                        .send(Member::Confirmed(receipt))
+                        .map_err(|_| Error::Closed)?,
+                    Ok(None) => missing
+                        .send(Member::Pending(id))
                         .map_err(|_| Error::Closed)?,
                     Err(error) => {
                         first_error.get_or_insert(error);
@@ -68,32 +77,30 @@ impl Engine {
         Ok(())
     }
 
-    fn deliver_members(&self, ids: &Mutex<mpsc::Receiver<AttemptId>>) -> Result<()> {
+    fn deliver_members(&self, ids: &Mutex<mpsc::Receiver<Member>>) -> Result<()> {
         let mut first_error = None;
         loop {
             let next = ids.lock().unwrap().recv();
-            let Ok(id) = next else {
+            let Ok(member) = next else {
                 break;
             };
-            let delivered = (|| {
-                let record = self.store.attempt(&id)?;
-                let finish = record
-                    .result
-                    .or(record.pending_delivery)
-                    .ok_or_else(|| Error::Missing("announced block member".into()))?;
-                self.runners.complete_observation(
-                    &record.start,
-                    crate::runner::AgentReply::Attempt {
-                        state: "finished".into(),
-                        result: Some(Box::new(finish)),
-                    },
-                )?;
-                Ok(())
-            })();
+            let delivered = match member {
+                Member::Confirmed(receipt) => self.runners.confirm_member(receipt).map(drop),
+                Member::Pending(id) => self.deliver_pending(&id),
+            };
             if let Err(error) = delivered {
                 first_error.get_or_insert(error);
             }
         }
         first_error.map_or(Ok(()), Err)
+    }
+
+    fn deliver_pending(&self, id: &AttemptId) -> Result<()> {
+        let record = self.store.attempt(id)?;
+        let finish = record
+            .result
+            .or(record.pending_delivery)
+            .ok_or_else(|| Error::Missing("announced block member".into()))?;
+        self.deliver_report(&record.start, finish)
     }
 }

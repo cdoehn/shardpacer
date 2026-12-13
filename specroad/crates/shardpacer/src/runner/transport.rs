@@ -1,3 +1,4 @@
+use crate::store::RunnerReceipt;
 mod optional;
 use super::{AgentReply, HostStatus, Job, Operation, Registration};
 use crate::clock::{Clock, Stamp};
@@ -870,16 +871,38 @@ impl Runners {
             _ => return Err(Error::Conflict("unrecognized runner observation".into())),
         };
         self.store.wake_waiters();
+        self.confirm(
+            RunnerReceipt {
+                ack,
+                host: grant.host_id.clone(),
+                occupancy: grant.occupancy_id.clone(),
+                has_optional,
+            },
+            channel,
+        )
+    }
 
+    pub(crate) fn confirm_member(&self, receipt: RunnerReceipt) -> Result<AgentReply> {
+        self.confirm(receipt, None)
+    }
+
+    fn confirm(&self, receipt: RunnerReceipt, channel: Option<Channel>) -> Result<AgentReply> {
+        let RunnerReceipt {
+            ack,
+            host,
+            occupancy,
+            has_optional,
+        } = receipt;
+        let attempt = ack.key.attempt_id.clone();
         // Cleanup can block on this occupancy. Keep the host control channel available.
         let released = (|| {
             let mut channel = match channel {
                 Some(channel) => channel,
-                None => self.channel(&grant.host_id, false)?.1,
+                None => self.channel(&host, false)?.1,
             };
             match channel.exchange(&Operation::Confirm {
                 ack,
-                occupancy: grant.occupancy_id.clone(),
+                occupancy: occupancy.clone(),
             })? {
                 AgentReply::Failure { message } => Err(Error::Conflict(message)),
                 reply => Ok(reply),
@@ -887,26 +910,26 @@ impl Runners {
         })();
         let released = match released {
             Ok(reply) => reply,
-            Err(e) => {
-                self.wait_reason(id, &e.to_string())?;
-                return Err(e);
+            Err(error) => {
+                self.wait_reason(&attempt, &error.to_string())?;
+                return Err(error);
             }
         };
-        if has_optional
-            && matches!(&released,AgentReply::Confirmed{occupancy}|AgentReply::Released{occupancy} if occupancy==&grant.occupancy_id)
-        {
-            self.optional_ready(grant)?;
+        let fully_released = match &released {
+            AgentReply::Confirmed { occupancy: remote } if *remote == occupancy => false,
+            AgentReply::Released { occupancy: remote } if *remote == occupancy => true,
+            _ => return Err(Error::Conflict("runner cleanup unconfirmed".into())),
+        };
+        if has_optional {
+            self.optional_ready(&attempt)?;
         }
-        if matches!(&released,AgentReply::Confirmed{occupancy} if occupancy==&grant.occupancy_id) {
+        if !fully_released {
             return Ok(released);
         }
-        if !matches!(&released,AgentReply::Released{occupancy} if occupancy==&grant.occupancy_id) {
-            return Err(Error::Conflict("runner cleanup unconfirmed".into()));
-        }
         let (attempt, occ, host) = (
-            id.as_str().to_owned(),
-            grant.occupancy_id.as_str().to_owned(),
-            grant.host_id.as_str().to_owned(),
+            attempt.as_str().to_owned(),
+            occupancy.as_str().to_owned(),
+            host.as_str().to_owned(),
         );
         let closed=self.store.write(move |db|{
             let tx=db.transaction()?;

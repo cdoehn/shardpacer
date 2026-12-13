@@ -587,7 +587,14 @@ fn complete_block_member_is_acknowledged_while_its_leader_waits_for_required_byt
     fs::create_dir(&repo).unwrap();
     fs::write(
         repo.join("test_block.py"),
-        "def test_a(): print('leader-only output',flush=True)\ndef test_b(): pass\n",
+        r#"import os
+from pathlib import Path
+def test_a(): print('leader-only output',flush=True)
+def test_b():
+    target=Path(os.environ['SHARDPACER_ARTIFACTS'])/'optional'
+    target.mkdir()
+    (target/'details').write_bytes(b'optional member B')
+"#,
     )
     .unwrap();
     let python =
@@ -675,6 +682,38 @@ fn complete_block_member_is_acknowledged_while_its_leader_waits_for_required_byt
             .unwrap(),
         2
     );
+    await_value(
+        &f,
+        "SELECT count(*) FROM optional_deliveries WHERE remote_done",
+        1,
+    );
+    let member: String = db
+        .query_row(
+            "SELECT attempt_id FROM results WHERE binding=?",
+            [&receipt],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let inventory: Value = serde_json::from_str(&checked(cli(
+        &f,
+        &["--json", "attempt", "artifacts", &member],
+    )))
+    .unwrap();
+    let optional = inventory["artifacts"]["optional/details"]["sha256"]
+        .as_str()
+        .unwrap();
+    let dest = f.root.join("optional-member-b");
+    checked(cli(
+        &f,
+        &[
+            "artifact",
+            "get",
+            optional,
+            "--output",
+            dest.to_str().unwrap(),
+        ],
+    ));
+    assert_eq!(fs::read(dest).unwrap(), b"optional member B");
     let raw: String = db
         .query_row(
             include_str!("../../../../messungen/sqlite-paarlauf.sql"),

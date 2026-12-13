@@ -38,6 +38,13 @@ pub struct AttemptRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_durable_missing_reason: Option<String>,
 }
+/// Everything the runner needs to confirm an already durable delivery and its own occupancy.
+pub(crate) struct RunnerReceipt {
+    pub ack: Ack,
+    pub host: HostId,
+    pub occupancy: OccupancyId,
+    pub has_optional: bool,
+}
 struct CheckedDelivery {
     finish: Finish,
     start: Start,
@@ -321,14 +328,22 @@ impl Store {
     }
 
     /// Keep a block member's metadata durable while other members are delivered independently.
-    pub(crate) fn announce_member(&self, finish: Finish) -> Result<bool> {
+    pub(crate) fn announce_member(&self, finish: Finish) -> Result<Option<RunnerReceipt>> {
         let checked = self.check_delivery(finish)?;
         if checked.needs_bytes {
-            return Ok(false);
+            return Ok(None);
         }
-        self.commit_delivery(checked)?;
+        let host = checked.start.host_id.clone();
+        let occupancy = checked.start.occupancy_id.clone();
+        let has_optional = !checked.finish.optional_artifacts.is_empty();
+        let ack = self.commit_delivery(checked)?;
         self.wake_waiters();
-        Ok(true)
+        Ok(Some(RunnerReceipt {
+            ack,
+            host,
+            occupancy,
+            has_optional,
+        }))
     }
 
     fn check_delivery(&self, finish: Finish) -> Result<CheckedDelivery> {

@@ -19,6 +19,7 @@ pub(crate) const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS prepared_batches(batch_id TEXT PRIMARY KEY,program TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS prepared_units(batch_id TEXT,unit_no INTEGER,items TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'ready',reason TEXT,PRIMARY KEY(batch_id,unit_no));
 CREATE TABLE IF NOT EXISTS runner_parts(attempt TEXT PRIMARY KEY,leader TEXT NOT NULL,batch_id TEXT NOT NULL,unit_no INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS runner_parts_leader ON runner_parts(leader);
 CREATE INDEX IF NOT EXISTS unit_attempts ON runner_parts(batch_id,unit_no);
 CREATE INDEX IF NOT EXISTS next_unit ON prepared_units(batch_id,state,unit_no);
 CREATE TABLE IF NOT EXISTS pytest_retries(batch_id TEXT NOT NULL,unit_no INTEGER NOT NULL,
@@ -529,8 +530,11 @@ impl Engine {
     }
     fn report(&self, finish: Finish) -> Result<()> {
         let start = self.store.attempt(&finish.key.attempt_id)?.start;
+        self.deliver_report(&start, finish)
+    }
+    fn deliver_report(&self, start: &Start, finish: Finish) -> Result<()> {
         self.runners.complete_observation(
-            &start,
+            start,
             AgentReply::Attempt {
                 state: "finished".into(),
                 result: Some(Box::new(finish)),

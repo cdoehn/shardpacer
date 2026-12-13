@@ -1,6 +1,6 @@
 //! Optional files use an independent SSH stream after the runner has preserved them.
 use super::{AgentReply, Operation, Runners};
-use crate::domain::{Artifact, Start};
+use crate::domain::{Artifact, AttemptId, Start};
 use crate::{Error, Result};
 use rusqlite::{OptionalExtension, params};
 use std::sync::{Condvar, Mutex};
@@ -39,8 +39,8 @@ impl Runners {
     pub(crate) fn stop_optional(&self) {
         self.optional.signal(true);
     }
-    pub(super) fn optional_ready(&self, grant: &Start) -> Result<()> {
-        let id = grant.key.attempt_id.as_str().to_owned();
+    pub(super) fn optional_ready(&self, attempt: &AttemptId) -> Result<()> {
+        let id = attempt.as_str().to_owned();
         self.store.write(move |db| {
             db.execute(
                 "UPDATE optional_deliveries SET ready=1 WHERE attempt_id=? AND ready=0",
