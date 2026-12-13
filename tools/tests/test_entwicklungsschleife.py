@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -32,13 +33,27 @@ sys.exit(0 if case == "gruen" else 1)
 CODEX = """
 import json, os, sys, time
 from pathlib import Path
+if sys.argv[1:] == ["app-server", "daemon", "version"]:
+    print(json.dumps({"status":"running", "socketPath":os.environ["TEST_SOCKET"]}))
+    sys.exit(0)
 with Path(os.environ["CALLS"]).open("a") as out:
     print(json.dumps([sys.argv[1:], str(Path.cwd()), time.monotonic()]), file=out)
+if os.environ.get("TEST_CODEX_EXIT"):
+    sys.exit(int(os.environ["TEST_CODEX_EXIT"]))
+if os.environ.get("TEST_MISSING_ACK"):
+    sys.exit(0)
+thread = os.environ.get("TEST_WRONG_THREAD", sys.argv[-2])
+print(json.dumps({"type":"thread.started", "thread_id":thread}), flush=True)
+print(json.dumps({"type":"turn.started"}), flush=True)
 if next_folder := os.environ.get("NEXT_SERIES"):
     sys.path.insert(0, os.environ["DEV_TOOLS"])
     from entwicklungsschleife import Loop
-    Loop(Path.cwd()).claim(Path(next_folder))
-sys.exit(int(os.environ.get("TEST_CODEX_EXIT", "0")))
+    loop=Loop(Path.cwd())
+    until=time.monotonic()+3
+    while loop.state()["phase"] != "Entwicklung" and time.monotonic()<until:
+        time.sleep(.005)
+    loop.claim(Path(next_folder))
+print(json.dumps({"type":"turn.completed"}), flush=True)
 """
 
 
@@ -57,12 +72,16 @@ class LoopTest(unittest.TestCase):
         codex.write_text("#!" + sys.executable + "\n" + CODEX)
         codex.chmod(0o700)
         (self.root / "pruefworker.py").write_text(WORKER)
-        env = mock.patch.dict(os.environ, {"CODEX_THREAD_ID": self.thread,
+        self.socket = self.root / "owner.sock"
+        listener = socket.socket(socket.AF_UNIX)
+        self.addCleanup(listener.close)
+        listener.bind(str(self.socket))
+        env = mock.patch.dict(os.environ, {"CODEX_THREAD_ID": self.thread, "TEST_SOCKET": str(self.socket),
                               "PATH": str(self.root) + os.pathsep + os.environ["PATH"],
                               "CALLS": str(self.calls), "DEV_TOOLS": str(Path(dev.__file__).parent)})
         env.start()
         self.addCleanup(env.stop)
-        self.loop.start("workspace-write")
+        self.loop.start()
 
     def folder(self, name, outcome):
         folder = self.root / name
@@ -84,8 +103,9 @@ class LoopTest(unittest.TestCase):
         calls = [json.loads(row) for row in self.calls.read_text().splitlines()]
         self.assertEqual(len(calls), 2)
         for folder, (args, cwd, started) in zip([first, second], calls, strict=True):
-            self.assertEqual(args, ["exec", "--sandbox", "workspace-write", "resume", self.thread, "setze fort."])
+            self.assertEqual(args, ["exec", "--remote", "unix://" + str(self.socket), "--json", "resume", self.thread, "setze fort."])
             self.assertEqual(cwd, str(self.repo))
+            self.assertEqual(dev.read(folder / "fortsetzung.json")["phase"], "angenommen")
             self.assertGreaterEqual(started - float((folder / "worker-ende").read_text()), 0.08)
         self.assertFalse(self.loop.state()["aktiv"])
         self.assertEqual(dev.WAIT_SECONDS, 120)
@@ -94,7 +114,7 @@ class LoopTest(unittest.TestCase):
         folder = self.folder("stopp", "gruen")
         def stop_and_restart(_seconds):
             self.loop.stop("Manuell")
-            self.loop.start(None)
+            self.loop.start()
         with mock.patch.object(dev.time, "sleep", side_effect=stop_and_restart), mock.patch.object(dev, "__file__", str(self.root / "loop.py")):
             self.loop.run(folder)
         self.assertEqual(self.calls.read_text(), "")
@@ -105,7 +125,7 @@ class LoopTest(unittest.TestCase):
     def test_critical_stale_and_missing_worker_proof_halt_without_a_call(self):
         for case in ("angehalten", "fremd", "abgestuerzt"):
             with self.subTest(case=case):
-                self.loop.start(None)
+                self.loop.start()
                 with mock.patch.object(dev, "__file__", str(self.root / "loop.py")):
                     with self.assertRaises((RuntimeError, FileNotFoundError)):
                         self.loop.run(self.folder(case, case))
@@ -120,9 +140,21 @@ class LoopTest(unittest.TestCase):
                     self.loop.run(folder)
         self.assertFalse(self.loop.state()["aktiv"])
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
-        self.loop.start(None)
+        self.loop.start()
         with self.assertRaises(RuntimeError):
             self.loop.claim(folder)
+
+    def test_missing_ack_and_another_thread_keep_the_dispatch_blocked(self):
+        for flag, value in (("TEST_MISSING_ACK", "1"), ("TEST_WRONG_THREAD", str(uuid4()))):
+            with self.subTest(flag=flag):
+                self.loop.start()
+                folder = self.folder(flag, "gruen")
+                with mock.patch.object(dev, "WAIT_SECONDS", 0), mock.patch.object(dev, "__file__", str(self.root / "loop.py")):
+                    with mock.patch.dict(os.environ, {flag: value}), self.assertRaises(RuntimeError):
+                        self.loop.run(folder)
+                self.assertFalse(self.loop.state()["aktiv"])
+                self.assertEqual(dev.read(folder / "fortsetzung.json")["phase"], "angefordert")
+        self.assertEqual(len(self.calls.read_text().splitlines()), 2)
 
     def test_parallel_claim_and_changed_thread_are_rejected(self):
         first = self.folder("lauf", "gruen")
@@ -132,6 +164,6 @@ class LoopTest(unittest.TestCase):
             self.loop.claim(second)
         with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": str(uuid4())}):
             with self.assertRaises(RuntimeError):
-                self.loop.start(None)
+                self.loop.start()
         self.assertFalse((second / "fortsetzung.json").exists())
         self.assertEqual(self.loop.state()["serie"], str(first))

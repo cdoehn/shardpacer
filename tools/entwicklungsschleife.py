@@ -2,6 +2,7 @@
 """ShardPacers lokale Entwicklung nach dem Ende einer Prüfserie im selben Codex-Thread fortsetzen."""
 import argparse
 import fcntl
+import json
 import os
 import shlex
 import shutil
@@ -51,18 +52,25 @@ class Loop:
             lines.extend(["", "Frühester Thread-Aufruf " + state["faellig"]])
         atomic(self.root / "Status.md", "\n".join(lines) + "\n")
 
-    def start(self, sandbox):
+    def start(self):
         thread = str(UUID(os.environ["CODEX_THREAD_ID"]))
         codex = shutil.which("codex")
         if not codex:
             raise RuntimeError("Die Codex-CLI fehlt im Suchpfad.")
+        version = subprocess.run([codex, "app-server", "daemon", "version"], check=True,
+                                 capture_output=True, timeout=10)
+        daemon = json.loads(version.stdout)
+        socket = Path(daemon.get("socketPath") or "")
+        if daemon.get("status") != "running" or not socket.is_absolute() or not socket.is_socket():
+            raise RuntimeError("Der laufende lokale Codex-App-Server ist nicht erreichbar.")
+        socket = socket.resolve(strict=True)
         with self.lock():
             state = self.state()
             if state["aktiv"]:
-                if state["thread"] != thread:
-                    raise RuntimeError("Die Schleife ist an einen anderen Thread gebunden.")
+                if state["thread"] != thread or state.get("socket") != str(socket):
+                    raise RuntimeError("Die aktive Schleife ist an einen anderen Thread oder App-Server gebunden.")
                 return
-            self.publish({"aktiv": True, "thread": thread, "codex": codex, "sandbox": sandbox,
+            self.publish({"aktiv": True, "thread": thread, "codex": codex, "socket": str(socket),
                           "skript": str(Path(__file__).resolve())},
                          "Entwicklung", "Freigabe erteilt. Der nächste Prüfworker kann übernehmen.")
 
@@ -121,23 +129,57 @@ class Loop:
                 receipt = read(folder / "fortsetzung.json")
                 if receipt["lauf"] != token or receipt["phase"] != "reserviert":
                     raise RuntimeError("Die einmalige Fortsetzung ist bereits verbraucht oder ungültig.")
-                command = [state["codex"], "exec"]
-                if state["sandbox"]:
-                    command += ["--sandbox", state["sandbox"]]
-                command += ["resume", state["thread"], PROMPT]
+                thread = state["thread"]
+                command = [state["codex"], "exec", "--remote", "unix://" + state["socket"],
+                           "--json", "resume", thread, PROMPT]
                 log = folder / "fortsetzung.log"
-                # Reserve before spawning. An ambiguous crash must never send the prompt twice.
-                save(folder / "fortsetzung.json", {"lauf": token, "thread": state["thread"],
-                                                    "phase": "ausgeloest", "zeit": now()})
-                with log.open("ab") as output:
+                # An ambiguous interruption after dispatch must never send a second prompt.
+                receipt.update(phase="angefordert", zeit=now())
+                save(folder / "fortsetzung.json", receipt)
+                with log.open("ab") as errors:
                     proc = subprocess.Popen(command, cwd=self.repo, stdin=subprocess.DEVNULL,
-                                            stdout=output, stderr=subprocess.STDOUT)
-                self.publish(state, "Entwicklung", "Der Dev-Thread wurde mit „setze fort.“ aufgerufen.",
+                                            stdout=subprocess.PIPE, stderr=errors)
+                self.publish(state, "Zustellung", "Warte auf die Startbestätigung des Codex-App-Servers.",
                              codex_pid=proc.pid)
-            code = proc.wait()
-            if code:
-                raise RuntimeError(f"Codex endete mit Exitcode {code}. Siehe fortsetzung.log.")
+            try:
+                self.observe_turn(proc, folder, token, thread)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                proc.stdout.close()
+                proc.wait()
             self.halt_run(token, "Der Dev-Turn ist ohne Übergabe einer neuen Prüfserie beendet.")
+
+    def observe_turn(self, proc, folder, token, thread):
+        attached = started = completed = False
+        for line in proc.stdout:
+            event = json.loads(line)
+            kind = event.get("type")
+            if kind == "thread.started":
+                if event.get("thread_id") != thread:
+                    raise RuntimeError("Codex hat einen anderen Thread bestätigt.")
+                attached = True
+            elif kind == "turn.started" and not started:
+                if not attached:
+                    raise RuntimeError("Turn-Start ohne Bestätigung des gebundenen Threads.")
+                started = True
+                with self.lock():
+                    receipt = read(folder / "fortsetzung.json")
+                    receipt.update(phase="angenommen", angenommen=now())
+                    save(folder / "fortsetzung.json", receipt)
+                    state = self.state()
+                    if state["aktiv"] and state.get("lauf") == token:
+                        self.publish(state, "Entwicklung", "Der gebundene Dev-Thread hat „setze fort.“ angenommen.")
+            elif kind == "turn.completed" and started:
+                completed = True
+            elif kind in ("error", "turn.failed"):
+                with (folder / "fortsetzung.log").open("a") as log:
+                    print(json.dumps(event, ensure_ascii=False), file=log)
+        code = proc.wait()
+        if code:
+            raise RuntimeError(f"Codex endete mit Exitcode {code}. Siehe fortsetzung.log.")
+        if not completed:
+            raise RuntimeError("Codex hat den erwarteten Turn nicht vollständig bestätigt. Siehe fortsetzung.log.")
 
     def run(self, folder):
         folder = folder.resolve(strict=True)
@@ -159,9 +201,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     commands = parser.add_subparsers(dest="command", required=True)
-    start = commands.add_parser("start", help="Diesen Thread nach ausdrücklicher Freigabe binden")
-    start.add_argument("--sandbox", choices=("read-only", "workspace-write", "danger-full-access"),
-                       help="Für den Folgeaufruf ausdrücklich gewähltes Codex-Zugriffsprofil")
+    commands.add_parser("start", help="Diesen Thread und seinen lokalen Codex-App-Server binden")
     stop = commands.add_parser("stop", help="Neue automatische Aufrufe sperren")
     stop.add_argument("grund", nargs="?", default="Manuell angehalten.")
     commands.add_parser("status", help="Stand der Schleife anzeigen")
@@ -173,7 +213,7 @@ def main():
     if args.command == "pruefen":
         return loop.run(args.serie)
     if args.command == "start":
-        loop.start(args.sandbox)
+        loop.start()
     elif args.command == "stop":
         loop.stop(args.grund)
     state = loop.state()
