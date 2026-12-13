@@ -43,6 +43,8 @@ pub struct Batch {
     pub selection: Vec<String>,
     #[serde(rename = "batch_priority")]
     pub priority: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pytest_exit: Option<crate::pytest::SessionExit>,
     pub received: Stamp,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -123,7 +125,7 @@ fn read_focus(db: &Connection) -> Result<Focus> {
         generation,
     })
 }
-fn rerank(db: &Connection) -> Result<()> {
+pub(crate) fn rerank(db: &Connection) -> Result<()> {
     let ranked = "SELECT batch_id FROM batches WHERE open=1
                   ORDER BY priority DESC,
                            batch_id IS (SELECT batch_id FROM queue_focus WHERE singleton=1) DESC,
@@ -309,6 +311,18 @@ impl Store {
             selection: serde_json::from_str(&ids)?,
             priority,
             received: serde_json::from_str(&received)?,
+            pytest_exit: conn
+                .query_row(
+                    "SELECT code,reason FROM batch_pytest_exits WHERE batch_id=?",
+                    [id.as_str()],
+                    |r| {
+                        Ok(crate::pytest::SessionExit {
+                            code: r.get(0)?,
+                            reason: r.get(1)?,
+                        })
+                    },
+                )
+                .optional()?,
         })
     }
 }

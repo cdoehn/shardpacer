@@ -758,17 +758,27 @@ impl Runners {
     pub fn complete_observation(&self, grant: &Start, observed: AgentReply) -> Result<AgentReply> {
         let id = &grant.key.attempt_id;
         let ack = match observed {
-            AgentReply::Omitted(ref omission) => self.store.confirm_omission(omission.clone())?,
+            AgentReply::Omitted(ref omission) if omission.key == grant.key => {
+                self.store.confirm_omission(omission.clone())?
+            }
             AgentReply::Attempt {
                 ref state,
                 result: Some(ref finish),
-            } => {
+            } if finish.key == grant.key => {
+                if finish.outcome == crate::domain::Outcome::Aborted
+                    && let Some(exit) = crate::pytest::SessionExit::from_finish(finish)?
+                {
+                    self.store.observe_interrupted_test(finish, grant, exit)?;
+                }
                 if state != "released" {
                     self.receive_artifacts(grant, finish)?;
                 }
                 self.store.finish((**finish).clone())?
             }
-            AgentReply::Attempt { ref state, .. } => {
+            AgentReply::Attempt {
+                ref state,
+                result: None,
+            } => {
                 if matches!(
                     state.as_str(),
                     "start_uncertain" | "process_outcome_unknown"

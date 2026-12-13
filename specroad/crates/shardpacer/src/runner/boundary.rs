@@ -19,16 +19,29 @@ use std::process::Command;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Notice {
-    Start { nodeid: String },
-    BeforeTeardown { nodeid: String },
-    Failures { nodeid: String, total: u64 },
+    Start {
+        nodeid: String,
+    },
+    BeforeTeardown {
+        nodeid: String,
+    },
+    Failures {
+        nodeid: String,
+        total: u64,
+    },
+    SessionExit {
+        nodeid: String,
+        code: i32,
+        reason: String,
+    },
 }
 impl Notice {
     pub fn selector(&self) -> &str {
         match self {
             Self::Start { nodeid }
             | Self::BeforeTeardown { nodeid }
-            | Self::Failures { nodeid, .. } => nodeid,
+            | Self::Failures { nodeid, .. }
+            | Self::SessionExit { nodeid, .. } => nodeid,
         }
     }
 }

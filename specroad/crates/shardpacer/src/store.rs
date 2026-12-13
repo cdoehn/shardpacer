@@ -304,6 +304,11 @@ impl Store {
                         crate::batch::complete(&tx, &start)?;
                     }
                 }
+                if start.identity.adapter == "pytest/v1"
+                    && let Some(exit) = crate::pytest::SessionExit::from_finish(&finish)?
+                {
+                    crate::failfast::record_pytest_exit(&tx, &finish.key, &exit)?;
+                }
                 #[cfg(test)]
                 crate::crash_test::checkpoint("before_commit");
                 tx.commit()?;

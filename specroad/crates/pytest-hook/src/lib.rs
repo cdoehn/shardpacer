@@ -251,7 +251,11 @@ impl NativeHook {
                 let native = py.import("_shardpacer_pytest")?;
                 native.setattr("_session", &obj)?;
                 native.setattr("_reported", 0)?;
+                if std::env::var_os("SHARDPACER_BOUNDARY_SOCKET").is_some() {
+                    native.setattr("_completed", pyo3::types::PySet::empty(py)?)?;
+                }
                 native.setattr("_deferred", false)?;
+                native.setattr("_withheld", false)?;
                 native.setattr("_maxfail", maxfail)?;
                 native.setattr("_compatible", PyDict::new(py))?;
                 native.setattr("_last_item", py.None())?;
@@ -295,6 +299,7 @@ impl NativeHook {
                     } else {
                         1
                     };
+                    native.setattr("_withheld", true)?;
                     py.import("pytest")?
                         .call_method1("exit", ("ShardPacer: next test start withheld", code))?;
                 }
@@ -375,6 +380,11 @@ impl NativeHook {
                 let report = report_event(&obj)?;
                 if std::env::var_os("SHARDPACER_BOUNDARY_SOCKET").is_some() {
                     let native = args.py().import("_shardpacer_pytest")?;
+                    if report["when"] == "teardown" && report.get("subtest").is_none() {
+                        native
+                            .getattr("_completed")?
+                            .call_method1("add", (attr(&obj, "nodeid")?,))?;
+                    }
                     let total = native
                         .getattr("_session")?
                         .getattr("testsfailed")?
@@ -410,6 +420,61 @@ impl NativeHook {
                 message(report)
             }
 
+            "pytest_keyboard_interrupt" => {
+                let py = args.py();
+                let exc = obj.getattr("value")?;
+                let pytest = py.import("pytest")?;
+                if exc.is_instance(&pytest.getattr("exit")?.getattr("Exception")?)?
+                    && !py
+                        .import("_shardpacer_pytest")?
+                        .getattr("_withheld")
+                        .is_ok_and(|value| value.is_truthy().unwrap_or(false))
+                {
+                    let native = py.import("_shardpacer_pytest")?;
+                    let item = native
+                        .getattr("_last_item")
+                        .ok()
+                        .filter(|o| !o.is_none())
+                        .or_else(|| {
+                            let items = native.getattr("_session").ok()?.getattr("items").ok()?;
+                            (items.len().ok()? == 1)
+                                .then(|| items.get_item(0).ok())
+                                .flatten()
+                        });
+                    if let Some(item) = item
+                        && let Ok(raw) = item.getattr("_report_sections")
+                    {
+                        let sections: Vec<(String, String, String)> = raw.extract()?;
+                        message(
+                            json!({"type":"interrupted_output","nodeid":attr(&item,"nodeid")?,"sections":sections}),
+                        )?;
+                    }
+                    let requested: Option<i32> = exc.getattr("returncode")?.extract()?;
+                    let code = match requested {
+                        Some(code) => code,
+                        None => pytest
+                            .getattr("ExitCode")?
+                            .getattr("INTERRUPTED")?
+                            .extract()?,
+                    };
+                    let reason = attr(&exc, "msg")?;
+                    message(json!({"type":"explicit_exit","code":code,"reason":reason}))?;
+                    // Send the stop on the existing control stream before artifact transfer.
+                    // A unit with all teardowns reported delivers its last normal result first.
+                    if let Ok(completed) = native.getattr("_completed") {
+                        for item in native.getattr("_session")?.getattr("items")?.try_iter()? {
+                            let nodeid = attr(&item?, "nodeid")?;
+                            if !completed.contains(&nodeid)? {
+                                boundary(
+                                    json!({"type":"session_exit","nodeid":nodeid,"code":code,"reason":reason}),
+                                )?;
+                                break;
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
             "pytest_sessionfinish" => {
                 let maxfail = failure_limit(&obj.getattr("config")?)?;
                 let stopped = (maxfail > 0
@@ -437,6 +502,7 @@ fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
         "pytest_collection_finish",
         "pytest_runtest_logstart",
         "pytest_runtest_logreport",
+        "pytest_keyboard_interrupt",
         "pytest_sessionfinish",
     ] {
         let native = Py::new(

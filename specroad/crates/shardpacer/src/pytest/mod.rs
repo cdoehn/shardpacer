@@ -49,9 +49,26 @@ pub struct Report {
     pub sections: Vec<(String, String)>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SessionExit {
+    pub code: i32,
+    pub reason: String,
+}
+impl SessionExit {
+    pub fn from_finish(finish: &crate::domain::Finish) -> Result<Option<Self>> {
+        finish
+            .adapter_report
+            .as_ref()
+            .and_then(|report| report.get("session_exit"))
+            .map(|value| Ok(serde_json::from_value(value.clone())?))
+            .transpose()
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct TestReport {
     pub nodeid: String,
     pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_exit: Option<SessionExit>,
     pub environment: Environment,
     pub reports: Vec<Report>,
 }
@@ -67,6 +84,11 @@ enum Event {
     },
     Started {
         nodeid: String,
+    },
+    ExplicitExit(SessionExit),
+    InterruptedOutput {
+        nodeid: String,
+        sections: Vec<(String, String, String)>,
     },
     Sessionfinish {
         code: i32,
@@ -84,6 +106,8 @@ pub struct Session {
     pub collection_errors: Vec<(String, String)>,
     pub code: Option<i32>,
     pub started: std::collections::BTreeSet<String>,
+    pub explicit_exit: Option<SessionExit>,
+    pub interrupted_output: BTreeMap<String, Vec<(String, String, String)>>,
     pub stopped_at_limit: bool,
     pub deferred: bool,
 }
@@ -98,6 +122,10 @@ pub fn read_events(file: &Path) -> Result<Session> {
             Event::CollectionError { origin, diagnostic } => {
                 session.collection_errors.push((origin, diagnostic))
             }
+            Event::InterruptedOutput { nodeid, sections } => {
+                session.interrupted_output.insert(nodeid, sections);
+            }
+            Event::ExplicitExit(exit) => session.explicit_exit = Some(exit),
             Event::Started { nodeid } => {
                 session.started.insert(nodeid);
             }
@@ -333,16 +361,24 @@ impl Session {
             .filter(|r| r.nodeid == selector)
             .cloned()
             .collect();
-        if !reports
+        let complete = reports
             .iter()
-            .any(|r| r.when == "teardown" && r.subtest.is_none())
-        {
+            .any(|r| r.when == "teardown" && r.subtest.is_none());
+        let interrupted = self
+            .explicit_exit
+            .as_ref()
+            .filter(|_| !complete && self.started.contains(selector));
+        let label = if complete {
+            outcome(&reports)
+        } else if interrupted.is_some() {
+            "aborted"
+        } else {
             return Err(Error::Conflict(format!(
                 "teardown not reported for {selector}"
             )));
-        }
-        let label = outcome(&reports);
+        };
         let outcome = match label {
+            "aborted" => Outcome::Aborted,
             "failed" | "setup_error" | "teardown_error" | "xpass_strict" => Outcome::Failed,
             _ => Outcome::Passed,
         };
@@ -374,6 +410,7 @@ impl Session {
             TestReport {
                 nodeid: selector.into(),
                 outcome: label.into(),
+                session_exit: interrupted.cloned(),
                 environment,
                 reports,
             },

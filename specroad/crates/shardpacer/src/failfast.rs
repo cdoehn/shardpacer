@@ -5,6 +5,7 @@ use crate::{Error, Result, batch, store::Store};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 pub const REASON: &str = "pytest_maxfail";
+pub const SESSION_EXIT: &str = "pytest_exit";
 pub const DEFERRED: &str = "scheduling_changed";
 pub const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS batch_failfast(batch_id TEXT PRIMARY KEY,maximum INTEGER NOT NULL,failed INTEGER NOT NULL DEFAULT 0,stopped INTEGER NOT NULL DEFAULT 0);
@@ -15,11 +16,14 @@ CREATE TABLE IF NOT EXISTS batch_omissions(batch_id TEXT,selector TEXT,reason TE
 CREATE TABLE IF NOT EXISTS optional_sessions(batch_id TEXT,unit_no INTEGER,PRIMARY KEY(batch_id,unit_no));
 CREATE TABLE IF NOT EXISTS deferred_boundaries(leader TEXT,number INTEGER,PRIMARY KEY(leader,number));
 CREATE TABLE IF NOT EXISTS deferred_attempts(attempt TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS batch_pytest_exits(batch_id TEXT PRIMARY KEY,attempt TEXT NOT NULL,code INTEGER NOT NULL,reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS batch_terminal(batch_id TEXT PRIMARY KEY,exit_code INTEGER NOT NULL);";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Omission {
     pub key: AttemptKey,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_exit: Option<crate::pytest::SessionExit>,
 }
 impl Omission {
     pub fn binding(&self) -> Result<String> {
@@ -29,7 +33,7 @@ impl Omission {
 pub fn stopped(db: &Connection, batch: &str) -> Result<bool> {
     Ok(db
         .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM batch_failfast WHERE batch_id=? AND stopped=1)",
+            "SELECT EXISTS(SELECT 1 FROM batch_failfast WHERE batch_id=?1 AND stopped=1) OR EXISTS(SELECT 1 FROM batch_terminal WHERE batch_id=?1)",
         )?
         .query_row([batch], |r| r.get(0))?)
 }
@@ -107,9 +111,88 @@ fn requeue_deferred(db: &Connection, start: &Start, selector: &str) -> Result<()
     }
     Ok(())
 }
+pub(crate) fn record_pytest_exit(
+    tx: &rusqlite::Transaction<'_>,
+    key: &AttemptKey,
+    exit: &crate::pytest::SessionExit,
+) -> Result<()> {
+    let batch = key.batch_id.as_str();
+    let attempt = key.attempt_id.as_str();
+    let bound: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_parts p JOIN attempts a ON a.attempt_id=p.attempt WHERE p.attempt=? AND p.batch_id=? AND a.test_id=?)", params![attempt,batch,key.test_id.as_str()], |row| row.get(0))?;
+    if !bound {
+        return Err(Error::Conflict("pytest exit outside assigned batch".into()));
+    }
+    if let Some((code, reason)) = tx
+        .query_row(
+            "SELECT code,reason FROM batch_pytest_exits WHERE batch_id=? AND attempt=?",
+            params![batch, attempt],
+            |r| Ok((r.get::<_, i32>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()?
+        && (code != exit.code || reason != exit.reason)
+    {
+        return Err(Error::Conflict("conflicting replay of pytest exit".into()));
+    }
+    if tx.execute(
+        "UPDATE batches SET open=0 WHERE batch_id=? AND open=1",
+        [batch],
+    )? == 1
+    {
+        tx.execute("INSERT INTO batch_terminal VALUES(?,4)", [batch])?;
+        tx.execute(
+            "INSERT INTO batch_pytest_exits VALUES(?,?,?,?)",
+            params![batch, attempt, exit.code, exit.reason],
+        )?;
+        // Single-test sessions without a boundary journal can already be running.
+        // Keep those reservations until their runner reports what happened.
+        tx.execute("INSERT OR IGNORE INTO batch_omissions
+            SELECT m.batch_id,m.selector,?2 FROM batch_members m
+            LEFT JOIN reservations r ON r.batch_id=m.batch_id AND r.selector=m.selector
+            WHERE m.batch_id=?1 AND (r.attempt_id IS NULL OR (
+                NOT EXISTS(SELECT 1 FROM permitted_tests WHERE attempt=r.attempt_id)
+                AND NOT EXISTS(SELECT 1 FROM results WHERE attempt_id=r.attempt_id)
+                AND (EXISTS(SELECT 1 FROM batch_failfast WHERE batch_id=?1 AND maximum>0)
+                     OR EXISTS(SELECT 1 FROM runner_parts a JOIN runner_parts b
+                                ON b.batch_id=a.batch_id AND b.unit_no=a.unit_no AND b.leader=a.leader
+                                WHERE a.attempt=r.attempt_id AND b.attempt<>a.attempt))))",
+            params![batch, SESSION_EXIT])?;
+        tx.execute("UPDATE prepared_units SET state='not_run',reason=?2
+            WHERE batch_id=?1 AND (state='ready' OR (state='dispatching' AND NOT EXISTS(SELECT 1 FROM runner_parts p WHERE p.batch_id=?1 AND p.unit_no=prepared_units.unit_no)))",params![batch, SESSION_EXIT])?;
+        batch::rerank(tx)?;
+    }
+    Ok(())
+}
 impl Store {
+    pub fn observe_interrupted_test(
+        &self,
+        finish: &crate::domain::Finish,
+        start: &Start,
+        exit: crate::pytest::SessionExit,
+    ) -> Result<()> {
+        finish.validate_for(start)?;
+        let key = finish.key.clone();
+        let raw = serde_json::to_string(finish)?;
+        self.write(move |db| {
+            let tx = db.transaction()?;
+            if tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM results WHERE attempt_id=? AND delivery<>?)",
+                params![key.attempt_id.as_str(), raw],
+                |r| r.get::<_, bool>(0),
+            )? {
+                return Err(Error::Conflict(
+                    "different content for completed attempt".into(),
+                ));
+            }
+            record_pytest_exit(&tx, &key, &exit)?;
+            tx.commit()?;
+            Ok(())
+        })?;
+        self.wake_waiters();
+        Ok(())
+    }
     pub fn boundary(&self, leader: AttemptId, event: Event) -> Result<Decision> {
-        self.write(move|db|{
+        let session_ended = matches!(event.notice, Notice::SessionExit { .. });
+        let decision = self.write(move|db|{
             let tx=db.transaction()?;
             let id=event.key.batch_id.as_str();
             let raw=serde_json::to_string(&event)?;
@@ -130,6 +213,10 @@ impl Store {
             }
             let mut deferred=false;
             let allow=match event.notice {
+                Notice::SessionExit{code, reason,..} => {
+                    record_pytest_exit(&tx,&event.key,&crate::pytest::SessionExit{code,reason})?;
+                    true
+                }
                 Notice::BeforeTeardown{..}=>!stopped(&tx,id)?,
                 Notice::Start{..}=>{
                     let stopped=stopped(&tx,id)?;
@@ -145,7 +232,11 @@ impl Store {
             };
             tx.execute("INSERT INTO boundary_decisions VALUES(?,?,?,?)",params![leader.as_str(),event.number,raw,allow])?;
             tx.commit()?;Ok(Decision::BoundaryDecision{number:event.number,allow,deferred})
-        })
+        })?;
+        if session_ended {
+            self.wake_waiters();
+        }
+        Ok(decision)
     }
     pub fn confirm_omission(&self, omission: Omission) -> Result<Ack> {
         let start = self.attempt(&omission.key.attempt_id)?.start;
@@ -167,11 +258,35 @@ impl Store {
                 .selector
                 .as_deref()
                 .ok_or_else(|| Error::Conflict("missing bound selector".into()))?;
+            if let Some(exit) = &omission.session_exit {
+                if omission.reason != SESSION_EXIT {
+                    return Err(Error::Conflict(
+                        "inconsistent pytest omission reason".into(),
+                    ));
+                }
+                record_pytest_exit(&tx, &omission.key, exit)?;
+            }
             match omission.reason.as_str() {
-                REASON if stopped(&tx, id)? => {
+                REASON | SESSION_EXIT if stopped(&tx, id)? => {
+                    let explicit: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM batch_pytest_exits WHERE batch_id=?)",
+                        [id],
+                        |r| r.get(0),
+                    )?;
+                    if omission.reason == SESSION_EXIT
+                        && !explicit
+                        && omission.session_exit.is_none()
+                    {
+                        return Err(Error::Conflict("unconfirmed pytest exit".into()));
+                    }
+                    let reason = if explicit {
+                        SESSION_EXIT
+                    } else {
+                        &omission.reason
+                    };
                     let count = tx.execute(
                         "INSERT OR IGNORE INTO batch_omissions VALUES(?,?,?)",
-                        params![id, selector, REASON],
+                        params![id, selector, reason],
                     )?;
                     batch::complete_count(&tx, id, count)?;
                 }

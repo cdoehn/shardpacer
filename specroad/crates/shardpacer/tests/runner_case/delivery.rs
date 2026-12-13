@@ -89,3 +89,315 @@ fn second_client_recovers_durable_binary_artifact_and_detects_same_length_corrup
         1
     );
 }
+
+#[test]
+fn explicit_pytest_exit_preserves_results_and_stops_the_whole_batch() {
+    let python =
+        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    for (grouped, original) in [(true, 0), (false, 0), (true, 7)] {
+        let f = Fixture::new(1);
+        f.add();
+        let repo = f.root.join("application");
+        fs::create_dir(&repo).unwrap();
+        fs::write(repo.join("test_exit.py"), format!(
+            "import pytest, sys\ndef test_first(): pass\ndef test_stop():\n    print('before stdout')\n    print('before stderr', file=sys.stderr)\n    pytest.exit('requested stop', returncode={original})\ndef test_unstarted(): assert False\n"
+        )).unwrap();
+        let direct = Command::new(&python)
+            .current_dir(&repo)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .args(["-m", "pytest", "-q", "-p", "no:cacheprovider"])
+            .output()
+            .unwrap();
+        assert_eq!(direct.status.code(), Some(original));
+        let mut submit = command(&f, &repo, &python, &["batch", "submit"]);
+        submit.arg("--all");
+        if grouped {
+            submit.arg("--single-session");
+        }
+        let id = checked(submit.output().unwrap()).trim().to_owned();
+        await_value(&f, "SELECT count(*) FROM batch_terminal", 1);
+        assert_eq!(cli(&f, &["batch", "wait", &id]).status.code(), Some(4));
+        await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active=1", 0);
+        for restart in [false, true] {
+            if restart {
+                f.stop_controller();
+                f.start_controller();
+            }
+            assert_eq!(cli(&f, &["batch", "wait", &id]).status.code(), Some(4));
+            let show: Value =
+                serde_json::from_str(&checked(cli(&f, &["--json", "batch", "show", &id]))).unwrap();
+            assert_eq!(
+                show["pytest_exit"],
+                serde_json::json!({"code":original,"reason":"requested stop"})
+            );
+            let tests: Value =
+                serde_json::from_str(&checked(cli(&f, &["--json", "batch", "tests", &id])))
+                    .unwrap();
+            let rows = tests["tests"].as_array().unwrap();
+            assert_eq!(rows.len(), 3);
+            assert_eq!(rows[0]["status"], "passed");
+            assert_eq!(rows[1]["status"], "aborted");
+            assert_eq!(rows[2]["status"], "not_run");
+            assert_eq!(rows[2]["reason"], "pytest_exit");
+            assert!(rows[2].get("attempt_id").is_none());
+            let attempt = rows[1]["attempt_id"].as_str().unwrap();
+            let db = database(&f);
+            let record: String = db
+                .query_row(
+                    "SELECT delivery FROM results WHERE attempt_id=?",
+                    [attempt],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let result: Value = serde_json::from_str(&record).unwrap();
+            assert_eq!(result["runtime"]["quality"], "incomplete/censored");
+            assert_eq!(
+                result["adapter_report"]["session_exit"],
+                show["pytest_exit"]
+            );
+            assert_eq!(result["phase"], "execution");
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM winners", [], |row| row
+                    .get::<_, usize>(0))
+                    .unwrap(),
+                1
+            );
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM timings", [], |row| row
+                    .get::<_, usize>(0))
+                    .unwrap(),
+                2
+            );
+            let files: Value = serde_json::from_str(&checked(cli(
+                &f,
+                &["--json", "attempt", "artifacts", attempt],
+            )))
+            .unwrap();
+            for name in ["stdout", "stderr"] {
+                let file = &files["artifacts"][name];
+                let out = f.root.join(format!("received-{restart}-{name}"));
+                checked(cli(
+                    &f,
+                    &[
+                        "artifact",
+                        "get",
+                        file["sha256"].as_str().unwrap(),
+                        "--output",
+                        out.to_str().unwrap(),
+                    ],
+                ));
+                let bytes = fs::read(out).unwrap();
+                assert_eq!(shardpacer::domain::digest(&bytes), file["sha256"]);
+                assert!(
+                    String::from_utf8_lossy(&bytes).contains(&format!("before {name}")),
+                    "missing {name} from interrupted test in grouped={grouped}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_pytest_exit_at_a_test_boundary_only_aborts_outstanding_work() {
+    let python =
+        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    for (before_first, selected, batch_code, results) in
+        [(true, 2, 4, 0), (false, 2, 4, 1), (false, 1, 0, 1)]
+    {
+        let f = Fixture::new(1);
+        f.add();
+        let repo = f.root.join("application");
+        fs::create_dir(&repo).unwrap();
+        let hook = if before_first {
+            "def pytest_runtestloop(session):\n    if not session.config.option.collectonly: pytest.exit('before start')\n"
+        } else {
+            "def pytest_runtest_logfinish(nodeid, location): pytest.exit('after result',returncode=0)\n"
+        };
+        fs::write(repo.join("conftest.py"), format!("import pytest\n{hook}")).unwrap();
+        fs::write(
+            repo.join("test_x.py"),
+            if selected == 2 {
+                "def test_a(): pass\ndef test_b(): pass\n"
+            } else {
+                "def test_a(): pass\n"
+            },
+        )
+        .unwrap();
+        let mut submit = command(&f, &repo, &python, &["batch", "submit"]);
+        submit.arg("--all");
+        if before_first {
+            submit.arg("--single-session");
+        }
+        let id = checked(submit.output().unwrap()).trim().to_owned();
+        await_value(&f, "SELECT count(*) FROM batch_terminal", 1);
+        assert_eq!(
+            cli(&f, &["batch", "wait", &id]).status.code(),
+            Some(batch_code)
+        );
+        await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active=1", 0);
+        let tests: Value =
+            serde_json::from_str(&checked(cli(&f, &["--json", "batch", "tests", &id]))).unwrap();
+        let rows = tests["tests"].as_array().unwrap();
+        assert_eq!(rows.len(), selected);
+        for (index, row) in rows.iter().enumerate() {
+            if index < results {
+                assert_eq!(row["status"], "passed");
+            } else {
+                assert_eq!(row["status"], "not_run");
+                assert!(row.get("attempt_id").is_none());
+            }
+        }
+        let show: Value =
+            serde_json::from_str(&checked(cli(&f, &["--json", "batch", "show", &id]))).unwrap();
+        if before_first {
+            assert_eq!(
+                show["pytest_exit"],
+                serde_json::json!({"code":2,"reason":"before start"})
+            );
+        } else if batch_code == 4 {
+            assert_eq!(show["pytest_exit"]["reason"], "after result");
+        } else {
+            assert!(show.get("pytest_exit").is_none());
+        }
+        await_value(&f, "SELECT count(*) FROM timings", results as i64);
+    }
+}
+
+#[test]
+fn explicit_pytest_exit_survives_lost_ack_and_accepts_a_late_parallel_result() {
+    use std::{io::Write, net::TcpListener};
+    let f = Fixture::new(2);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    let gate = TcpListener::bind("127.0.0.1:0").unwrap();
+    gate.set_nonblocking(true).unwrap();
+    let port = gate.local_addr().unwrap().port();
+    fs::write(
+        repo.join("test_events.py"),
+        format!(
+            r#"import pytest, socket
+def wait(label):
+    with socket.create_connection(('127.0.0.1',{port}),timeout=45) as sock:
+        sock.sendall((label+'\n').encode()); assert sock.recv(1)==b'1'
+def test_a():
+    wait('exit')
+    pytest.exit('operator hook',returncode=0)
+def test_b(): wait('running')
+def test_c(): assert False, 'should remain unstarted'
+"#
+        ),
+    )
+    .unwrap();
+    let runner = rusqlite::Connection::open(f.root.join("runner/runner.sqlite3")).unwrap();
+    runner.execute_batch("CREATE TRIGGER withhold_ack BEFORE UPDATE OF ack ON jobs WHEN json_extract(NEW.result,'$.outcome')='aborted' BEGIN SELECT RAISE(ABORT,'withheld ACK'); END;").unwrap();
+    let python =
+        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    let id = checked(
+        command(&f, &repo, &python, &["batch", "submit"])
+            .arg("--all")
+            .output()
+            .unwrap(),
+    )
+    .trim()
+    .to_owned();
+    let mut peers = std::collections::BTreeMap::from([
+        super::failfast::signal(&gate),
+        super::failfast::signal(&gate),
+    ]);
+    peers.remove("exit").unwrap().write_all(b"1").unwrap();
+    await_value(
+        &f,
+        "SELECT count(*) FROM batch_terminal WHERE exit_code=4",
+        1,
+    );
+    await_value(&f, "SELECT count(*) FROM results", 1);
+    assert_eq!(cli(&f, &["batch", "wait", &id]).status.code(), Some(4));
+    let before: String = database(&f)
+        .query_row("SELECT binding FROM results", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        runner
+            .query_row(
+                "SELECT count(*) FROM jobs WHERE result IS NOT NULL AND ack IS NULL",
+                [],
+                |row| row.get::<_, usize>(0)
+            )
+            .unwrap(),
+        1
+    );
+    f.stop_controller();
+    runner.execute_batch("DROP TRIGGER withhold_ack").unwrap();
+    f.start_controller();
+    assert_eq!(cli(&f, &["batch", "wait", &id]).status.code(), Some(4));
+    peers.remove("running").unwrap().write_all(b"1").unwrap();
+    await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active=1", 0);
+    await_value(&f, "SELECT count(*) FROM results", 2);
+    let after: String = database(&f)
+        .query_row(
+            "SELECT binding FROM results WHERE json_extract(delivery,'$.outcome')='aborted'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(before, after);
+    let tests: Value =
+        serde_json::from_str(&checked(cli(&f, &["--json", "batch", "tests", &id]))).unwrap();
+    let rows = tests["tests"].as_array().unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| r["status"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["aborted", "passed", "not_run"]
+    );
+    assert!(rows[2].get("attempt_id").is_none());
+    assert_eq!(
+        runner
+            .query_row(
+                "SELECT count(*) FROM jobs WHERE ack IS NOT NULL AND phase='released'",
+                [],
+                |row| row.get::<_, usize>(0)
+            )
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
+fn explicit_pytest_exit_reaches_wait_while_an_earlier_result_is_blocked() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("test_block.py"),"import pytest\ndef test_a(): pass\ndef test_b(): pytest.exit('stop before upload',returncode=0)\ndef test_c(): assert False\n").unwrap();
+    let db = database(&f);
+    db.execute_batch("CREATE TRIGGER withhold_result BEFORE INSERT ON results WHEN json_extract(NEW.delivery,'$.outcome')='passed' BEGIN SELECT RAISE(ABORT,'transfer blocked'); END;").unwrap();
+    let python =
+        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    let id = checked(
+        command(&f, &repo, &python, &["batch", "submit"])
+            .args(["--all", "--single-session"])
+            .output()
+            .unwrap(),
+    )
+    .trim()
+    .to_owned();
+    await_value(
+        &f,
+        "SELECT count(*) FROM batch_terminal WHERE exit_code=4",
+        1,
+    );
+    assert_eq!(cli(&f, &["batch", "wait", &id]).status.code(), Some(4));
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM results", [], |row| row
+            .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+    f.stop_controller();
+    db.execute_batch("DROP TRIGGER withhold_result").unwrap();
+    f.start_controller();
+    await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active=1", 0);
+    await_value(&f, "SELECT count(*) FROM results", 2);
+    assert_eq!(cli(&f, &["batch", "wait", &id]).status.code(), Some(4));
+}

@@ -126,7 +126,7 @@ fn failure_limit_controls_the_batch_and_records_only_executed_tests() {
         );
     }
 }
-fn signal(listener: &TcpListener) -> (String, TcpStream) {
+pub(super) fn signal(listener: &TcpListener) -> (String, TcpStream) {
     let until = Instant::now() + Duration::from_secs(30);
     let mut socket = loop {
         match listener.accept() {

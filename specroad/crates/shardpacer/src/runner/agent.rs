@@ -513,7 +513,9 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         let session = crate::pytest::read_events(&dir.join("pytest-events.jsonl"))?;
         for member in &grants {
             if aborted.is_none()
-                && (session.deferred || (session.stopped_at_limit && session.code == Some(1)))
+                && (session.explicit_exit.is_some()
+                    || session.deferred
+                    || (session.stopped_at_limit && session.code == Some(1)))
                 && member
                     .selector
                     .as_ref()
@@ -521,7 +523,10 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             {
                 let proof = crate::failfast::Omission {
                     key: member.key.clone(),
-                    reason: if session.deferred {
+                    session_exit: session.explicit_exit.clone(),
+                    reason: if session.explicit_exit.is_some() {
+                        crate::failfast::SESSION_EXIT
+                    } else if session.deferred {
                         crate::failfast::DEFERRED
                     } else {
                         crate::failfast::REASON
@@ -555,24 +560,56 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
                             lower_bound_nanos: nanos,
                         },
                     )
-                } else if matches!(status.code(), Some(0 | 1)) {
-                    let (report, outcome, intervals, measured) = session.for_grant(member)?;
-                    if grants.len() > 1 {
+                } else if session.explicit_exit.is_some() || matches!(status.code(), Some(0 | 1)) {
+                    let (mut report, outcome, intervals, measured) = session.for_grant(member)?;
+                    let interrupted = report.session_exit.is_some();
+                    if grants.len() > 1 || interrupted {
                         for name in ["stdout", "stderr"] {
-                            let mut file = File::create(private.join(name))?;
-                            let mut seen = std::collections::BTreeSet::new();
-                            for (label, data) in report.reports.iter().flat_map(|r| &r.sections) {
-                                if label.starts_with(&format!("Captured {name} "))
-                                    && seen.insert(label)
+                            let mut file = OpenOptions::new()
+                                .create(true)
+                                .write(true)
+                                .append(grants.len() == 1)
+                                .truncate(grants.len() > 1)
+                                .open(private.join(name))?;
+                            if interrupted
+                                && let Some(sections) =
+                                    session.interrupted_output.get(&report.nodeid)
+                            {
+                                for (_, kind, data) in sections {
+                                    if kind == name {
+                                        file.write_all(data.as_bytes())?;
+                                    }
+                                }
+                            } else if grants.len() > 1 {
+                                let mut seen = std::collections::BTreeSet::new();
+                                for (label, data) in report.reports.iter().flat_map(|r| &r.sections)
                                 {
-                                    file.write_all(data.as_bytes())?;
+                                    if label.starts_with(&format!("Captured {name} "))
+                                        && seen.insert(label)
+                                    {
+                                        file.write_all(data.as_bytes())?;
+                                    }
                                 }
                             }
                         }
                     }
                     phases = intervals;
+                    let (reason, runtime) = match &report.session_exit {
+                        Some(exit) => (
+                            Some(format!("pytest.exit: {}", exit.reason)),
+                            Runtime::Incomplete {
+                                lower_bound_nanos: measured,
+                            },
+                        ),
+                        None => (None, Runtime::Measured { nanos: measured }),
+                    };
+                    // A repository hook may exit after reporting the last item in this unit.
+                    // Deliver that report first, so a fully completed batch keeps its regular code.
+                    if grants.last().is_some_and(|last| last.key == member.key) {
+                        report.session_exit = session.explicit_exit.clone();
+                    }
                     adapter_report = Some(serde_json::to_value(report)?);
-                    (outcome, None, Runtime::Measured { nanos: measured })
+                    (outcome, reason, runtime)
                 } else {
                     (
                         Outcome::InfrastructureError,
