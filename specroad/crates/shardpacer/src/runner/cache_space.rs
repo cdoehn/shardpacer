@@ -152,7 +152,7 @@ pub(super) fn demand<'a>(
     Ok(f)
 }
 
-fn inventory(cache: &Path) -> Result<Inventory> {
+fn inventory(cache: &Path, purge_stale: bool) -> Result<Inventory> {
     let mut order = Vec::new();
     let mut references = BTreeMap::new();
     for entry in entries(&cache.join("demands"))? {
@@ -168,6 +168,9 @@ fn inventory(cache: &Path) -> Result<Inventory> {
                 Err(e) => return Err(e.into()),
             };
             if exclusive(&f)? {
+                if !purge_stale {
+                    continue;
+                }
                 match fs::remove_file(entry.path()) {
                     Ok(()) => (),
                     Err(e) if e.kind() == ErrorKind::NotFound => (),
@@ -297,7 +300,7 @@ pub(super) fn reclaim_with(
     let Inventory {
         ordered: order,
         references: mut refs,
-    } = inventory(&cache)?;
+    } = inventory(&cache, true)?;
     for (last_used, victim) in order {
         if free >= needed {
             break;
@@ -356,4 +359,153 @@ pub(super) fn require_for_transfer(root: &Path, needed: u64) -> Result<()> {
         return Err(Error::Conflict("disk_reserve".into()));
     }
     Ok(())
+}
+
+/// Freeze actual managed entries; filesystem tokens prevent a later reuse of the same name being removed.
+pub(super) fn clean_inventory(
+    root: &Path,
+    db: &Connection,
+    s: &crate::clean::Scope,
+    candidates: &mut crate::clean::Items,
+) -> Result<usize> {
+    use crate::clean::{FileItem, Kind, matches_time, stamp};
+    let cache = root.join("code-cache");
+    let known = std::mem::take(&mut candidates.snapshots);
+    let mut protected = 0;
+    for (_, victim) in inventory(&cache, false)?.ordered {
+        match victim {
+            Victim::Snapshot(id) => {
+                if !known.iter().any(|e| e.id == id.as_str()) && s.kind != Kind::Reset {
+                    continue;
+                }
+                let dir = cache.join("snapshots").join(id.as_str());
+                let meta = fs::symlink_metadata(&dir)?;
+                if !matches_time(&meta, s.before_ms) {
+                    continue;
+                }
+                let snapshot = crate::snapshot::Snapshot::load(&cache.join("snapshots"), &id)?;
+                if s.source
+                    .as_ref()
+                    .is_some_and(|src| src != &snapshot.manifest.source)
+                {
+                    continue;
+                }
+                protected += usize::from(snapshot_busy(db, id.as_str())?);
+                candidates.snapshots.push(FileItem {
+                    id: id.as_str().into(),
+                    token: stamp(&meta),
+                });
+            }
+            Victim::Object(path) if s.source.is_none() => {
+                let meta = fs::symlink_metadata(&path)?;
+                if !matches_time(&meta, s.before_ms) {
+                    continue;
+                }
+                let id = path
+                    .strip_prefix(&cache)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                candidates.objects.push(FileItem {
+                    id,
+                    token: stamp(&meta),
+                });
+            }
+            _ => (),
+        }
+    }
+    Ok(protected)
+}
+fn snapshot_busy(db: &Connection, id: &str) -> Result<bool> {
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM cache_reservations WHERE snapshot=?1)
+        OR EXISTS(SELECT 1 FROM jobs WHERE phase!='released' AND leader IS NULL AND json_extract(grant,'$.snapshot_id')=?1)",[id],|r|r.get(0))?)
+}
+pub(super) fn clean_frozen(
+    root: &Path,
+    db: &Connection,
+    items: &crate::clean::Items,
+) -> Result<crate::clean::Counts> {
+    let cache = root.join("code-cache");
+    let mut n = crate::clean::Counts::default();
+    if items.snapshots.is_empty() && items.objects.is_empty() {
+        return Ok(n);
+    }
+    let gate = lock_file(&cache.join("transfers.lock"))?;
+    if !exclusive(&gate)? {
+        n.protected = items.snapshots.len() + items.objects.len();
+        return Ok(n);
+    }
+    let mut refs = inventory(&cache, true)?.references;
+    for item in &items.snapshots {
+        if !is_digest(&item.id) {
+            return Err(Error::Invalid("invalid cleanup snapshot".into()));
+        }
+        let id: SnapshotId = item.id.clone().try_into()?;
+        let dir = cache.join("snapshots").join(&item.id);
+        let lock = pin_file(&cache, &id)?;
+        let meta = match fs::symlink_metadata(&dir) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                n.removed += 1;
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if !meta.is_dir()
+            || !exclusive(&lock)?
+            || crate::clean::stamp(&meta) != item.token
+            || snapshot_busy(db, &item.id)?
+        {
+            n.protected += 1;
+            continue;
+        }
+        let hashes = source_cache::contents(&dir, &id)?;
+        let retired = cache.join("retired");
+        crate::service::create_state(&retired)?;
+        let trash = retired.join(&item.id);
+        if trash.exists() {
+            fs::remove_dir_all(&trash)?;
+        }
+        fs::rename(&dir, &trash)?;
+        File::open(dir.parent().unwrap())?.sync_all()?;
+        File::open(&retired)?.sync_all()?;
+        fs::remove_dir_all(&trash)?;
+        File::open(&retired)?.sync_all()?;
+        for hash in hashes {
+            let count = refs
+                .get_mut(&hash)
+                .ok_or_else(|| Error::Conflict("snapshot inventory changed".into()))?;
+            *count -= 1;
+            if *count == 0 {
+                for kind in ["objects", "executables"] {
+                    unlink_unshared(&cache.join(kind).join(&hash))?;
+                }
+            }
+        }
+        record_eviction(db)?;
+        n.removed += 1;
+    }
+    for obj in &items.objects {
+        let (kind, hash) = obj
+            .id
+            .split_once('/')
+            .ok_or_else(|| Error::Invalid("invalid cache object".into()))?;
+        if !matches!(kind, "objects" | "executables") || !is_digest(hash) {
+            return Err(Error::Invalid("invalid cache object".into()));
+        }
+        let path = cache.join(kind).join(hash);
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => n.removed += 1,
+            Ok(meta)
+                if crate::clean::stamp(&meta) == obj.token
+                    && refs.get(hash).copied().unwrap_or(0) == 0
+                    && unlink_unshared(&path)? =>
+            {
+                n.removed += 1
+            }
+            Ok(_) => n.protected += 1,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(n)
 }

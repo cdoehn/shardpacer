@@ -175,6 +175,9 @@ impl Engine {
             .map_err(|_| Error::Conflict("scheduler already registered".into()))?;
         Ok(engine)
     }
+    pub(crate) fn invalidate_cleaned_sources(&self) {
+        self.sources.lock().unwrap().clear();
+    }
     fn cached_source(&self, id: &SnapshotId) -> Option<Arc<VerifiedSource>> {
         let mut recent = self.sources.lock().unwrap();
         let pos = recent.iter().position(|v| &v.snapshot.id == id)?;

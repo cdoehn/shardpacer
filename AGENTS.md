@@ -84,6 +84,15 @@ Im privaten `serie.json` stehen die Git-Basis `base`, die mit `specroad version 
 
 Treffen mehrere Gründe auf demselben Stand zusammen, genügt eine vollständige Prüfung. Ein grüner Zwischenstand ersetzt die Prüfung eines späteren Serienendes nicht. Der Vollnachweis umfasst den vollständigen JSON-Bericht, den SpecRoad-Build sowie Git-Commit und Baum. Der Worker prüft Exitcode, Vollständigkeit, Diagnosen und die erwartete Artefaktzahl. Nach einem grünen Serienende pusht er alle lokalen Seriencommits gemeinsam. Hat sich das Remote-Ziel zwischenzeitlich verändert, hält er vor dem Push an.
 
+### Automatische Veröffentlichung von ShardPacer V1
+
+Der Auftraggeber hat die Veröffentlichung im privaten GitHub-Repository `cdoehn/shardpacer` unter **`v1.0.0`** und die anschließende Fortsetzung freigegeben. Die Sichtbarkeit des Repositorys bleibt unverändert.
+
+1. Richte in 15.W die Version `1.0.0` für Pakete, CLI und Release-Dateien ein. Implementiere den GitHub-Actions-Worker und den automatischen Aufruf aus der Entwicklungsschleife. Prüfe in 15.R und 15.C die Freigabe und den Wiederanlauf an isolierten Test-Tags. Halte den Produkt-Tag für den geprüften V1-Stand frei.
+2. Schließe die Serie mit 15.C und dem Prüfgrund `release` ab. Verwende nach dem erfolgreichen Push genau den vollständig geprüften Commit auf `origin/dev`. Vergleiche Commit, Baum und Vollnachweis. Lege nur bei Übereinstimmung den Tag `v1.0.0` an. Prüfe bei Wiederaufnahme das aufgelöste Tag-Ziel. Ein abweichendes Ziel sperrt die Veröffentlichung. Verschiebe oder lösche den Tag niemals automatisch.
+3. Der Worker hält das Release bis zur Produktabnahme als Entwurf. Prüfe die Originaldateien des getaggten Linux-Builds gemäß SP-V-01 und SP-19. Verlange 45 abgeschlossene Teilschritte, 170 umgesetzte V1-Anforderungen, alle 116 bestandenen V1-Abnahmen und den dazugehörigen vollständigen SpecRoad-Bericht mit Exitcode 0 und `result.ready=true`. Prüfe außerdem die Binärdateien, Prüfsummen, Lizenzunterlagen und gegebenenfalls erforderlichen Quellen. Veröffentliche bei Erfolg automatisch.
+4. Kontrolliere das veröffentlichte GitHub-Release am richtigen Tag und die heruntergeladenen Anhänge. Verwende ein bereits veröffentlichtes, vollständig passendes Release bei Wiederaufnahme unverändert weiter. Behandle Fehler nach Abschnitt 2. Nach bestätigter Veröffentlichung setze die Entwicklung ohne erneute Rückfrage mit 16.W (Rust in V2) und danach in Planreihenfolge fort.
+
 ## 6. Nach Fehler oder Unterbrechung fortsetzen
 
 Beim ersten fehlgeschlagenen Pflichtlauf hält der Worker an. Bereits grüne lokale Commits bleiben erhalten. Ein ausstehender oder fehlgeschlagener Vollnachweis am Serienende sperrt den Push der gesamten Serie. Das Protokoll nennt Schritt, Baum, Befehl, Fehler und zugehörigen Prüfbericht. Ein Spezifikationsfehler geht gemäß Abschnitt 2 zur Reparatur in den verursachenden Teilschritt zurück.

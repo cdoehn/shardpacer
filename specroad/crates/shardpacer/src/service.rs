@@ -26,6 +26,8 @@ pub struct Service {
     closing: AtomicBool,
     stops: Mutex<Vec<UnixStream>>,
     policy_changes: Mutex<()>,
+    clean: crate::clean::Worker,
+    restart: AtomicBool,
 }
 impl Service {
     fn connection(&self, mut output: UnixStream) -> Result<()> {
@@ -45,6 +47,40 @@ impl Service {
                     continue;
                 }
             };
+            let mutation = !matches!(
+                req,
+                Request::Status
+                    | Request::Stop
+                    | Request::Clean { .. }
+                    | Request::CleanStatus { .. }
+                    | Request::BatchWait { .. }
+                    | Request::BatchShow { .. }
+                    | Request::BatchList { .. }
+                    | Request::RunnerList
+                    | Request::RunnerShow { .. }
+                    | Request::CalibrationList
+                    | Request::CalibrationShow { .. }
+                    | Request::Config { value: None, .. }
+                    | Request::RunnerConfig { value: None, .. }
+                    | Request::QueueFocus
+                    | Request::BatchAttempts { .. }
+                    | Request::BatchResults { .. }
+                    | Request::BatchTests { .. }
+                    | Request::Eligibility { .. }
+                    | Request::TimingList { .. }
+                    | Request::AttemptShow { .. }
+                    | Request::AttemptArtifacts { .. }
+                    | Request::AttemptLogs { .. }
+                    | Request::ArtifactGet { .. }
+            );
+            let _admission = mutation.then(|| self.clean.gate.read().unwrap());
+            if mutation && self.clean.resetting.load(Ordering::Acquire) {
+                protocol::write(
+                    &mut output,
+                    &Reply::from(Error::Conflict("reset in progress".into())),
+                )?;
+                return Ok(());
+            }
             let received = self.clock.now();
             match req {
                 Request::BatchBegin(header) if upload.is_none() => {
@@ -107,8 +143,8 @@ impl Service {
                     let r = {
                         let _transfer = self.store.transfers.acquire();
                         self.store
-                            .objects()
-                            .receive(&obj, &mut reader)
+                            .allow_blob(&obj.sha256)
+                            .and_then(|_| self.store.objects().receive(&obj, &mut reader))
                             .map(|()| Reply::ArtifactStored(obj))
                     };
                     protocol::write(&mut output, &r.unwrap_or_else(Reply::from))?;
@@ -157,6 +193,12 @@ impl Service {
     }
     fn handle(&self, request: Request, received: crate::clock::Stamp) -> Result<Reply> {
         match request {
+            Request::Clean {
+                scope,
+                apply,
+                request_id,
+            } => Ok(Reply::Cleanup(self.clean.order(scope, apply, request_id)?)),
+            Request::CleanStatus { id } => Ok(Reply::Cleanup(self.store.clean_status(&id)?)),
             Request::Inquire(q) => self.engine.inquire(q, received),
             Request::Status => Ok(Reply::Status { running: true }),
             Request::Config { key, value } => {
@@ -271,6 +313,31 @@ impl Service {
             Request::RunnerReconcile { attempt_id } => Ok(Reply::RunnerAttempt {
                 response: self.runners.reconcile(&attempt_id)?,
             }),
+            Request::BatchList { source } => Ok(Reply::BatchList {
+                batches: self.store.list_batches(source.as_deref())?,
+            }),
+            Request::BatchCancel { batch_id } => {
+                let exit_code = self.store.cancel_batch(batch_id.clone())?;
+                self.engine.inventory_changed();
+                Ok(Reply::BatchFinished {
+                    batch_id,
+                    exit_code,
+                })
+            }
+            Request::BatchResults { batch_id, test } => Ok(Reply::Results {
+                results: self.store.logical_results(&batch_id, test.as_deref())?,
+                batch_id,
+            }),
+            Request::AttemptLogs { attempt_id } => self.store.attempt_logs(&attempt_id),
+            Request::RunnerConfig { host, key, value } => {
+                let values = self
+                    .runners
+                    .settings(&host, key.as_deref(), value.as_deref())?;
+                if value.is_some() {
+                    self.engine.inventory_changed();
+                }
+                Ok(Reply::Settings { values })
+            }
             Request::BatchAttempts { batch_id, test } => Ok(Reply::Attempts {
                 attempts: self.store.batch_attempts(&batch_id, test.as_deref())?,
                 batch_id,
@@ -342,6 +409,21 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
             "service is already active or cannot lock state: {e}"
         ))
     })?;
+    let mut launch = Some(ready);
+    loop {
+        if !serve_generation(state, socket, || match launch.take() {
+            Some(f) => f(),
+            None => Ok(()),
+        })? {
+            return Ok(());
+        }
+    }
+}
+fn serve_generation(
+    state: &Path,
+    socket: &Path,
+    ready: impl FnOnce() -> Result<()>,
+) -> Result<bool> {
     let store = Store::open(state)?;
     let runners = std::sync::Arc::new(crate::runner::transport::Runners::new(
         state,
@@ -349,7 +431,10 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
     )?);
     let engine = crate::flow::Engine::new(state, store.clone(), runners.clone(), Clock::linux()?)?;
     let status = crate::monitor::Server::start(socket, store.clone(), engine.clone())?;
+    let clean = crate::clean::Worker::new(state, store.clone(), engine.clone())?;
     let service = Service {
+        clean,
+        restart: AtomicBool::new(false),
         engine: engine.clone(),
         runners,
         store,
@@ -382,6 +467,13 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
         scope.spawn(move || engine.run());
         let sidecars = service.runners.clone();
         scope.spawn(move || sidecars.deliver_optional());
+        scope.spawn(|| {
+            service.clean.run(|| {
+                service.restart.store(true, Ordering::Release);
+                service.closing.store(true, Ordering::Release);
+                let _ = UnixStream::connect(&service.socket);
+            })
+        });
         for (i, s) in listener.incoming().enumerate() {
             let stream = s?;
             if service.closing.load(Ordering::Acquire) {
@@ -404,6 +496,7 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
         }
         service.engine.stop();
         service.runners.stop_optional();
+        service.clean.stop();
         for stream in clients.lock().unwrap().values() {
             let _ = stream.shutdown(Shutdown::Read);
         }
@@ -413,12 +506,12 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
     drop(listener);
     fs::remove_file(socket)?;
     let replies = service.stops.lock().unwrap().drain(..).collect::<Vec<_>>();
+    let restart = service.restart.load(Ordering::Acquire) && replies.is_empty();
     drop(service);
-    drop(lock);
     for mut stream in replies {
         let _ = protocol::write(&mut stream, &Reply::Stopped);
     }
-    run
+    run.map(|_| restart)
 }
 
 pub fn request(socket: &Path, req: &Request) -> Result<Reply> {

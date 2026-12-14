@@ -69,6 +69,19 @@ impl Store {
         })
     }
 
+    pub(crate) fn attempt_logs(&self, id: &AttemptId) -> Result<Reply> {
+        let Reply::Artifacts {
+            key, mut artifacts, ..
+        } = self.attempt_artifacts(id)?
+        else {
+            return Err(Error::Missing("attempt artifacts".into()));
+        };
+        artifacts.retain(|name, _| matches!(name.as_str(), "stdout" | "stderr"));
+        Ok(Reply::Logs {
+            key,
+            logs: artifacts,
+        })
+    }
     pub(crate) fn attempt_artifacts(&self, id: &AttemptId) -> Result<Reply> {
         let mut db = self.read()?;
         let tx = db.transaction()?;

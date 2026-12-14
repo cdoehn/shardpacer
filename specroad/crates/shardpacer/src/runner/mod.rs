@@ -4,6 +4,7 @@ pub mod blocks;
 pub mod boundary;
 pub(crate) mod bytecode;
 mod cache_space;
+mod clean;
 mod control;
 mod discovery;
 mod packets;
@@ -51,6 +52,16 @@ pub struct SourceReservation {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Operation {
+    CleanInventory {
+        scope: crate::clean::Scope,
+        candidates: crate::clean::Items,
+    },
+    CleanLocation {
+        order: String,
+        kind: crate::clean::Kind,
+        items: crate::clean::Items,
+        blocked: Vec<String>,
+    },
     Check,
     Resources,
     ProfilePolicy {
@@ -181,6 +192,14 @@ pub enum Operation {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentReply {
+    CleanInventory {
+        items: crate::clean::Items,
+        protected: usize,
+    },
+    Cleaned {
+        order: String,
+        counts: crate::clean::Counts,
+    },
     Resources(Box<resources::Resources>),
     ProfilePolicySet,
     Boundary {

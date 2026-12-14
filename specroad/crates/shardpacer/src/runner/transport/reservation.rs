@@ -40,13 +40,17 @@ fn forget(store: &Store, tokens: Vec<String>) -> Result<()> {
 }
 
 impl Offer {
-    pub fn new(store: &Store, host: &HostId, id: &SnapshotId) -> Result<Self> {
+    pub fn new(store: &Store, host: &HostId, id: &SnapshotId, source: &str) -> Result<Self> {
         let release = pending(store, host)?;
         let host = host.as_str().to_owned();
         let id = id.as_str().to_owned();
-        let token=store.write(move|db|Ok(db.query_row(
-            "INSERT INTO runner_source_offers(token,host,snapshot,releasing) VALUES(lower(hex(randomblob(16))),?,?,0) RETURNING token",
-            params![host,id],|r|r.get(0))?))?;
+        let source = source.to_owned();
+        let token=store.write(move|db|{
+            let tx=db.transaction()?;
+            let token:String=tx.query_row("INSERT INTO runner_source_offers(token,host,snapshot,releasing) VALUES(lower(hex(randomblob(16))),?,?,0) RETURNING token",params![host,id],|r|r.get(0))?;
+            tx.execute("INSERT INTO clean_snapshot_use VALUES(?,?,?,?) ON CONFLICT(host,snapshot) DO UPDATE SET token=excluded.token",params![host,id,source,token])?;
+            tx.commit()?;Ok(token)
+        })?;
         Ok(Self {
             store: store.clone(),
             message: SourceReservation { token, release },

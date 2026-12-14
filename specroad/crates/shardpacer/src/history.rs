@@ -149,12 +149,12 @@ pub(crate) fn attempts(
                 CASE WHEN l.revoked OR l.draft THEN 0 WHEN e.attempt IS NOT NULL
                     OR json_extract(r.delivery,'$.outcome') IN ('passed','failed') THEN 1 END,
                 json_extract(r.delivery,'$.outcome'),l.origin,w.attempt_id,l.original_remaining_ns,l.copy_ns,
-                l.grant_sent,r.durable,r.binding,t.runtime,json_extract(r.delivery,'$.phases'),NOT k.active
+                l.grant_sent,r.durable,r.binding,coalesce(t.runtime,json_extract(r.delivery,'$.runtime')),json_extract(r.delivery,'$.phases'),NOT k.active
             FROM ledger l LEFT JOIN winners w ON w.batch_id=?1 AND w.test_id=l.test_id
             LEFT JOIN results r ON r.attempt_id=l.attempt_id LEFT JOIN pending_deliveries pending ON pending.attempt_id=l.attempt_id
             LEFT JOIN timings t ON t.attempt_id=l.attempt_id LEFT JOIN execution_starts e ON e.attempt=l.attempt_id
             LEFT JOIN permitted_tests allowed ON allowed.attempt=l.attempt_id LEFT JOIN runner_parts p ON p.attempt=l.attempt_id
-            LEFT JOIN runner_bookings k ON k.attempt=coalesce(p.leader,l.attempt_id) ORDER BY l.draft,l.seq LIMIT ?3");
+            LEFT JOIN runner_bookings k ON k.attempt=coalesce(p.leader,l.attempt_id) WHERE NOT EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=l.attempt_id) ORDER BY l.draft,l.seq LIMIT ?3");
     let mut stmt = tx.prepare_cached(&sql)?;
     let mut rows = stmt.query(params![batch.as_str(), value, limit])?;
     let mut summaries = Vec::new();

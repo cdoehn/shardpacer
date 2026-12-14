@@ -66,6 +66,32 @@ pub enum Request {
         attempt_id: AttemptId,
     },
     Result(Finish),
+    Clean {
+        scope: crate::clean::Scope,
+        apply: bool,
+        request_id: Option<String>,
+    },
+    CleanStatus {
+        id: String,
+    },
+    BatchList {
+        source: Option<String>,
+    },
+    BatchCancel {
+        batch_id: BatchId,
+    },
+    BatchResults {
+        batch_id: BatchId,
+        test: Option<String>,
+    },
+    AttemptLogs {
+        attempt_id: AttemptId,
+    },
+    RunnerConfig {
+        host: HostId,
+        key: Option<String>,
+        value: Option<String>,
+    },
     BatchBegin(crate::batch::Submission),
     BatchChunk {
         #[serde(default)]
@@ -123,6 +149,18 @@ pub enum Request {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
+    Cleanup(crate::clean::Report),
+    BatchList {
+        batches: Vec<crate::inspection::BatchSummary>,
+    },
+    Results {
+        batch_id: BatchId,
+        results: Vec<crate::inspection::TestResult>,
+    },
+    Logs {
+        key: AttemptKey,
+        logs: std::collections::BTreeMap<String, Artifact>,
+    },
     CalibrationStarted {
         calibration_id: String,
     },

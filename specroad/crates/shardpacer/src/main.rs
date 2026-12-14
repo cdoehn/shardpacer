@@ -1,3 +1,5 @@
+mod clean_cli;
+mod help;
 mod submission;
 mod terminal;
 use clap::{Parser, Subcommand};
@@ -10,7 +12,10 @@ use std::process::{Command, ExitCode, Stdio};
 #[derive(Parser)]
 #[command(version, about = "ShardPacer Linux test controller")]
 struct Cli {
-    /// Local controller socket.
+    /// Disable terminal colours, including in help.
+    #[arg(long, global = true)]
+    no_color: bool,
+    /// Local controller socket (also set by SHARDPACER_SERVER).
     #[arg(long, global = true)]
     server: Option<PathBuf>,
     /// Print machine-readable output.
@@ -33,8 +38,16 @@ enum Action {
     },
     /// Follow the running controller in an interactive terminal.
     Monitor,
+    /// Preview or submit scoped maintenance and inspect progress on every location.
+    Clean {
+        #[command(subcommand)]
+        command: clean_cli::Clean,
+    },
     /// Inspect or change the controller's effective settings.
     Config {
+        /// Address a registered runner for host-scoped settings.
+        #[arg(long, global = true)]
+        runner: Option<String>,
         #[command(subcommand)]
         command: Config,
     },
@@ -159,6 +172,7 @@ enum Runner {
         #[arg(long)]
         profile: Option<String>,
     },
+    /// Register a runner with a trusted SSH key and a slot limit.
     Add {
         host: String,
         #[arg(long)]
@@ -176,31 +190,43 @@ enum Runner {
         #[arg(long, default_value_t=shardpacer::runner::DEFAULT_RESERVE)]
         min_free_bytes: u64,
     },
+    /// List registered and draining runners.
     List,
-    Show {
-        host: String,
-    },
-    Check {
-        host: String,
-    },
-    SetSlots {
-        host: String,
-        slots: u32,
-    },
-    Remove {
-        host: String,
-    },
+    /// Inspect one runner, its available slots and calibration.
+    Show { host: String },
+    /// Check the pinned SSH connection and runner capabilities.
+    Check { host: String },
+    /// Set the number of concurrent workers on one runner.
+    SetSlots { host: String, slots: u32 },
+    /// Drain a runner and release it after its outstanding work finishes.
+    Remove { host: String },
 }
 #[derive(Subcommand)]
 enum Server {
+    /// Start the controller in the background.
     Start,
+    /// Check if the selected controller is running.
     Status,
+    /// Stop the controller and wait for its shutdown.
     Stop,
     #[command(hide = true)]
     Serve,
 }
 #[derive(Subcommand)]
 enum BatchCommand {
+    /// Find submitted batches in acceptance order.
+    List {
+        #[arg(long)]
+        repo: Option<PathBuf>,
+    },
+    /// Abort a batch and report the first durable terminal decision.
+    Cancel { batch: String },
+    /// Show one confirmed logical result per test and the stored artifact hashes.
+    Results {
+        batch: String,
+        #[arg(long)]
+        test: Option<String>,
+    },
     /// List actual or prepared attempts, the winning result and copy decisions.
     Attempts {
         batch: String,
@@ -209,18 +235,14 @@ enum BatchCommand {
         test: Option<String>,
     },
     /// Show each selected test, its status and any omission reason.
-    Tests {
-        batch: String,
-    },
+    Tests { batch: String },
     /// Wait for the durable batch result and return its exit code.
-    Wait {
-        batch: String,
-    },
+    Wait { batch: String },
     /// Submit a complete test selection for asynchronous execution.
     Submit(Box<submission::Submit>),
-    Show {
-        batch: String,
-    },
+    /// Show the submitted selection, priority and completion of a batch.
+    Show { batch: String },
+    /// Change this batch priority for future grants.
     SetPriority {
         batch: String,
         #[arg(allow_negative_numbers = true)]
@@ -229,16 +251,16 @@ enum BatchCommand {
 }
 #[derive(Subcommand)]
 enum Attempt {
+    /// Fetch confirmed standard output and standard error, or list their hashes as JSON.
+    Logs { attempt: String },
     /// List this attempt's durably stored files and their content hashes.
-    Artifacts {
-        attempt: String,
-    },
-    Show {
-        attempt: String,
-    },
+    Artifacts { attempt: String },
+    /// Read the grant, outcome and acknowledgement of an attempt.
+    Show { attempt: String },
 }
 #[derive(Subcommand)]
 enum Artifact {
+    /// Download the verified bytes of a stored artifact to a local file.
     Get {
         artifact: String,
         #[arg(long)]
@@ -331,7 +353,10 @@ fn print_calibration(run: &shardpacer::calibration::Report) {
 
 fn run(cli: Cli) -> Result<i32> {
     let root = state()?;
-    let socket = cli.server.unwrap_or_else(|| root.join("controller.sock"));
+    let socket = cli
+        .server
+        .or_else(|| std::env::var_os("SHARDPACER_SERVER").map(PathBuf::from))
+        .unwrap_or_else(|| root.join("controller.sock"));
     let reply = match cli.action {
         Action::Status {
             batch,
@@ -354,13 +379,22 @@ fn run(cli: Cli) -> Result<i32> {
             terminal::monitor(&socket)?;
             return Ok(0);
         }
-        Action::Config { command } => {
+        Action::Clean { command } => service::request(&socket, &command.request()?)?,
+        Action::Config { command, runner } => {
             let (key, value) = match command {
                 Config::List => (None, None),
                 Config::Get { key } => (Some(key), None),
                 Config::Set { key, value } => (Some(key), Some(value)),
             };
-            service::request(&socket, &Request::Config { key, value })?
+            let request = match runner {
+                Some(id) => Request::RunnerConfig {
+                    host: id.try_into()?,
+                    key,
+                    value,
+                },
+                None => Request::Config { key, value },
+            };
+            service::request(&socket, &request)?
         }
         Action::RunnerAgent { state: explicit } => {
             shardpacer::runner::agent::serve(&explicit.unwrap_or_else(|| root.join("runner")))?;
@@ -497,6 +531,42 @@ fn run(cli: Cli) -> Result<i32> {
             command: BatchCommand::Submit(submit),
         } => service::request(&socket, &Request::Inquire(submit.query()?))?,
         Action::Batch {
+            command: BatchCommand::List { repo },
+        } => service::request(
+            &socket,
+            &Request::BatchList {
+                source: repo
+                    .as_deref()
+                    .map(shardpacer::snapshot::source)
+                    .transpose()?,
+            },
+        )?,
+        Action::Batch {
+            command: BatchCommand::Cancel { batch },
+        } => service::request(
+            &socket,
+            &Request::BatchCancel {
+                batch_id: batch.try_into()?,
+            },
+        )?,
+        Action::Batch {
+            command: BatchCommand::Results { batch, test },
+        } => service::request(
+            &socket,
+            &Request::BatchResults {
+                batch_id: batch.try_into()?,
+                test,
+            },
+        )?,
+        Action::Attempt {
+            command: Attempt::Logs { attempt },
+        } => service::request(
+            &socket,
+            &Request::AttemptLogs {
+                attempt_id: attempt.try_into()?,
+            },
+        )?,
+        Action::Batch {
             command: BatchCommand::Attempts { batch, test },
         } => service::request(
             &socket,
@@ -567,6 +637,13 @@ fn run(cli: Cli) -> Result<i32> {
         _ => 0,
     };
     if cli.json {
+        match &reply {
+            Reply::Error { message, .. } => eprintln!("{message}"),
+            Reply::CollectionFailed {
+                origin, diagnosis, ..
+            } => eprintln!("{origin}: {diagnosis}"),
+            _ => (),
+        }
         if let Reply::Batch { batch } = &reply {
             println!("{}", serde_json::to_string(batch)?);
         } else {
@@ -574,6 +651,19 @@ fn run(cli: Cli) -> Result<i32> {
         }
     } else {
         match &reply {
+            Reply::Logs { logs, .. } => {
+                for (name, artifact) in logs {
+                    let dir = tempfile::tempdir()?;
+                    let path = dir.path().join(name);
+                    service::download(&socket, artifact.sha256.clone(), &path)?;
+                    let mut file = std::fs::File::open(path)?;
+                    if name == "stdout" {
+                        std::io::copy(&mut file, &mut std::io::stdout().lock())?;
+                    } else {
+                        std::io::copy(&mut file, &mut std::io::stderr().lock())?;
+                    }
+                }
+            }
             Reply::Settings { values } => {
                 for (key, value) in values {
                     println!("{key} = {value}");
@@ -616,7 +706,7 @@ fn run(cli: Cli) -> Result<i32> {
     Ok(code)
 }
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    match run(help::parse()) {
         Ok(code) => ExitCode::from(code as u8),
         Err(e) => {
             eprintln!("{e}");

@@ -27,6 +27,8 @@ pub struct Store {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AttemptRecord {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cleaned: bool,
     pub start: Start,
     pub result: Option<Finish>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,6 +114,7 @@ impl Store {
             |row| row.get(0),
         )?;
         tx.execute_batch(crate::learning::SCHEMA)?;
+        tx.execute_batch(crate::clean::SCHEMA)?;
         tx.execute_batch(crate::flow::planning::SCHEMA)?;
         if upgrade_cutoffs {
             // Previous servers persisted this proof immediately before sending a stop.
@@ -242,6 +245,9 @@ impl Store {
         self.write(move |db|{
             let tx=db.transaction()?;
             let first=&grants[0];
+            if tx.query_row("SELECT EXISTS(SELECT 1 FROM clean_retired_batches WHERE id=?)",[first.key.batch_id.as_str()],|r|r.get::<_,bool>(0))? {
+                return Err(Error::Conflict("batch belongs to a reset generation".into()));
+            }
             let candidate = crate::calibration::grant_limit(&tx,first)?;
             if candidate.is_some() && (unit.is_none() || job.is_none()) {return Err(Error::Conflict("calibration requires a managed unit".into()));}
             if candidate.is_none() && unit.is_some() && let Some(engine)=&scheduler && engine.higher_copy(&tx,first,&clock.now())? {
@@ -342,7 +348,7 @@ impl Store {
     pub fn attempt(&self, id: &AttemptId) -> Result<AttemptRecord> {
         let conn = self.read()?;
         let select =
-            "SELECT a.start, a.received, a.ready, a.grant_sent, r.delivery, r.binding, r.durable, p.delivery
+            "SELECT a.start, a.received, a.ready, a.grant_sent, r.delivery, r.binding, r.durable, p.delivery, EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=a.attempt_id)
              FROM attempts a LEFT JOIN results r USING(attempt_id)
              LEFT JOIN pending_deliveries p USING(attempt_id) WHERE a.attempt_id=?";
         let row = conn
@@ -356,11 +362,12 @@ impl Store {
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, Option<String>>(6)?,
                     row.get::<_, Option<String>>(7)?,
+                    row.get::<_, bool>(8)?,
                 ))
             })
             .optional()?
             .ok_or_else(|| Error::Missing("attempt".into()))?;
-        let (start, received, ready, sent, delivery, binding, durable, pending) = row;
+        let (start, received, ready, sent, delivery, binding, durable, pending, cleaned) = row;
         let start: Start = serde_json::from_str(&start)?;
         let ack = binding.map(|binding_sha256| Ack {
             key: start.key.clone(),
@@ -380,13 +387,18 @@ impl Store {
             None
         };
         Ok(AttemptRecord {
+            cleaned,
             pending_reason,
             start,
             ack,
             received: serde_json::from_str(&received)?,
             ready: serde_json::from_str(&ready)?,
             grant_sent: sent.as_deref().map(serde_json::from_str).transpose()?,
-            result: delivery.as_deref().map(serde_json::from_str).transpose()?,
+            result: if cleaned {
+                None
+            } else {
+                delivery.as_deref().map(serde_json::from_str).transpose()?
+            },
             pending_delivery: pending.as_deref().map(serde_json::from_str).transpose()?,
             result_durable_missing_reason: (delivery.is_some() && durable.is_none())
                 .then(|| "commit_timestamp_unobserved".to_owned()),
@@ -439,10 +451,11 @@ impl Store {
         }
         let start = record.start;
         finish.validate_for(&start)?;
-        let needs_bytes = finish
-            .artifacts
-            .values()
-            .any(|object| self.objects.require(object).is_err());
+        let needs_bytes = !record.cleaned
+            && finish
+                .artifacts
+                .values()
+                .any(|object| self.objects.require(object).is_err());
         if record.ack.is_none() && record.pending_delivery.as_ref() != Some(&finish) && needs_bytes
         {
             let attempt = finish.key.attempt_id.clone();
@@ -475,6 +488,15 @@ impl Store {
             binding,
             ..
         } = checked;
+        if let Some(ack) = &previous
+            && self.read()?.query_row(
+                "SELECT EXISTS(SELECT 1 FROM cleaned_attempts WHERE attempt=?)",
+                [finish.key.attempt_id.as_str()],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Ok(ack.clone());
+        }
         for object in finish.artifacts.values() {
             self.objects.require(object)?;
         }
@@ -491,11 +513,11 @@ impl Store {
             let a = finish.key.attempt_id.as_str();
             let tx = db.transaction()?;
             let prior: Option<String> = tx
-                .prepare_cached("SELECT delivery FROM results WHERE attempt_id=?")?
+                .prepare_cached("SELECT binding FROM results WHERE attempt_id=?")?
                 .query_row([a], |r| r.get(0))
                 .optional()?;
             if let Some(value) = prior {
-                if value != raw {
+                if value != binding {
                     return Err(Error::Conflict(
                         "different content for completed attempt".into(),
                     ));

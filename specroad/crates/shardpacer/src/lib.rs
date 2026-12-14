@@ -2,6 +2,7 @@ pub mod adapter;
 pub mod artifacts;
 pub mod batch;
 pub mod calibration;
+pub mod clean;
 pub mod clock;
 #[cfg(test)]
 mod crash_test;
@@ -9,6 +10,7 @@ pub mod domain;
 pub mod failfast;
 pub mod flow;
 pub mod history;
+pub mod inspection;
 pub mod learning;
 pub mod monitor;
 mod optional;

@@ -13,6 +13,13 @@ pub const SCHEMA: &str =
 CREATE TABLE IF NOT EXISTS cleanup_order(attempt TEXT PRIMARY KEY, acknowledged INTEGER NOT NULL);";
 
 pub fn ensure_allowed(db: &Connection, grant: &Start) -> Result<()> {
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM clean_grants WHERE attempt=?)",
+        [grant.key.attempt_id.as_str()],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(Error::Conflict("attempt was cleaned".into()));
+    }
     let old: Option<String> = db
         .query_row(
             "SELECT grant FROM revoked WHERE attempt=?",

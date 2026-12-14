@@ -23,6 +23,7 @@ pub(super) fn database(root: &Path) -> Result<Connection> {
     db.execute_batch(super::control::SCHEMA)?;
     db.execute_batch(super::discovery::SCHEMA)?;
     db.execute_batch(super::cache_space::SCHEMA)?;
+    db.execute_batch(super::clean::SCHEMA)?;
     Ok(db)
 }
 
@@ -93,6 +94,15 @@ fn prepare_source(checkout: &Path, destination: &Path, identity: &TestIdentity) 
 pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Result<()> {
     let mut db = database(root)?;
     let response = match operation {
+        Operation::CleanInventory { scope, candidates } => {
+            super::clean::inspect(root, &db, &scope, candidates)?
+        }
+        Operation::CleanLocation {
+            order,
+            kind,
+            items,
+            blocked,
+        } => super::clean::apply(root, &mut db, order, kind, items, blocked)?,
         Operation::ProfilePolicy { policy } => {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             super::profiling::apply(&tx, &policy)?;

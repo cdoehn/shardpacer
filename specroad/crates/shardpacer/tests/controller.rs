@@ -1257,3 +1257,6 @@ fn stalled_monitor_keeps_one_page_while_start_and_durable_ack_proceed() {
         "Leserkredit: {bytes} B blockiert; normale Serverbilder {ticks:?}; RSS-Anstieg {increase} KiB; ACK vor Aufholen bestätigt"
     );
 }
+
+#[path = "batches/maintenance.rs"]
+mod maintenance;

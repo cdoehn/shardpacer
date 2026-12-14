@@ -14,6 +14,7 @@ mod optional;
 mod planning;
 mod prefetch;
 mod profiles;
+mod public_cli;
 mod retry;
 mod teardown;
 mod timeline;

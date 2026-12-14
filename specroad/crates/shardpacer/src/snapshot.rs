@@ -371,12 +371,13 @@ pub fn capture(root: &Path, repo: &Path, requested: &str) -> Result<Snapshot> {
         file.lock()?;
         let mut recorded = String::new();
         file.read_to_string(&mut recorded)?;
-        if is_digest(&recorded) {
+        if is_digest(&recorded) && root.join(&recorded).is_dir() {
             let id: SnapshotId = recorded.try_into()?;
             let saved = Snapshot::load(root, &id)?;
             if saved.manifest.source != source || saved.manifest.revision != revision {
                 return Err(error("cached revision binding mismatch"));
             }
+            File::open(root.join(id.as_str()))?.set_modified(std::time::SystemTime::now())?;
             return Ok(saved);
         }
         index = Some((file, revisions));
@@ -415,6 +416,7 @@ pub fn capture(root: &Path, repo: &Path, requested: &str) -> Result<Snapshot> {
             if previous.id != snapshot.id {
                 return Err(error("snapshot identity collision"));
             }
+            File::open(&dst)?.set_modified(std::time::SystemTime::now())?;
         }
         Err(e) => return Err(e.into()),
     };

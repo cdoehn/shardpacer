@@ -520,7 +520,8 @@ impl Runners {
         let dir = root.join(source.id.as_str());
         let mut raw = std::fs::File::open(dir.join("manifest"))?;
         let mut bytes = std::fs::File::open(dir.join("bytes"))?;
-        let mut lease = reservation::Offer::new(&self.store, host, &source.id)?;
+        let mut lease =
+            reservation::Offer::new(&self.store, host, &source.id, &source.manifest.source)?;
         let maximum = self.store.transfers.block_limits().max_bytes;
         let offer = Operation::Source {
             snapshot: source.id.clone(),
@@ -655,6 +656,10 @@ impl Runners {
         selectors: Vec<String>,
     ) -> Result<crate::pytest::Collected> {
         self.collect_on(host, job, collection_id, snapshot, selectors, false)
+    }
+    pub(crate) fn clean_call(&self, host: &HostId, op: &Operation) -> Result<AgentReply> {
+        let (_, mut channel) = self.channel(host, false)?;
+        channel.exchange(op)
     }
     pub(crate) fn fence_collection(&self, host: &HostId, id: String) -> Result<()> {
         let (_, mut channel) = self.channel(host, false)?;
@@ -1109,6 +1114,52 @@ impl Runners {
             });
         }
         Ok(hosts)
+    }
+    pub(crate) fn settings(
+        &self,
+        id: &HostId,
+        key: Option<&str>,
+        value: Option<&str>,
+    ) -> Result<std::collections::BTreeMap<String, u64>> {
+        if key.is_some_and(|k| !matches!(k, "slots" | "min_free_bytes")) {
+            return Err(Error::Invalid("unknown runner setting".into()));
+        }
+        if let Some(raw) = value {
+            let number = raw
+                .parse::<u64>()
+                .map_err(|_| Error::Invalid("expected an unsigned integer".into()))?;
+            match key {
+                Some("slots") => {
+                    self.slots(
+                        id,
+                        u32::try_from(number)
+                            .map_err(|_| Error::Invalid("invalid slots".into()))?,
+                    )?;
+                }
+                Some("min_free_bytes") => {
+                    let bytes = i64::try_from(number)
+                        .map_err(|_| Error::Invalid("disk reserve out of range".into()))?;
+                    let holder = self.link(id);
+                    let _guard = holder.lock().unwrap();
+                    self.config(id)?;
+                    let host = id.as_str().to_owned();
+                    self.store.write(move |db|{
+                        db.execute("UPDATE runner_hosts SET registration=json_set(registration,'$.min_free_bytes',?) WHERE host=?",params![bytes,host])?;
+                        Ok(())
+                    })?;
+                }
+                _ => return Err(Error::Invalid("setting requires a key".into())),
+            }
+        }
+        let (reg, _, _) = self.config(id)?;
+        let mut values = std::collections::BTreeMap::from([
+            ("slots".into(), u64::from(reg.slots)),
+            ("min_free_bytes".into(), reg.min_free_bytes),
+        ]);
+        if let Some(key) = key {
+            values.retain(|name, _| name == key);
+        }
+        Ok(values)
     }
     pub fn slots(&self, id: &HostId, slots: u32) -> Result<HostStatus> {
         if slots == 0 {
