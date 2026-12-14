@@ -32,7 +32,8 @@ fn installed_shardpacer_tests_an_unmodified_repo_without_specroad() {
 
     // Trace the installed controller, its SSH runner and the real pytest invocation.
     let probe = scratch.path().join("probe");
-    fs::copy(std::env::current_exe().unwrap(), &probe).unwrap();
+    // Keep using this running test binary even if Cargo replaces its pathname.
+    fs::copy("/proc/self/exe", &probe).unwrap();
     let trace = scratch.path().join("files.trace");
     let mut guest = Command::new("/usr/bin/strace");
     guest

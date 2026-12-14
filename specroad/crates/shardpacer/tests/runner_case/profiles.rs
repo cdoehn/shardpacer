@@ -571,8 +571,14 @@ def test_item(i, group):
 
 #[test]
 fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
+    use std::io::{ErrorKind, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
     let f = Fixture::new(1);
     f.add();
+    let gate = TcpListener::bind("127.0.0.1:0").unwrap();
+    gate.set_nonblocking(true).unwrap();
     let repo = f.root.join("compatible");
     fs::create_dir(&repo).unwrap();
     fs::write(
@@ -580,6 +586,11 @@ fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
         "[pytest]\naddopts=--disable-plugin-autoload\n",
     )
     .unwrap();
+    fs::write(
+        repo.join("test_00_gate.py"),
+        format!("import os, socket\ndef test_00():\n    if 'SP_TEST_DIRECT_BASELINE' not in os.environ:\n        with socket.create_connection(('127.0.0.1',{}), timeout=40) as c:\n            assert c.recv(1)==b'G'\n", gate.local_addr().unwrap().port()),
+    ).unwrap();
+    // Independent inert tests keep their normal compatibility classification.
     fs::write(
         repo.join("test_quick.py"),
         (0..12)
@@ -602,30 +613,136 @@ fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
     cfg("test_block_max_tests", "4");
     let direct = checked(
         Command::new(&python)
+            .env("SP_TEST_DIRECT_BASELINE", "1")
             .current_dir(&repo)
             .args(["-B", "-m", "pytest", "-p", "no:cacheprovider", "-q"])
             .output()
             .unwrap(),
     );
-    assert!(direct.contains("12 passed"), "{direct}");
+    assert!(direct.contains("13 passed"), "{direct}");
     cfg("profiling_enabled", "1");
-    for (mode, n) in [("0", 3usize), ("1", 1)] {
+    for (mode, n, prefetch) in [
+        ("0", 3usize, "0"),
+        ("0", 3, "1"),
+        ("1", 1, "0"),
+        ("1", 1, "1"),
+    ] {
         cfg("test_block_shared_pytest_session", mode);
-        let id = complete(&f, &repo, &python, &[]);
+        cfg("prefetch_enabled", prefetch);
+        let id = checked(
+            command(&f, &repo, &python, &["batch", "submit"])
+                .arg("--all")
+                .output()
+                .unwrap(),
+        )
+        .trim()
+        .to_owned();
         let db = database(&f);
-        let actual:(usize,usize,usize,usize)=db.query_row("SELECT count(*),count(DISTINCT occupancy),count(DISTINCT block),sum(allowed) FROM (
-            SELECT json_extract(a.start,'$.occupancy_id') occupancy,json_extract(a.start,'$.block_id') block,
-            EXISTS(SELECT 1 FROM permitted_tests t WHERE t.attempt=a.attempt_id) allowed FROM attempts a JOIN winners w USING(attempt_id)
-            WHERE a.batch_id=?)",[&id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
-        assert_eq!(actual, (12, n, 3, 12));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut running = loop {
+            match gate.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                Err(e) => panic!("test gate: {e}"),
+            }
+            assert!(Instant::now() < deadline, "no executing test at the gate");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        if prefetch == "1" {
+            let available = || {
+                db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM profile_events e WHERE e.batch=?1 AND e.phase='prefetch_buffered'
+                   AND e.block NOT IN (SELECT json_extract(start,'$.block_id') FROM attempts WHERE batch_id=?1
+                                       AND json_extract(start,'$.selector')='test_00_gate.py::test_00'))",
+                [&id], |r| r.get::<_,bool>(0)).unwrap()
+            };
+            while !available() {
+                assert!(
+                    Instant::now() < deadline,
+                    "no buffered next block for shared={mode}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        running.write_all(b"G").unwrap();
+        checked(
+            Command::new(binary())
+                .arg("--server")
+                .arg(&f.socket)
+                .args(["batch", "wait", &id])
+                .output()
+                .unwrap(),
+        );
+        db.execute_batch("CREATE TEMP VIEW quick_attempts AS
+            SELECT a.*, json_extract(start,'$.block_id') AS block, json_extract(start,'$.occupancy_id') AS occupancy
+            FROM attempts a WHERE json_extract(start,'$.selector') GLOB 'test_quick.py::*'").unwrap();
         let profile_count = |phase: &str| {
             db.query_row(
-                "SELECT count(*) FROM profile_events WHERE batch=? AND phase=?",
+                "SELECT count(*) FROM profile_events WHERE batch=?1 AND phase=?2
+                 AND block IN (SELECT block FROM quick_attempts WHERE batch_id=?1)",
                 rusqlite::params![id, phase],
                 |r| r.get::<_, usize>(0),
             )
             .unwrap()
         };
+        let actual: (usize,usize,usize,usize)=db.query_row(
+            "SELECT count(*), count(DISTINCT occupancy), count(DISTINCT block), count(t.attempt)
+             FROM quick_attempts a JOIN winners w USING(attempt_id)
+             LEFT JOIN permitted_tests t ON t.attempt=a.attempt_id WHERE a.batch_id=?",
+            [&id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
+        ).unwrap();
+        assert_eq!(actual, (12, n, 3, 12));
+        let mut grants = db
+            .prepare(
+                "SELECT json_extract(a.start,'$.selector') FROM profile_events g
+             JOIN quick_attempts a ON a.attempt_id=g.attempt
+             WHERE g.batch=? AND g.phase='start_granted' ORDER BY g.started,g.id",
+            )
+            .unwrap();
+        let observed = grants
+            .query_map([&id], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        let expected = (0..12)
+            .map(|i| format!("test_quick.py::test_{i:02}"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            observed, expected,
+            "grant order shared={mode} prefetch={prefetch}"
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while profile_count("result_durable_ack") != 12
+            || (prefetch == "1" && profile_count("prefetch_handoff") == 0)
+        {
+            assert!(
+                Instant::now() < deadline,
+                "incomplete trace for shared={mode} prefetch={prefetch}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(profile_count("prefetch_handoff") > 0, prefetch == "1");
+        assert_eq!(profile_count("prefetch_buffered") > 0, prefetch == "1");
+        // These real SSH fixtures share one kernel; compare stamps only within its boot clock.
+        let mut blocks=db.prepare("SELECT g.block,count(DISTINCT g.attempt)
+            FROM profile_events g JOIN profile_timeline s ON s.attempt=g.attempt AND s.phase='test_started'
+            JOIN profile_events ack ON ack.attempt=g.attempt AND ack.phase='result_durable_ack'
+            JOIN winners w ON w.attempt_id=g.attempt AND w.batch_id=g.batch AND w.test_id=g.test
+            JOIN quick_attempts a ON a.attempt_id=g.attempt
+            WHERE g.phase='start_granted' AND g.batch=?
+              AND g.block=s.block AND s.block=ack.block
+              AND g.occupancy=s.occupancy AND s.occupancy=ack.occupancy AND g.domain=s.domain AND s.domain=ack.domain
+              AND g.ended<=s.started AND s.ended<=ack.started GROUP BY g.block").unwrap();
+        let members = blocks
+            .query_map([&id], |r| r.get::<_, usize>(1))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            members,
+            [4, 4, 4],
+            "permit, execution and durable winner by block"
+        );
         assert_eq!(profile_count("start_granted"), 12);
         assert_eq!(profile_count("block_package"), 3);
         assert_eq!(profile_count("followup_sent"), if n == 1 { 2 } else { 0 });
@@ -633,7 +750,8 @@ fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
             let at = |phase: &str| {
                 let mut query = db
                     .prepare(
-                        "SELECT ended FROM profile_events WHERE batch=? AND phase=? ORDER BY ended",
+                        "SELECT ended FROM profile_events WHERE batch=?1 AND phase=?2
+                         AND block IN (SELECT block FROM quick_attempts WHERE batch_id=?1) ORDER BY ended",
                     )
                     .unwrap();
                 query
@@ -648,8 +766,11 @@ fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
             assert!(permitted[8] <= handoffs[1] && handoffs[1] < permitted[9]);
         }
         let count_runner = |phase: &str| {
-            db.query_row("SELECT count(*) FROM attempts a JOIN results r USING(attempt_id),json_each(r.delivery,'$.adapter_report.profile_slices') p WHERE a.batch_id=? AND json_extract(p.value,'$.phase')=? AND json_extract(p.value,'$.start.domain')=json_extract(p.value,'$.end.domain') AND json_extract(p.value,'$.start.nanos')<=json_extract(p.value,'$.end.nanos')",
-            rusqlite::params![id,phase],|r|r.get::<_,usize>(0)).unwrap()
+            db.query_row(
+                "SELECT count(*) FROM profile_timeline p JOIN quick_attempts a ON a.attempt_id=p.attempt
+                 WHERE a.batch_id=? AND p.phase=? AND p.started<=p.ended AND p.attempt IS NOT NULL",
+                rusqlite::params![id,phase], |r| r.get::<_,usize>(0)
+            ).unwrap()
         };
         assert_eq!(count_runner("test_started"), 12);
         for phase in [
@@ -687,5 +808,11 @@ fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
         let file = &manifest.manifest.files["test_quick.py"];
         assert_eq!(file.digest, shardpacer::domain::digest(&raw));
         assert_eq!(file.length, raw.len() as u64);
+        eprintln!(
+            "block_release_check shared={mode} prefetch={prefetch} sessions={n} blocks={} durable={} ram_handoffs={}",
+            members.len(),
+            profile_count("result_durable_ack"),
+            profile_count("prefetch_handoff")
+        );
     }
 }

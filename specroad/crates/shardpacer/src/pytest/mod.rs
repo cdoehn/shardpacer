@@ -1,6 +1,6 @@
 //! Pytest owns discovery, parameter assignment, fixture ordering and reports on the runner.
 pub mod execution;
-use crate::clock::{Clock, Interval, Stamp};
+use crate::clock::{Clock, Interval};
 use crate::domain::{Outcome, Start, TestIdentity};
 use crate::runner::{Job, sandbox};
 use crate::{Error, Result, protocol};
@@ -198,19 +198,15 @@ impl Session {
         if self.markers.is_empty() && self.starts.is_empty() {
             return Ok(spans);
         }
-        let domain = Clock::linux()?.now().domain;
+        let clock = Clock::linux()?;
         let mut add = |phase: &str, from: Option<&u64>, to: Option<&u64>| {
             if let (Some(a), Some(b)) = (from, to)
                 && a <= b
             {
-                let stamp = |nanos| Stamp {
-                    domain: domain.clone(),
-                    nanos,
-                };
                 spans.push(Interval {
                     phase: phase.into(),
-                    start: stamp(*a),
-                    end: stamp(*b),
+                    start: clock.at(*a),
+                    end: clock.at(*b),
                 });
             }
         };
@@ -651,19 +647,10 @@ impl Session {
                     report.monotonic_ns,
                 ));
             *ordinal += 1;
-            let domain = clock.now().domain;
-            let start = Stamp {
-                domain: domain.clone(),
-                nanos: begin,
-            };
-            let end = Stamp {
-                domain,
-                nanos: finish,
-            };
             timing.push(Interval {
                 phase: format!("pytest_{}", report.when),
-                start,
-                end,
+                start: clock.at(begin),
+                end: clock.at(finish),
             });
             total = total.saturating_add(nanos);
         }

@@ -299,6 +299,37 @@ struct Selection {
     space: u64,
     bytes: SourceBytes,
 }
+
+impl Selection {
+    /// Publish verified objects as they arrive. A partial delivery can warm the
+    /// object cache, but only a complete selection can publish a checkout.
+    fn provision(
+        &self,
+        snapshot: &Snapshot,
+        objects: &Objects,
+        cache: &Path,
+        target: &Path,
+        mut receive: impl FnMut(&Artifact) -> Result<bool>,
+    ) -> Result<()> {
+        let mut complete = true;
+        for object in &self.missing {
+            if !receive(object)? {
+                complete = false;
+            }
+        }
+        if complete {
+            publish(
+                snapshot,
+                objects,
+                cache,
+                target,
+                self.bytes.transferred + self.bytes.reused,
+            )?;
+        }
+        Ok(())
+    }
+}
+
 fn sum_bytes(mut lengths: impl Iterator<Item = u64>) -> Result<u64> {
     lengths
         .try_fold(0u64, u64::checked_add)
@@ -386,27 +417,17 @@ pub(super) fn publish_received(
     if free < selection.space || free - selection.space < reserve {
         return Err(Error::Conflict("disk_reserve".into()));
     }
-    let available: std::collections::BTreeMap<_, _> =
-        received.iter().map(|r| (&r.object.sha256, r)).collect();
-    for object in &selection.missing {
-        if let Some(data) = available.get(&object.sha256) {
-            objects.publish_prefetched(data, fs::Permissions::from_mode(0o644))?;
+    let available: BTreeMap<_, _> = received.iter().map(|r| (&r.object.sha256, r)).collect();
+    selection.provision(snap, &objects, &cache, dst.parent().unwrap(), |object| {
+        let Some(data) = available.get(&object.sha256) else {
+            return Ok(false);
+        };
+        if data.object.length != object.length {
+            return Err(Error::Conflict("incorrect prefetched object length".into()));
         }
-    }
-    if selection
-        .missing
-        .iter()
-        .all(|o| available.contains_key(&o.sha256))
-    {
-        publish(
-            snap,
-            &objects,
-            &cache,
-            dst.parent().unwrap(),
-            snap.distinct_source_bytes()?,
-        )?;
-    }
-    Ok(())
+        objects.publish_prefetched(data, fs::Permissions::from_mode(0o644))?;
+        Ok(true)
+    })
 }
 
 #[cfg(test)]
@@ -538,14 +559,11 @@ fn materialize(
             return Err(Error::Conflict("disk_reserve".into()));
         }
     }
+    let members = std::mem::take(&mut selection.members);
     let missing = if packet_limit.is_some() {
-        AgentReply::MissingPackets {
-            members: selection.members,
-        }
+        AgentReply::MissingPackets { members }
     } else {
-        AgentReply::MissingSource {
-            members: selection.members,
-        }
+        AgentReply::MissingSource { members }
     };
     protocol::write(out, &missing)?;
     let mut packets;
@@ -555,23 +573,16 @@ fn materialize(
     } else {
         input
     };
-    for object in &selection.missing {
+    selection.provision(&snap, &objects, &cache, dst.parent().unwrap(), |object| {
         objects.receive_with_permissions(
             object,
             &mut stream,
             Some(fs::Permissions::from_mode(0o644)),
         )?;
-    }
-    let bytes = selection.bytes;
-    publish(
-        &snap,
-        &objects,
-        &cache,
-        dst.parent().unwrap(),
-        bytes.transferred + bytes.reused,
-    )?;
+        Ok(true)
+    })?;
     drop(transferring);
-    Ok(bytes)
+    Ok(selection.bytes)
 }
 
 #[cfg(test)]

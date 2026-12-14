@@ -261,42 +261,45 @@ impl Link {
         op: &Operation,
         read: impl FnOnce(AgentReply, &mut BufReader<ChildStdout>) -> Result<T>,
     ) -> Result<T> {
-        let reconnecting = self.channel.is_none();
-        if reconnecting {
+        let handshake = if self.channel.is_none() {
             if self.retry_at.is_some_and(|t| t > Instant::now()) {
                 return Err(Error::Conflict("ssh_retry_pending".into()));
             }
             let mut channel = Channel::open(reg, pins, None)?;
-            // Each newly authenticated connection rechecks the isolation used for starts.
-            if !matches!(op, Operation::Check) {
-                match channel.exchange(&Operation::Check) {
-                    Ok(AgentReply::Capacity {
-                        isolation: false,
-                        reason,
-                        ..
-                    }) if matches!(op, Operation::Start { .. } | Operation::Disk { .. }) => {
-                        return Err(Error::Conflict(
-                            reason.unwrap_or_else(|| "isolation_unavailable".into()),
-                        ));
-                    }
-                    Ok(AgentReply::Capacity { .. }) => {
-                        if channel.live_profile
-                            && let Err(error) = channel.set_profile(self.profile.policy())
-                        {
-                            eprintln!("optional runner profile synchronization: {error}");
-                        }
-                    }
-                    Ok(_) => return Err(Error::Conflict("unexpected reconnect response".into())),
-                    Err(e) => {
-                        self.retry_at = Some(Instant::now() + Duration::from_secs(1));
-                        return Err(e);
-                    }
+            // A new connection negotiates capabilities before its first operation body.
+            let capacity = match channel.exchange(&Operation::Check) {
+                Ok(AgentReply::Capacity {
+                    isolation: false,
+                    reason,
+                    ..
+                }) if matches!(op, Operation::Start { .. } | Operation::Disk { .. }) => {
+                    return Err(Error::Conflict(
+                        reason.unwrap_or_else(|| "isolation_unavailable".into()),
+                    ));
                 }
+                Ok(reply @ AgentReply::Capacity { .. }) => reply,
+                Ok(AgentReply::Failure { message }) => return Err(Error::Conflict(message)),
+                Ok(_) => return Err(Error::Conflict("unexpected reconnect response".into())),
+                Err(e) => {
+                    self.retry_at = Some(Instant::now() + Duration::from_secs(1));
+                    return Err(e);
+                }
+            };
+            if channel.live_profile
+                && let Err(error) = channel.set_profile(self.profile.policy())
+            {
+                eprintln!("optional runner profile synchronization: {error}");
             }
             self.channel = Some(channel);
-        }
+            Some(capacity)
+        } else {
+            None
+        };
         let channel = self.channel.as_mut().unwrap();
-        let reply = match channel.exchange(op) {
+        let reply = handshake
+            .filter(|_| matches!(op, Operation::Check))
+            .map_or_else(|| channel.exchange(op), Ok);
+        let reply = match reply {
             Ok(AgentReply::Failure { message }) => return Err(Error::Conflict(message)),
             Ok(r) => r,
             Err(e) => {
@@ -305,13 +308,6 @@ impl Link {
                 return Err(e);
             }
         };
-        if reconnecting && channel.live_profile && matches!(op, Operation::Check) {
-            // The first successful handshake also reconciles surviving sessions after a disconnect.
-            // A telemetry failure must not discard a valid execution reply.
-            if let Err(error) = channel.set_profile(self.profile.policy()) {
-                eprintln!("optional runner profile synchronization: {error}");
-            }
-        }
         let res = read(reply, &mut channel.output);
         if res.is_err() {
             self.channel = None;

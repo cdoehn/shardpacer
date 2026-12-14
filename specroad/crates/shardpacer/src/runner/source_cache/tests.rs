@@ -155,6 +155,45 @@ fn sha256_inline_counts_and_helper_only_revision() {
 }
 
 #[test]
+fn partial_handoff_exposes_only_verified_objects_until_direct_delivery_completes_the_tree() {
+    let tmp = disk_temp();
+    let repo = tmp.path().join("repo");
+    let host = tmp.path().join("host");
+    let packs = tmp.path().join("packs");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir(&host).unwrap();
+    let first = b"first missing object";
+    let last = b"already measured in RAM";
+    fs::write(repo.join("a"), first).unwrap();
+    fs::write(repo.join("b"), last).unwrap();
+    fs::write(repo.join("c"), last).unwrap();
+    let snap = crate::snapshot::capture(&packs, &repo, "WORKTREE").unwrap();
+    let received = super::super::prefetch::Received {
+        object: Artifact {
+            sha256: digest(last),
+            length: last.len() as u64,
+        },
+        data: last.to_vec(),
+    };
+    publish_received(&host, Some(&snap), &[received], 0).unwrap();
+    assert!(!tree(&host, &snap.id).unwrap().exists());
+    let objects = Objects::open(&host.join("code-cache")).unwrap();
+    assert_eq!(
+        fs::read(objects.path(&digest(last)).unwrap()).unwrap(),
+        last
+    );
+    let (path, requested, sent) = offer(&host, &packs, &snap);
+    assert_eq!(requested, Some(vec![0]));
+    assert_eq!(sent, first);
+    for (name, value) in [("a", &first[..]), ("b", &last[..]), ("c", &last[..])] {
+        assert_eq!(fs::read(path.join(name)).unwrap(), value);
+    }
+    let (path_again, requested, sent) = offer(&host, &packs, &snap);
+    assert_eq!(path_again, path);
+    assert!(requested.is_none() && sent.is_empty());
+}
+
+#[test]
 fn cold_warm_and_new_revision_transfer_only_missing_source_bytes() {
     let tmp = disk_temp();
     let host = tmp.path().join("host");

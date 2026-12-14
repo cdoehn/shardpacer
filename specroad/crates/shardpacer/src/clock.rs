@@ -1,6 +1,7 @@
 use crate::{Error, Result};
 use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stamp {
@@ -17,7 +18,7 @@ pub struct Interval {
 
 #[derive(Clone)]
 pub struct Clock {
-    domain: String,
+    domain: &'static str,
 }
 pub(crate) fn monotonic_nanos() -> u64 {
     let t = clock_gettime(ClockId::Monotonic);
@@ -25,20 +26,23 @@ pub(crate) fn monotonic_nanos() -> u64 {
 }
 impl Clock {
     pub fn linux() -> Result<Self> {
+        static DOMAIN: OnceLock<String> = OnceLock::new();
+        if let Some(domain) = DOMAIN.get() {
+            return Ok(Self { domain });
+        }
         let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-        Ok(Self {
-            domain: format!("linux-monotonic/{}", boot.trim()),
-        })
+        let domain = DOMAIN.get_or_init(|| format!("linux-monotonic/{}", boot.trim()));
+        Ok(Self { domain })
     }
     pub fn now(&self) -> Stamp {
         self.at(monotonic_nanos())
     }
     pub(crate) fn domain(&self) -> &str {
-        &self.domain
+        self.domain
     }
     pub(crate) fn at(&self, nanos: u64) -> Stamp {
         Stamp {
-            domain: self.domain.clone(),
+            domain: self.domain.to_owned(),
             nanos,
         }
     }
