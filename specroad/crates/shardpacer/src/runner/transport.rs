@@ -656,6 +656,18 @@ impl Runners {
     ) -> Result<crate::pytest::Collected> {
         self.collect_on(host, job, collection_id, snapshot, selectors, false)
     }
+    pub(crate) fn fence_collection(&self, host: &HostId, id: String) -> Result<()> {
+        let (_, mut channel) = self.channel(host, false)?;
+        match channel.exchange(&Operation::FenceCollection {
+            collection_id: id.clone(),
+        })? {
+            AgentReply::CollectionDrained { collection_id } if collection_id == id => Ok(()),
+            AgentReply::Failure { message } => Err(Error::Conflict(message)),
+            _ => Err(Error::Conflict(
+                "runner did not confirm collection cleanup".into(),
+            )),
+        }
+    }
     pub(crate) fn collect_on(
         &self,
         host: &HostId,
@@ -666,19 +678,22 @@ impl Runners {
         calibration: bool,
     ) -> Result<crate::pytest::Collected> {
         let (reg, mut channel) = self.channel(host, true)?;
-        if calibration
-            && !matches!(
-                channel.exchange(&Operation::Check)?,
+        if calibration {
+            let observed = channel.exchange(&Operation::Check)?;
+            if !matches!(
+                &observed,
                 AgentReply::Capacity {
                     calibration: true,
+                    calibration_recovery: true,
                     isolation: true,
                     ..
                 }
-            )
-        {
-            return Err(Error::Conflict(
-                "runner does not support isolated calibration".into(),
-            ));
+            ) {
+                return Err(Error::Conflict(
+                    "runner does not support isolated calibration".into(),
+                ));
+            }
+            Link::save_hardware(&self.store, host, &observed)?;
         }
         let op = Operation::Collect {
             calibration,

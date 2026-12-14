@@ -47,28 +47,46 @@ impl Engine {
                     .map(|(_, s)| s.clone()),
             );
             let next=db.prepare_cached("SELECT position,workers,state,batch_id FROM calibration_candidates
-                WHERE series=? AND state IN ('queued','preparing','running') ORDER BY position LIMIT 1")?
+                WHERE series=? AND state IN ('queued','preparing','running','interrupted') ORDER BY position LIMIT 1")?
                 .query_row([&series],|r|Ok((r.get::<_,usize>(0)?,r.get::<_,u32>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?))).optional()?;
             let Some((position, workers, phase, batch)) = next else {
                 if used.is_empty() {
-                    self.store.write(move|db|{
-                        db.execute("UPDATE calibrations SET active=0,state=CASE state WHEN 'cancelling' THEN 'cancelled' ELSE 'measured' END
-                            WHERE id=? AND active=1 AND NOT EXISTS(SELECT 1 FROM calibration_candidates WHERE series=?1 AND state IN ('queued','preparing','running'))",[series])?;
-                        Ok(())
+                    let draining: bool = db.query_row(
+                        "SELECT mode='draining' FROM runner_hosts WHERE host=?",
+                        [host.as_str()],
+                        |r| r.get(0),
+                    )?;
+                    if draining {
+                        if !q.delays.contains_key(&host) {
+                            let slot = (host, "worker-1".into());
+                            q.busy.insert(slot.clone());
+                            return Ok(Some((slot, Task::DrainCalibration)));
+                        }
+                        continue;
+                    }
+                    self.store.write(move |db| {
+                        let tx = db.transaction()?;
+                        crate::calibration::finish_series(&tx, &series)?;
+                        Ok(tx.commit()?)
                     })?;
                     q.epoch = q.epoch.wrapping_add(1);
                 }
                 continue;
             };
-            if state == "cancelling" {
-                continue;
-            }
             let candidate = Candidate {
                 series,
                 position,
                 host: host.clone(),
                 snapshot,
             };
+            if phase == "interrupted" && used.is_empty() && !q.delays.contains_key(&host) {
+                let slot = (host, "worker-1".into());
+                q.busy.insert(slot.clone());
+                return Ok(Some((slot, Task::RecoverCalibration(candidate))));
+            }
+            if state == "cancelling" {
+                continue;
+            }
             if phase == "queued" && used.is_empty() {
                 let key = candidate.clone();
                 let claimed=self.store.write(move|db|Ok(db.execute("UPDATE calibration_candidates SET state='preparing' WHERE series=? AND position=? AND state='queued'",params![key.series,key.position])?==1))?;
@@ -223,10 +241,28 @@ impl Engine {
         )?;
         Ok(())
     }
-    pub(super) fn invalidate_candidate(&self, c: Candidate, reason: String) -> Result<()> {
-        self.store.write(move |db|{
-            db.execute("UPDATE calibration_candidates SET state='invalid',reason=? WHERE series=? AND position=? AND state='preparing'",
-                params![reason,c.series,c.position])?;
+    pub(super) fn invalidate_candidate(&self, c: Candidate, error: Error) -> Result<()> {
+        let uncertain = matches!(&error, Error::Io(_) | Error::Closed);
+        let reason = error.to_string();
+        self.store.write(move |db| {
+            db.execute(
+                "UPDATE calibration_candidates SET state=CASE
+                WHEN ?1 THEN 'interrupted'
+                WHEN (SELECT state FROM calibrations WHERE id=?3)='cancelling' THEN 'cancelled'
+                ELSE 'invalid' END,reason=?2 WHERE series=?3 AND position=?4 AND state='preparing'",
+                params![uncertain, reason, c.series, c.position],
+            )?;
+            Ok(())
+        })
+    }
+    pub(super) fn recover_candidate(&self, c: &Candidate) -> Result<()> {
+        self.runners
+            .fence_collection(&c.host, format!("{}-{}", c.series, c.position))?;
+        let key = c.clone();
+        self.store.write(move|db|{
+            db.execute("UPDATE calibration_candidates SET state=CASE WHEN (SELECT state FROM calibrations WHERE id=?1)='cancelling'
+                THEN 'cancelled' ELSE 'invalid' END WHERE series=?1 AND position=?2 AND state='interrupted'",
+                params![key.series,key.position])?;
             Ok(())
         })
     }

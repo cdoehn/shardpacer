@@ -4,7 +4,8 @@ use rusqlite::{Connection, TransactionBehavior, params};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 pub const SCHEMA: &str =
-    "CREATE TABLE IF NOT EXISTS discoveries(id TEXT PRIMARY KEY,lease TEXT NOT NULL)";
+    "CREATE TABLE IF NOT EXISTS discoveries(id TEXT PRIMARY KEY,lease TEXT NOT NULL);
+     CREATE TABLE IF NOT EXISTS fenced_collections(id TEXT PRIMARY KEY)";
 pub const OCCUPIED: &str = "SELECT (SELECT count(*) FROM jobs WHERE phase!='released' AND leader IS NULL)+(SELECT count(*) FROM discoveries)";
 pub struct Lease {
     db: Connection,
@@ -43,6 +44,29 @@ pub fn reap(db: &Connection) -> Result<()> {
     }
     Ok(())
 }
+/// Persist the fence before waiting on a collection left in flight by a controller restart.
+pub fn fence(db: &mut Connection, id: &str) -> Result<()> {
+    use rusqlite::OptionalExtension;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute("INSERT OR IGNORE INTO fenced_collections VALUES(?)", [id])?;
+    let lease: Option<String> = tx
+        .query_row("SELECT lease FROM discoveries WHERE id=?", [id], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    tx.commit()?;
+    if let Some(path) = lease {
+        match File::open(path) {
+            Ok(file) => {
+                file.lock()?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        reap(db)?;
+    }
+    Ok(())
+}
 pub fn acquire(
     root: &Path,
     db: &mut Connection,
@@ -55,6 +79,13 @@ pub fn acquire(
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     reap(&tx)?;
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM fenced_collections WHERE id=?)",
+        [id],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(Error::Conflict("collection already fenced".into()));
+    }
     let occupied: u32 = tx.query_row(OCCUPIED, [], |r| r.get(0))?;
     let draining: bool =
         tx.query_row("SELECT draining FROM settings WHERE id=1", [], |r| r.get(0))?;

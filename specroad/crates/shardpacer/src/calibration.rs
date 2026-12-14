@@ -71,6 +71,7 @@ pub struct Measurement {
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Report {
+    pub effective_slots: u32,
     pub calibration_id: String,
     pub inputs: Inputs,
     pub snapshot: SnapshotId,
@@ -196,10 +197,53 @@ pub(crate) fn cancel(db: &Connection, id: &str) -> Result<()> {
         }
         db.execute(
             "UPDATE calibration_candidates SET state='cancelled',reason='calibration_cancelled'
-            WHERE series=? AND state IN ('queued','preparing','running')",
+            WHERE series=? AND state IN ('queued','running')",
             [id],
         )?;
     }
+    Ok(())
+}
+/// Complete the reservation and publish the permanent limit in the same writer
+/// transaction. A replay after completion also preserves subsequent manual edits.
+pub(crate) fn finish_series(db: &Connection, series: &str) -> Result<()> {
+    let owner = db.prepare_cached(
+        "SELECT host,state FROM calibrations WHERE id=?1 AND active=1
+         AND NOT EXISTS(SELECT 1 FROM calibration_candidates
+                        WHERE series=?1 AND state IN ('queued','preparing','running','interrupted'))"
+    )?.query_row([series], |r| Ok((r.get::<_,String>(0)?, r.get::<_,String>(1)?))).optional()?;
+    let Some((host, state)) = owner else {
+        return Ok(());
+    };
+    let (state, winner) = if state == "cancelling" {
+        ("cancelled", None)
+    } else {
+        let winner = db
+            .prepare_cached(
+                "SELECT workers FROM calibration_candidates WHERE series=? AND state='measured'
+             AND duration_ns IS NOT NULL ORDER BY duration_ns,workers LIMIT 1",
+            )?
+            .query_row([series], |r| r.get::<_, u32>(0))
+            .optional()?;
+        if let Some(slots) = winner {
+            if db.execute(
+                "UPDATE runner_hosts SET registration=json_set(registration,'$.slots',?)
+                WHERE host=? AND mode IN ('ready','disk_reserve')",
+                params![slots, host],
+            )? != 1
+            {
+                return Err(Error::Conflict(
+                    "calibration host changed before completion".into(),
+                ));
+            }
+            ("completed", winner)
+        } else {
+            ("invalid", None)
+        }
+    };
+    db.execute(
+        "UPDATE calibrations SET active=0,state=?,winner=? WHERE id=?",
+        params![state, winner, series],
+    )?;
     Ok(())
 }
 impl Store {
@@ -262,7 +306,9 @@ fn read_report(db: &Connection, id: &str) -> Result<Report> {
             reason: r.get(5)?,
         });
     }
+    let effective_slots=db.query_row("SELECT json_extract(registration,'$.slots') FROM runner_hosts WHERE host=(SELECT host FROM calibrations WHERE id=?)",[id],|r|r.get(0))?;
     Ok(Report {
+        effective_slots,
         calibration_id: id.into(),
         inputs: serde_json::from_str(&inputs)?,
         snapshot: snapshot.try_into()?,
@@ -277,4 +323,94 @@ fn read_report(db: &Connection, id: &str) -> Result<Report> {
             .unwrap_or_default(),
         candidates,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fastest_valid_durable_time_wins_once_with_a_smaller_exact_tie() {
+        let cases = [
+            (
+                [
+                    Some(32_000_000_000u64),
+                    Some(24_000_000_000),
+                    Some(16_000_000_000),
+                ],
+                false,
+                Some(6),
+            ),
+            (
+                [Some(35_000_000_000), Some(40_000_000_000), None],
+                false,
+                Some(4),
+            ),
+            (
+                [Some(24_000_000_000), Some(24_000_000_000), None],
+                false,
+                Some(4),
+            ),
+            (
+                [Some(24_000_000_002), Some(24_000_000_001), None],
+                false,
+                Some(6),
+            ),
+            ([None, None, Some(1)], false, None),
+            ([Some(1), None, None], true, None),
+        ];
+        for (samples, cancelled, expected) in cases {
+            let mut db = Connection::open_in_memory().unwrap();
+            db.execute_batch(
+                "CREATE TABLE batches(batch_id TEXT PRIMARY KEY);
+                CREATE TABLE runner_hosts(host TEXT PRIMARY KEY,mode TEXT,registration TEXT);
+                INSERT INTO runner_hosts VALUES('H','ready','{\"slots\":3}');",
+            )
+            .unwrap();
+            db.execute_batch(SCHEMA).unwrap();
+            db.execute(
+                "INSERT INTO calibrations(id,host,snapshot,inputs,permanent_slots,state)
+                VALUES('id','H','snapshot','{}',3,?)",
+                [if cancelled { "cancelling" } else { "running" }],
+            )
+            .unwrap();
+            for ((position, duration), workers) in samples.into_iter().enumerate().zip([4u32, 6, 8])
+            {
+                let state = if duration.is_some() && workers != 8 {
+                    "measured"
+                } else {
+                    "invalid"
+                };
+                db.execute(
+                    "INSERT INTO calibration_candidates(series,position,workers,state,duration_ns)
+                    VALUES('id',?,?,?,?)",
+                    params![position, workers, state, duration],
+                )
+                .unwrap();
+            }
+            let tx = db.transaction().unwrap();
+            finish_series(&tx, "id").unwrap();
+            tx.commit().unwrap();
+            let (winner,active,permanent):(Option<u32>,bool,u32)=db.query_row(
+                "SELECT s.winner,s.active,json_extract(h.registration,'$.slots') FROM calibrations s JOIN runner_hosts h USING(host)",
+                [],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+            assert_eq!(
+                (winner, active, permanent),
+                (expected, false, expected.unwrap_or(3))
+            );
+            db.execute(
+                "UPDATE runner_hosts SET registration=json_set(registration,'$.slots',7)",
+                [],
+            )
+            .unwrap();
+            finish_series(&db, "id").unwrap();
+            let after: u32 = db
+                .query_row(
+                    "SELECT json_extract(registration,'$.slots') FROM runner_hosts",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(after, 7);
+        }
+    }
 }

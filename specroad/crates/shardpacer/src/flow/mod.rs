@@ -112,6 +112,8 @@ struct RunItems {
 }
 enum Task {
     PrepareCalibration(crate::calibration::Candidate),
+    RecoverCalibration(crate::calibration::Candidate),
+    DrainCalibration,
     Discover(i64, Waiting),
     Run {
         batch: BatchId,
@@ -136,7 +138,7 @@ impl Engine {
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.execute_batch(SCHEMA)?;
             tx.execute_batch("DELETE FROM collection_slots; DELETE FROM collection_queue;
-                UPDATE calibration_candidates SET state='queued' WHERE state='preparing' AND batch_id IS NULL;
+                UPDATE calibration_candidates SET state='interrupted',reason='controller restarted during collection' WHERE state='preparing' AND batch_id IS NULL;
                 UPDATE prepared_units SET state=CASE WHEN EXISTS(SELECT 1 FROM runner_parts p WHERE p.batch_id=prepared_units.batch_id AND p.unit_no=prepared_units.unit_no) THEN 'resume' ELSE 'ready' END WHERE state='dispatching';
                 UPDATE prepared_units SET state='resume' WHERE state='blocked' AND EXISTS(SELECT 1 FROM runner_parts p JOIN runner_bookings b ON b.attempt=p.leader WHERE p.batch_id=prepared_units.batch_id AND p.unit_no=prepared_units.unit_no AND b.active);")?;
             tx.execute_batch("DELETE FROM learning_claims WHERE NOT EXISTS(
@@ -609,9 +611,22 @@ impl Engine {
             _ => None,
         };
         match task {
+            Task::DrainCalibration => match self.runners.remove(&slot.0) {
+                Ok(host) => retry = host.status != "removed",
+                Err(e) => {
+                    retry = true;
+                    eprintln!("calibration runner drain: {e}");
+                }
+            },
+            Task::RecoverCalibration(candidate) => {
+                if let Err(error) = self.recover_candidate(&candidate) {
+                    retry = true;
+                    eprintln!("calibration collection recovery: {error}");
+                }
+            }
             Task::PrepareCalibration(candidate) => {
                 if let Err(e) = self.prepare_candidate(&candidate)
-                    && let Err(record) = self.invalidate_candidate(candidate, e.to_string())
+                    && let Err(record) = self.invalidate_candidate(candidate, e)
                 {
                     eprintln!("calibration: {record}");
                 }
@@ -696,6 +711,11 @@ impl Engine {
                     {
                         status = "ready";
                     }
+                }
+                if purpose == Purpose::Calibration && reason.is_some() {
+                    // Reconcile any outstanding booking below before releasing its slot.
+                    status = "blocked";
+                    retry = false;
                 }
                 if reason.is_some() && self.store.read().and_then(|db|Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM runner_parts p JOIN runner_bookings b ON b.attempt=p.leader WHERE p.batch_id=? AND p.unit_no=? AND b.active=1)",params![batch.as_str(),unit],|r|r.get::<_,bool>(0))?)).unwrap_or(false){
                     status="resume";retry=true;

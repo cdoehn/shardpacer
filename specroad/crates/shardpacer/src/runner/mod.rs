@@ -121,6 +121,9 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         release: Vec<String>,
     },
+    FenceCollection {
+        collection_id: String,
+    },
     Fence {
         grant: Box<Start>,
     },
@@ -234,6 +237,9 @@ pub enum AgentReply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bytes: Option<SourceBytes>,
     },
+    CollectionDrained {
+        collection_id: String,
+    },
     SourceReleased {
         token: String,
     },
@@ -243,6 +249,8 @@ pub enum AgentReply {
         resource_observation: bool,
         #[serde(default)]
         calibration: bool,
+        #[serde(default)]
+        calibration_recovery: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hardware: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

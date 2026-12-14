@@ -129,10 +129,200 @@ fn calibration_measures_the_same_snapshot_at_four_six_and_eight_workers_on_one_h
             last - candidate["started"]["nanos"].as_u64().unwrap()
         );
     }
+    let best = report["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .min_by_key(|c| {
+            (
+                c["duration_ns"].as_u64().unwrap(),
+                c["workers"].as_u64().unwrap(),
+            )
+        })
+        .unwrap();
+    assert_eq!(report["winner"], best["workers"]);
+    assert_eq!(report["effective_slots"], report["winner"]);
+    assert_eq!(report["state"], "completed");
     let mut reported: Vec<String> = serde_json::from_value(report["test_ids"].clone()).unwrap();
     reported.sort();
     assert_eq!(reported, baseline);
     let listed: serde_json::Value =
         serde_json::from_str(&cli(&f, &["--json", "calibration", "list"])).unwrap();
     assert_eq!(listed["runs"][0], report);
+}
+
+#[test]
+fn cancel_and_restart_drain_the_eight_worker_candidate_before_releasing_four_slots() {
+    let f = Fixture::new(4);
+    f.add();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let repo = f.root.join("cancel-work");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::write(
+        repo.join("test_slots.py"),
+        gate(&listener, 'C')
+            + "import pytest\n@pytest.mark.parametrize('i',range(8))\ndef test_slots(i): gate()\n",
+    )
+    .unwrap();
+    let tests = f.root.join("selected");
+    std::fs::write(
+        &tests,
+        (0..8)
+            .map(|i| format!("test_slots.py::test_slots[{i}]"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    let id = checked(run(&f, &repo, &tests, "4,8")).trim().to_owned();
+    for _ in 0..2 {
+        let group: Vec<_> = (0..4).map(|_| step(&listener, b'C')).collect();
+        for mut slot in group {
+            slot.write_all(b"G").unwrap();
+        }
+    }
+    let eight: Vec<_> = (0..8).map(|_| step(&listener, b'C')).collect();
+    cli(&f, &["calibration", "cancel", &id]);
+    f.stop_controller();
+    f.start_controller();
+    let pending = show(&f, &id);
+    assert_eq!(pending["state"], "cancelling");
+    assert_eq!(pending["permanent_slots"], 4);
+    assert_eq!(pending["candidates"][0]["state"], "measured");
+    assert!(pending["active"].as_bool().unwrap());
+    assert!(pending["winner"].is_null());
+    let refused = Command::new(binary())
+        .arg("--server")
+        .arg(&f.socket)
+        .args(["runner", "set-slots", "fixture", "9"])
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains(&id));
+    for mut socket in eight {
+        socket.write_all(b"G").unwrap();
+    }
+    await_value(
+        &f,
+        "SELECT count(*) FROM calibrations WHERE state='cancelled' AND active=0",
+        1,
+    );
+    let status: serde_json::Value =
+        serde_json::from_str(&cli(&f, &["--json", "runner", "show", "fixture"])).unwrap();
+    assert_eq!(status["slots"], 4);
+    assert_eq!(status["free_slots"], 4);
+    std::fs::write(
+        repo.join("test_slots.py"),
+        gate(&listener, 'O')
+            + "import pytest\n@pytest.mark.parametrize('i',range(5))\ndef test_slots(i): gate()\n",
+    )
+    .unwrap();
+    let ordinary = checked(
+        command(&f, &repo, &python(), &["batch", "submit"])
+            .arg("--all")
+            .output()
+            .unwrap(),
+    );
+    let mut group: Vec<_> = (0..4).map(|_| step(&listener, b'O')).collect();
+    assert_eq!(
+        database(&f)
+            .query_row(
+                "SELECT count(*) FROM attempts WHERE batch_id=?",
+                [ordinary.trim()],
+                |r| r.get::<_, usize>(0)
+            )
+            .unwrap(),
+        4
+    );
+    group.pop().unwrap().write_all(b"G").unwrap();
+    group.push(step(&listener, b'O'));
+    for mut socket in group {
+        socket.write_all(b"G").unwrap();
+    }
+    cli(&f, &["batch", "wait", ordinary.trim()]);
+    cli(&f, &["runner", "set-slots", "fixture", "5"]);
+    assert_eq!(show(&f, &id)["state"], "cancelled");
+}
+
+#[test]
+fn calibration_with_only_failed_or_unverifiable_candidates_preserves_the_permanent_limit() {
+    let f = Fixture::new(3);
+    f.add();
+    let repo = f.root.join("failed-work");
+    std::fs::create_dir(&repo).unwrap();
+    let module = repo.join("test_fail.py");
+    let tests = f.root.join("selected");
+    std::fs::write(&tests, "test_fail.py::test_example\n").unwrap();
+    for (n, test) in [
+        "def test_example(): assert False\n",
+        "def test_other(): pass\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        std::fs::write(&module, test).unwrap();
+        let id = checked(run(&f, &repo, &tests, "2,4")).trim().to_owned();
+        await_value(
+            &f,
+            "SELECT count(*) FROM calibrations WHERE active=0",
+            n as i64 + 1,
+        );
+        let report = show(&f, &id);
+        assert!(report["winner"].is_null());
+        assert_eq!(report["state"], "invalid");
+        assert!(report["candidates"].as_array().unwrap().iter().all(
+            |c| c["state"] == "invalid" && c["reason"].as_str().is_some_and(|s| !s.is_empty())
+        ));
+        let host: serde_json::Value =
+            serde_json::from_str(&cli(&f, &["--json", "runner", "show", "fixture"])).unwrap();
+        assert_eq!(host["slots"], 3);
+    }
+}
+
+#[test]
+fn removal_and_restart_fence_an_unfinished_collection_before_releasing_its_host() {
+    let f = Fixture::new(4);
+    f.add();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let repo = f.root.join("collection-on-restart");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::write(repo.join("conftest.py"),gate(&listener,'Q')+"def pytest_collection_finish(session):\n    if session.config.option.collectonly: gate()\n").unwrap();
+    std::fs::write(repo.join("test_x.py"), "def test_x(): pass\n").unwrap();
+    let tests = f.root.join("selection.txt");
+    std::fs::write(&tests, "test_x.py::test_x\n").unwrap();
+    let id = checked(run(&f, &repo, &tests, "8")).trim().to_owned();
+    let mut collecting = step(&listener, b'Q');
+    cli(&f, &["runner", "remove", "fixture"]);
+    assert_eq!(show(&f, &id)["state"], "cancelling");
+    f.stop_controller();
+    f.start_controller();
+    let agent = rusqlite::Connection::open(f.root.join("runner/runner.sqlite3")).unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while agent
+        .query_row(
+            "SELECT count(*) FROM fenced_collections WHERE id=?",
+            [format!("{id}-0")],
+            |r| r.get::<_, usize>(0),
+        )
+        .unwrap()
+        == 0
+    {
+        assert!(std::time::Instant::now() < until, "missing recovery fence");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // A disconnected SSH channel may already have torn down the old interpreter.
+    let _ = collecting.write_all(b"G");
+    await_value(
+        &f,
+        "SELECT count(*) FROM calibrations WHERE state='cancelled' AND active=0",
+        1,
+    );
+    let status: serde_json::Value =
+        serde_json::from_str(&cli(&f, &["--json", "runner", "show", "fixture"])).unwrap();
+    assert_eq!(status["status"], "removed");
+    assert_eq!(status["slots"], 4);
+    let report = show(&f, &id);
+    assert!(report["winner"].is_null());
+    assert!(report["candidates"][0]["batch_id"].is_null());
 }

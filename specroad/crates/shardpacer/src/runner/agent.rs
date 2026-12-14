@@ -117,6 +117,10 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
         | Operation::BlockSession { .. } => {
             return Err(Error::Invalid("binary snapshot requires a stream".into()));
         }
+        Operation::FenceCollection { collection_id } => {
+            super::discovery::fence(&mut db, &collection_id)?;
+            AgentReply::CollectionDrained { collection_id }
+        }
         Operation::Collect {
             calibration,
             mut job,
@@ -170,6 +174,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             AgentReply::Capacity {
                 resource_observation: true,
                 calibration: true,
+                calibration_recovery: true,
                 hardware: crate::learning::hardware::fingerprint(),
                 live_profile: true,
                 start_observation: true,
@@ -189,6 +194,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             AgentReply::Capacity {
                 resource_observation: true,
                 calibration: true,
+                calibration_recovery: true,
                 hardware: crate::learning::hardware::fingerprint(),
                 live_profile: true,
                 start_observation: true,
