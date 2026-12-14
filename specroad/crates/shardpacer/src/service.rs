@@ -195,6 +195,42 @@ impl Service {
                 self.store.eligibility(&batch_id, generation)?,
             )),
             Request::QueueFocus => Ok(Reply::Focus(self.store.focus()?)),
+            Request::TimingList {
+                source,
+                test,
+                runner,
+            } => Ok(Reply::Timings {
+                entries: self
+                    .store
+                    .timing_list(&source, test.as_deref(), runner.as_ref())?,
+            }),
+            Request::TimingRemeasure {
+                source,
+                test,
+                runner,
+                worker,
+                environment,
+            } => {
+                let mark = self
+                    .store
+                    .remeasure(source, test, runner, worker, environment)?;
+                self.engine.notify();
+                Ok(Reply::Remeasurement(mark))
+            }
+            Request::RunnerPerformance {
+                host,
+                worker,
+                class,
+            } => {
+                self.store
+                    .set_performance(host.clone(), worker.clone(), class.clone())?;
+                self.engine.notify();
+                Ok(Reply::Performance {
+                    host,
+                    worker,
+                    profile: class,
+                })
+            }
             Request::RunnerAdd(reg) => Ok(Reply::Runner(self.runners.add(reg)?)),
             Request::RunnerShow { host } => Ok(Reply::Runner(self.runners.show(&host)?)),
             Request::RunnerCheck { host } => Ok(Reply::Runner(self.runners.check(&host)?)),
@@ -302,6 +338,21 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
     let clients = Mutex::new(BTreeMap::<u64, UnixStream>::new());
     let run = std::thread::scope(|scope| -> Result<()> {
         ready()?;
+        // Refresh persisted discoveries independently, including registrations from older controllers.
+        for host in service
+            .runners
+            .list()?
+            .into_iter()
+            .filter(|h| matches!(h.status.as_str(), "ready" | "disk_reserve"))
+        {
+            let engine = engine.clone();
+            scope.spawn(move || {
+                if let Err(e) = engine.runners.observe_performance(&host.host) {
+                    eprintln!("runner performance check: {e}");
+                }
+                engine.notify();
+            });
+        }
         scope.spawn(move || engine.run());
         let sidecars = service.runners.clone();
         scope.spawn(move || sidecars.deliver_optional());

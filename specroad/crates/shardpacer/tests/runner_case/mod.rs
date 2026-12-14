@@ -5,6 +5,7 @@ mod delivery;
 mod failfast;
 mod group_workspace;
 mod install;
+mod learning;
 mod optional;
 mod prefetch;
 mod profiles;

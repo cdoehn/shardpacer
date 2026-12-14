@@ -19,6 +19,23 @@ pub enum Request {
         host: HostId,
     },
     RunnerList,
+    TimingList {
+        source: String,
+        test: Option<String>,
+        runner: Option<HostId>,
+    },
+    TimingRemeasure {
+        source: String,
+        test: TestId,
+        runner: HostId,
+        worker: Option<String>,
+        environment: String,
+    },
+    RunnerPerformance {
+        host: HostId,
+        worker: Option<String>,
+        class: Option<String>,
+    },
     RunnerSlots {
         host: HostId,
         slots: u32,
@@ -105,6 +122,15 @@ pub enum Reply {
         selectors: Vec<String>,
     },
     Runner(crate::runner::HostStatus),
+    Timings {
+        entries: Vec<crate::learning::history::Timing>,
+    },
+    Remeasurement(crate::learning::history::MeasurementRequest),
+    Performance {
+        host: HostId,
+        worker: Option<String>,
+        profile: Option<String>,
+    },
     Runners {
         hosts: Vec<crate::runner::HostStatus>,
     },

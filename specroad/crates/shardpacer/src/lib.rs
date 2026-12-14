@@ -7,6 +7,7 @@ mod crash_test;
 pub mod domain;
 pub mod failfast;
 pub mod flow;
+pub mod learning;
 mod optional;
 mod payload;
 mod profile;

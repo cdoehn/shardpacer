@@ -112,6 +112,10 @@ impl Engine {
             tx.execute_batch("DELETE FROM collection_slots; DELETE FROM collection_queue;
                 UPDATE prepared_units SET state=CASE WHEN EXISTS(SELECT 1 FROM runner_parts p WHERE p.batch_id=prepared_units.batch_id AND p.unit_no=prepared_units.unit_no) THEN 'resume' ELSE 'ready' END WHERE state='dispatching';
                 UPDATE prepared_units SET state='resume' WHERE state='blocked' AND EXISTS(SELECT 1 FROM runner_parts p JOIN runner_bookings b ON b.attempt=p.leader WHERE p.batch_id=prepared_units.batch_id AND p.unit_no=prepared_units.unit_no AND b.active);")?;
+            tx.execute_batch("DELETE FROM learning_claims WHERE NOT EXISTS(
+                SELECT 1 FROM runner_parts p JOIN runner_bookings b ON b.attempt=p.leader JOIN attempts a ON a.attempt_id=p.attempt
+                WHERE p.batch_id=learning_claims.batch AND p.unit_no=learning_claims.unit AND a.test_id=learning_claims.test
+                AND b.active AND NOT EXISTS(SELECT 1 FROM results r WHERE r.attempt_id=p.attempt))")?;
             retry::restore(&tx)?;
             Ok(tx.commit()?)
         })?;
@@ -346,34 +350,66 @@ impl Engine {
             )));
         }
         let hosts = self.runners.list()?;
-        let mut slots: Vec<_> = hosts
-            .into_iter()
-            .filter(|h| {
-                matches!(h.status.as_str(), "ready" | "disk_reserve")
-                    && h.occupied < h.slots
-                    && !q.delays.contains_key(&h.host)
-            })
-            .collect();
-        slots.sort_by_key(|host| host.status == "disk_reserve");
-        let mut free = None;
-        for host in slots {
-            let live: u32 = q.busy.iter().filter(|(h, _)| h == &host.host).count() as u32;
-            if live >= host.slots {
+        let mut candidates = Vec::new();
+        for host in hosts {
+            let disk_wait = host.status == "disk_reserve";
+            if (!disk_wait && host.status != "ready")
+                || host.occupied >= host.slots
+                || q.delays.contains_key(&host.host)
+            {
                 continue;
             }
-            let mut stmt=db.prepare("SELECT slot FROM runner_bookings WHERE host=? AND active=1 UNION SELECT slot FROM collection_slots WHERE host=?1")?;
-            let used = stmt
+            let mut used = db
+                .prepare_cached(
+                    "SELECT slot FROM runner_bookings WHERE host=? AND active=1
+                UNION SELECT slot FROM collection_slots WHERE host=?1",
+                )?
                 .query_map([host.host.as_str()], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<BTreeSet<_>>>()?;
-            if let Some(id) = (1..=host.slots)
+            used.extend(
+                q.busy
+                    .iter()
+                    .filter(|(h, _)| h == &host.host)
+                    .map(|(_, w)| w.clone()),
+            );
+            if used.len() >= host.slots as usize {
+                continue;
+            }
+            // One free representative per configured performance class suffices.
+            let mut classes=db.prepare_cached("SELECT worker,class FROM learning_classes WHERE host=? AND worker<>'' ORDER BY worker")?;
+            let configured = classes
+                .query_map([host.host.as_str()], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+            let mut representatives = BTreeMap::new();
+            if let Some(worker) = (1..=host.slots)
                 .map(|i| format!("worker-{i}"))
-                .find(|s| !used.contains(s) && !q.busy.contains(&(host.host.clone(), s.clone())))
+                .find(|w| !used.contains(w) && !configured.contains_key(w))
             {
-                free = Some((host.host, id));
-                break;
+                representatives.insert(String::new(), worker);
+            }
+            for (worker, class) in configured {
+                if worker
+                    .strip_prefix("worker-")
+                    .and_then(|i| i.parse::<u32>().ok())
+                    .is_some_and(|i| i > 0 && i <= host.slots)
+                    && !used.contains(&worker)
+                {
+                    representatives.entry(class).or_insert(worker);
+                }
+            }
+            for worker in representatives.into_values() {
+                candidates.push(crate::learning::Candidate {
+                    slot: (host.host.clone(), worker),
+                    disk_wait,
+                });
             }
         }
-        let Some(slot) = free else { return Ok(None) };
+        candidates.sort_by_key(|s| s.disk_wait);
+        let Some(mut slot) = candidates.first().map(|s| s.slot.clone()) else {
+            return Ok(None);
+        };
         let next= db.query_row("SELECT b.batch_id,b.priority,u.unit_no,u.items,p.program,t.unit_no IS NOT NULL FROM queue_focus q JOIN batches b ON b.batch_id=q.batch_id JOIN prepared_batches p ON p.batch_id=b.batch_id JOIN prepared_units u ON u.batch_id=b.batch_id LEFT JOIN pytest_retries t ON t.batch_id=u.batch_id AND t.unit_no=u.unit_no WHERE u.state='ready' AND (t.available_ms IS NULL OR t.available_ms<=unixepoch('subsec')*1000) ORDER BY u.unit_no LIMIT 1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,bool>(5)?))).optional()?;
         if next.is_none() {
             let wait: Option<i64> = db.query_row("SELECT min(t.available_ms)-CAST(unixepoch('subsec')*1000 AS INTEGER)
@@ -392,14 +428,38 @@ impl Engine {
             if q.units.contains(&(batch.clone(), unit)) {
                 return Ok(None);
             }
-            let data = serde_json::from_str(&items)?;
-            let program = serde_json::from_str(&raw)?;
-            let claimed=self.store.write(move|db|Ok(db.execute("UPDATE prepared_units SET state='dispatching' WHERE batch_id=? AND unit_no=? AND state='ready'",params![id,unit])?))?;
-            if claimed == 0 {
+            let data: Vec<Item> = serde_json::from_str(&items)?;
+            let program: Program = serde_json::from_str(&raw)?;
+            let ids = if is_retry {
+                Vec::new()
+            } else {
+                let source = self.verified_source(&program.snapshot)?;
+                data.iter()
+                    .map(|item| {
+                        item.identity(
+                            &source.snapshot.manifest.source,
+                            &source.identity,
+                            &program.occurrence,
+                        )
+                        .id()
+                    })
+                    .collect::<Result<Vec<_>>>()?
+            };
+            let env = crate::learning::environment(&program.fingerprint)?;
+            let fallback = slot.clone();
+            let chosen=self.store.write(move|db|{
+                let tx=db.transaction()?;
+                if tx.execute("UPDATE prepared_units SET state='dispatching' WHERE batch_id=? AND unit_no=? AND state='ready'",params![id,unit])?==0 {
+                    return Ok(None);
+                }
+                let chosen=if is_retry {fallback} else {crate::learning::choose(&tx,candidates,&ids,&env)?.claim(&tx,&id,unit,&ids,&env)?};
+                tx.commit()?;Ok(Some(chosen))
+            })?;
+            let Some(chosen) = chosen else {
                 q.epoch = q.epoch.wrapping_add(1);
                 return Ok(None);
-            }
-
+            };
+            slot = chosen;
             q.units.insert((batch.clone(), unit));
             Task::Run {
                 batch,
@@ -466,7 +526,7 @@ impl Engine {
                 let result = match saved {
                     Some(grants) => self.collect_results(
                         &grants,
-                        grants.len() > 1 || program.fingerprint.maxfail > 0,
+                        crate::learning::needs_boundaries(&grants, program.fingerprint.maxfail),
                     ),
                     None => self.execute(&slot, &batch, unit, &data, &program, purpose),
                 };
@@ -475,6 +535,7 @@ impl Engine {
                 if reason.as_deref().is_some_and(|s| {
                     [
                         "stale_generation",
+                        "learning_context_changed",
                         "not_in_focus",
                         "slot_limit",
                         "disk_reserve",
@@ -493,10 +554,15 @@ impl Engine {
                 }
                 let b = batch.as_str().to_owned();
                 if let Err(e) = self.store.write(move |db| {
-                    db.execute(
+                    let tx=db.transaction()?;
+                    if status!="resume" {
+                        tx.execute("DELETE FROM learning_claims WHERE batch=? AND unit=?",params![b,unit])?;
+                    }
+                    tx.execute(
                         "UPDATE prepared_units SET state=?,reason=? WHERE batch_id=? AND unit_no=? AND state='dispatching'",
                         params![status, reason, b, unit],
                     )?;
+                    tx.commit()?;
                     Ok(())
                 }) {
                     eprintln!("unit state: {e}")

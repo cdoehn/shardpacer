@@ -25,6 +25,11 @@ enum Action {
         #[command(subcommand)]
         command: Config,
     },
+    /// Inspect runtime history or request one measurement on a future first run.
+    Timing {
+        #[command(subcommand)]
+        command: Timing,
+    },
     /// Register and inspect authenticated SSH runners.
     Runner {
         #[command(subcommand)]
@@ -81,7 +86,40 @@ enum Config {
     Set { key: String, value: String },
 }
 #[derive(Subcommand)]
+enum Timing {
+    /// List measured, estimated and censored attempts for the repository.
+    List {
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long)]
+        test: Option<String>,
+        #[arg(long)]
+        runner: Option<String>,
+    },
+    /// Prefer this performance series once when the exact test is next submitted.
+    Remeasure {
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long)]
+        test_id: String,
+        #[arg(long)]
+        runner: String,
+        #[arg(long)]
+        worker: Option<String>,
+        #[arg(long)]
+        env: String,
+    },
+}
+#[derive(Subcommand)]
 enum Runner {
+    /// Set a host or worker performance class. Omit --profile to clear the override.
+    SetPerformance {
+        host: String,
+        #[arg(long)]
+        worker: Option<String>,
+        #[arg(long)]
+        profile: Option<String>,
+    },
     Add {
         host: String,
         #[arg(long)]
@@ -224,6 +262,29 @@ fn run(cli: Cli) -> Result<i32> {
             shardpacer::runner::sandbox::inside_probe()?;
             return Ok(0);
         }
+        Action::Timing { command } => {
+            let request = match command {
+                Timing::List { repo, test, runner } => Request::TimingList {
+                    source: shardpacer::snapshot::source(&repo)?,
+                    test,
+                    runner: runner.map(TryInto::try_into).transpose()?,
+                },
+                Timing::Remeasure {
+                    repo,
+                    test_id,
+                    runner,
+                    worker,
+                    env,
+                } => Request::TimingRemeasure {
+                    source: shardpacer::snapshot::source(&repo)?,
+                    test: test_id.try_into()?,
+                    runner: runner.try_into()?,
+                    worker,
+                    environment: env,
+                },
+            };
+            service::request(&socket, &request)?
+        }
         Action::Runner { command } => {
             let request = match command {
                 Runner::Add {
@@ -243,6 +304,15 @@ fn run(cli: Cli) -> Result<i32> {
                     binary,
                     state: state_dir,
                 }),
+                Runner::SetPerformance {
+                    host,
+                    worker,
+                    profile,
+                } => Request::RunnerPerformance {
+                    host: host.try_into()?,
+                    worker,
+                    class: profile,
+                },
                 Runner::Show { host } => Request::RunnerShow {
                     host: host.try_into()?,
                 },

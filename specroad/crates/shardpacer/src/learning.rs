@@ -1,0 +1,279 @@
+//! Allocate existing first runs to comparable host series. Claims span the interval
+//! from dispatch through the durable result, including preparation before the grant.
+use crate::clock::Stamp;
+use crate::domain::{Finish, HostId, Outcome, Purpose, Runtime, Start, TestId, digest};
+use crate::store::json;
+use crate::{Error, Result};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::BTreeSet;
+
+pub(crate) mod hardware;
+pub mod history;
+pub(crate) mod stops;
+
+pub(crate) const SCHEMA: &str = include_str!("learning/schema.sql");
+pub(crate) type Slot = (HostId, String);
+
+pub(crate) struct Candidate {
+    pub slot: Slot,
+    pub disk_wait: bool,
+}
+
+pub(crate) struct Choice {
+    pub slot: Slot,
+    profile: Option<String>,
+    learners: BTreeSet<TestId>,
+}
+
+pub(crate) fn environment(env: &crate::pytest::Environment) -> Result<String> {
+    Ok(digest(&serde_json::to_vec(env)?))
+}
+
+fn profile(db: &Connection, slot: &Slot) -> Result<Option<String>> {
+    Ok(db
+        .prepare_cached(
+            "SELECT h.hardware || '/' || coalesce(
+          (SELECT c.class FROM learning_classes c WHERE c.host=h.host AND c.worker=?2),
+          (SELECT c.class FROM learning_classes c WHERE c.host=h.host AND c.worker=''),'')
+        FROM learning_hosts h WHERE h.host=?1",
+        )?
+        .query_row(params![slot.0.as_str(), slot.1], |r| r.get(0))
+        .optional()?)
+}
+
+#[derive(Default)]
+struct Score {
+    disk_wait: bool,
+    requested: usize,
+    gaps: usize,
+    known: usize,
+    nanos: f64,
+}
+impl Score {
+    fn better_than(&self, other: &Self) -> bool {
+        use std::cmp::Reverse;
+        (
+            self.disk_wait,
+            Reverse(self.requested),
+            Reverse(self.gaps),
+            Reverse(self.known),
+        )
+            .cmp(&(
+                other.disk_wait,
+                Reverse(other.requested),
+                Reverse(other.gaps),
+                Reverse(other.known),
+            ))
+            .then_with(|| self.nanos.total_cmp(&other.nanos))
+            .is_lt()
+    }
+}
+
+pub(crate) fn choose(
+    db: &Connection,
+    candidates: Vec<Candidate>,
+    ids: &[TestId],
+    env: &str,
+) -> Result<Choice> {
+    let ids = json(&ids)?;
+    let mut gaps = db.prepare_cached("SELECT x.value, m.requested, s.mean_ns,
+           EXISTS(SELECT 1 FROM learning_claims c WHERE c.test=x.value AND c.host=?2 AND c.profile=?3 AND c.environment=?4)
+        FROM json_each(?1) x LEFT JOIN learning_marks m ON m.test=x.value AND m.host=?2 AND m.profile=?3 AND m.environment=?4
+        LEFT JOIN learning_means s ON s.test=x.value AND s.host=?2 AND s.profile=?3 AND s.environment=?4")?;
+    let multiple: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM learning_hosts l JOIN runner_hosts r USING(host)
+        WHERE r.mode IN ('ready','disk_reserve','draining') LIMIT 1 OFFSET 1)",
+        [],
+        |r| r.get(0),
+    )?;
+    let mut best: Option<(Score, Choice)> = None;
+    for candidate in candidates {
+        let series = profile(db, &candidate.slot)?;
+        let mut score = Score {
+            disk_wait: candidate.disk_wait,
+            ..Default::default()
+        };
+        let mut learners = BTreeSet::new();
+        if let Some(key) = &series {
+            let mut rows = gaps.query(params![ids, candidate.slot.0.as_str(), key, env])?;
+            while let Some(row) = rows.next()? {
+                let mark: Option<bool> = row.get(1)?;
+                let mean: Option<f64> = row.get(2)?;
+                let claimed: bool = row.get(3)?;
+                if let Some(nanos) = mean {
+                    score.known += 1;
+                    score.nanos += nanos;
+                }
+                if !claimed && (mark == Some(true) || (mark.is_none() && mean.is_none())) {
+                    score.requested += usize::from(mark == Some(true));
+                    score.gaps += 1;
+                    if multiple || mark == Some(true) {
+                        learners.insert(TestId::try_from(row.get::<_, String>(0)?)?);
+                    }
+                }
+            }
+        }
+        if best
+            .as_ref()
+            .is_none_or(|(prior, _)| score.better_than(prior))
+        {
+            best = Some((
+                score,
+                Choice {
+                    slot: candidate.slot,
+                    profile: series,
+                    learners,
+                },
+            ));
+        }
+    }
+    best.map(|(_, choice)| choice)
+        .ok_or_else(|| Error::Conflict("no_free_runner".into()))
+}
+
+impl Choice {
+    pub fn claim(
+        self,
+        db: &Connection,
+        batch: &str,
+        unit: i64,
+        ids: &[TestId],
+        env: &str,
+    ) -> Result<Slot> {
+        if let Some(series) = &self.profile {
+            let mut save =
+                db.prepare_cached("INSERT INTO learning_claims VALUES(?,?,?,?,?,?,?)")?;
+            for id in ids {
+                save.execute(params![
+                    batch,
+                    unit,
+                    id.as_str(),
+                    self.slot.0.as_str(),
+                    series,
+                    env,
+                    self.learners.contains(id)
+                ])?;
+            }
+        }
+        Ok(self.slot)
+    }
+}
+
+pub(crate) fn block_means(
+    db: &Connection,
+    grants: &[Start],
+    env: &crate::pytest::Environment,
+) -> Result<std::collections::BTreeMap<String, u64>> {
+    let Some(first) = grants.first() else {
+        return Ok(Default::default());
+    };
+    let slot = (first.host_id.clone(), first.worker_id.as_str().to_owned());
+    let Some(series) = profile(db, &slot)? else {
+        return Ok(Default::default());
+    };
+    let ids = grants
+        .iter()
+        .map(|g| g.key.test_id.as_str())
+        .collect::<Vec<_>>();
+    let mut query = db.prepare_cached(
+        "SELECT s.test,s.mean_ns FROM json_each(?1) i JOIN learning_means s ON s.test=i.value
+        WHERE s.host=?2 AND s.profile=?3 AND s.environment=?4",
+    )?;
+    let rows = query.query_map(
+        params![
+            json(&ids)?,
+            first.host_id.as_str(),
+            series,
+            environment(env)?
+        ],
+        |r| Ok((r.get(0)?, r.get::<_, f64>(1)?.round() as u64)),
+    )?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn bind(db: &Connection, start: &Start, unit: i64, fallback_env: &str) -> Result<()> {
+    let test = start.key.test_id.as_str();
+    let series = profile(
+        db,
+        &(start.host_id.clone(), start.worker_id.as_str().to_owned()),
+    )?;
+    let claim: Option<(String, String, bool)> = db
+        .prepare_cached(
+            "SELECT profile,environment,learning FROM learning_claims
+        WHERE batch=? AND unit=? AND test=? AND host=?",
+        )?
+        .query_row(
+            params![
+                start.key.batch_id.as_str(),
+                unit,
+                test,
+                start.host_id.as_str()
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let env = match claim {
+        Some((claimed, env, learning))
+            if series.as_deref() == Some(&claimed)
+                && learning == (start.purpose == Purpose::Learning) =>
+        {
+            env
+        }
+        Some(_) => return Err(Error::Conflict("learning_context_changed".into())),
+        None => fallback_env.to_owned(),
+    };
+    if let Some(key) = series {
+        db.prepare_cached("INSERT OR IGNORE INTO learning_context(attempt,test,host,profile,environment) VALUES(?,?,?,?,?)")?
+            .execute(params![start.key.attempt_id.as_str(),test,start.host_id.as_str(),key,env])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn started(db: &Connection, start: &Start, at: &Stamp) -> Result<()> {
+    if start.purpose == Purpose::Learning
+        && db
+            .prepare_cached(
+                "UPDATE learning_context SET started=? WHERE attempt=? AND started IS NULL",
+            )?
+            .execute(params![json(at)?, start.key.attempt_id.as_str()])?
+            == 1
+    {
+        db.prepare_cached(
+            "DELETE FROM learning_marks WHERE requested=1 AND (test,host,profile,environment) IN
+            (SELECT test,host,profile,environment FROM learning_context WHERE attempt=?)",
+        )?
+        .execute([start.key.attempt_id.as_str()])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn finished(db: &Connection, start: &Start, finish: &Finish) -> Result<()> {
+    stops::confirm(db, finish)?;
+    let attempt = start.key.attempt_id.as_str();
+    if let Runtime::Measured { nanos } = finish.runtime
+        && matches!(finish.outcome, Outcome::Passed | Outcome::Failed)
+    {
+        db.prepare_cached(
+            "INSERT INTO learning_means(test,host,profile,environment,mean_ns,samples)
+            SELECT test,host,profile,environment,?2,1 FROM learning_context WHERE attempt=?1
+            ON CONFLICT(test,host,profile,environment) DO UPDATE SET
+                mean_ns=mean_ns+(excluded.mean_ns-mean_ns)/(samples+1),samples=samples+1",
+        )?
+        .execute(params![attempt, nanos as f64])?;
+    }
+    db.prepare_cached("DELETE FROM learning_claims WHERE batch=? AND test=? AND unit=(SELECT unit_no FROM runner_parts WHERE attempt=?)")?
+        .execute(params![start.key.batch_id.as_str(),start.key.test_id.as_str(),attempt])?;
+    Ok(())
+}
+
+/// The test-level grant proves that a planned learning run actually started.
+pub(crate) fn needs_boundaries(grants: &[Start], maxfail: u64) -> bool {
+    grants.len() > 1
+        || maxfail > 0
+        || grants
+            .first()
+            .is_some_and(|g| g.purpose == Purpose::Learning)
+}
+
+#[cfg(test)]
+mod tests;

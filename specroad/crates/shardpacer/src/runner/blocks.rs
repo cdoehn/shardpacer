@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Member {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    purpose: Option<Purpose>,
     attempt_id: AttemptId,
     test_id: TestId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -43,6 +45,7 @@ impl Manifest {
                     return Err(Error::Conflict("mixed transport block".into()));
                 }
                 Ok(Member {
+                    purpose: Some(g.purpose),
                     attempt_id: g.key.attempt_id.clone(),
                     test_id: g.key.test_id.clone(),
                     selector: Some(
@@ -147,6 +150,7 @@ impl Manifest {
                         .selector
                         .ok_or_else(|| Error::Invalid("missing block selection".into()))?,
                 ),
+                purpose: member.purpose.unwrap_or(template.purpose),
                 required: member.required,
                 block_id: self.block_id.clone(),
                 snapshot_id: self.snapshot_id.clone(),
@@ -155,7 +159,6 @@ impl Manifest {
                 occupancy_id: self.occupancy_id.clone(),
                 worker_id: template.worker_id.clone(),
                 host_id: self.host_id.clone(),
-                purpose: template.purpose,
             };
             output.push(item);
         }

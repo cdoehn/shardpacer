@@ -161,6 +161,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             let occupied = db.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
             let isolation = sandbox::probe(root);
             AgentReply::Capacity {
+                hardware: crate::learning::hardware::fingerprint(),
                 live_profile: true,
                 block_delivery: true,
                 occupied,
@@ -174,6 +175,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             db.execute("UPDATE settings SET draining=? WHERE id=1", [draining])?;
             let occupied = db.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
             AgentReply::Capacity {
+                hardware: crate::learning::hardware::fingerprint(),
                 live_profile: true,
                 block_delivery: true,
                 occupied,
@@ -715,7 +717,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         }
         let gate = expected
             .as_ref()
-            .filter(|env| env.maxfail > 0 || grants.len() > 1)
+            .filter(|env| crate::learning::needs_boundaries(&grants, env.maxfail))
             .map(|_| super::boundary::Gate::open(root, &dir, grants.clone()))
             .transpose()?;
         println!("READY");

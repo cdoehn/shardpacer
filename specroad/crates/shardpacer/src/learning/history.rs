@@ -1,0 +1,137 @@
+//! The immutable runner report and the scheduler's comparable timing series share attempt IDs.
+use super::profile;
+use crate::domain::{HostId, Runtime, TestId};
+use crate::store::Store;
+use crate::{Error, Result};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Timing {
+    pub batch: String,
+    pub test: String,
+    pub attempt: String,
+    pub runner: String,
+    pub worker: String,
+    pub purpose: crate::domain::Purpose,
+    pub environment: String,
+    pub fingerprint: Option<String>,
+    pub performance: Option<String>,
+    pub runtime: Runtime,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MeasurementRequest {
+    pub test: TestId,
+    pub runner: HostId,
+    pub performance: String,
+    pub fingerprint: String,
+}
+
+impl Store {
+    pub(crate) fn timing_list(
+        &self,
+        source: &str,
+        test: Option<&str>,
+        host: Option<&HostId>,
+    ) -> Result<Vec<Timing>> {
+        let db = self.read()?;
+        let mut query=db.prepare("SELECT a.batch_id,a.test_id,a.attempt_id,json_extract(a.start,'$.host_id'),json_extract(a.start,'$.worker_id'),
+                json_extract(a.start,'$.purpose'),json_extract(a.start,'$.environment'),c.environment,c.profile,t.runtime
+            FROM attempts a JOIN timings t USING(attempt_id) JOIN batches b USING(batch_id)
+            LEFT JOIN learning_context c ON c.attempt=a.attempt_id WHERE b.source=?1
+              AND (?2 IS NULL OR a.test_id=?2 OR json_extract(a.start,'$.selector')=?2)
+              AND (?3 IS NULL OR json_extract(a.start,'$.host_id')=?3) ORDER BY b.seq,a.rowid")?;
+        let mut rows = query.query(params![source, test, host.map(HostId::as_str)])?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next()? {
+            let purpose = serde_json::from_value(serde_json::Value::String(r.get(5)?))?;
+            out.push(Timing {
+                batch: r.get(0)?,
+                test: r.get(1)?,
+                attempt: r.get(2)?,
+                runner: r.get(3)?,
+                worker: r.get(4)?,
+                purpose,
+                environment: r.get(6)?,
+                fingerprint: r.get(7)?,
+                performance: r.get(8)?,
+                runtime: serde_json::from_str(&r.get::<_, String>(9)?)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn remeasure(
+        &self,
+        source: String,
+        test: TestId,
+        host: HostId,
+        worker: Option<String>,
+        environment: String,
+    ) -> Result<MeasurementRequest> {
+        self.write(move |db|{
+            let tx=db.transaction()?;
+            let limit=host_slots(&tx,&host)?;
+            let slot=if let Some(worker)=worker {
+                check_worker(&worker,limit)?; worker
+            } else {
+                // Only effective slots count: every slot can override the host default.
+                let count:u64=tx.query_row("WITH overrides AS (
+                       SELECT class FROM learning_classes WHERE host=?1 AND worker<>''
+                       AND CAST(substr(worker,8) AS INTEGER)<=?2),
+                     effective AS (SELECT class FROM overrides UNION
+                       SELECT coalesce((SELECT class FROM learning_classes WHERE host=?1 AND worker=''),'')
+                       WHERE (SELECT count(*) FROM overrides) < ?2)
+                     SELECT count(*) FROM effective",params![host.as_str(),limit],|r|r.get(0))?;
+                if count>1 {return Err(Error::Invalid("runner has multiple performance classes; specify --worker".into()));}
+                "worker-1".into()
+            };
+            let key=profile(&tx,&(host.clone(),slot))?.ok_or_else(||Error::Conflict("runner performance has not been observed".into()))?;
+            let fingerprint=tx.query_row("SELECT c.environment FROM learning_context c JOIN attempts a ON a.attempt_id=c.attempt JOIN batches b USING(batch_id)
+                WHERE b.source=? AND c.test=? AND json_extract(a.start,'$.environment')=? ORDER BY b.seq DESC,a.rowid DESC LIMIT 1",
+                params![source,test.as_str(),environment],|r|r.get::<_,String>(0)).optional()?
+                .ok_or_else(||Error::Missing("test and environment have no recorded execution in this repository".into()))?;
+            tx.execute("INSERT INTO learning_marks VALUES(?,?,?,?,1) ON CONFLICT(test,host,profile,environment) DO UPDATE SET requested=1",
+                params![test.as_str(),host.as_str(),key,fingerprint])?;
+            tx.commit()?;Ok(MeasurementRequest{test,runner:host,performance:key,fingerprint})
+        })
+    }
+
+    pub(crate) fn set_performance(
+        &self,
+        host: HostId,
+        worker: Option<String>,
+        class: Option<String>,
+    ) -> Result<()> {
+        self.write(move|db|{
+            let tx=db.transaction()?;
+            let limit=host_slots(&tx,&host)?;
+            if let Some(worker)=&worker {check_worker(worker,limit)?;}
+            let worker=worker.as_deref().unwrap_or("");
+            if let Some(class)=class {
+                if class.trim().is_empty() || class.chars().any(char::is_control) {return Err(Error::Invalid("invalid performance class".into()));}
+                tx.execute("INSERT INTO learning_classes VALUES(?,?,?) ON CONFLICT(host,worker) DO UPDATE SET class=excluded.class",params![host.as_str(),worker,class])?;
+            } else {
+                tx.execute("DELETE FROM learning_classes WHERE host=? AND worker=?",params![host.as_str(),worker])?;
+            }
+            tx.commit()?;Ok(())
+        })
+    }
+}
+fn host_slots(db: &rusqlite::Connection, host: &HostId) -> Result<u32> {
+    db.query_row("SELECT json_extract(registration,'$.slots') FROM runner_hosts WHERE host=? AND mode<>'removed'",[host.as_str()],|r|r.get(0)).optional()?
+        .ok_or_else(||Error::Missing("unknown runner".into()))
+}
+fn check_worker(worker: &str, limit: u32) -> Result<()> {
+    if !worker
+        .strip_prefix("worker-")
+        .and_then(|s| s.parse::<u32>().ok())
+        .is_some_and(|n| n > 0 && n <= limit && format!("worker-{n}") == worker)
+    {
+        return Err(Error::Invalid(
+            "worker is outside the configured slot limit".into(),
+        ));
+    }
+    Ok(())
+}

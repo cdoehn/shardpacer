@@ -200,6 +200,12 @@ impl Store {
         key: Option<&str>,
         value: Option<&str>,
     ) -> Result<BTreeMap<String, u64>> {
+        if key == Some(crate::learning::stops::SETTING) {
+            return Ok(BTreeMap::from([(
+                crate::learning::stops::SETTING.to_owned(),
+                self.learning_tolerance(value)?,
+            )]));
+        }
         if matches!(key, Some("profiling_enabled" | "profiling_run_id")) {
             return self.profiling_setting(key, value);
         }
@@ -262,6 +268,10 @@ impl Store {
         };
         if key.is_none() {
             settings.extend(self.profiling_setting(None, None)?);
+            settings.insert(
+                crate::learning::stops::SETTING.to_owned(),
+                self.learning_tolerance(None)?,
+            );
         }
         settings.insert(KEY.to_owned(), limit.into());
         Ok(settings)

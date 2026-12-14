@@ -197,6 +197,7 @@ impl Store {
     }
     pub fn boundary(&self, leader: AttemptId, event: Event) -> Result<Decision> {
         let session_ended = matches!(event.notice, Notice::SessionExit { .. });
+        let clock = self.clock.clone();
         let decision = self.write(move|db|{
             let tx=db.transaction()?;
             let id=event.key.batch_id.as_str();
@@ -234,6 +235,7 @@ impl Store {
                     if deferred {
                         tx.execute("INSERT INTO deferred_boundaries VALUES(?,?)",params![leader.as_str(),event.number])?;
                     } else if !stopped && tx.execute("INSERT OR IGNORE INTO permitted_tests VALUES(?)",[start.key.attempt_id.as_str()])? != 0 {
+                        crate::learning::started(&tx,&start,&clock.now())?;
                         crate::profile::decision(&tx,id,Some(start.key.attempt_id.as_str()),"start_granted")?;
                     }
                     !stopped && !deferred

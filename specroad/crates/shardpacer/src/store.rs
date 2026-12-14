@@ -89,6 +89,7 @@ impl Store {
         tx.execute_batch(crate::batch::SCHEMA)?;
         tx.execute_batch(crate::failfast::SCHEMA)?;
         tx.execute_batch(crate::flow::SCHEMA)?;
+        tx.execute_batch(crate::learning::SCHEMA)?;
         tx.execute_batch(crate::runner::transport::SCHEMA)?;
         let transfers = crate::transfer::Transfers::load(&tx)?;
         let clock = Clock::linux()?;
@@ -222,10 +223,15 @@ impl Store {
             }else if tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_hosts WHERE host=?)",[first.host_id.as_str()],|r|r.get::<_,bool>(0))? {
                 return Err(Error::Conflict("registered runner requires a managed start".into()));
             }
+            let environment = if unit.is_some() {
+                let program:String = tx.query_row("SELECT program FROM prepared_batches WHERE batch_id=?", [first.key.batch_id.as_str()], |r|r.get(0))?;
+                Some(crate::learning::environment(&serde_json::from_str::<crate::flow::Program>(&program)?.fingerprint)?)
+            } else {None};
             for start in &grants {
                 crate::batch::reserve(&tx,start,unit.is_some())?;
                 Self::record_attempt(&tx,start,&received,&ready)?;
                 if let Some(unit)=unit{
+                    crate::learning::bind(&tx,start,unit,environment.as_deref().expect("prepared batch"))?;
                     tx.execute("INSERT INTO runner_parts(attempt,leader,batch_id,unit_no) VALUES(?,?,?,?)",params![start.key.attempt_id.as_str(),first.key.attempt_id.as_str(),first.key.batch_id.as_str(),unit])?;
                 }
             }
@@ -460,6 +466,7 @@ impl Store {
                 }
                 tx.prepare_cached("INSERT INTO timings VALUES(?,?)")?
                     .execute(params![a, json(&finish.runtime)?])?;
+                crate::learning::finished(&tx, &start, &finish)?;
                 if useful {
                     let newly_completed = tx
                         .prepare_cached("INSERT INTO winners VALUES(?,?,?) ON CONFLICT DO NOTHING")?

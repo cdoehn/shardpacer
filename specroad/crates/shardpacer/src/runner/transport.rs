@@ -249,11 +249,27 @@ impl Channel {
     }
 }
 struct Link {
-    profile: Arc<crate::profile::Recording>,
+    store: Store,
     channel: Option<Channel>,
     retry_at: Option<Instant>,
 }
 impl Link {
+    fn save_hardware(store: &Store, host: &HostId, reply: &AgentReply) -> Result<()> {
+        let AgentReply::Capacity { hardware, .. } = reply else {
+            return Ok(());
+        };
+        let (host, key) = (host.as_str().to_owned(), hardware.clone());
+        store.write(move |db|{
+            if let Some(key)=key.filter(|s| crate::domain::is_digest(s)) {
+                db.execute("INSERT INTO learning_hosts VALUES(?,?) ON CONFLICT(host) DO UPDATE SET hardware=excluded.hardware
+                    WHERE hardware<>excluded.hardware",params![host,key])?;
+            } else {
+                db.execute("DELETE FROM learning_hosts WHERE host=?",[host])?;
+            }
+            Ok(())
+        })
+    }
+
     fn call<T>(
         &mut self,
         reg: &Registration,
@@ -286,16 +302,18 @@ impl Link {
                 }
             };
             if channel.live_profile
-                && let Err(error) = channel.set_profile(self.profile.policy())
+                && let Err(error) = channel.set_profile(self.store.profile.policy())
             {
                 eprintln!("optional runner profile synchronization: {error}");
             }
+            Self::save_hardware(&self.store, &reg.host, &capacity)?;
             self.channel = Some(channel);
             Some(capacity)
         } else {
             None
         };
         let channel = self.channel.as_mut().unwrap();
+        let checking_existing = handshake.is_none() && matches!(op, Operation::Check);
         let reply = handshake
             .filter(|_| matches!(op, Operation::Check))
             .map_or_else(|| channel.exchange(op), Ok);
@@ -308,6 +326,9 @@ impl Link {
                 return Err(e);
             }
         };
+        if checking_existing {
+            Self::save_hardware(&self.store, &reg.host, &reply)?;
+        }
         let res = read(reply, &mut channel.output);
         if res.is_err() {
             self.channel = None;
@@ -352,7 +373,7 @@ impl Runners {
                 .entry(id.clone())
                 .or_insert_with(|| {
                     Arc::new(Mutex::new(Link {
-                        profile: self.store.profile.clone(),
+                        store: self.store.clone(),
                         channel: None,
                         retry_at: None,
                     }))
@@ -826,6 +847,24 @@ impl Runners {
         }
         self.show(&reg.host)
     }
+    pub(crate) fn observe_performance(&self, host: &HostId) -> Result<()> {
+        let (reg, mode, _) = self.config(host)?;
+        if mode == "ready" || mode == "disk_reserve" {
+            self.link(host).lock().unwrap().call(
+                &reg,
+                &self.key_path(host),
+                &Operation::Check,
+                |reply, _| {
+                    if matches!(reply, AgentReply::Capacity { .. }) {
+                        Ok(())
+                    } else {
+                        Err(Error::Conflict("missing runner capacity".into()))
+                    }
+                },
+            )?;
+        }
+        Ok(())
+    }
     pub fn check(&self, id: &HostId) -> Result<HostStatus> {
         let (reg, mode, _) = self.config(id)?;
         if mode == "draining" || mode == "removed" {
@@ -951,35 +990,42 @@ impl Runners {
     ) -> Result<AgentReply> {
         self.start_unit(vec![grant], job, received, clock, None)
     }
-    pub(crate) fn bind_blocks(&self, grants: &mut [Start]) -> Result<()> {
+    pub(crate) fn bind_blocks(
+        &self,
+        grants: &mut [Start],
+        unit: i64,
+        environment: &crate::pytest::Environment,
+    ) -> Result<()> {
+        let Some(first) = grants.first() else {
+            return Ok(());
+        };
+        let db = self.store.read()?;
+        let mut query = db.prepare(
+            "SELECT test FROM learning_claims WHERE batch=? AND unit=? AND host=? AND learning=1",
+        )?;
+        let learning = query
+            .query_map(
+                params![first.key.batch_id.as_str(), unit, first.host_id.as_str()],
+                |r| r.get::<_, String>(0),
+            )?
+            .collect::<rusqlite::Result<std::collections::BTreeSet<_>>>()?;
+        for grant in grants.iter_mut() {
+            if grant.purpose == crate::domain::Purpose::Regular
+                && learning.contains(grant.key.test_id.as_str())
+            {
+                grant.purpose = crate::domain::Purpose::Learning;
+            }
+        }
         let limits = self.store.transfers.block_limits();
         let windows = usize::try_from(limits.max_tests).unwrap_or(usize::MAX);
         let mut elapsed = 0u64;
         let mut size = 0usize;
         let mut number = 0usize;
-        let mut estimates = BTreeMap::new();
-        if limits.target_ms > 0 && !grants.is_empty() {
-            let ids = grants
-                .iter()
-                .map(|g| g.key.test_id.as_str())
-                .collect::<Vec<_>>();
-            let db = self.store.read()?;
-            let mut query = db.prepare("SELECT a.test_id,json_extract(t.runtime,'$.nanos') FROM json_each(?1) i
-                JOIN attempts a ON a.test_id=i.value JOIN timings t USING(attempt_id)
-                WHERE json_extract(t.runtime,'$.quality')='measured' AND json_extract(a.start,'$.host_id')=?2
-                AND json_extract(a.start,'$.environment')=?3 ORDER BY a.rowid")?;
-            for row in query.query_map(
-                params![
-                    serde_json::to_string(&ids)?,
-                    grants[0].host_id.as_str(),
-                    grants[0].environment
-                ],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)),
-            )? {
-                let (id, nanos) = row?;
-                estimates.insert(id, nanos);
-            }
-        }
+        let estimates = if limits.target_ms > 0 {
+            crate::learning::block_means(&db, grants, environment)?
+        } else {
+            BTreeMap::new()
+        };
         let target = limits.target_ms.saturating_mul(1_000_000);
         for grant in grants {
             let nanos = estimates
@@ -1182,6 +1228,10 @@ impl Runners {
     }
     pub fn abort(&self, id: &AttemptId, reason: String) -> Result<AgentReply> {
         let grant = self.store.attempt(id)?.start;
+        if reason == crate::learning::stops::TIMEOUT {
+            self.store
+                .permit_learning_stop(&grant, self.store.clock.now())?;
+        }
         let holder = self.link(&grant.host_id);
         let mut link = holder.lock().unwrap();
         let (reg, _, _) = self.config(&grant.host_id)?;

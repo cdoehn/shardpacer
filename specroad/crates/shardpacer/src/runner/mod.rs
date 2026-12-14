@@ -215,6 +215,8 @@ pub enum AgentReply {
     },
     Collected(Box<crate::pytest::Collected>),
     Capacity {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hardware: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         live_profile: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

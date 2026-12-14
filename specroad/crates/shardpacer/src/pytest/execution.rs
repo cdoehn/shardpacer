@@ -89,7 +89,8 @@ impl TestAdapter for AssignedPytest<'_> {
                 required: vec!["stdout".into(), "stderr".into()],
             })
         }
-        self.runners.bind_blocks(&mut grants)?;
+        self.runners
+            .bind_blocks(&mut grants, self.unit, &self.program.fingerprint)?;
         let job = Job {
             checkout: self.checkout.clone(),
             python: self.program.python.clone(),
@@ -116,7 +117,7 @@ impl TestAdapter for AssignedPytest<'_> {
         collect_results(
             self.runners,
             &grants,
-            grants.len() > 1 || self.program.fingerprint.maxfail > 0,
+            crate::learning::needs_boundaries(&grants, self.program.fingerprint.maxfail),
             report,
         )
     }

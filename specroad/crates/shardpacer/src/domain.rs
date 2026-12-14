@@ -185,7 +185,7 @@ impl Runtime {
             ..
         } = self
             && (!host_factor.is_finite()
-                || *host_factor <= 0.0
+                || *host_factor < 0.0
                 || *sample_size == 0
                 || lower_bound_nanos > nanos)
         {
