@@ -10,6 +10,7 @@ mod prefetch;
 mod profiles;
 mod retry;
 mod teardown;
+mod timeline;
 use shardpacer::protocol::{Reply, Request};
 use shardpacer::runner::Registration;
 use shardpacer::{batch, domain::*, service};

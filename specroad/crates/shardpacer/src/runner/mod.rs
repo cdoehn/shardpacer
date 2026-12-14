@@ -8,6 +8,9 @@ mod control;
 mod discovery;
 mod packets;
 pub mod prefetch;
+mod profiling;
+pub use crate::profile::Policy as TracePolicy;
+pub use profiling::BufferSample;
 pub mod recovery;
 pub mod sandbox;
 mod session;
@@ -44,6 +47,9 @@ pub struct SourceReservation {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Operation {
     Check,
+    ProfilePolicy {
+        policy: crate::profile::Policy,
+    },
     Source {
         snapshot: crate::domain::SnapshotId,
         metadata_length: u64,
@@ -67,9 +73,17 @@ pub enum Operation {
         slots: u32,
     },
     PrefetchInventory {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        manifest_at_handoff: bool,
         snapshot: crate::domain::SnapshotId,
     },
+    PrefetchReceipt {
+        controller: String,
+        token: String,
+    },
     Prefetch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile_owner: Option<String>,
         offer: Box<prefetch::Offer>,
     },
     PrefetchPolicy {
@@ -102,6 +116,8 @@ pub enum Operation {
         reserve: u64,
     },
     BlockSession {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<crate::profile::Policy>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         claimed: Option<String>,
         template: Box<Start>,
@@ -147,6 +163,7 @@ pub enum Operation {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentReply {
+    ProfilePolicySet,
     Boundary {
         #[serde(flatten)]
         event: boundary::Event,
@@ -174,6 +191,9 @@ pub enum AgentReply {
     },
     PrefetchSkipped,
     PrefetchPolicySet,
+    PrefetchReceipt {
+        samples: Vec<BufferSample>,
+    },
     SendBlocks,
     SendSource,
     SendManifest,
@@ -195,6 +215,8 @@ pub enum AgentReply {
     },
     Collected(Box<crate::pytest::Collected>),
     Capacity {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        live_profile: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         block_delivery: bool,
         occupied: u32,

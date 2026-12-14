@@ -19,6 +19,10 @@ pub struct Interval {
 pub struct Clock {
     domain: String,
 }
+pub(crate) fn monotonic_nanos() -> u64 {
+    let t = clock_gettime(ClockId::Monotonic);
+    t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
+}
 impl Clock {
     pub fn linux() -> Result<Self> {
         let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
@@ -27,10 +31,15 @@ impl Clock {
         })
     }
     pub fn now(&self) -> Stamp {
-        let t = clock_gettime(ClockId::Monotonic);
+        self.at(monotonic_nanos())
+    }
+    pub(crate) fn domain(&self) -> &str {
+        &self.domain
+    }
+    pub(crate) fn at(&self, nanos: u64) -> Stamp {
         Stamp {
             domain: self.domain.clone(),
-            nanos: t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64,
+            nanos,
         }
     }
 }

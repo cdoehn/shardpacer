@@ -25,7 +25,7 @@ pub struct Service {
     socket: PathBuf,
     closing: AtomicBool,
     stops: Mutex<Vec<UnixStream>>,
-    prefetch_changes: Mutex<()>,
+    policy_changes: Mutex<()>,
 }
 impl Service {
     fn connection(&self, mut output: UnixStream) -> Result<()> {
@@ -165,13 +165,19 @@ impl Service {
                     );
                 // A later enable must not overtake an unacknowledged disable.
                 // Results, test boundaries and reads do not take this lock.
-                let _ordered = updates_prefetch.then(|| self.prefetch_changes.lock().unwrap());
+                let updates_profile =
+                    value.is_some() && key.as_deref() == Some("profiling_enabled");
+                let _ordered = (updates_prefetch || updates_profile)
+                    .then(|| self.policy_changes.lock().unwrap());
                 let values = self
                     .store
                     .transfer_settings(key.as_deref(), value.as_deref())?;
                 if value.is_some() {
                     if updates_prefetch {
                         self.runners.refresh_prefetch_policy()?;
+                    }
+                    if updates_profile {
+                        self.runners.refresh_profile_policy()?;
                     }
                     self.engine.notify();
                 }
@@ -289,7 +295,7 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
         socket: socket.into(),
         closing: AtomicBool::new(false),
         stops: Mutex::new(Vec::new()),
-        prefetch_changes: Mutex::new(()),
+        policy_changes: Mutex::new(()),
     };
     let listener = bind(socket)?;
     fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;

@@ -4,6 +4,7 @@ pub mod cache_format;
 mod compatible;
 mod profile;
 mod rewrite;
+mod timing;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule, PyTuple};
@@ -12,6 +13,21 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::sync::{Mutex, OnceLock};
 
+fn profile_time(py: Python<'_>) -> PyResult<Option<u64>> {
+    if std::env::var_os("SHARDPACER_PROFILE").is_some() {
+        Ok(Some(
+            py.import("time")?.call_method0("monotonic_ns")?.extract()?,
+        ))
+    } else {
+        Ok(None)
+    }
+}
+fn profile(py: Python<'_>, phase: &str) -> PyResult<()> {
+    if let Some(nanos) = profile_time(py)? {
+        message(json!({"type":"profile_marker","phase":phase,"nanos":nanos}))?;
+    }
+    Ok(())
+}
 fn message(mut event: Value) -> PyResult<()> {
     static FILE: OnceLock<Mutex<File>> = OnceLock::new();
     event["version"] = 1.into();
@@ -283,6 +299,12 @@ fn report_event(report: &Bound<'_, PyAny>) -> PyResult<Value> {
         let msg = context.getattr("msg")?;
         v["subtest"] = json!({"msg":if msg.is_none(){None}else{Some(text(&msg)?)},"kwargs":args});
     }
+    if v.get("subtest").is_none()
+        && let Some(selector) = v["nodeid"].as_str()
+        && let Some(interval) = timing::take(selector, &phase)
+    {
+        v["observed"] = json!(interval);
+    }
     let sections = report
         .getattr("sections")?
         .extract::<Vec<(String, String)>>()?;
@@ -331,6 +353,7 @@ impl NativeHook {
     fn observe(&self, args: &Bound<'_, PyTuple>, obj: &Bound<'_, PyAny>) -> PyResult<()> {
         match self.name.as_str() {
             "pytest_sessionstart" => {
+                profile(obj.py(), "python_ready")?;
                 let py = args.py();
                 let sys = py.import("sys")?;
                 let version: (u8, u8, u8) = sys
@@ -343,6 +366,9 @@ impl NativeHook {
                     .extract::<String>()?;
                 profile::supported(py, version, &pytest)?;
                 let config = obj.getattr("config")?;
+                if std::env::var_os("SHARDPACER_PROFILE").is_some() {
+                    timing::install(&config.getattr("pluginmanager")?)?;
+                }
                 let xdist = config.call_method1("getoption", ("numprocesses", py.None()))?;
                 if xdist.is_truthy()? {
                     return Err(PyValueError::new_err(
@@ -437,6 +463,9 @@ impl NativeHook {
                 let py = args.py();
                 let native = py.import("_shardpacer_pytest")?;
                 let mut event = json!({"type":"started","nodeid":nodeid});
+                if let Some(nanos) = profile_time(py)? {
+                    event["nanos"] = nanos.into();
+                }
                 if let Some(position) = raw_offsets(py, &native)? {
                     event["raw_start"] = json!(position);
                 }
@@ -463,7 +492,9 @@ impl NativeHook {
                 }
                 Ok(())
             }
+            "pytest_collection" => profile(obj.py(), "collect"),
             "pytest_collection_finish" => {
+                profile(obj.py(), "collection_finished")?;
                 let nodes = PyDict::new(args.py());
                 let expected = std::env::var_os("SHARDPACER_EXPECT_TESTS")
                     .map(|path| -> PyResult<serde_json::Map<String, Value>> {
@@ -649,6 +680,7 @@ fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
     } else {
         &[
             "pytest_sessionstart",
+            "pytest_collection",
             "pytest_collectreport",
             "pytest_collection_finish",
             "pytest_runtest_logstart",

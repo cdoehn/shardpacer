@@ -200,6 +200,9 @@ impl Store {
         key: Option<&str>,
         value: Option<&str>,
     ) -> Result<BTreeMap<String, u64>> {
+        if matches!(key, Some("profiling_enabled" | "profiling_run_id")) {
+            return self.profiling_setting(key, value);
+        }
         if let Some(key) = key.filter(|k| *k != KEY) {
             if let Some(value) = value {
                 let transfers = self.transfers.clone();
@@ -257,6 +260,9 @@ impl Store {
         } else {
             BTreeMap::new()
         };
+        if key.is_none() {
+            settings.extend(self.profiling_setting(None, None)?);
+        }
         settings.insert(KEY.to_owned(), limit.into());
         Ok(settings)
     }

@@ -16,7 +16,8 @@ pub struct Store {
     db: PathBuf,
     writer: mpsc::Sender<Job>,
     objects: Objects,
-    clock: Clock,
+    pub(crate) clock: Clock,
+    pub(crate) profile: std::sync::Arc<crate::profile::Recording>,
     ingress: std::sync::Arc<std::sync::atomic::AtomicI64>,
     pub(crate) receipt_latency: std::sync::Arc<crate::progress::Latency>,
     pub(crate) transfers: std::sync::Arc<crate::transfer::Transfers>,
@@ -89,8 +90,10 @@ impl Store {
         tx.execute_batch(crate::failfast::SCHEMA)?;
         tx.execute_batch(crate::flow::SCHEMA)?;
         tx.execute_batch(crate::runner::transport::SCHEMA)?;
-        let last_sequence = crate::batch::upgrade(&tx)?;
         let transfers = crate::transfer::Transfers::load(&tx)?;
+        let clock = Clock::linux()?;
+        let profile = crate::profile::load(&tx, &clock)?.into();
+        let last_sequence = crate::batch::upgrade(&tx)?;
         tx.commit()?;
         let objects = Objects::open(root)?;
         let (writer, jobs) = mpsc::channel::<Job>();
@@ -106,7 +109,8 @@ impl Store {
             db,
             writer,
             objects,
-            clock: Clock::linux()?,
+            clock,
+            profile,
             ingress: std::sync::Arc::new(std::sync::atomic::AtomicI64::new(last_sequence)),
             receipt_latency: Default::default(),
             transfers: std::sync::Arc::new(transfers),
@@ -125,6 +129,22 @@ impl Store {
             &self.db,
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )?)
+    }
+    pub(crate) fn background(
+        &self,
+        op: impl FnOnce(&mut Connection) -> Result<()> + Send + 'static,
+    ) {
+        if self
+            .writer
+            .send(Box::new(move |db| {
+                if let Err(e) = op(db) {
+                    eprintln!("optional profiling write: {e}");
+                }
+            }))
+            .is_err()
+        {
+            eprintln!("optional profiling writer stopped");
+        }
     }
     pub(crate) fn write<T: Send + 'static>(
         &self,
@@ -405,6 +425,7 @@ impl Store {
         let clock = self.clock.clone();
         let entered = std::time::Instant::now();
         let latency = self.receipt_latency.clone();
+        let store = self.clone();
         self.write(move |db| {
             let a = finish.key.attempt_id.as_str();
             let tx = db.transaction()?;
@@ -468,6 +489,7 @@ impl Store {
                 crate::crash_test::checkpoint("commit_before_observation");
                 let durable = clock.now();
                 latency.record(entered.elapsed());
+                store.durable_ack(&start, durable.clone());
                 db.prepare_cached("UPDATE results SET durable=? WHERE attempt_id=?")?
                     .execute(params![json(&durable)?, a])?;
                 #[cfg(test)]

@@ -11,7 +11,22 @@ fn disk_temp() -> tempfile::TempDir {
     fs::create_dir_all(&root).unwrap();
     tempfile::tempdir_in(root).unwrap()
 }
-fn offer(host: &Path, packs: &Path, snap: &Snapshot) -> (PathBuf, Option<Vec<usize>>, Vec<u8>) {
+type Delivered = (PathBuf, Option<Vec<usize>>, Vec<u8>);
+
+fn offer(host: &Path, packs: &Path, snap: &Snapshot) -> Delivered {
+    measured_offer(host, packs, snap).0
+}
+
+fn measured_offer(
+    host: &Path,
+    packs: &Path,
+    snap: &Snapshot,
+) -> (
+    Delivered,
+    crate::payload::observation::Counts,
+    crate::payload::observation::Counts,
+) {
+    use crate::payload::observation::{Counts, measure};
     let header = serde_json::to_vec(snap).unwrap();
     let mut pack = File::open(packs.join(snap.id.as_str()).join("bytes")).unwrap();
     let length = pack.metadata().unwrap().len();
@@ -21,18 +36,21 @@ fn offer(host: &Path, packs: &Path, snap: &Snapshot) -> (PathBuf, Option<Vec<usi
     std::thread::scope(|scope| {
         let size = header.len() as u64;
         let receiving = scope.spawn(move || {
-            receive(
-                host,
-                &snap.id,
-                size,
-                length,
-                None,
-                &mut BufReader::new(agent.try_clone().unwrap()),
-                &mut &agent,
-            )
+            measure(|| {
+                receive(
+                    host,
+                    &snap.id,
+                    size,
+                    length,
+                    None,
+                    &mut BufReader::new(agent.try_clone().unwrap()),
+                    &mut &agent,
+                )
+            })
         });
         let mut first = protocol::read(&mut response).unwrap().unwrap();
         let mut sent = Vec::new();
+        let mut sender = Counts::default();
         let mut asked = None;
         if matches!(first, AgentReply::SendManifest) {
             peer.write_all(&header).unwrap();
@@ -41,12 +59,15 @@ fn offer(host: &Path, packs: &Path, snap: &Snapshot) -> (PathBuf, Option<Vec<usi
             else {
                 panic!("missing source selection");
             };
-            snap.send_members(&mut pack, &members, &mut sent).unwrap();
+            let (result, count) = measure(|| snap.send_members(&mut pack, &members, &mut sent));
+            result.unwrap();
+            sender = count;
             peer.write_all(&sent).unwrap();
             asked = Some(members);
             first = protocol::read(&mut response).unwrap().unwrap();
         }
-        receiving.join().unwrap().unwrap();
+        let (result, receiver) = receiving.join().unwrap();
+        result.unwrap();
         let AgentReply::Source {
             path,
             bytes: Some(bytes),
@@ -66,8 +87,71 @@ fn offer(host: &Path, packs: &Path, snap: &Snapshot) -> (PathBuf, Option<Vec<usi
             bytes.transferred + bytes.reused,
             distinct.values().sum::<u64>()
         );
-        (path, asked, sent)
+        ((path, asked, sent), sender, receiver)
     })
+}
+
+#[test]
+fn sha256_inline_counts_and_helper_only_revision() {
+    use crate::domain::TestIdentity;
+    use crate::payload::observation::Counts;
+    let tmp = disk_temp();
+    let host = tmp.path().join("host");
+    let repo = tmp.path().join("repo");
+    let packs = tmp.path().join("packs");
+    fs::create_dir(&host).unwrap();
+    fs::create_dir(&repo).unwrap();
+    let test = b"from helper import value\ndef test_value(): assert value > 0\n";
+    let helper = b"value = 7\n";
+    fs::write(repo.join("test_value.py"), test).unwrap();
+    fs::write(repo.join("helper.py"), helper).unwrap();
+    let capture = || crate::snapshot::capture(&packs, &repo, "WORKTREE").unwrap();
+    let identity = |s: &Snapshot| {
+        TestIdentity {
+            source: s.manifest.source.clone(),
+            manifest: s.identity_manifest(),
+            adapter: "pytest".into(),
+            logical_path: "test_value.py::test_value".into(),
+            parameters: BTreeMap::new(),
+        }
+        .id()
+        .unwrap()
+    };
+    let inline = |size, passes| Counts {
+        read: size,
+        hashed: size,
+        passes,
+        ..Counts::default()
+    };
+    let a = capture();
+    let (cold, send, recv) = measured_offer(&host, &packs, &a);
+    assert_eq!(cold.1, Some(vec![0, 1]));
+    assert_eq!(send, inline(test.len() + helper.len(), 2));
+    assert_eq!(recv, send);
+    let (again, send, recv) = measured_offer(&host, &packs, &a);
+    assert_eq!(again.0, cold.0);
+    assert_eq!((send, recv), (Counts::default(), Counts::default()));
+    let other = b"value = 42\n";
+    fs::write(repo.join("helper.py"), other).unwrap();
+    let b = capture();
+    assert_ne!(a.id, b.id);
+    assert_ne!(identity(&a), identity(&b));
+    let (changed, send, recv) = measured_offer(&host, &packs, &b);
+    assert_eq!(changed.1, Some(vec![0]));
+    assert_eq!(changed.2, other);
+    assert_eq!(fs::read(cold.0.join("helper.py")).unwrap(), helper);
+    assert_eq!(fs::read(changed.0.join("helper.py")).unwrap(), other);
+    assert_eq!(send, inline(other.len(), 1));
+    // The new agent validates its existing local object independently of the payload.
+    assert_eq!(
+        recv,
+        Counts {
+            stored_read: test.len(),
+            stored_hashed: test.len(),
+            stored_passes: 1,
+            ..send
+        }
+    );
 }
 
 #[test]

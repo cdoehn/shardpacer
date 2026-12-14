@@ -152,7 +152,11 @@ pub(crate) fn rerank(db: &Connection) -> Result<()> {
         .optional()?;
     let change = "UPDATE queue_focus SET batch_id=?1, generation=generation+1
                   WHERE singleton=1 AND batch_id IS NOT ?1";
-    db.prepare_cached(change)?.execute([candidate])?;
+    if db.prepare_cached(change)?.execute([candidate.as_deref()])? != 0
+        && let Some(batch) = candidate
+    {
+        crate::profile::decision(db, &batch, None, "focus_changed")?;
+    }
     Ok(())
 }
 impl Store {
@@ -500,6 +504,7 @@ impl Store {
             }
             rerank(&tx)?;
             let focus = read_focus(&tx)?;
+            crate::profile::decision(&tx, batch.as_str(), None, "priority_changed")?;
             tx.commit()?;
             Ok(focus)
         })

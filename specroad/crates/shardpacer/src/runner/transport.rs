@@ -105,6 +105,7 @@ fn remote_arg(value: &str) -> String {
 }
 
 struct Channel {
+    live_profile: bool,
     block_delivery: bool,
     child: Child,
     mux: Arc<tempfile::TempDir>,
@@ -210,6 +211,7 @@ impl Channel {
             .stderr(Stdio::inherit())
             .spawn()?;
         Ok(Self {
+            live_profile: false,
             block_delivery: false,
             mux,
             input: child.stdin.take().unwrap(),
@@ -217,17 +219,37 @@ impl Channel {
             child,
         })
     }
+    fn set_profile(&mut self, policy: crate::profile::Policy) -> Result<()> {
+        if self.live_profile
+            && !matches!(
+                self.exchange(&Operation::ProfilePolicy { policy })?,
+                AgentReply::ProfilePolicySet
+            )
+        {
+            return Err(Error::Conflict(
+                "runner did not confirm trace setting".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn exchange(&mut self, operation: &Operation) -> Result<AgentReply> {
         protocol::write(&mut self.input, operation)?;
         let reply = protocol::read(&mut self.output)?.ok_or(Error::Closed)?;
-        if let AgentReply::Capacity { block_delivery, .. } = &reply {
+        if let AgentReply::Capacity {
+            block_delivery,
+            live_profile,
+            ..
+        } = &reply
+        {
+            self.live_profile = *live_profile;
             self.block_delivery = *block_delivery;
         }
         Ok(reply)
     }
 }
-#[derive(Default)]
 struct Link {
+    profile: Arc<crate::profile::Recording>,
     channel: Option<Channel>,
     retry_at: Option<Instant>,
 }
@@ -239,7 +261,8 @@ impl Link {
         op: &Operation,
         read: impl FnOnce(AgentReply, &mut BufReader<ChildStdout>) -> Result<T>,
     ) -> Result<T> {
-        if self.channel.is_none() {
+        let reconnecting = self.channel.is_none();
+        if reconnecting {
             if self.retry_at.is_some_and(|t| t > Instant::now()) {
                 return Err(Error::Conflict("ssh_retry_pending".into()));
             }
@@ -256,7 +279,13 @@ impl Link {
                             reason.unwrap_or_else(|| "isolation_unavailable".into()),
                         ));
                     }
-                    Ok(AgentReply::Capacity { .. }) => (),
+                    Ok(AgentReply::Capacity { .. }) => {
+                        if channel.live_profile
+                            && let Err(error) = channel.set_profile(self.profile.policy())
+                        {
+                            eprintln!("optional runner profile synchronization: {error}");
+                        }
+                    }
                     Ok(_) => return Err(Error::Conflict("unexpected reconnect response".into())),
                     Err(e) => {
                         self.retry_at = Some(Instant::now() + Duration::from_secs(1));
@@ -276,6 +305,13 @@ impl Link {
                 return Err(e);
             }
         };
+        if reconnecting && channel.live_profile && matches!(op, Operation::Check) {
+            // The first successful handshake also reconciles surviving sessions after a disconnect.
+            // A telemetry failure must not discard a valid execution reply.
+            if let Err(error) = channel.set_profile(self.profile.policy()) {
+                eprintln!("optional runner profile synchronization: {error}");
+            }
+        }
         let res = read(reply, &mut channel.output);
         if res.is_err() {
             self.channel = None;
@@ -313,7 +349,19 @@ impl Runners {
         })
     }
     fn link(&self, id: &HostId) -> Arc<Mutex<Link>> {
-        Arc::clone(self.links.lock().unwrap().entry(id.clone()).or_default())
+        Arc::clone(
+            self.links
+                .lock()
+                .unwrap()
+                .entry(id.clone())
+                .or_insert_with(|| {
+                    Arc::new(Mutex::new(Link {
+                        profile: self.store.profile.clone(),
+                        channel: None,
+                        retry_at: None,
+                    }))
+                }),
+        )
     }
     fn channel(&self, id: &HostId, needs_isolation: bool) -> Result<(Registration, Channel)> {
         let holder = self.link(id);
@@ -329,6 +377,7 @@ impl Runners {
         let master = link.channel.as_ref().unwrap();
         let mut channel = Channel::open(&reg, &path, Some(master.mux.clone()))?;
         channel.block_delivery = master.block_delivery;
+        channel.live_profile = master.live_profile;
         Ok((reg, channel))
     }
     pub fn prepare(
@@ -338,7 +387,7 @@ impl Runners {
         root: &Path,
     ) -> Result<PathBuf> {
         Ok(self
-            .reserve_source(host, source, root, source.distinct_source_bytes()?)?
+            .reserve_source(host, source, root, source.distinct_source_bytes()?, None)?
             .path
             .clone())
     }
@@ -349,6 +398,7 @@ impl Runners {
         source: &crate::snapshot::Snapshot,
         root: &Path,
         distinct_bytes: u64,
+        target: Option<crate::profile::Target<'_>>,
     ) -> Result<PreparedSource> {
         let (_, mut channel) = self.channel(host, true)?;
         let dir = root.join(source.id.as_str());
@@ -365,7 +415,9 @@ impl Runners {
             reservation: Some(lease.message.clone()),
         };
         let mut transferred = 0;
+        let lookup = target.map(|_| self.store.span());
         let mut reply = channel.exchange(&offer)?;
+        let mut streamed = None;
         if matches!(reply, AgentReply::SendManifest) {
             std::io::copy(&mut raw, &mut channel.input)?;
             channel.input.flush()?;
@@ -374,6 +426,10 @@ impl Runners {
             if let AgentReply::MissingPackets { members } | AgentReply::MissingSource { members } =
                 &reply
             {
+                if let (Some(span), Some(t)) = (&lookup, target) {
+                    span.record(&self.store, t, "cache_lookup", Default::default());
+                }
+                streamed = target.map(|_| self.store.span());
                 transferred = if matches!(reply, AgentReply::MissingPackets { .. }) {
                     let mut packets =
                         super::packets::PacketWriter::new(&mut channel.input, maximum);
@@ -386,6 +442,10 @@ impl Runners {
                     .ok_or_else(|| Error::Conflict("source object transfer interrupted".into()))?;
             }
         } else if matches!(reply, AgentReply::SendSource) {
+            if let (Some(span), Some(t)) = (&lookup, target) {
+                span.record(&self.store, t, "cache_lookup", Default::default());
+            }
+            streamed = target.map(|_| self.store.span());
             std::io::copy(&mut raw, &mut channel.input)?;
             let all = (0..source.manifest.files.len()).collect::<Vec<_>>();
             transferred = source.send_members(&mut bytes, &all, &mut channel.input)?;
@@ -406,6 +466,29 @@ impl Runners {
                     return Err(Error::Conflict(
                         "source byte receipt differs from SSH payload".into(),
                     ));
+                }
+                if let Some(t) = target {
+                    if let Some(span) = streamed {
+                        span.record(
+                            &self.store,
+                            t,
+                            "transfer",
+                            crate::profile::Detail {
+                                bytes: Some(transferred),
+                                ..Default::default()
+                            },
+                        );
+                    } else if let Some(span) = lookup {
+                        span.record(
+                            &self.store,
+                            t,
+                            "cache_lookup",
+                            crate::profile::Detail {
+                                bytes: Some(0),
+                                ..Default::default()
+                            },
+                        );
+                    }
                 }
                 lease.acknowledged(reservation.as_deref())?;
                 Ok(PreparedSource {
@@ -563,6 +646,8 @@ impl Runners {
                             );
                         }
                     }
+                    let continued = delivery.is_some();
+                    let sending = continued.then(|| self.store.span());
                     protocol::write(
                         &mut channel.input,
                         &super::boundary::WireDecision {
@@ -571,6 +656,14 @@ impl Runners {
                             claimed,
                         },
                     )?;
+                    if let (Some(span), Some(i)) = (sending, entering) {
+                        span.record(
+                            &self.store,
+                            (&blocks[i][0]).into(),
+                            "followup_sent",
+                            Default::default(),
+                        );
+                    }
                     if let Some(finish) = completed {
                         report(*finish)?;
                     }
@@ -1003,6 +1096,7 @@ impl Runners {
         }
         let mux = link.channel.as_ref().map(|ch| ch.mux.clone());
         let block_delivery = link.channel.as_ref().is_some_and(|c| c.block_delivery);
+        let live_profile = link.channel.as_ref().is_some_and(|c| c.live_profile);
         drop(link);
         let response = if let Some((_, expected, claimed)) = unit {
             let mut data = Channel::open(&reg, &path, mux)?;
@@ -1021,6 +1115,7 @@ impl Runners {
             } else {
                 let fingerprint = digest(&serde_json::to_vec(&expected)?);
                 let session = Operation::BlockSession {
+                    profile: live_profile.then(|| self.store.profile.policy()),
                     claimed: claimed.clone(),
                     template: Box::new(grant.clone()),
                     count: grants.len(),
@@ -1031,15 +1126,30 @@ impl Runners {
                 };
                 match data.exchange(&session)? {
                     AgentReply::SendBlocks => {
+                        let transfer = self.store.span();
                         for block in grants.chunk_by(|a, b| a.block_id == b.block_id) {
+                            let packing = self.store.span();
                             let mut manifest =
                                 super::blocks::Manifest::from_grants(block, &fingerprint)?;
                             if claimed.is_some() && block[0].block_id == grant.block_id {
                                 manifest.omit_selectors();
                             }
+                            packing.record(
+                                &self.store,
+                                (&block[0]).into(),
+                                "block_package",
+                                Default::default(),
+                            );
                             protocol::write(&mut data.input, &manifest)?;
                         }
-                        match protocol::read(&mut data.output)?.ok_or(Error::Closed)? {
+                        let response = protocol::read(&mut data.output)?.ok_or(Error::Closed)?;
+                        transfer.record(
+                            &self.store,
+                            (&grant).into(),
+                            "block_session_transfer",
+                            Default::default(),
+                        );
+                        match response {
                             AgentReply::Failure { message } => Err(Error::Conflict(message)),
                             response => Ok(response),
                         }
@@ -1171,7 +1281,14 @@ impl Runners {
                                 .any(|object| self.store.objects().require(object).is_err());
                         let permit = missing.then(|| self.store.transfers.acquire());
                         if missing {
+                            let upload = self.store.span();
                             self.receive_artifacts(start, finish, &mut channel)?;
+                            upload.record(
+                                &self.store,
+                                start.into(),
+                                "result_upload",
+                                Default::default(),
+                            );
                         }
                         Ok(permit)
                     })?
@@ -1215,6 +1332,7 @@ impl Runners {
         } = receipt;
         let attempt = ack.key.attempt_id.clone();
         // Cleanup can block on this occupancy. Keep the host control channel available.
+        let cleanup = self.store.span();
         let released = (|| {
             let mut channel = match channel {
                 Some(channel) => channel,
@@ -1240,6 +1358,20 @@ impl Runners {
             AgentReply::Released { occupancy: remote } if *remote == occupancy => true,
             _ => return Err(Error::Conflict("runner cleanup unconfirmed".into())),
         };
+        if cleanup.observed(&self.store)
+            && let Ok(record) = self.store.attempt(&attempt)
+        {
+            cleanup.record(
+                &self.store,
+                (&record.start).into(),
+                if fully_released {
+                    "cleanup"
+                } else {
+                    "member_ack"
+                },
+                Default::default(),
+            );
+        }
         if has_optional {
             self.optional_ready(&attempt)?;
         }

@@ -17,6 +17,7 @@ pub(super) fn database(root: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1), draining INTEGER NOT NULL);
         INSERT OR IGNORE INTO settings VALUES(1,0);")?;
     super::session::upgrade(&mut db)?;
+    db.execute_batch(super::profiling::SCHEMA)?;
     db.execute_batch(super::recovery::SCHEMA)?;
     db.execute_batch(super::sidecar::SCHEMA)?;
     db.execute_batch(super::control::SCHEMA)?;
@@ -92,6 +93,15 @@ fn prepare_source(checkout: &Path, destination: &Path, identity: &TestIdentity) 
 pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Result<()> {
     let mut db = database(root)?;
     let response = match operation {
+        Operation::ProfilePolicy { policy } => {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            super::profiling::apply(&tx, &policy)?;
+            tx.commit()?;
+            AgentReply::ProfilePolicySet
+        }
+        Operation::PrefetchReceipt { controller, token } => AgentReply::PrefetchReceipt {
+            samples: super::profiling::receipt(root, &db, &controller, &token)?,
+        },
         Operation::PrefetchState => AgentReply::PrefetchStatus {
             reservation: super::prefetch::status(root)?,
         },
@@ -151,6 +161,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             let occupied = db.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
             let isolation = sandbox::probe(root);
             AgentReply::Capacity {
+                live_profile: true,
                 block_delivery: true,
                 occupied,
                 free_bytes: sandbox::free_bytes(root).unwrap_or(0),
@@ -163,6 +174,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             db.execute("UPDATE settings SET draining=? WHERE id=1", [draining])?;
             let occupied = db.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
             AgentReply::Capacity {
+                live_profile: true,
                 block_delivery: true,
                 occupied,
                 free_bytes: sandbox::free_bytes(root)?,
@@ -182,7 +194,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             &job,
             slots,
             reserve,
-            None,
+            (None, None),
         )?,
         Operation::Unit {
             grants,
@@ -199,7 +211,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
                 &job,
                 slots,
                 reserve,
-                Some(&expected),
+                (Some(&expected), None),
             )?
         }
         Operation::UnitResults { leader } => {
@@ -328,8 +340,12 @@ fn accept(
     job: &Job,
     slots: u32,
     reserve: u64,
-    environment: Option<&crate::pytest::Environment>,
+    options: (
+        Option<&crate::pytest::Environment>,
+        Option<&crate::profile::Policy>,
+    ),
 ) -> Result<AgentReply> {
+    let (environment, policy) = options;
     let grant = grants
         .first()
         .ok_or_else(|| Error::Invalid("empty session".into()))?;
@@ -386,6 +402,11 @@ fn accept(
     for (number, item) in grants.iter().enumerate() {
         tx.execute("INSERT INTO jobs(attempt,occupancy,slot,grant,job,phase,leader,ordinal) VALUES(?,?,?,?,?,'accepted',?,?)",
         params![item.key.attempt_id.as_str(),item.occupancy_id.as_str(),item.worker_id.as_str(),serde_json::to_string(item)?,job_json,(number>0).then_some(key.attempt_id.as_str()),number as i64])?;
+    }
+    if let Some(policy) = policy {
+        super::profiling::apply(&tx, policy)?;
+        tx.execute("INSERT INTO trace_sessions(leader,controller,domain) SELECT ?,controller,domain FROM trace_policy WHERE controller=?",
+                   params![key.attempt_id.as_str(),policy.controller])?;
     }
     if let Some(environment) = environment {
         super::session::put_expected(&tx, key.attempt_id.as_str(), environment)?;
@@ -461,6 +482,14 @@ fn record_error(db: &Connection, grant: &Start, phase: &str, error: &Error) -> R
 pub fn exec_pytest(python: &Path, selectors: &[String]) -> Result<()> {
     use std::os::unix::process::CommandExt;
     fs::write("/run/shardpacer-entered", b"entered")?;
+    if std::env::var_os("SHARDPACER_PROFILE").is_some() {
+        let path = Path::new("/run/shardpacer/events");
+        crate::pytest::profile_marker(
+            path,
+            "workspace_materialized",
+            crate::clock::monotonic_nanos(),
+        )?;
+    }
     Err(
         crate::pytest::invocation(python, crate::pytest::Mode::Execute, selectors)
             .exec()
@@ -588,6 +617,22 @@ pub(super) fn save_member(
     {
         super::session::copy_raw_output(&dir, &private, span)?;
     }
+    if let Some(selector) = member.selector.as_deref() {
+        let leader = &grants[0].key;
+        let slices = (|| {
+            let mut observed = session.profile_intervals(selector, member.key == *leader)?;
+            observed.extend(session.execution_intervals(selector)?);
+            super::profiling::slices(db, leader.attempt_id.as_str(), &observed)
+        })();
+        match slices {
+            Ok(parts) if !parts.is_empty() => {
+                let report = adapter_report.get_or_insert_with(|| serde_json::json!({}));
+                report["profile_slices"] = serde_json::to_value(parts)?;
+            }
+            Err(error) => eprintln!("optional runner profiling: {error}"),
+            _ => {}
+        }
+    }
     let mut files = std::collections::BTreeMap::new();
     for name in member
         .required
@@ -629,16 +674,17 @@ pub(super) fn save_member(
 pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
     rustix::process::setsid().map_err(std::io::Error::from)?;
     let db = database(root)?;
-    let (raw, job): (String, String) = db.query_row(
-        "SELECT grant,job FROM jobs WHERE attempt=? AND phase='accepted'",
+    let (raw, job, profile): (String, String, bool) = db.query_row(
+        "SELECT grant,job,p.controller IS NOT NULL FROM jobs j LEFT JOIN trace_sessions p ON p.leader=j.attempt WHERE j.attempt=? AND phase='accepted'",
         [attempt],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?,r.get(2)?)),
     )?;
     let grant: Start = serde_json::from_str(&raw)?;
     let job: Job = serde_json::from_str(&job)?;
     let grants = std::sync::Arc::new(super::session::grants(&db, attempt)?);
     let expected = super::session::environment(&db, attempt)?;
     let dir = area(root, &grant.key);
+    let materializing = profile.then(crate::clock::monotonic_nanos);
     let setup = (|| -> Result<File> {
         for item in grants.iter() {
             sandbox::create(&area(root, &item.key))?;
@@ -696,6 +742,10 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         cmd.arg("--sync-fd")
             .arg(namespace_lease.as_raw_fd().to_string());
         crate::pytest::mount_environment(&mut cmd, &dir, &job.python)?;
+        if let Some(start) = materializing {
+            crate::pytest::profile_marker(&dir.join("pytest-events.jsonl"), "materialize", start)?;
+            cmd.args(["--setenv", "SHARDPACER_PROFILE", "1"]);
+        }
         let cache = super::bytecode::Cache::mount(root, &source, &grant.snapshot_id, &mut cmd)?;
         if let Some(gate) = &gate {
             gate.mount(&mut cmd);
@@ -883,7 +933,7 @@ pub fn serve(root: &Path) -> Result<()> {
     let mut input = BufReader::new(std::io::stdin().lock());
     let mut out = std::io::stdout().lock();
     let mut _source_pin = None;
-    let mut preview_inventory = None;
+    let mut manifest_at_handoff = false;
     loop {
         let op = match protocol::read(&mut input) {
             Ok(Some(op)) => op,
@@ -891,11 +941,16 @@ pub fn serve(root: &Path) -> Result<()> {
             Err(e @ (Error::Invalid(_) | Error::Json(_))) => return failure(&mut out, &e),
             Err(e) => return Err(e),
         };
-        if let Operation::Prefetch { offer } = op {
+        if let Operation::Prefetch {
+            offer,
+            profile_owner,
+        } = op
+        {
             if let Err(e) = super::prefetch::receive(
                 root,
                 &offer,
-                preview_inventory.as_ref(),
+                profile_owner.as_deref(),
+                manifest_at_handoff,
                 &mut input,
                 &mut out,
             ) {
@@ -903,17 +958,22 @@ pub fn serve(root: &Path) -> Result<()> {
             }
             return Ok(());
         }
-        if let Operation::PrefetchInventory { snapshot } = op {
-            match super::prefetch::inventory(root, &snapshot, &mut input, &mut out) {
-                Ok(snapshot) => preview_inventory = snapshot,
-                Err(e) => {
-                    failure(&mut out, &e)?;
-                    return Ok(());
-                }
+        if let Operation::PrefetchInventory {
+            snapshot,
+            manifest_at_handoff: supported,
+        } = op
+        {
+            manifest_at_handoff = supported;
+            if let Err(e) =
+                super::prefetch::inventory(root, &snapshot, supported, &mut input, &mut out)
+            {
+                failure(&mut out, &e)?;
+                return Ok(());
             }
             continue;
         }
         if let Operation::BlockSession {
+            profile,
             claimed,
             template,
             count,
@@ -962,7 +1022,7 @@ pub fn serve(root: &Path) -> Result<()> {
                     &job,
                     slots,
                     reserve,
-                    Some(&expected),
+                    (Some(&expected), profile.as_ref()),
                 )?;
                 protocol::write(&mut out, &response)
             })();

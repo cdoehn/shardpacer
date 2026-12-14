@@ -99,6 +99,7 @@ fn live_budget_interrupts_stalled_payload_and_disable_drops_only_unclaimed_buffe
     };
     let start = |ch: &mut Channel, o: &Offer| {
         ch.call(&Operation::Prefetch {
+            profile_owner: None,
             offer: Box::new(o.clone()),
         })
     };
@@ -141,9 +142,19 @@ fn live_budget_interrupts_stalled_payload_and_disable_drops_only_unclaimed_buffe
 
 #[test]
 fn config_cancels_the_next_ssh_delivery_while_the_running_test_finishes() {
-    for mode in ["lower", "disable", "fits"] {
+    for mode in ["lower", "disable", "fits", "focus", "plan"] {
         let f = Fixture::new(1);
         f.add();
+        let trace = |enabled: &str| {
+            assert!(matches!(
+                f.call(&Request::Config {
+                    key: Some("profiling_enabled".into()),
+                    value: Some(enabled.into())
+                }),
+                Reply::Settings { .. }
+            ))
+        };
+        trace("1");
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let repo = f.root.join("application");
         fs::create_dir(&repo).unwrap();
@@ -192,20 +203,46 @@ def test_followup(): assert True
             assert!(Instant::now() < deadline, "next block was not prefetched");
             std::thread::sleep(Duration::from_millis(15));
         }
-        let bytes = reservation(&mut admin).unwrap().bytes.to_string();
-        let (key, value) = match mode {
-            "disable" => ("prefetch_enabled", "0"),
-            "lower" => ("prefetch_host_ram_budget", "1"),
-            _ => ("prefetch_host_ram_budget", bytes.as_str()),
-        };
-        assert!(matches!(
-            f.call(&Request::Config {
-                key: Some(key.into()),
-                value: Some(value.into())
-            }),
-            Reply::Settings { .. }
-        ));
-        assert_eq!(reservation(&mut admin).is_some(), mode == "fits");
+        let buffered = reservation(&mut admin).unwrap();
+        if mode == "focus" {
+            trace("0");
+            trace("1");
+        }
+        let bytes = buffered.bytes.to_string();
+        let mut competing = None;
+        if mode == "focus" {
+            let (mut other, _) = f.grant("def test_case(): pass", "other", "spare");
+            f.prioritize(&mut other, 100);
+            competing = Some(other);
+        } else {
+            let (key, value) = match mode {
+                "disable" => ("prefetch_enabled", "0"),
+                "lower" => ("prefetch_host_ram_budget", "1"),
+                "plan" => ("test_block_max_tests", "1"),
+                _ => ("prefetch_host_ram_budget", bytes.as_str()),
+            };
+            assert!(matches!(
+                f.call(&Request::Config {
+                    key: Some(key.into()),
+                    value: Some(value.into())
+                }),
+                Reply::Settings { .. }
+            ));
+        }
+        if matches!(mode, "focus" | "plan") {
+            while reservation(&mut admin).is_some_and(|r| r.token == buffered.token) {
+                assert!(
+                    Instant::now() < deadline,
+                    "stale {mode} still occupies the host"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        } else {
+            assert_eq!(reservation(&mut admin).is_some(), mode == "fits");
+        }
+        if let Some(mut other) = competing {
+            f.prioritize(&mut other, -1);
+        }
         let db = database(&f);
         assert_eq!(
             db.query_row(
@@ -234,6 +271,50 @@ def test_followup(): assert True
             .unwrap(),
             2
         );
+        if matches!(mode, "lower" | "disable" | "focus" | "plan") {
+            let count = |phase: &str| {
+                db.query_row(
+                    "SELECT count(*) FROM profile_events WHERE correlation=? AND phase=?",
+                    rusqlite::params![buffered.token, phase],
+                    |r| r.get::<_, usize>(0),
+                )
+                .unwrap()
+            };
+            let cutoff = Instant::now() + Duration::from_secs(10);
+            while count("prefetch_discarded") == 0 {
+                assert!(
+                    Instant::now() < cutoff,
+                    "missing remote discard receipt for {mode}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(count("prefetch_handoff"), 0);
+            let released:(u64,u64)=db.query_row("SELECT payload_bytes,buffer_bytes FROM profile_events WHERE correlation=? AND phase='prefetch_discarded'",[&buffered.token],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+            assert_eq!(released, (buffered.bytes, 0));
+            if mode == "focus" {
+                assert_eq!(count("prefetch_resident"), 2);
+                let mut selected=db.prepare("SELECT run,partial_start,partial_end,buffer_bytes FROM profile_events WHERE correlation=? AND phase='prefetch_resident' ORDER BY run").unwrap();
+                let rows = selected
+                    .query_map([&buffered.token], |r| {
+                        Ok((
+                            r.get::<_, u64>(0)?,
+                            r.get::<_, bool>(1)?,
+                            r.get::<_, bool>(2)?,
+                            r.get::<_, u64>(3)?,
+                        ))
+                    })
+                    .unwrap()
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .unwrap();
+                assert_eq!(
+                    rows,
+                    [
+                        (1, false, true, buffered.bytes),
+                        (2, true, false, buffered.bytes)
+                    ]
+                );
+            }
+        }
         let runner = rusqlite::Connection::open(
             f.registration
                 .state
@@ -244,8 +325,8 @@ def test_followup(): assert True
         .unwrap();
         let used: usize = runner
             .query_row(
-                "SELECT count(*) FROM claimed_blocks WHERE occupancy IS NOT NULL",
-                [],
+                "SELECT count(*) FROM claimed_blocks WHERE token=? AND occupancy IS NOT NULL",
+                [buffered.token],
                 |r| r.get(0),
             )
             .unwrap();
@@ -268,6 +349,7 @@ fn cold_source_bytes_stay_in_ram_until_the_matching_delivery_is_claimed() {
     let mut transfer = Channel::open(&state);
     assert!(matches!(
         transfer.call(&Operation::PrefetchInventory {
+            manifest_at_handoff: true,
             snapshot: snap.id.clone()
         }),
         AgentReply::SendManifest
@@ -300,6 +382,7 @@ fn cold_source_bytes_stay_in_ram_until_the_matching_delivery_is_claimed() {
     };
     assert!(matches!(
         transfer.call(&Operation::Prefetch {
+            profile_owner: None,
             offer: Box::new(offer)
         }),
         AgentReply::PrefetchData
@@ -310,11 +393,14 @@ fn cold_source_bytes_stay_in_ram_until_the_matching_delivery_is_claimed() {
     assert!(matches!(transfer.reply(), AgentReply::Buffered { .. }));
     let file = state.join("code-cache/objects").join(&object.sha256);
     assert!(!file.exists());
-    let response = transfer.call(&Operation::ClaimPrefetch {
+    transfer.send(&Operation::ClaimPrefetch {
         binding: key,
         token: "cold".into(),
         reserve: 0,
     });
+    assert!(matches!(transfer.reply(), AgentReply::SendManifest));
+    protocol::write(&mut transfer.1, &snap).unwrap();
+    let response = transfer.reply();
     assert!(
         matches!(response, AgentReply::PrefetchClaimed { .. }),
         "{response:?}"
@@ -358,6 +444,7 @@ fn a_slow_runner_does_not_delay_other_discards_or_allow_reenable_to_overtake() {
         };
         assert!(matches!(
             ch.call(&Operation::Prefetch {
+                profile_owner: None,
                 offer: Box::new(offer)
             }),
             AgentReply::PrefetchData
@@ -412,4 +499,223 @@ fn a_slow_runner_does_not_delay_other_discards_or_allow_reenable_to_overtake() {
     assert!(reservation(&mut Channel::open(first)).is_none());
     assert!(reservation(&mut fast).is_none());
     await_value(&f, "SELECT prefetch FROM block_policy WHERE id=1", 1);
+}
+
+#[test]
+fn a_completed_buffer_rejects_each_crossed_identity_without_creating_a_job() {
+    let root = tempfile::tempdir().unwrap();
+    let mut admin = Channel::open(root.path());
+    let selection = br#"["opaque"]"#;
+    let original = Binding {
+        batch: "batch-a".to_owned().try_into().unwrap(),
+        host: "host-a".to_owned().try_into().unwrap(),
+        block: "block-a".to_owned().try_into().unwrap(),
+        snapshot: digest(b"source").try_into().unwrap(),
+        adapter: "example/v1".into(),
+        repository: "repo".into(),
+        environment: "env-a".into(),
+        focus_generation: 3,
+        plan_generation: 5,
+        selection_sha256: digest(selection),
+    };
+    for component in [
+        "batch",
+        "host",
+        "block",
+        "snapshot",
+        "adapter",
+        "repository",
+        "environment",
+        "focus",
+        "plan",
+        "selection",
+        "token",
+    ] {
+        let mut ch = Channel::open(root.path());
+        let offer = Offer {
+            binding: original.clone(),
+            token: component.into(),
+            policy: policy(1, 1024, true),
+            selection_bytes: selection.len() as u64,
+            objects: vec![],
+        };
+        assert!(matches!(
+            ch.call(&Operation::Prefetch {
+                profile_owner: None,
+                offer: Box::new(offer)
+            }),
+            AgentReply::PrefetchData
+        ));
+        ch.1.write_all(selection).unwrap();
+        ch.1.flush().unwrap();
+        assert!(matches!(ch.reply(), AgentReply::Buffered { .. }));
+        let mut claim = original.clone();
+        let mut token = component.to_owned();
+        match component {
+            "batch" => claim.batch = "batch-b".to_owned().try_into().unwrap(),
+            "host" => claim.host = "host-b".to_owned().try_into().unwrap(),
+            "block" => claim.block = "block-b".to_owned().try_into().unwrap(),
+            "snapshot" => claim.snapshot = digest(b"other source").try_into().unwrap(),
+            "adapter" => claim.adapter = "other/v1".into(),
+            "repository" => claim.repository = "other source".into(),
+            "environment" => claim.environment = "env-b".into(),
+            "focus" => claim.focus_generation += 1,
+            "plan" => claim.plan_generation += 1,
+            "selection" => claim.selection_sha256 = digest(b"other selection"),
+            "token" => token.push('2'),
+            _ => unreachable!(),
+        }
+        assert!(
+            matches!(
+                ch.call(&Operation::ClaimPrefetch {
+                    binding: claim,
+                    token,
+                    reserve: 0
+                }),
+                AgentReply::PrefetchSkipped
+            ),
+            "{component}"
+        );
+        drop(ch);
+        assert!(reservation(&mut admin).is_none(), "{component}");
+    }
+    let db = rusqlite::Connection::open(root.path().join("runner.sqlite3")).unwrap();
+    let count: i64 = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM jobs)+(SELECT count(*) FROM claimed_blocks)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn an_interrupted_prefetch_reports_only_bytes_read_and_keeps_off_time_out_of_the_trace() {
+    let root = tempfile::tempdir().unwrap();
+    let mut admin = Channel::open(root.path());
+    let owner = "0123456789abcdef0123456789abcdef".to_owned();
+    let switch = |ch: &mut Channel, epoch| {
+        assert!(matches!(
+            ch.call(&Operation::ProfilePolicy {
+                policy: shardpacer::runner::TracePolicy {
+                    controller: owner.clone(),
+                    epoch
+                }
+            }),
+            AgentReply::ProfilePolicySet
+        ))
+    };
+    switch(&mut admin, 1);
+    let mut child = Command::new(binary())
+        .arg("runner-agent")
+        .arg("--state")
+        .arg(root.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut wire = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let selection = br#"["test_file.py::test_task"]"#;
+    let data = [42u8; 256];
+    let offer = Offer {
+        binding: Binding {
+            batch: "batch".to_owned().try_into().unwrap(),
+            host: "host".to_owned().try_into().unwrap(),
+            block: "block".to_owned().try_into().unwrap(),
+            snapshot: digest(b"snap").try_into().unwrap(),
+            adapter: "pytest/v1".into(),
+            repository: "source".into(),
+            environment: "environment".into(),
+            focus_generation: 1,
+            plan_generation: 1,
+            selection_sha256: digest(selection),
+        },
+        token: "interrupted".into(),
+        policy: policy(1, 4096, true),
+        selection_bytes: selection.len() as u64,
+        objects: vec![Artifact {
+            sha256: digest(&data),
+            length: data.len() as u64,
+        }],
+    };
+    protocol::write(
+        &mut wire,
+        &Operation::Prefetch {
+            profile_owner: Some(owner.clone()),
+            offer: Box::new(offer),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        protocol::read(&mut output).unwrap(),
+        Some(AgentReply::PrefetchData)
+    ));
+    wire.write_all(selection).unwrap();
+    wire.write_all(&data[..13]).unwrap();
+    switch(&mut admin, 2);
+    switch(&mut admin, 3);
+    wire.write_all(&data[13..37]).unwrap();
+    drop(wire);
+    assert!(matches!(
+        protocol::read(&mut output).unwrap(),
+        Some(AgentReply::Failure { .. })
+    ));
+    assert!(child.wait().unwrap().success());
+    let AgentReply::PrefetchReceipt { samples } = admin.call(&Operation::PrefetchReceipt {
+        controller: owner,
+        token: "interrupted".into(),
+    }) else {
+        panic!("missing interrupted prefetch receipt");
+    };
+    let received = selection.len() as u64 + 37;
+    let parts: Vec<_> = samples
+        .iter()
+        .filter(|s| s.part.interval.phase == "prefetch_receive")
+        .collect();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(
+        (
+            parts[0].part.run,
+            parts[0].part.partial_start,
+            parts[0].part.partial_end
+        ),
+        (1, false, true)
+    );
+    assert_eq!(
+        (
+            parts[1].part.run,
+            parts[1].part.partial_start,
+            parts[1].part.partial_end
+        ),
+        (2, true, false)
+    );
+    assert_eq!(
+        (
+            parts[0].payload_bytes,
+            parts[0].buffer_bytes,
+            parts[1].payload_bytes,
+            parts[1].buffer_bytes
+        ),
+        (None, None, None, Some(received))
+    );
+    assert!(parts[0].part.interval.end.nanos < parts[1].part.interval.start.nanos);
+    let end = samples
+        .iter()
+        .find(|s| s.part.interval.phase == "prefetch_discarded")
+        .unwrap();
+    assert_eq!(
+        (end.part.run, end.payload_bytes, end.buffer_bytes),
+        (2, Some(received), Some(0))
+    );
+    assert!(
+        !samples
+            .iter()
+            .any(|s| s.part.interval.phase == "prefetch_handoff")
+    );
+    println!(
+        "prefetch_cut_check {}",
+        serde_json::to_string(&samples).unwrap()
+    );
 }

@@ -233,8 +233,8 @@ impl Store {
                     deferred=!stopped && yield_slot(&tx,&start)?;
                     if deferred {
                         tx.execute("INSERT INTO deferred_boundaries VALUES(?,?)",params![leader.as_str(),event.number])?;
-                    } else if !stopped {
-                        tx.execute("INSERT OR IGNORE INTO permitted_tests VALUES(?)",[start.key.attempt_id.as_str()])?;
+                    } else if !stopped && tx.execute("INSERT OR IGNORE INTO permitted_tests VALUES(?)",[start.key.attempt_id.as_str()])? != 0 {
+                        crate::profile::decision(&tx,id,Some(start.key.attempt_id.as_str()),"start_granted")?;
                     }
                     !stopped && !deferred
                 }

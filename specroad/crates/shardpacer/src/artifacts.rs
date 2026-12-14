@@ -1,6 +1,5 @@
 use crate::domain::{Artifact, is_digest};
 use crate::{Error, Result};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{DirBuilder, File};
 use std::io::{ErrorKind, Read, Seek, Write};
@@ -66,11 +65,8 @@ impl Objects {
             Ok(mut file) => {
                 let before = FileState::read(&file)?;
                 if self.verified.lock().unwrap().get(hash) != Some(&before) {
-                    let mut hasher = Sha256::new();
-                    std::io::copy(&mut file, &mut hasher)?;
-                    if format!("{:x}", hasher.finalize()) != hash
-                        || FileState::read(&file)? != before
-                    {
+                    let actual = crate::payload::stored_digest(&mut file)?;
+                    if actual != hash || FileState::read(&file)? != before {
                         return Err(Error::Conflict("stored artifact digest mismatch".into()));
                     }
                     file.rewind()?;
@@ -123,23 +119,15 @@ impl Objects {
         } else {
             NamedTempFile::new_in(&self.directory)?
         };
-        let mut hasher = Sha256::new();
         let mut reader = source.take(object.length);
         let progress = (object.length > 0).then(|| self.streams.observe(&object.sha256));
-        let mut buf = [0u8; 65536];
-        loop {
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            tmp.write_all(&buf[..n])?;
-            hasher.update(&buf[..n]);
+        let (length, hash) = crate::payload::copy_hashed(&mut reader, &mut tmp, |n| {
             if let Some(stream) = &progress {
-                stream.advanced(n as u64);
+                stream.advanced(n);
             }
-        }
+        })?;
         let publish_at = std::time::Instant::now();
-        if reader.limit() != 0 || format!("{:x}", hasher.finalize()) != object.sha256 {
+        if length != object.length || hash != object.sha256 {
             return Err(Error::Invalid(
                 "incomplete artifact or digest mismatch".into(),
             ));

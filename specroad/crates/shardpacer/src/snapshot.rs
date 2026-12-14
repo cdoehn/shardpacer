@@ -2,7 +2,6 @@
 use crate::domain::{SnapshotId, digest, is_digest};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -176,19 +175,7 @@ fn git_text(repo: &Path, args: &[&str]) -> Result<String> {
         .map_err(|_| error("non UTF-8 repository locator"))
 }
 fn transfer(input: &mut impl Read, output: &mut impl Write) -> Result<(u64, String)> {
-    let mut sha = Sha256::new();
-    let mut size = 0;
-    let mut buf = [0; 65536];
-    loop {
-        let n = input.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        output.write_all(&buf[..n])?;
-        sha.update(&buf[..n]);
-        size += n as u64;
-    }
-    Ok((size, format!("{:x}", sha.finalize())))
+    Ok(crate::payload::copy_hashed(input, output, |_| {})?)
 }
 fn git_members(repo: &Path, revision: &str, pack: &mut File) -> Result<BTreeMap<String, Member>> {
     let listing = git(repo, &["ls-tree", "-rz", "--full-tree", revision])?;

@@ -33,6 +33,7 @@ def test_private(value):
     shared = Path('shared.txt')
     assert shared.read_bytes() == b'unchanged'
     shared.write_text(value)
+    Path('private-large').write_bytes(b'p' * (2**17))
     (out / 'ready').write_text(value)
     end = time.monotonic() + 30
     while not (out / 'go').exists():
@@ -47,7 +48,7 @@ def test_private(value):
     let runner = f.root.join("runner");
     let db = database(&f);
     let mut previous = None;
-    for _ in 0..2 {
+    for iteration in 0..2 {
         let batch = checked(
             command(&f, &repo, &python, &["batch", "submit"])
                 .arg("--all")
@@ -89,6 +90,10 @@ def test_private(value):
                 fs::read_to_string(p.join("upper/shared.txt")).unwrap(),
                 value
             );
+            assert_eq!(
+                fs::metadata(p.join("upper/private-large")).unwrap().len(),
+                1 << 17
+            );
             values.push(value);
         }
         values.sort();
@@ -97,8 +102,12 @@ def test_private(value):
             .unwrap()
             .collect::<std::io::Result<Vec<_>>>()
             .unwrap();
-        assert_eq!(snapshots.len(), 1);
-        let shared = snapshots[0].path().join("tree/shared.txt");
+        let original: Vec<_> = snapshots
+            .iter()
+            .filter(|s| s.path().join("tree/shared.txt").exists())
+            .collect();
+        assert_eq!(original.len(), 1);
+        let shared = original[0].path().join("tree/shared.txt");
         assert_eq!(fs::read(&shared).unwrap(), b"unchanged");
         let object = runner
             .join("code-cache/objects")
@@ -107,6 +116,54 @@ def test_private(value):
             fs::metadata(&shared).unwrap().ino(),
             fs::metadata(object).unwrap().ino()
         );
+        if iteration == 0 {
+            use shardpacer::protocol::{Reply, Request};
+            let slots = |n| {
+                assert!(matches!(
+                    f.call(&Request::RunnerSlots {
+                        host: f.registration.host.clone(),
+                        slots: n
+                    }),
+                    Reply::Runner(_)
+                ))
+            };
+            slots(3);
+            let additional = f.root.join("additional");
+            fs::create_dir(&additional).unwrap();
+            let bytes = vec![b'a'; 4096];
+            fs::write(additional.join("asset"), &bytes).unwrap();
+            fs::write(additional.join("test_asset.py"),"def test_asset():\n    from pathlib import Path\n    assert len(Path('asset').read_bytes()) == 4096\n").unwrap();
+            let other = checked(
+                command(&f, &additional, &python, &["batch", "submit"])
+                    .args(["--all", "--priority", "99"])
+                    .output()
+                    .unwrap(),
+            );
+            checked(
+                Command::new(binary())
+                    .arg("--server")
+                    .arg(&f.socket)
+                    .args(["batch", "wait", other.trim()])
+                    .output()
+                    .unwrap(),
+            );
+            let cached = runner
+                .join("code-cache/objects")
+                .join(shardpacer::domain::digest(&bytes));
+            assert_eq!(fs::read(cached).unwrap(), bytes);
+            for area in &areas {
+                assert_eq!(
+                    fs::metadata(area.join("upper/private-large"))
+                        .unwrap()
+                        .len(),
+                    1 << 17
+                );
+            }
+            slots(2);
+            println!(
+                "disk_and_transport_check limit=7 additional_cache_bytes=4096 private_bytes_per_running_attempt=131072"
+            );
+        }
         for p in areas {
             fs::write(p.join("artifacts/go"), b"").unwrap();
         }
@@ -131,6 +188,13 @@ fn discovery_waits_for_disk_then_finishes_with_its_original_priority() {
     use std::process::Stdio;
 
     let f = Fixture::new(1);
+    assert!(matches!(
+        f.call(&Request::Config {
+            key: Some("test_block_max_bytes".into()),
+            value: Some("1024".into())
+        }),
+        Reply::Settings { .. }
+    ));
     let repo = f.root.join("application");
     fs::create_dir(&repo).unwrap();
     fs::write(repo.join("test_disk.py"),"def test_private_disk():\n    from pathlib import Path\n    p = Path('large-output')\n    p.write_bytes(b'x' * (2**20))\n    assert p.stat().st_size == 2**20\n").unwrap();

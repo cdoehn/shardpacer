@@ -8,7 +8,6 @@ use rustix::{
     fs::inotify,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -110,6 +109,20 @@ pub(super) fn status(root: &Path) -> Result<Option<Reservation>> {
     policy.lock_shared()?;
     active(&d, &lock(&d, "slot")?)
 }
+// The sender requests its receipt only after closing the transfer. Wait for
+// that receiver to finish writing before reading its samples on another channel.
+pub(super) fn await_observation(root: &Path, token: &str) -> Result<()> {
+    let d = dir(root)?;
+    let admission = lock(&d, "admit")?;
+    admission.lock_shared()?;
+    let slot = lock(&d, "slot")?;
+    let wait = active(&d, &slot)?.is_some_and(|r| r.token == token);
+    drop(admission);
+    if wait {
+        slot.lock_shared()?;
+    }
+    Ok(())
+}
 fn active(d: &Path, slot: &File) -> Result<Option<Reservation>> {
     match slot.try_lock() {
         Ok(()) => {
@@ -139,13 +152,16 @@ pub(super) fn apply_policy(root: &Path, proposed: Policy) -> Result<()> {
 pub(super) fn inventory(
     root: &Path,
     id: &SnapshotId,
+    manifest_at_handoff: bool,
     input: &mut impl BufRead,
     out: &mut impl Write,
-) -> Result<Option<crate::snapshot::Snapshot>> {
+) -> Result<()> {
     let tree = super::source_cache::tree(root, id)?;
     if tree.is_dir() {
-        protocol::write(out, &AgentReply::PrefetchMissing { members: vec![] })?;
-        return Ok(None);
+        return protocol::write(out, &AgentReply::PrefetchMissing { members: vec![] });
+    }
+    if !manifest_at_handoff {
+        return protocol::write(out, &AgentReply::PrefetchSkipped);
     }
     protocol::write(out, &AgentReply::SendManifest)?;
     let snap: crate::snapshot::Snapshot = protocol::read(input)?.ok_or(Error::Closed)?;
@@ -163,8 +179,7 @@ pub(super) fn inventory(
             members.push(index);
         }
     }
-    protocol::write(out, &AgentReply::PrefetchMissing { members })?;
-    Ok(Some(snap))
+    protocol::write(out, &AgentReply::PrefetchMissing { members })
 }
 
 // Readiness of policy notifications and SSH input is observed together.
@@ -173,6 +188,7 @@ struct LiveInput<'a, R> {
     wire: &'a mut BufReader<R>,
     watch: OwnedFd,
     directory: &'a Path,
+    received: Option<&'a std::cell::Cell<u64>>,
     bytes: u64,
 }
 impl<R: Read + AsFd> Read for LiveInput<'_, R> {
@@ -210,7 +226,11 @@ impl<R: Read + AsFd> Read for LiveInput<'_, R> {
                 }
             }
             if buffered || !fds[1].revents().is_empty() {
-                return self.wire.read(data);
+                let n = self.wire.read(data)?;
+                if let Some(counter) = self.received {
+                    counter.set(counter.get() + n as u64);
+                }
+                return Ok(n);
             }
         }
     }
@@ -227,18 +247,12 @@ impl Received {
         let mut data = Vec::new();
         data.try_reserve_exact(length)
             .map_err(|_| Error::Conflict("prefetch memory unavailable".into()))?;
-        let mut sum = Sha256::new();
-        let mut chunk = [0u8; 65536];
-        while data.len() < length {
-            let n = (length - data.len()).min(chunk.len());
-            let got = reader.read(&mut chunk[..n])?;
-            if got == 0 {
-                return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
-            }
-            sum.update(&chunk[..got]);
-            data.extend_from_slice(&chunk[..got]);
+        let (actual, hash) =
+            crate::payload::copy_hashed(&mut reader.take(object.length), &mut data, |_| {})?;
+        if actual != object.length {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
         }
-        if format!("{:x}", sum.finalize()) != object.sha256 {
+        if hash != object.sha256 {
             return Err(Error::Conflict(
                 "prefetch bytes differ from manifest".into(),
             ));
@@ -246,11 +260,36 @@ impl Received {
         Ok(Self { object, data })
     }
 }
+fn cgroup_headroom(root: &Path, relative: &Path) -> Option<u64> {
+    if relative
+        .components()
+        .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let mut available = None;
+    let leaf = root.join(relative);
+    for group in leaf.ancestors().take_while(|p| p.starts_with(root)) {
+        let usage = |file: &str| {
+            fs::read_to_string(group.join(file))
+                .ok()?
+                .trim()
+                .parse::<u64>()
+                .ok()
+        };
+        if let Some(limit) = usage("memory.max")
+            && let Some(used) = usage("memory.current")
+        {
+            let remaining = limit.saturating_sub(used);
+            available = Some(available.map_or(remaining, |old: u64| old.min(remaining)));
+        }
+    }
+    available
+}
+
 fn available_ram() -> Option<u64> {
-    fs::read_to_string("/proc/meminfo")
-        .ok()?
-        .lines()
-        .find_map(|line| {
+    let host = fs::read_to_string("/proc/meminfo").ok().and_then(|raw| {
+        raw.lines().find_map(|line| {
             line.strip_prefix("MemAvailable:")?
                 .split_whitespace()
                 .next()?
@@ -258,12 +297,21 @@ fn available_ram() -> Option<u64> {
                 .ok()?
                 .checked_mul(1024)
         })
+    });
+    let group = fs::read_to_string("/proc/self/cgroup")
+        .ok()
+        .and_then(|raw| {
+            let path = raw.lines().find_map(|line| line.strip_prefix("0::/"))?;
+            cgroup_headroom(Path::new("/sys/fs/cgroup"), Path::new(path))
+        });
+    host.into_iter().chain(group).min()
 }
 
 pub(super) fn receive<R: Read + AsFd>(
     root: &Path,
     offer: &Offer,
-    inventory: Option<&crate::snapshot::Snapshot>,
+    profile_owner: Option<&str>,
+    manifest_at_handoff: bool,
     input: &mut BufReader<R>,
     out: &mut impl Write,
 ) -> Result<()> {
@@ -304,7 +352,9 @@ pub(super) fn receive<R: Read + AsFd>(
     store_json(&d.join("reservation"), &reservation)?;
     drop(admission);
     // Variables owning payloads are dropped before the locked slot on all early returns.
+    let mut trace = super::profiling::BufferObservation::new(root, profile_owner, &offer.token);
     let mut wire = LiveInput {
+        received: Some(&trace.received),
         wire: input,
         watch,
         directory: &d,
@@ -322,6 +372,8 @@ pub(super) fn receive<R: Read + AsFd>(
     for object in &offer.objects {
         objects.push(Received::read(object.clone(), &mut wire)?);
     }
+    trace.buffered_at = Some(crate::clock::monotonic_nanos());
+    wire.received = None;
     reservation.buffered = true;
     store_json(&d.join("reservation"), &reservation)?;
     protocol::write(out, &AgentReply::Buffered { bytes })?;
@@ -340,13 +392,23 @@ pub(super) fn receive<R: Read + AsFd>(
     {
         return protocol::write(out, &AgentReply::PrefetchSkipped);
     }
+    drop(control);
     let names: Vec<String> = serde_json::from_slice(&selectors.data)?;
     if names.is_empty() {
         return Err(Error::Invalid("empty prefetched selection".into()));
     }
-    if !objects.is_empty() {
-        let snap = inventory
-            .ok_or_else(|| Error::Conflict("source inventory is missing at handoff".into()))?;
+    let needs_source =
+        !objects.is_empty() || !super::source_cache::tree(root, &binding.snapshot)?.is_dir();
+    if needs_source && !manifest_at_handoff {
+        return protocol::write(out, &AgentReply::PrefetchSkipped);
+    }
+    // Dropping the host reservation transfers ownership of these bytes. An incoming
+    // policy update can no longer interrupt verification for this assigned worker.
+    drop(slot);
+    let inventory = if needs_source {
+        protocol::write(out, &AgentReply::SendManifest)?;
+        let snap: crate::snapshot::Snapshot = protocol::read(input)?.ok_or(Error::Closed)?;
+        snap.check()?;
         if snap.id != binding.snapshot || snap.manifest.source != binding.repository {
             return Err(Error::Conflict(
                 "handoff source differs from inventory".into(),
@@ -364,11 +426,11 @@ pub(super) fn receive<R: Read + AsFd>(
         {
             return Err(Error::Conflict("prefetched object outside snapshot".into()));
         }
-    }
-    // Handoff linearizes while the slot is held. A later policy change only concerns
-    // future buffers; the assigned worker now owns these bytes.
-    drop(slot);
-    super::source_cache::publish_received(root, inventory, &objects, reserve)?;
+        Some(snap)
+    } else {
+        None
+    };
+    super::source_cache::publish_received(root, inventory.as_ref(), &objects, reserve)?;
     super::agent::database(root)?.execute(
         "INSERT INTO claimed_blocks(token,binding,selectors,bytes) VALUES(?,?,?,?)",
         rusqlite::params![
@@ -378,6 +440,7 @@ pub(super) fn receive<R: Read + AsFd>(
             bytes
         ],
     )?;
+    trace.handed_off = true;
     protocol::write(
         out,
         &AgentReply::PrefetchClaimed {
@@ -385,4 +448,61 @@ pub(super) fn receive<R: Read + AsFd>(
             bytes,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefetch_verifies_each_received_byte_once_and_leaves_the_next_frame_unread() {
+        use crate::payload::observation::measure;
+        let correct = vec![b'c'; 140_000];
+        let object = Artifact {
+            sha256: digest(&correct),
+            length: correct.len() as u64,
+        };
+        let scenarios = [
+            correct.clone(),
+            vec![b'x'; correct.len()],
+            correct[1..].to_vec(),
+        ];
+        for (i, mut bytes) in scenarios.into_iter().enumerate() {
+            if i == 0 {
+                bytes.push(b'Z');
+            }
+            let mut input = bytes.as_slice();
+            let (result, observed) = measure(|| Received::read(object.clone(), &mut input));
+            assert_eq!(observed.read, bytes.len().min(correct.len()));
+            assert_eq!(observed.read, observed.hashed);
+            assert_eq!(observed.passes, 1);
+            if i == 0 {
+                assert_eq!(result.unwrap().data, correct);
+                assert_eq!(input, b"Z");
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn remaining_memory_includes_a_more_restrictive_ancestor() {
+        let root = tempfile::tempdir().unwrap();
+        let parent = root.path().join("service");
+        let leaf = parent.join("runner");
+        fs::create_dir_all(&leaf).unwrap();
+        fs::write(parent.join("memory.max"), "2048\n").unwrap();
+        fs::write(parent.join("memory.current"), "1700\n").unwrap();
+        fs::write(leaf.join("memory.max"), "max\n").unwrap();
+        assert_eq!(
+            cgroup_headroom(root.path(), Path::new("service/runner")),
+            Some(348)
+        );
+        fs::write(leaf.join("memory.max"), "512\n").unwrap();
+        fs::write(leaf.join("memory.current"), "600\n").unwrap();
+        assert_eq!(
+            cgroup_headroom(root.path(), Path::new("service/runner")),
+            Some(0)
+        );
+    }
 }

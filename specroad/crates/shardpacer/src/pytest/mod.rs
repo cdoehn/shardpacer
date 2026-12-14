@@ -94,15 +94,32 @@ pub struct TestReport {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Event {
     Environment(Environment),
+    ProfileInterval {
+        nodeid: String,
+        phase: String,
+        start: u64,
+        end: u64,
+    },
+    ProfileMarker {
+        phase: String,
+        nanos: u64,
+    },
     SnapshotImport(crate::runner::bytecode::Import),
     Item(Item),
-    Report(Report),
+    Report {
+        #[serde(flatten)]
+        report: Report,
+        #[serde(default)]
+        observed: Option<[u64; 2]>,
+    },
     CollectionError {
         origin: String,
         diagnostic: String,
     },
     Started {
         nodeid: String,
+        #[serde(default)]
+        nanos: Option<u64>,
         #[serde(default)]
         raw_start: Option<[u64; 2]>,
     },
@@ -133,6 +150,9 @@ pub(crate) struct OutputSpan {
 }
 #[derive(Default, Debug)]
 pub struct Session {
+    observed_phases: BTreeMap<(String, String), Vec<(u64, u64)>>,
+    markers: BTreeMap<String, u64>,
+    starts: BTreeMap<String, u64>,
     pub(crate) imports: Vec<crate::runner::bytecode::Import>,
     closed_members: BTreeSet<String>,
     pub(crate) raw_output: BTreeMap<String, OutputSpan>,
@@ -147,6 +167,78 @@ pub struct Session {
     pub stopped_at_limit: bool,
     pub deferred: bool,
 }
+pub(crate) fn profile_marker(path: &Path, phase: &str, nanos: u64) -> Result<()> {
+    let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
+    protocol::write(
+        &mut file,
+        &serde_json::json!({"type":"profile_marker","phase":phase,"nanos":nanos}),
+    )
+}
+
+impl Session {
+    pub(crate) fn execution_intervals(&self, selector: &str) -> Result<Vec<Interval>> {
+        let clock = Clock::linux()?;
+        let mut spans = Vec::new();
+        for name in ["setup", "call", "teardown"] {
+            if let Some(times) = self.observed_phases.get(&(selector.into(), name.into())) {
+                for &(a, b) in times {
+                    spans.push(Interval {
+                        phase: name.into(),
+                        start: clock.at(a),
+                        end: clock.at(b),
+                    });
+                }
+            }
+        }
+        Ok(spans)
+    }
+
+    pub(crate) fn profile_intervals(&self, selector: &str, leader: bool) -> Result<Vec<Interval>> {
+        let mut spans = Vec::new();
+        if self.markers.is_empty() && self.starts.is_empty() {
+            return Ok(spans);
+        }
+        let domain = Clock::linux()?.now().domain;
+        let mut add = |phase: &str, from: Option<&u64>, to: Option<&u64>| {
+            if let (Some(a), Some(b)) = (from, to)
+                && a <= b
+            {
+                let stamp = |nanos| Stamp {
+                    domain: domain.clone(),
+                    nanos,
+                };
+                spans.push(Interval {
+                    phase: phase.into(),
+                    start: stamp(*a),
+                    end: stamp(*b),
+                });
+            }
+        };
+        if leader {
+            if let Some(imports) = self.observed_phases.get(&(String::new(), "import".into())) {
+                for (a, b) in imports {
+                    add("import", Some(a), Some(b));
+                }
+            }
+            let at = |k: &str| self.markers.get(k);
+            let ready = at("workspace_materialized");
+            add("materialize", at("materialize"), ready);
+            add("workspace_materialized", ready, ready);
+            add("python_preparation_started", ready, ready);
+            add("python_start", ready, at("python_ready"));
+            add("collect", at("collect"), at("collection_finished"));
+            add(
+                "python_preparation_finished",
+                at("collection_finished"),
+                at("collection_finished"),
+            );
+        }
+        let started = self.starts.get(selector);
+        add("test_started", started, started);
+        Ok(spans)
+    }
+}
+
 pub fn read_events(file: &Path) -> Result<Session> {
     let mut reader = BufReader::new(File::open(file)?);
     let mut session = Session::default();
@@ -159,13 +251,40 @@ pub fn read_events(file: &Path) -> Result<Session> {
 impl Session {
     fn observe(&mut self, event: Event) {
         match event {
+            Event::ProfileInterval {
+                nodeid,
+                phase,
+                start,
+                end,
+            } => {
+                if start <= end
+                    && matches!(phase.as_str(), "setup" | "call" | "teardown" | "import")
+                {
+                    self.observed_phases
+                        .entry((nodeid, phase))
+                        .or_default()
+                        .push((start, end));
+                }
+            }
             Event::SnapshotImport(import) => self.imports.push(import),
             Event::MemberClosed { nodeid } => {
                 self.closed_members.insert(nodeid);
             }
             Event::Environment(e) => self.environment = Some(e),
             Event::Item(i) => self.items.push(i),
-            Event::Report(r) => self.reports.push(r),
+            Event::Report { report, observed } => {
+                if let Some([a, b]) = observed
+                    && a <= b
+                    && report.subtest.is_none()
+                    && matches!(report.when.as_str(), "setup" | "call" | "teardown")
+                {
+                    self.observed_phases
+                        .entry((report.nodeid.clone(), report.when.clone()))
+                        .or_default()
+                        .push((a, b));
+                }
+                self.reports.push(report);
+            }
             Event::CollectionError { origin, diagnostic } => {
                 self.collection_errors.push((origin, diagnostic))
             }
@@ -173,7 +292,17 @@ impl Session {
                 self.interrupted_output.insert(nodeid, sections);
             }
             Event::ExplicitExit(exit) => self.explicit_exit = Some(exit),
-            Event::Started { nodeid, raw_start } => {
+            Event::ProfileMarker { phase, nanos } => {
+                self.markers.entry(phase).or_insert(nanos);
+            }
+            Event::Started {
+                nodeid,
+                raw_start,
+                nanos,
+            } => {
+                if let Some(nanos) = nanos {
+                    self.starts.insert(nodeid.clone(), nanos);
+                }
                 if let Some(start) = raw_start {
                     self.raw_output
                         .insert(nodeid.clone(), OutputSpan { start, end: None });
@@ -204,6 +333,7 @@ pub(crate) struct MemberJournal {
     input: BufReader<File>,
     environment: Option<Environment>,
     items: BTreeMap<String, Item>,
+    markers: BTreeMap<String, u64>,
     collection_failed: bool,
 }
 
@@ -213,6 +343,7 @@ impl MemberJournal {
             input: BufReader::new(File::open(path)?),
             environment: None,
             items: BTreeMap::new(),
+            markers: BTreeMap::new(),
             collection_failed: false,
         })
     }
@@ -222,6 +353,9 @@ impl MemberJournal {
         while let Some(event) = protocol::read(&mut self.input)? {
             match event {
                 Event::Environment(env) => self.environment = Some(env),
+                Event::ProfileMarker { phase, nanos } => {
+                    self.markers.entry(phase).or_insert(nanos);
+                }
                 Event::Item(item) => {
                     self.items.insert(item.nodeid.clone(), item);
                 }
@@ -240,6 +374,7 @@ impl MemberJournal {
         }
         let Some(item) = item else { return Ok(None) };
         session.environment = self.environment.clone();
+        session.markers.clone_from(&self.markers);
         session.items.push(item);
         Ok(Some(session))
     }
@@ -497,19 +632,33 @@ impl Session {
         let mut timing = Vec::new();
         let clock = Clock::linux()?;
         let mut total = 0u64;
+        let mut ordinals = BTreeMap::new();
         for report in reports.iter().filter(|r| r.subtest.is_none()) {
             let nanos = std::time::Duration::try_from_secs_f64(report.duration)
                 .map_err(|_| Error::Invalid("invalid pytest duration".into()))?
                 .as_nanos()
                 .min(u64::MAX as u128) as u64;
+            let ordinal = ordinals.entry(&report.when).or_insert(0usize);
+            // Historical reports carry only the report timestamp and pytest's duration.
+            // A profiled run observes the hook itself, including on failure.
+            let (begin, finish) = self
+                .observed_phases
+                .get(&(selector.to_owned(), report.when.clone()))
+                .and_then(|spans| spans.get(*ordinal))
+                .copied()
+                .unwrap_or((
+                    report.monotonic_ns.saturating_sub(nanos),
+                    report.monotonic_ns,
+                ));
+            *ordinal += 1;
             let domain = clock.now().domain;
-            let end = Stamp {
-                domain: domain.clone(),
-                nanos: report.monotonic_ns,
-            };
             let start = Stamp {
+                domain: domain.clone(),
+                nanos: begin,
+            };
+            let end = Stamp {
                 domain,
-                nanos: end.nanos.saturating_sub(nanos),
+                nanos: finish,
             };
             timing.push(Interval {
                 phase: format!("pytest_{}", report.when),

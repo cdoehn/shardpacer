@@ -245,6 +245,9 @@ impl Engine {
     }
     fn offer_previews(&self) -> Result<()> {
         let limits = self.store.transfers.block_limits();
+        let generation = self.store.focus()?.generation;
+        self.runners
+            .discard_stale_previews(generation, limits.plan_generation);
         if !limits.prefetch || limits.ram_bytes == 0 {
             return Ok(());
         }
@@ -537,12 +540,14 @@ impl Engine {
                 snapshot,
                 &self.root,
                 source.distinct_bytes,
+                None,
             )?;
             let python = PathBuf::from(&q.environment);
             let job = Job {
                 checkout: reserved.path.clone(),
                 python: python.clone(),
             };
+            let collecting = self.store.span();
             let result = self.runners.collect(
                 &slot.0,
                 job,
@@ -550,6 +555,7 @@ impl Engine {
                 snapshot.id.clone(),
                 q.selection.clone().unwrap_or_default(),
             )?;
+            let collected = self.clock.now();
             drop(reserved);
             let col = match result {
                 Collected::Failed(e) => {
@@ -612,6 +618,21 @@ impl Engine {
                     optional_sessions,
                 }),
             )?;
+            if collecting.observed(&self.store) {
+                collecting.record_until(
+                    &self.store,
+                    crate::profile::Target {
+                        batch: batch.as_str(),
+                        snapshot: Some(snapshot.id.as_str()),
+                        host: Some(slot.0.as_str()),
+                        worker: Some(&slot.1),
+                        ..Default::default()
+                    },
+                    "collect",
+                    Default::default(),
+                    collected,
+                );
+            }
             Ok(Reply::Accepted { batch_id: batch })
         })();
         self.store.write(move |db| {
@@ -659,6 +680,10 @@ impl Engine {
             &source.snapshot,
             &self.root,
             source.distinct_bytes,
+            Some(crate::profile::Target {
+                worker: Some(&slot.1),
+                ..(&binding).into()
+            }),
         )?;
         let adapter = crate::pytest::execution::AssignedPytest {
             items: data,

@@ -608,6 +608,7 @@ fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
             .unwrap(),
     );
     assert!(direct.contains("12 passed"), "{direct}");
+    cfg("profiling_enabled", "1");
     for (mode, n) in [("0", 3usize), ("1", 1)] {
         cfg("test_block_shared_pytest_session", mode);
         let id = complete(&f, &repo, &python, &[]);
@@ -617,6 +618,50 @@ fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
             EXISTS(SELECT 1 FROM permitted_tests t WHERE t.attempt=a.attempt_id) allowed FROM attempts a JOIN winners w USING(attempt_id)
             WHERE a.batch_id=?)",[&id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
         assert_eq!(actual, (12, n, 3, 12));
+        let profile_count = |phase: &str| {
+            db.query_row(
+                "SELECT count(*) FROM profile_events WHERE batch=? AND phase=?",
+                rusqlite::params![id, phase],
+                |r| r.get::<_, usize>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(profile_count("start_granted"), 12);
+        assert_eq!(profile_count("block_package"), 3);
+        assert_eq!(profile_count("followup_sent"), if n == 1 { 2 } else { 0 });
+        if n == 1 {
+            let at = |phase: &str| {
+                let mut query = db
+                    .prepare(
+                        "SELECT ended FROM profile_events WHERE batch=? AND phase=? ORDER BY ended",
+                    )
+                    .unwrap();
+                query
+                    .query_map(rusqlite::params![id, phase], |r| r.get::<_, u64>(0))
+                    .unwrap()
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .unwrap()
+            };
+            let permitted = at("start_granted");
+            let handoffs = at("followup_sent");
+            assert!(permitted[4] <= handoffs[0] && handoffs[0] < permitted[5]);
+            assert!(permitted[8] <= handoffs[1] && handoffs[1] < permitted[9]);
+        }
+        let count_runner = |phase: &str| {
+            db.query_row("SELECT count(*) FROM attempts a JOIN results r USING(attempt_id),json_each(r.delivery,'$.adapter_report.profile_slices') p WHERE a.batch_id=? AND json_extract(p.value,'$.phase')=? AND json_extract(p.value,'$.start.domain')=json_extract(p.value,'$.end.domain') AND json_extract(p.value,'$.start.nanos')<=json_extract(p.value,'$.end.nanos')",
+            rusqlite::params![id,phase],|r|r.get::<_,usize>(0)).unwrap()
+        };
+        assert_eq!(count_runner("test_started"), 12);
+        for phase in [
+            "workspace_materialized",
+            "python_preparation_started",
+            "python_start",
+            "collect",
+            "python_preparation_finished",
+        ] {
+            assert_eq!(count_runner(phase), n, "{phase}");
+        }
+
         let snap: String = db
             .query_row(
                 "SELECT snapshot FROM batches WHERE batch_id=?",
