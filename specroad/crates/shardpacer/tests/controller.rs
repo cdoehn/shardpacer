@@ -80,6 +80,7 @@ fn register(c: &Controller, priority: i64) -> Start {
         groups: vec![],
         single_session: false,
         pytest_retry: Default::default(),
+        pytest_parallel: Default::default(),
     };
     g.key.batch_id = service::submit_collected(
         &c.socket,
@@ -733,6 +734,7 @@ fn cli_preserves_foreign_selectors_through_the_bound_adapter_and_each_receipt() 
                 groups: q.groups,
                 single_session: q.single_session,
                 pytest_retry: q.pytest_retry,
+                pytest_parallel: q.pytest_parallel,
             };
             let id = service::submit_collected(
                 &c.socket,
@@ -838,4 +840,70 @@ fn cli_preserves_foreign_selectors_through_the_bound_adapter_and_each_receipt() 
         c.call(Request::BatchWait { batch_id: batch }),
         Reply::BatchFinished { exit_code: 0, .. }
     ));
+}
+
+#[test]
+fn immediate_controller_restart_waits_for_the_last_sqlite_writer() {
+    use rusqlite::{Connection, TransactionBehavior};
+    use std::{
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+    let controller = Controller::new();
+    controller.cli(&["server", "stop"]);
+    let mut db = Connection::open(controller.dir.path().join("shardpacer.sqlite3")).unwrap();
+    let pending = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    pending
+        .execute_batch(
+            "CREATE TABLE restart_marker(value TEXT); INSERT INTO restart_marker VALUES('final');",
+        )
+        .unwrap();
+    let state_lock = controller.dir.path().join("service.lock");
+    std::fs::remove_file(&state_lock).unwrap();
+    let service = &controller;
+    std::thread::scope(|scope| {
+        let (send, recv) = mpsc::channel();
+        scope.spawn(move || {
+            send.send(service.cmd(&["server", "start"])).unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // A fresh lock file proves the successor has reached the state directory.
+        while !state_lock.exists() {
+            if let Ok(early) = recv.try_recv() {
+                panic!(
+                    "successor exited before taking over: {} {}",
+                    early.status,
+                    std::fs::read_to_string(controller.dir.path().join("service.log")).unwrap()
+                );
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let early = recv.recv_timeout(Duration::from_millis(120));
+        pending.commit().unwrap();
+        let reply = match early {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                recv.recv_timeout(Duration::from_secs(8)).unwrap()
+            }
+            other => panic!(
+                "successor did not wait for the pending commit: {other:?}; {}",
+                std::fs::read_to_string(controller.dir.path().join("service.log")).unwrap()
+            ),
+        };
+        assert!(
+            reply.status.success(),
+            "{}; {}",
+            String::from_utf8_lossy(&reply.stderr),
+            std::fs::read_to_string(controller.dir.path().join("service.log")).unwrap()
+        );
+    });
+    controller.cli(&["server", "status"]);
+    assert_eq!(
+        db.query_row("SELECT value FROM restart_marker", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "final"
+    );
 }

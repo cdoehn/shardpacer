@@ -84,7 +84,9 @@ impl Store {
         conn.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
         )?;
-        let tx = conn.transaction()?;
+        // The previous controller can still be finishing a SQLite commit when the
+        // new process takes the service lock. Acquire the writer before reading schema.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch(SCHEMA)?;
         let has_observation_time: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('results') WHERE name='observed_at_ms')",
@@ -99,6 +101,7 @@ impl Store {
         tx.execute_batch(crate::batch::SCHEMA)?;
         tx.execute_batch(crate::failfast::SCHEMA)?;
         tx.execute_batch(crate::flow::SCHEMA)?;
+        tx.execute_batch(crate::flow::copies::SCHEMA)?;
         let upgrade_cutoffs: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='learning_stops')
              AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='learning_issued')",
@@ -219,9 +222,16 @@ impl Store {
                 ));
             }
         }
+        let clock = self.clock.clone();
         self.write(move |db|{
             let tx=db.transaction()?;
             let first=&grants[0];
+            if grants.iter().any(|g| g.purpose == Purpose::Copy) {
+                if grants.len()!=1 || job.is_none() {
+                    return Err(Error::Conflict("parallel copy requires a managed individual grant".into()));
+                }
+                crate::flow::copies::book(&tx,first,unit.ok_or_else(||Error::Conflict("missing bound copy unit".into()))?,&clock.now())?;
+            }
             if let Some(unit)=unit {
                 let (items, is_retry): (String, bool) = tx.query_row("SELECT u.items, t.unit_no IS NOT NULL FROM prepared_units u LEFT JOIN pytest_retries t USING(batch_id,unit_no) WHERE u.batch_id=? AND u.unit_no=? AND u.state='dispatching'",params![first.key.batch_id.as_str(),unit],|r|Ok((r.get(0)?,r.get(1)?)))?;
                 if grants.iter().any(|grant| (grant.purpose == Purpose::Retry) != is_retry) {

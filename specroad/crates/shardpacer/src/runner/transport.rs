@@ -118,6 +118,7 @@ fn remote_arg(value: &str) -> String {
 struct Channel {
     live_profile: bool,
     start_observation: bool,
+    member_observation: bool,
     block_delivery: bool,
     child: Child,
     mux: Arc<tempfile::TempDir>,
@@ -225,6 +226,7 @@ impl Channel {
         Ok(Self {
             live_profile: false,
             start_observation: false,
+            member_observation: false,
             block_delivery: false,
             mux,
             input: child.stdin.take().unwrap(),
@@ -253,11 +255,13 @@ impl Channel {
             block_delivery,
             live_profile,
             start_observation,
+            member_observation,
             ..
         } = &reply
         {
             self.live_profile = *live_profile;
             self.start_observation = *start_observation;
+            self.member_observation = *member_observation;
             self.block_delivery = *block_delivery;
         }
         Ok(reply)
@@ -420,7 +424,21 @@ impl Runners {
         channel.block_delivery = master.block_delivery;
         channel.live_profile = master.live_profile;
         channel.start_observation = master.start_observation;
+        channel.member_observation = master.member_observation;
         Ok((reg, channel))
+    }
+    pub(crate) fn member_executing(&self, start: &Start) -> Result<bool> {
+        let (_, mut channel) = self.channel(&start.host_id, false)?;
+        if !channel.member_observation {
+            return Ok(false);
+        }
+        match channel.exchange(&Operation::MemberExecuting {
+            key: start.key.clone(),
+        })? {
+            AgentReply::MemberExecution { key, executing } if key == start.key => Ok(executing),
+            AgentReply::Failure { message } => Err(Error::Conflict(message)),
+            _ => Err(Error::Conflict("unexpected member observation".into())),
+        }
     }
     pub(crate) fn observe_unit_start(&self, start: &Start, indivisible: bool) -> Result<bool> {
         let (_, mut channel) = self.channel(&start.host_id, false)?;
@@ -1033,6 +1051,7 @@ impl Runners {
                     // prevents a late delivery of every block in that session.
                     tx.execute("DELETE FROM reservations WHERE attempt_id=?1 OR attempt_id IN
                         (SELECT attempt FROM runner_parts WHERE leader=?1)", [&id])?;
+                    tx.execute("UPDATE end_copy_orders SET revoked=1 WHERE attempt=?", [&id])?;
                     tx.execute("INSERT OR REPLACE INTO runner_waits(attempt,reason) VALUES(?,'unused_start_revoked')", [&id])?;
                     tx.execute(
                         "UPDATE runner_bookings SET active=0 WHERE attempt=? AND occupancy=?",

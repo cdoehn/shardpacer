@@ -102,6 +102,17 @@ pub(super) fn restore(db: &Connection) -> Result<()> {
 
 /// Called in the same writer transaction that accepts proved cleanup of the old occupancy.
 pub(crate) fn released(db: &Connection, leader: &str) -> Result<bool> {
+    // When the last copy gives up its slot, an already released original may
+    // finally need a sequential retry. Its submitted selector still owns that decision.
+    let origin: Option<String> = db
+        .prepare_cached(
+            "SELECT p.leader FROM end_copy_orders c
+        JOIN runner_parts p ON p.attempt=c.origin JOIN runner_bookings k ON k.attempt=p.leader
+        WHERE c.attempt=? AND NOT k.active",
+        )?
+        .query_row([leader], |row| row.get(0))
+        .optional()?;
+    let leader = origin.as_deref().unwrap_or(leader);
     let mut query = db.prepare_cached("SELECT r.selector,p.attempt FROM runner_parts p
         JOIN batches b ON b.batch_id=p.batch_id
         JOIN reservations r ON r.attempt_id=p.attempt JOIN attempts a ON a.attempt_id=p.attempt
@@ -110,7 +121,9 @@ pub(crate) fn released(db: &Connection, leader: &str) -> Result<bool> {
             SELECT 1 FROM batch_infrastructure_failures f WHERE f.batch_id=b.batch_id AND f.attempt_id=p.attempt))
         AND json_extract(s.delivery,'$.outcome') IN ('aborted','infrastructure_error')
         AND NOT EXISTS(SELECT 1 FROM winners w WHERE w.batch_id=b.batch_id AND w.test_id=a.test_id)
-        AND NOT EXISTS(SELECT 1 FROM batch_omissions o WHERE o.batch_id=b.batch_id AND o.selector=r.selector)")?;
+        AND NOT EXISTS(SELECT 1 FROM batch_omissions o WHERE o.batch_id=b.batch_id AND o.selector=r.selector)
+        AND NOT EXISTS(SELECT 1 FROM end_copy_orders c JOIN runner_bookings k ON k.attempt=c.attempt AND k.active
+            WHERE c.origin=p.attempt AND c.revoked=0 AND NOT EXISTS(SELECT 1 FROM results d WHERE d.attempt_id=c.attempt))")?;
     let missing = query
         .query_map([leader], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

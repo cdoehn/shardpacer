@@ -51,7 +51,7 @@ pub(super) struct Pick {
 struct Measured {
     nanos: u64,
     samples: u64,
-    overhead: u64,
+    overhead: Option<u64>,
     requested: bool,
 }
 
@@ -80,7 +80,7 @@ fn history(
             Measured {
                 nanos: mean.round() as u64,
                 samples,
-                overhead: 0,
+                overhead: None,
                 requested,
             },
         );
@@ -109,10 +109,28 @@ fn history(
     })? {
         let (id, n) = row?;
         if let Some(value) = result.get_mut(&id) {
-            value.overhead = n.round() as u64;
+            value.overhead = Some(n.round() as u64);
         }
     }
     Ok(result)
+}
+
+/// Estimate the whole interval from a bound grant through its durable result.
+pub(super) fn durable_cost(
+    db: &Connection,
+    test: &TestId,
+    host: &HostId,
+    class: &str,
+    env: &str,
+) -> Result<Option<u64>> {
+    let ids = serde_json::to_string(&[test])?;
+    Ok(history(db, &ids, host, class, env)?
+        .get(test.as_str())
+        .and_then(|sample| {
+            sample
+                .overhead
+                .map(|overhead| sample.nanos.saturating_add(overhead))
+        }))
 }
 
 fn topology(hosts: &[HostStatus]) -> Vec<(HostId, u32, bool)> {
@@ -286,7 +304,7 @@ impl Agenda {
                             return None;
                         }
                         exec = exec.saturating_add(m.nanos);
-                        overhead = overhead.max(m.overhead);
+                        overhead = overhead.max(m.overhead.unwrap_or(0));
                     }
                     Some(exec.saturating_add(overhead).saturating_add(*setup))
                 })
@@ -587,9 +605,12 @@ mod tests {
         let host = HostId::try_from("runner".to_string()).unwrap();
         let costs = || history(&db, r#"["a","b"]"#, &host, "class", "env").unwrap();
         let sample = costs();
-        assert_eq!((sample["a"].overhead, sample["b"].overhead), (15, 15));
+        assert_eq!(
+            (sample["a"].overhead, sample["b"].overhead),
+            (Some(15), Some(15))
+        );
         db.execute("DELETE FROM timings WHERE attempt_id='b'", [])
             .unwrap();
-        assert_eq!(costs()["a"].overhead, 0);
+        assert_eq!(costs()["a"].overhead, None);
     }
 }

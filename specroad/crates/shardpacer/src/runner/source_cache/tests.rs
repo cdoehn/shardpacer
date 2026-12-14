@@ -302,18 +302,36 @@ fn reclamation_rechecks_space_and_preserves_reservations_across_restart() {
     let threshold = super::super::DEFAULT_RESERVE;
     let mut observed = Vec::new();
     let mut newly_reserved = None;
-    let free = cache_space::reclaim_with(&host, &reopened, threshold, || {
-        if !old.exists() && newly_reserved.is_none() {
-            newly_reserved = Some(cache_space::pin(&host, &available[3].0.id)?);
+    // Collection is deliberately nonblocking. Under concurrent process launches an
+    // inherited lock can outlive its owner's call until the child completes exec.
+    let reclaim_until = |ready: &mut dyn FnMut() -> bool, collect: &mut dyn FnMut()| {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !ready() {
+            assert!(
+                std::time::Instant::now() < until,
+                "an eligible snapshot remained protected"
+            );
+            collect();
+            if !ready() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
-        observed.push((old.exists(), old_bytes.exists()));
-        Ok(if old_bytes.exists() {
-            threshold - 1
-        } else {
-            threshold
+    };
+    let mut free = 0;
+    reclaim_until(&mut || !old_bytes.exists(), &mut || {
+        free = cache_space::reclaim_with(&host, &reopened, threshold, || {
+            if !old.exists() && newly_reserved.is_none() {
+                newly_reserved = Some(cache_space::pin(&host, &available[3].0.id)?);
+            }
+            observed.push((old.exists(), old_bytes.exists()));
+            Ok(if old_bytes.exists() {
+                threshold - 1
+            } else {
+                threshold
+            })
         })
-    })
-    .unwrap();
+        .unwrap();
+    });
     assert_eq!(free, 10_000_000_000);
     assert!(observed.contains(&(false, true)) && observed.last() == Some(&(false, false)));
     assert!(new_bytes.exists());
@@ -328,10 +346,18 @@ fn reclamation_rechecks_space_and_preserves_reservations_across_restart() {
         b"shared contents"
     );
     let always_low = || Ok(0);
-    assert_eq!(
-        cache_space::reclaim_with(&host, &reopened, 1, always_low).unwrap(),
-        0
-    );
+    let collect = &mut || {
+        assert_eq!(
+            cache_space::reclaim_with(&host, &reopened, 1, always_low).unwrap(),
+            0
+        )
+    };
+    // Keep an actual transfer active for the first pass, then let collection retry.
+    let busy = cache_space::transfer(&host).unwrap();
+    collect();
+    assert!(available[4].1.exists());
+    drop(busy);
+    reclaim_until(&mut || !available[4].1.exists(), collect);
     assert!(available[0].1.exists() && available[1].1.exists() && available[3].1.exists());
     assert!(!available[4].1.exists());
     let objects = host.join("code-cache/objects");
@@ -347,7 +373,7 @@ fn reclamation_rechecks_space_and_preserves_reservations_across_restart() {
             [],
         )
         .unwrap();
-    cache_space::reclaim_with(&host, &reopened, 1, always_low).unwrap();
+    reclaim_until(&mut || !available.iter().any(|(_, p)| p.exists()), collect);
     assert!(!available.iter().any(|(_, p)| p.exists()));
     assert!(!objects.join(digest(b"shared contents")).exists());
     assert!(env.exists());

@@ -20,6 +20,25 @@ pub struct RetryPolicy {
     pub excluded: BTreeSet<String>,
 }
 
+/// Parallel execution requires its own opt-in, independent of sequential retries.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ParallelPolicy {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub tests: BTreeSet<String>,
+}
+
+impl ParallelPolicy {
+    pub fn is_default(&self) -> bool {
+        !self.all && self.tests.is_empty()
+    }
+
+    pub(crate) fn allows(&self, selector: &str) -> bool {
+        self.all || self.tests.contains(selector)
+    }
+}
+
 impl RetryPolicy {
     pub fn is_default(&self) -> bool {
         !self.disabled && self.excluded.is_empty()

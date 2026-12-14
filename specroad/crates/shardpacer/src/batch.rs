@@ -39,6 +39,11 @@ pub struct Submission {
         skip_serializing_if = "crate::pytest::RetryPolicy::is_default"
     )]
     pub pytest_retry: crate::pytest::RetryPolicy,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::pytest::ParallelPolicy::is_default"
+    )]
+    pub pytest_parallel: crate::pytest::ParallelPolicy,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Batch {
@@ -254,6 +259,17 @@ impl Store {
                     "invalid retry exclusion for the batch selection".into(),
                 ));
             }
+            if (header.pytest_parallel.all && !header.pytest_parallel.tests.is_empty())
+                || header
+                    .pytest_parallel
+                    .tests
+                    .iter()
+                    .any(|id| !members.contains(id))
+            {
+                return Err(Error::Invalid(
+                    "invalid parallel permission for the batch selection".into(),
+                ));
+            }
             if header
                 .groups
                 .iter()
@@ -296,7 +312,23 @@ impl Store {
                 let mut stmt = tx.prepare_cached(
                     "INSERT INTO prepared_units(batch_id,unit_no,items) VALUES(?,?,?)",
                 )?;
+                let mut allow_copy =
+                    tx.prepare_cached("INSERT INTO end_copy_members VALUES(?,?)")?;
+                let grouped: std::collections::BTreeSet<_> =
+                    header.groups.iter().flatten().collect();
                 for (i, u) in units.iter().enumerate() {
+                    if !header.single_session
+                        && !header.pytest_parallel.is_default()
+                        && (u.len() == 1 || optional_sessions.contains(&i))
+                    {
+                        for item in u {
+                            if !grouped.contains(&item.nodeid)
+                                && header.pytest_parallel.allows(&item.nodeid)
+                            {
+                                allow_copy.execute(params![id, item.nodeid])?;
+                            }
+                        }
+                    }
                     stmt.execute(params![id, i as i64, json(u)?])?;
                     if optional_sessions.contains(&i) {
                         tx.execute(
@@ -545,6 +577,10 @@ pub(crate) fn reserve(db: &Connection, start: &Start, bound_unit: bool) -> Resul
         .query_row(params![b, selector], |r| r.get(0))?;
     if !selected {
         return Err(Error::Conflict("outside batch selection".into()));
+    }
+    if start.purpose == crate::domain::Purpose::Copy {
+        // The copy booking retains the original selector reservation.
+        return Ok(());
     }
     db.prepare_cached("INSERT INTO reservations VALUES(?,?,?) ON CONFLICT DO NOTHING")?
         .execute(params![b, selector, start.key.attempt_id.as_str()])?;

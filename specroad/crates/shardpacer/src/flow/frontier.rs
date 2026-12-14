@@ -48,6 +48,11 @@ pub(crate) fn reachable(db: &Connection, batch: &str) -> Result<bool> {
     Ok(false)
 }
 
+pub(super) enum Work {
+    Ready(Ready),
+    Copy(super::Slot, Box<super::Task>),
+}
+
 pub(super) struct Ready {
     pub batch: BatchId,
     pub first: i64,
@@ -61,7 +66,8 @@ impl Engine {
         db: &Connection,
         q: &mut Queue,
         pending: Option<i64>,
-    ) -> Result<Option<Ready>> {
+        candidates: &[crate::learning::Candidate],
+    ) -> Result<Option<Work>> {
         let mut ranked = db.prepare_cached(RANK)?;
         let mut rows = ranked.query([])?;
         while let Some(row) = rows.next()? {
@@ -76,20 +82,26 @@ impl Engine {
                 AND (t.available_ms IS NULL OR t.available_ms<=unixepoch('subsec')*1000) ORDER BY u.unit_no LIMIT 1")?
                 .query_row([&id],|r|Ok((r.get(0)?,r.get::<_,String>(1)?,r.get(2)?))).optional()?;
             if let Some((first, raw, generation)) = next {
-                return Ok(Some(Ready {
+                return Ok(Some(Work::Ready(Ready {
                     batch: id.try_into()?,
                     first,
                     generation,
                     program: serde_json::from_str(&raw)?,
-                }));
+                })));
             }
             let wait:Option<i64>=db.prepare_cached("SELECT min(t.available_ms)-CAST(unixepoch('subsec')*1000 AS INTEGER) FROM pytest_retries t JOIN prepared_units u USING(batch_id,unit_no) WHERE t.batch_id=? AND u.state='ready' AND t.available_ms>unixepoch('subsec')*1000")?.query_row([&id],|r|r.get(0))?;
             if let Some(ms) = wait {
                 q.retry_deadline =
                     Some(Instant::now() + Duration::from_millis(ms.clamp(1, 30_000) as u64));
             }
+            let copy_possible: bool = db.prepare_cached("SELECT EXISTS(SELECT 1 FROM batch_work w
+                WHERE w.batch_id=? AND w.remaining=1 AND EXISTS(SELECT 1 FROM end_copy_members m WHERE m.batch_id=w.batch_id))")?
+                .query_row([&id], |r|r.get(0))?;
+            if copy_possible && let Some((slot, task)) = self.end_copy(db, &id, candidates)? {
+                return Ok(Some(Work::Copy(slot, Box::new(task))));
+            }
             if !endphase(db, &id)? {
-                if rows.next()?.is_some() {
+                if copy_possible || rows.next()?.is_some() {
                     self.observe_frontier(db, q, &id)?;
                 }
                 break;

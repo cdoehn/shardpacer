@@ -167,6 +167,49 @@ pub fn omission(db: &Connection, key: &AttemptKey) -> Result<Option<crate::failf
     Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
 }
 
+/// Only complete journal records for this exact member count. A finished body
+/// can still own its slot while its result or mandatory artifacts are in transit.
+pub(super) fn executing(root: &Path, db: &Connection, key: &AttemptKey) -> Result<bool> {
+    use std::io::{BufRead, BufReader, ErrorKind};
+    let (raw, phase): (String, String) = db.query_row(
+        "SELECT grant,phase FROM jobs WHERE attempt=?",
+        [key.attempt_id.as_str()],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let grant: Start = serde_json::from_str(&raw)?;
+    if grant.key != *key {
+        return Err(Error::Conflict("attempt identity".into()));
+    }
+    if phase != "running" {
+        return Ok(false);
+    }
+    let leader = leader_key(db, key)?;
+    let input =
+        match std::fs::File::open(super::agent::area(root, &leader).join("pytest-events.jsonl")) {
+            Ok(input) => input,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.into()),
+        };
+    let mut reader = BufReader::new(input);
+    let mut line = Vec::new();
+    let mut entered = false;
+    while reader.read_until(b'\n', &mut line)? != 0 {
+        if line.last() != Some(&b'\n') {
+            break;
+        }
+        let event: serde_json::Value = serde_json::from_slice(&line)?;
+        if event["version"] == 1 && event["nodeid"].as_str() == grant.selector.as_deref() {
+            match event["type"].as_str() {
+                Some("started") => entered = true,
+                Some("member_closed") => return Ok(false),
+                _ => (),
+            }
+        }
+        line.clear();
+    }
+    Ok(entered)
+}
+
 /// Only the post-permission Pytest event proves actual execution. A mandatory
 /// group binds its other members on entry. An optional session still has
 /// independently startable members until every required selector has entered.

@@ -1,4 +1,5 @@
 //! Admission and execution share the runner limit. Work is reconsidered on events.
+pub(crate) mod copies;
 pub(crate) mod frontier;
 mod learning;
 pub(crate) mod planning;
@@ -46,6 +47,11 @@ pub struct Inquiry {
         skip_serializing_if = "crate::pytest::RetryPolicy::is_default"
     )]
     pub pytest_retry: crate::pytest::RetryPolicy,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::pytest::ParallelPolicy::is_default"
+    )]
+    pub pytest_parallel: crate::pytest::ParallelPolicy,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Program {
@@ -124,7 +130,7 @@ impl Engine {
         let root = state.join("snapshots");
         std::fs::create_dir_all(&root)?;
         store.write(|db| {
-            let tx = db.transaction()?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.execute_batch(SCHEMA)?;
             tx.execute_batch("DELETE FROM collection_slots; DELETE FROM collection_queue;
                 UPDATE prepared_units SET state=CASE WHEN EXISTS(SELECT 1 FROM runner_parts p WHERE p.batch_id=prepared_units.batch_id AND p.unit_no=prepared_units.unit_no) THEN 'resume' ELSE 'ready' END WHERE state='dispatching';
@@ -136,6 +142,7 @@ impl Engine {
             tx.execute_batch("INSERT OR IGNORE INTO learning_active SELECT c.attempt FROM runner_bookings k
                 JOIN runner_parts p ON p.leader=k.attempt JOIN learning_context c ON c.attempt=p.attempt
                 WHERE k.active AND c.started IS NOT NULL AND NOT EXISTS(SELECT 1 FROM results r WHERE r.attempt_id=c.attempt)")?;
+            copies::discard_drafts(&tx,None)?;
             retry::restore(&tx)?;
             Ok(tx.commit()?)
         })?;
@@ -467,7 +474,22 @@ impl Engine {
             return Ok(None);
         };
         let pending=db.prepare_cached("SELECT sequence,priority FROM collection_queue ORDER BY priority DESC,sequence LIMIT 1")?.query_row([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?))).optional()?;
-        let next = self.ready_batch(&db, q, pending.and_then(|(_, priority)| priority))?;
+        let next = match self.ready_batch(
+            &db,
+            q,
+            pending.and_then(|(_, priority)| priority),
+            &candidates,
+        )? {
+            Some(frontier::Work::Copy(slot, task)) => {
+                q.busy.insert(slot.clone());
+                if let Task::Run { batch, unit, .. } = task.as_ref() {
+                    q.units.insert((batch.clone(), *unit));
+                }
+                return Ok(Some((slot, *task)));
+            }
+            Some(frontier::Work::Ready(ready)) => Some(ready),
+            None => None,
+        };
         let task = if let Some(frontier::Ready {
             batch,
             first,
@@ -672,6 +694,9 @@ impl Engine {
                         "UPDATE prepared_units SET state=?,reason=? WHERE batch_id=? AND unit_no=? AND state='dispatching'",
                         params![status, reason, b, unit],
                     )?;
+                    if purpose == Purpose::Copy && status != "resume" {
+                        copies::discard_drafts(&tx,Some((&b,unit)))?;
+                    }
                     tx.commit()?;
                     Ok(())
                 }) {
@@ -890,6 +915,9 @@ impl Engine {
                 ..(&binding).into()
             }),
         )?;
+        if purpose == Purpose::Copy {
+            self.confirm_copy_origin(batch, unit)?;
+        }
         let adapter = crate::pytest::execution::AssignedPytest {
             items: data,
             estimates: selection.estimates.as_ref(),
@@ -945,6 +973,7 @@ fn header(q: &Inquiry) -> Submission {
         groups: q.groups.clone(),
         single_session: q.single_session,
         pytest_retry: q.pytest_retry.clone(),
+        pytest_parallel: q.pytest_parallel.clone(),
     }
 }
 fn requested(q: &Inquiry) -> Vec<String> {

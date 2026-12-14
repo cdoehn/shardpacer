@@ -171,7 +171,7 @@ enum BatchCommand {
         batch: String,
     },
     /// Submit a complete test selection for asynchronous execution.
-    Submit(submission::Submit),
+    Submit(Box<submission::Submit>),
     Show {
         batch: String,
     },

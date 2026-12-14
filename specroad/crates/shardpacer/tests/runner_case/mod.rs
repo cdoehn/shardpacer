@@ -1,6 +1,7 @@
 mod bytecode;
 mod cache;
 mod collection;
+mod copies;
 mod delivery;
 mod failfast;
 mod group_workspace;
@@ -188,8 +189,9 @@ impl Fixture {
             .unwrap();
         assert!(
             start.status.success(),
-            "{}",
-            String::from_utf8_lossy(&start.stderr)
+            "{}\n{}",
+            String::from_utf8_lossy(&start.stderr),
+            fs::read_to_string(self.root.join("controller/service.log")).unwrap_or_default()
         );
     }
     /// Reconfigure only this fixture's disposable SSH endpoint while the controller is stopped.
@@ -302,6 +304,7 @@ impl Fixture {
                 groups: vec![],
                 single_session: false,
                 pytest_retry: Default::default(),
+                pytest_parallel: Default::default(),
             },
             std::slice::from_ref(&selector),
             std::slice::from_ref(&selector),

@@ -36,6 +36,7 @@ impl Source {
             single_session: false,
             request_id: None,
             pytest_retry: Default::default(),
+            pytest_parallel: Default::default(),
         })
     }
 }
@@ -71,6 +72,12 @@ pub struct Submit {
     /// Exclude this exact pytest node ID from automatic replacement attempts. Repeatable.
     #[arg(long)]
     no_retry_test: Vec<String>,
+    /// Allow a parallel end-of-batch copy for every independently runnable pytest test.
+    #[arg(long, conflicts_with = "allow_copy_test")]
+    allow_copies: bool,
+    /// Allow a parallel end-of-batch copy for this exact pytest node ID. Repeatable.
+    #[arg(long)]
+    allow_copy_test: Vec<String>,
     /// Recover the same batch ID on an identical retry.
     #[arg(long)]
     request_id: Option<String>,
@@ -116,6 +123,8 @@ impl Submit {
         query.single_session = self.single_session;
         query.pytest_retry.disabled = self.no_retry;
         query.pytest_retry.excluded = self.no_retry_test.into_iter().collect();
+        query.pytest_parallel.all = self.allow_copies;
+        query.pytest_parallel.tests = self.allow_copy_test.into_iter().collect();
         query.request_id = self.request_id;
         Ok(query)
     }

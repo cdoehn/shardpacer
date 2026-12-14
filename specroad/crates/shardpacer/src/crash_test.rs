@@ -103,6 +103,7 @@ fn fixture(socket: &Path) -> (Start, Finish, Vec<u8>) {
         groups: vec![],
         single_session: false,
         pytest_retry: Default::default(),
+        pytest_parallel: Default::default(),
     };
     start.key.batch_id = crate::service::submit_collected(
         socket,

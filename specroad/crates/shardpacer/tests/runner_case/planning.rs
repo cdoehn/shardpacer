@@ -7,10 +7,10 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-fn python() -> String {
+pub(super) fn python() -> String {
     std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into())
 }
-fn cli(f: &Fixture, args: &[&str]) -> String {
+pub(super) fn cli(f: &Fixture, args: &[&str]) -> String {
     checked(
         Command::new(binary())
             .arg("--server")
@@ -85,7 +85,7 @@ fn cli_dispatches_reference_assignment_using_comparable_runner_series() {
     );
 }
 
-fn step(listener: &TcpListener, byte: u8) -> TcpStream {
+pub(super) fn step(listener: &TcpListener, byte: u8) -> TcpStream {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match listener.accept() {

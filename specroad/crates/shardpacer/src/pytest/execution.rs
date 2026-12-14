@@ -49,7 +49,16 @@ impl TestAdapter for AssignedPytest<'_> {
             repeat_safe: selectors
                 .iter()
                 .all(|id| self.batch.submission.pytest_retry.allows(id)),
-            parallel_safe: false,
+            parallel_safe: selectors.len() == 1
+                && !self.batch.submission.single_session
+                && !self
+                    .batch
+                    .submission
+                    .groups
+                    .iter()
+                    .flatten()
+                    .any(|id| id == &selectors[0])
+                && self.batch.submission.pytest_parallel.allows(&selectors[0]),
         }])
     }
     fn execute(
@@ -59,6 +68,9 @@ impl TestAdapter for AssignedPytest<'_> {
     ) -> Result<()> {
         if !unit.eligible_hosts.contains(&self.slot.0) {
             return Err(Error::Conflict("ineligible runner".into()));
+        }
+        if self.purpose == Purpose::Copy && !unit.parallel_safe {
+            return Err(Error::Conflict("parallel execution not permitted".into()));
         }
         if self.purpose == Purpose::Retry && !unit.repeat_safe {
             return Err(Error::Conflict("pytest_retry_excluded".into()));

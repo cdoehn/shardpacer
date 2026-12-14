@@ -12,6 +12,7 @@ fn header(source: &str, request: Option<&str>, priority: i64) -> Submission {
         groups: vec![],
         single_session: false,
         pytest_retry: Default::default(),
+        pytest_parallel: Default::default(),
     }
 }
 fn transmit(
