@@ -239,6 +239,8 @@ pub enum AgentReply {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         member_observation: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        copy_boundary: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         block_delivery: bool,
         occupied: u32,
         free_bytes: u64,

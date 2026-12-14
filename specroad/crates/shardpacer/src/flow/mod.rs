@@ -672,6 +672,7 @@ impl Engine {
                             "learning_context_changed",
                             "not_in_focus",
                             "higher_priority_collection",
+                            "higher_priority_copy",
                             "slot_limit",
                             "runner_draining",
                         ]

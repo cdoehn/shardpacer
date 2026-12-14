@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS end_copy_members(batch_id TEXT NOT NULL,selector TEXT
 CREATE TABLE IF NOT EXISTS end_copy_orders(batch_id TEXT NOT NULL,unit_no INTEGER NOT NULL,test_id TEXT NOT NULL,
     host TEXT NOT NULL,origin TEXT NOT NULL,attempt TEXT UNIQUE,revoked INTEGER NOT NULL DEFAULT 0,
     original_remaining_ns INTEGER,copy_ns INTEGER,PRIMARY KEY(batch_id,unit_no));
+CREATE TABLE IF NOT EXISTS end_copy_agents(host TEXT PRIMARY KEY,can_gate INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS end_copy_omissions(attempt TEXT PRIMARY KEY,proof TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS end_copy_closed(origin TEXT PRIMARY KEY);
 CREATE UNIQUE INDEX IF NOT EXISTS end_copy_host ON end_copy_orders(batch_id,test_id,host) WHERE revoked=0;";
 
@@ -54,6 +56,13 @@ fn origin(db: &Connection, batch: &str) -> Result<Option<Origin>> {
             })
         })
         .transpose()
+}
+
+/// Both sides are compared from the same observation time through the durable ACK.
+fn faster(target: Option<u64>, remaining: Option<u64>) -> Option<(u64, u64)> {
+    target
+        .zip(remaining)
+        .filter(|(candidate, original)| candidate < original)
 }
 
 impl Origin {
@@ -112,6 +121,67 @@ impl Engine {
         ))
     }
 
+    fn eligible_copy_cost(
+        &self,
+        db: &Connection,
+        origin: &Origin,
+        slot: &Slot,
+        remaining: u64,
+        bytes: u64,
+    ) -> Result<Option<u64>> {
+        let issued:bool=db.prepare_cached("SELECT EXISTS(SELECT 1 FROM end_copy_orders WHERE batch_id=?1 AND test_id=?2 AND host=?3 AND revoked=0)
+            OR EXISTS(SELECT 1 FROM runner_bookings k JOIN runner_parts p ON p.leader=k.attempt JOIN attempts a ON a.attempt_id=p.attempt
+            WHERE k.active AND k.host=?3 AND a.batch_id=?1 AND a.test_id=?2)")?
+            .query_row(params![origin.start.key.batch_id.as_str(),origin.start.key.test_id.as_str(),slot.0.as_str()],|r|r.get(0))?;
+        if issued || !supports_gate(db, &slot.0)? {
+            return Ok(None);
+        }
+        let (warm, setup) = self
+            .runners
+            .source_hint(&slot.0, &origin.program.snapshot, bytes);
+        if !warm && setup == 0 {
+            return Ok(None);
+        }
+        Ok(faster(origin.target_cost(db, slot, setup)?, Some(remaining)).map(|(cost, _)| cost))
+    }
+
+    /// The selected normal unit may have spent time preparing its source. Recheck
+    /// any higher-ranked final copies for this same slot on the durable booking writer.
+    pub(crate) fn higher_copy(&self, db: &Connection, start: &Start, now: &Stamp) -> Result<bool> {
+        let id = start.key.batch_id.as_str();
+        let front: bool = db
+            .prepare_cached("SELECT batch_id IS ? FROM queue_focus")?
+            .query_row([id], |r| r.get(0))?;
+        if front {
+            return Ok(false);
+        }
+        let mut query=db.prepare_cached("SELECT b.batch_id FROM batches me CROSS JOIN queue_focus q
+            JOIN batches b ON b.open AND b.batch_id<>me.batch_id JOIN batch_work w ON w.batch_id=b.batch_id AND w.remaining=1
+            WHERE me.batch_id=? AND (b.priority>me.priority OR
+            (b.priority=me.priority AND (q.batch_id=b.batch_id OR (me.batch_id IS NOT q.batch_id AND b.seq<me.seq))))
+            AND EXISTS(SELECT 1 FROM end_copy_members m WHERE m.batch_id=b.batch_id)")?;
+        let batches = query.query_map([id], |r| r.get::<_, String>(0))?;
+        let slot = (start.host_id.clone(), start.worker_id.as_str().to_owned());
+        for batch in batches {
+            let Some(original) = origin(db, &batch?)? else {
+                continue;
+            };
+            if original.start.host_id == slot.0 {
+                continue;
+            }
+            if let Some(remaining) = original.remaining(db, now)? {
+                let source = self.verified_source(&original.program.snapshot)?;
+                if self
+                    .eligible_copy_cost(db, &original, &slot, remaining, source.distinct_bytes)?
+                    .is_some()
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn end_copy(
         &self,
         db: &Connection,
@@ -131,26 +201,8 @@ impl Engine {
             .filter(|target| !target.disk_wait && target.slot.0 != origin.start.host_id)
         {
             let slot = &target.slot;
-            let issued: bool = db
-                .prepare_cached(
-                    "SELECT EXISTS(SELECT 1 FROM end_copy_orders
-                WHERE batch_id=? AND test_id=? AND host=? AND revoked=0)",
-                )?
-                .query_row(
-                    params![batch, origin.start.key.test_id.as_str(), slot.0.as_str()],
-                    |r| r.get(0),
-                )?;
-            if issued {
-                continue;
-            }
-            let (warm, setup) =
-                self.runners
-                    .source_hint(&slot.0, &origin.program.snapshot, source.distinct_bytes);
-            if !warm && setup == 0 {
-                continue;
-            }
-            if let Some(cost) = origin.target_cost(db, slot, setup)?
-                && cost < remaining
+            if let Some(cost) =
+                self.eligible_copy_cost(db, &origin, slot, remaining, source.distinct_bytes)?
                 && best.as_ref().is_none_or(|(prior, _)| cost < *prior)
             {
                 best = Some((cost, slot.clone()));
@@ -193,6 +245,58 @@ impl Engine {
     }
 }
 
+fn supports_gate(db: &Connection, host: &crate::domain::HostId) -> Result<bool> {
+    Ok(db
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM end_copy_agents WHERE host=? AND can_gate)")?
+        .query_row([host.as_str()], |r| r.get(0))?)
+}
+
+/// A queued permission and an already accepted runner process are separate from a Pytest body
+/// that actually received permission to enter. The same writer orders all three with the result.
+pub(crate) fn may_enter(db: &Connection, start: &Start, now: &Stamp) -> Result<bool> {
+    let batch = &start.key.batch_id;
+    if !crate::batch::current_grant(db, start)? {
+        return Ok(false);
+    }
+    let Some(original) = origin(db, batch.as_str())? else {
+        return Ok(false);
+    };
+    let slot = (start.host_id.clone(), start.worker_id.as_str().to_owned());
+    let bound:bool=db.prepare_cached("SELECT EXISTS(SELECT 1 FROM end_copy_orders c JOIN runner_bookings k ON k.attempt=c.attempt
+        JOIN runner_inventory h ON h.host=k.host WHERE c.attempt=?1 AND c.origin=?2 AND c.revoked=0 AND k.active
+        AND h.mode='ready' AND h.occupied<=h.slots AND CAST(substr(k.slot,8) AS INTEGER) BETWEEN 1 AND h.slots)")?
+        .query_row(params![start.key.attempt_id.as_str(),original.start.key.attempt_id.as_str()],|r|r.get(0))?;
+    if !bound || !supports_gate(db, &slot.0)? {
+        return Ok(false);
+    }
+    let remaining = original.remaining(db, now)?;
+    let cost = original.target_cost(db, &slot, 0)?;
+    Ok(faster(cost, remaining).is_some())
+}
+
+pub(crate) fn omit(db: &Connection, proof: &crate::failfast::Omission) -> Result<()> {
+    let attempt = proof.key.attempt_id.as_str();
+    let raw = serde_json::to_string(proof)?;
+    let valid:bool=db.prepare_cached("SELECT EXISTS(SELECT 1 FROM end_copy_orders WHERE attempt=?1)
+        AND EXISTS(SELECT 1 FROM boundary_decisions b JOIN deferred_boundaries d USING(leader,number)
+            WHERE b.leader=?1 AND NOT b.allow AND json_extract(b.request,'$.notice.type')='start'
+            AND json_extract(b.request,'$.key.attempt_id')=?1)")?.query_row([attempt],|r|r.get(0))?;
+    if !valid {
+        return Err(Error::Conflict(
+            "copy omission without a denied start".into(),
+        ));
+    }
+    let stored:String=db.prepare_cached("INSERT INTO end_copy_omissions VALUES(?,?) ON CONFLICT(attempt) DO UPDATE SET proof=proof RETURNING proof")?.query_row(params![attempt,raw],|r|r.get(0))?;
+    if raw != stored {
+        return Err(Error::Conflict("conflicting copy omission".into()));
+    }
+    db.execute(
+        "UPDATE end_copy_orders SET revoked=1 WHERE attempt=?",
+        [attempt],
+    )?;
+    Ok(())
+}
+
 /// Called by the booking writer, before inserting the slot, the attempt and its durable grant.
 pub(crate) fn book(db: &Connection, start: &Start, unit: i64, now: &Stamp) -> Result<()> {
     let batch = start.key.batch_id.as_str();
@@ -203,12 +307,13 @@ pub(crate) fn book(db: &Connection, start: &Start, unit: i64, now: &Stamp) -> Re
     {
         return Err(ineligible());
     }
-    let remaining = original.remaining(db, now)?.ok_or_else(ineligible)?;
     // Source transfer has finished by the booking boundary.
-    let cost = original
-        .target_cost(db, &target, 0)?
-        .ok_or_else(ineligible)?;
-    if cost >= remaining {
+    let (cost, remaining) = faster(
+        original.target_cost(db, &target, 0)?,
+        original.remaining(db, now)?,
+    )
+    .ok_or_else(ineligible)?;
+    if !supports_gate(db, &start.host_id)? {
         return Err(ineligible());
     }
     let updated=db.prepare_cached("UPDATE end_copy_orders SET attempt=?6,original_remaining_ns=?7,copy_ns=?8
@@ -240,4 +345,27 @@ pub(crate) fn discard_drafts(db: &Connection, batch: Option<(&str, i64)>) -> Res
         AND (?1 IS NULL OR (batch_id=?1 AND unit_no=?2))
         AND EXISTS(SELECT 1 FROM end_copy_orders c WHERE c.batch_id=prepared_units.batch_id AND c.unit_no=prepared_units.unit_no AND c.revoked)")?.execute(params![b,n])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::faster;
+    #[test]
+    fn compares_the_full_durable_interval_and_requires_a_strict_gain() {
+        for remaining in [8, 12] {
+            for target in [remaining - 1, remaining, remaining + 1] {
+                assert_eq!(
+                    faster(Some(target), Some(remaining)),
+                    (target < remaining).then_some((target, remaining))
+                );
+            }
+        }
+        let setup_transfer_start_execution_ack = 2 + 2 + 1 + 5 + 2;
+        assert_eq!(
+            faster(Some(setup_transfer_start_execution_ack), Some(32 - 20)),
+            None
+        );
+        assert_eq!(faster(None, Some(12)), None);
+        assert_eq!(faster(Some(7), None), None);
+    }
 }

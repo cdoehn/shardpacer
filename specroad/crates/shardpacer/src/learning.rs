@@ -316,7 +316,7 @@ pub(crate) fn needs_boundaries(grants: &[Start], maxfail: u64) -> bool {
         || maxfail > 0
         || grants
             .first()
-            .is_some_and(|g| g.purpose == Purpose::Learning)
+            .is_some_and(|g| matches!(g.purpose, Purpose::Learning | Purpose::Copy))
 }
 
 #[cfg(test)]

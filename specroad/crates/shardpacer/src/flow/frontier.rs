@@ -21,6 +21,7 @@ fn endphase(db: &Connection, batch: &str) -> Result<bool> {
     Ok(db.prepare_cached("SELECT EXISTS(SELECT 1 FROM prepared_batches WHERE batch_id=?1)
       AND NOT EXISTS(SELECT 1 FROM prepared_units u WHERE u.batch_id=?1
         AND u.state NOT IN ('done','not_run')
+        AND NOT EXISTS(SELECT 1 FROM end_copy_orders c WHERE c.batch_id=u.batch_id AND c.unit_no=u.unit_no)
         AND (u.state NOT IN ('resume','dispatching') OR NOT EXISTS(
           SELECT 1 FROM runner_parts p JOIN runner_bookings b ON b.attempt=p.leader AND b.active
           WHERE p.batch_id=u.batch_id AND p.unit_no=u.unit_no AND p.attempt=p.leader AND (

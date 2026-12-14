@@ -274,11 +274,17 @@ struct Link {
 }
 impl Link {
     fn save_hardware(store: &Store, host: &HostId, reply: &AgentReply) -> Result<()> {
-        let AgentReply::Capacity { hardware, .. } = reply else {
+        let AgentReply::Capacity {
+            hardware,
+            copy_boundary,
+            ..
+        } = reply
+        else {
             return Ok(());
         };
-        let (host, key) = (host.as_str().to_owned(), hardware.clone());
+        let (host, key, gate) = (host.as_str().to_owned(), hardware.clone(), *copy_boundary);
         store.write(move |db|{
+            db.execute("INSERT INTO end_copy_agents VALUES(?,?) ON CONFLICT(host) DO UPDATE SET can_gate=excluded.can_gate WHERE can_gate<>excluded.can_gate",params![host,gate])?;
             if let Some(key)=key.filter(|s| crate::domain::is_digest(s)) {
                 db.execute("INSERT INTO learning_hosts VALUES(?,?) ON CONFLICT(host) DO UPDATE SET hardware=excluded.hardware
                     WHERE hardware<>excluded.hardware",params![host,key])?;
@@ -1045,21 +1051,26 @@ impl Runners {
                     key.attempt_id.as_str().to_string(),
                     occupancy.as_str().to_string(),
                 );
-                self.store.write(move |db| {
+                let closed=self.store.write(move |db| {
                     let tx = db.transaction()?;
                     // A unit is accepted atomically by its leader. Revoking the leader
                     // prevents a late delivery of every block in that session.
                     tx.execute("DELETE FROM reservations WHERE attempt_id=?1 OR attempt_id IN
                         (SELECT attempt FROM runner_parts WHERE leader=?1)", [&id])?;
-                    tx.execute("UPDATE end_copy_orders SET revoked=1 WHERE attempt=?", [&id])?;
+                    let copy=tx.execute("UPDATE end_copy_orders SET revoked=1 WHERE attempt=?", [&id])?!=0;
                     tx.execute("INSERT OR REPLACE INTO runner_waits(attempt,reason) VALUES(?,'unused_start_revoked')", [&id])?;
                     tx.execute(
                         "UPDATE runner_bookings SET active=0 WHERE attempt=? AND occupancy=?",
                         params![id, occ],
                     )?;
+                    let closed = copy && crate::flow::retry::released(&tx,&id)?;
                     tx.commit()?;
-                    Ok(true)
-                })
+                    Ok(closed)
+                })?;
+                if closed {
+                    self.store.wake_waiters();
+                }
+                Ok(true)
             }
             AgentReply::Attempt { .. } => Ok(false),
             _ => Err(Error::Conflict("unconfirmed runner fence".into())),

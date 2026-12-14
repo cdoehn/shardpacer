@@ -223,9 +223,13 @@ impl Store {
             }
         }
         let clock = self.clock.clone();
+        let scheduler = self.scheduler.get().and_then(std::sync::Weak::upgrade);
         self.write(move |db|{
             let tx=db.transaction()?;
             let first=&grants[0];
+            if unit.is_some() && let Some(engine)=&scheduler && engine.higher_copy(&tx,first,&clock.now())? {
+                return Err(Error::Conflict("higher_priority_copy".into()));
+            }
             if grants.iter().any(|g| g.purpose == Purpose::Copy) {
                 if grants.len()!=1 || job.is_none() {
                     return Err(Error::Conflict("parallel copy requires a managed individual grant".into()));

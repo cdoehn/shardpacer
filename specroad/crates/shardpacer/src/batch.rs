@@ -524,6 +524,12 @@ fn dispatch_state(
         single_session,
     })
 }
+pub(crate) fn current_grant(db: &Connection, start: &Start) -> Result<bool> {
+    Ok(dispatch_state(db, &start.key.batch_id, start.generation)?
+        .eligibility
+        .wait_reason
+        .is_none())
+}
 impl Store {
     pub fn eligibility(&self, batch: &BatchId, generation: u64) -> Result<Eligibility> {
         Ok(dispatch_state(&self.read()?, batch, Some(generation))?.eligibility)

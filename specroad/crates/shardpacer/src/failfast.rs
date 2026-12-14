@@ -67,6 +67,19 @@ fn account_failures(db: &Connection, leader: &AttemptId, start: &Start, total: u
     }
     db.execute("INSERT INTO reported_failures VALUES(?,?) ON CONFLICT(leader) DO UPDATE SET total=excluded.total",params![leader.as_str(),total])?;
     let id = start.key.batch_id.as_str();
+    // In a race for the final logical outcome, even a genuine test failure
+    // determines the batch only if its required delivery is the first durable one.
+    if db
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM end_copy_orders c WHERE c.batch_id=? AND c.test_id=?
+        AND c.attempt IS NOT NULL AND NOT c.revoked)",
+        )?
+        .query_row(params![id, start.key.test_id.as_str()], |r| {
+            r.get::<_, bool>(0)
+        })?
+    {
+        return Ok(());
+    }
     db.execute(
         "UPDATE batch_failfast SET failed=failed+? WHERE batch_id=?",
         params![total - previous, id],
@@ -199,6 +212,21 @@ impl Store {
     }
     pub fn boundary(&self, leader: AttemptId, event: Event) -> Result<Decision> {
         let session_ended = matches!(event.notice, Notice::SessionExit { .. });
+        let mut origin_executing = true;
+        if matches!(event.notice, Notice::Start { .. }) {
+            let origin:Option<String>=self.read()?.prepare_cached("SELECT a.start FROM end_copy_orders c JOIN attempts a ON a.attempt_id=c.origin WHERE c.attempt=?1 AND
+                NOT EXISTS(SELECT 1 FROM boundary_decisions WHERE leader=?1 AND number=?2)")?
+                .query_row(params![event.key.attempt_id.as_str(),event.number],|r|r.get(0)).optional()?;
+            if let Some(raw) = origin {
+                let start: Start = serde_json::from_str(&raw)?;
+                let engine = self
+                    .scheduler
+                    .get()
+                    .and_then(std::sync::Weak::upgrade)
+                    .ok_or(crate::Error::Closed)?;
+                origin_executing = engine.runners.member_executing(&start)?;
+            }
+        }
         let clock = self.clock.clone();
         let (decision,learning_started) = self.write(move|db|{
             let tx=db.transaction()?;
@@ -234,7 +262,9 @@ impl Store {
 
                 Notice::Start{..}=>{
                     let stopped=stopped(&tx,id)?;
-                    deferred=!stopped && yield_slot(&tx,&start)?;
+                    deferred=if start.purpose==crate::domain::Purpose::Copy {
+                        stopped || !origin_executing || !crate::flow::copies::may_enter(&tx,&start,&clock.now())?
+                    } else { !stopped && yield_slot(&tx,&start)? };
                     if deferred {
                         tx.execute("INSERT INTO deferred_boundaries VALUES(?,?)",params![leader.as_str(),event.number])?;
                     } else if !stopped && tx.execute("INSERT OR IGNORE INTO permitted_tests VALUES(?)",[start.key.attempt_id.as_str()])? != 0 {
@@ -309,6 +339,9 @@ impl Store {
                         params![id, selector, reason],
                     )?;
                     batch::complete_count(&tx, id, count)?;
+                }
+                DEFERRED if start.purpose == crate::domain::Purpose::Copy => {
+                    crate::flow::copies::omit(&tx, &omission)?
                 }
                 DEFERRED => requeue_deferred(&tx, &start, selector)?,
                 _ => return Err(Error::Conflict("test omission has no matching stop".into())),
