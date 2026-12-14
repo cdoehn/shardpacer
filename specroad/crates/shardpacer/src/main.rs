@@ -111,9 +111,9 @@ enum Action {
 enum Config {
     /// List the available settings and their effective values.
     List,
-    /// Read a service-wide setting.
+    /// Read the effective service setting or a setting of the selected runner.
     Get { key: String },
-    /// Change a service-wide setting while the controller is running.
+    /// Change a service setting or a registered runner setting while the controller is running.
     Set { key: String, value: String },
 }
 #[derive(Subcommand)]

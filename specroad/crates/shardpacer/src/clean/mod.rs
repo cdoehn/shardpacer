@@ -91,6 +91,8 @@ pub struct Items {
     pub attempts: Vec<String>,
     pub marks: Vec<String>,
     pub snapshots: Vec<FileItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub legacy_sources: Vec<FileItem>,
     pub objects: Vec<FileItem>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,7 +102,11 @@ pub struct FileItem {
 }
 impl Items {
     fn len(&self) -> usize {
-        self.attempts.len() + self.marks.len() + self.snapshots.len() + self.objects.len()
+        self.attempts.len()
+            + self.marks.len()
+            + self.snapshots.len()
+            + self.legacy_sources.len()
+            + self.objects.len()
     }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

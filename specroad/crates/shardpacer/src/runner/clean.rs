@@ -32,7 +32,14 @@ pub(super) fn inspect(
         count += cache_space::clean_inventory(root, db, s, &mut items)?;
     }
     let blocked: BTreeSet<_> = items.blocked.iter().collect();
-    let attempts = std::mem::take(&mut items.attempts);
+    let attempts = if s.kind == Kind::Reset {
+        db.prepare("SELECT attempt FROM jobs ORDER BY attempt")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    } else {
+        std::mem::take(&mut items.attempts)
+    };
+    items.attempts.clear();
     for id in attempts {
         let grant: Option<String> = db
             .query_row("SELECT grant FROM jobs WHERE attempt=?", [&id], |r| {
@@ -123,7 +130,7 @@ pub(super) fn apply(
         }
         tx.execute_batch("DELETE FROM settings; INSERT INTO settings VALUES(1,0); DELETE FROM claimed_blocks;
             DELETE FROM cache_cancelled_offers; DELETE FROM source_cache_counts; DELETE FROM source_cache_bytes;
-            DELETE FROM trace_buffer_receipts; DELETE FROM trace_policy; DELETE FROM trace_windows; DELETE FROM trace_sessions;
+            DROP TABLE IF EXISTS snapshot_bytecode_stats; DELETE FROM trace_buffer_receipts; DELETE FROM trace_policy; DELETE FROM trace_windows; DELETE FROM trace_sessions;
             DELETE FROM fenced_collections; DELETE FROM cleanup_order; DELETE FROM revoked; DELETE FROM clean_receipts;")?;
     }
     tx.execute(

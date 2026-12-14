@@ -266,6 +266,15 @@ fn reset_clears_the_registered_runner_and_keeps_its_personal_files() {
     let runner = f.registration.state.as_ref().unwrap();
     let marker = runner.join("personal-file");
     std::fs::write(&marker, b"keep").unwrap();
+    let legacy = runner.join("sources").join("a".repeat(64));
+    let checkout = legacy.join("tree");
+    std::fs::create_dir_all(&checkout).unwrap();
+    std::fs::write(checkout.join("old.py"), b"pass").unwrap();
+    let outside_tree = legacy.join("personal-note");
+    std::fs::write(&outside_tree, b"preserve").unwrap();
+    let counters = rusqlite::Connection::open(runner.join("runner.sqlite3")).unwrap();
+    counters.execute_batch("CREATE TABLE IF NOT EXISTS snapshot_bytecode_stats(id INTEGER PRIMARY KEY, hits INTEGER, misses INTEGER, recompilations INTEGER);
+        INSERT OR REPLACE INTO snapshot_bytecode_stats VALUES(1,3,7,2);").unwrap();
     let snapshot = query(&f, &["clean", "reset", "--all"]);
     assert_eq!(snapshot["state"], "preview");
     assert_eq!(snapshot["sites"].as_array().unwrap().len(), 2);
@@ -304,6 +313,17 @@ fn reset_clears_the_registered_runner_and_keeps_its_personal_files() {
     );
     assert_eq!(query(&f, &args)["id"], id);
     assert_eq!(std::fs::read(marker).unwrap(), b"keep");
+    assert!(!checkout.exists());
+    assert_eq!(std::fs::read(outside_tree).unwrap(), b"preserve");
+    assert!(
+        !counters
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='snapshot_bytecode_stats')",
+                [],
+                |row| row.get::<_, bool>(0)
+            )
+            .unwrap()
+    );
     assert!(f.registration.known_hosts.exists());
     register(&f);
 }

@@ -142,7 +142,7 @@ impl Worker {
         }
         let cut = now_ms()?;
         let central = central::select(&db, &self.root, &scope)?;
-        let n = central::apply(&db, &self.store, &self.root, scope.kind, &central, true)?;
+        let n = central::apply(&db, &self.root, scope.kind, &central, true)?;
         let mut locations = vec![Location {
             name: "controller".into(),
             items: central,
@@ -249,7 +249,6 @@ impl Worker {
                 None
             };
             let root = self.root.clone();
-            let store = self.store.clone();
             let id = job.to_owned();
             let kind = scope.kind;
             let n=self.store.write(move |db| {
@@ -257,7 +256,7 @@ impl Worker {
                 if let Some(previous)=tx.query_row("SELECT removed,protected FROM clean_sites WHERE job=? AND location='controller' AND state='files_pending'",[&id],|r|Ok(Counts{removed:r.get(0)?,protected:r.get(1)?})).optional()? {
                     return Ok(previous);
                 }
-                let n = central::apply(&tx, &store, &root, kind, &items, false)?;
+                let n = central::apply(&tx, &root, kind, &items, false)?;
                 if kind == Kind::Reset {
                     if n.protected != 0 {
                         return Err(Error::Conflict("central reset still protected".into()));

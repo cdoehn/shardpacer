@@ -142,11 +142,43 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
         }
     }
     page.heading("Prerequisites, effects and results");
-    if path.starts_with("shardpacer clean") && path != "shardpacer clean status" {
-        page.line("Preview lists matched, protected and unreachable data. --apply submits a durable cleanup job. Use clean status ID to follow each location.",NOTE);
-    } else if let Some(about) = cmd.get_long_about().or_else(|| cmd.get_about()) {
-        page.line(&about.to_string(), NOTE);
-    }
+    let contract = match path {
+        "shardpacer clean status" => {
+            "Read the accepted order ID and each location's durable progress. An unreachable runner can resume later."
+        }
+        "shardpacer clean reset" => {
+            "The controller and registered runners must be idle. Preview examines managed state. With --all --apply the controller creates a fresh generation after the runners confirm completion."
+        }
+        p if p.starts_with("shardpacer clean") => {
+            "Preview lists matched, protected and unreachable data. --apply submits a durable cleanup job. Use clean status ID to follow each location."
+        }
+        "shardpacer batch submit" => {
+            "The selected tests must collect successfully. On acceptance stdout contains the batch ID. Retry a lost reply using the same --request-id and inputs."
+        }
+        "shardpacer batch cancel" | "shardpacer batch wait" => {
+            "The first durable batch outcome determines the exit code. A second client can wait again using the same batch ID."
+        }
+        "shardpacer attempt logs" => {
+            "Read confirmed stdout and stderr. With --json, inspect their stored hashes and sizes."
+        }
+        "shardpacer artifact get" => {
+            "Write the verified artifact bytes to --output FILE. The file is published after the checksum and length match."
+        }
+        "shardpacer config"
+        | "shardpacer config list"
+        | "shardpacer config get"
+        | "shardpacer config set" => {
+            "Use --runner HOST to address the registered host's slots or min_free_bytes setting."
+        }
+        "shardpacer server start" => {
+            "Start the controller in the background using the selected local socket and state directory."
+        }
+        "shardpacer timing remeasure" => {
+            "The next eligible batch can supply a new measurement of this test on the selected runner."
+        }
+        _ => "This command uses the selected local controller.",
+    };
+    page.line(contract, NOTE);
     page.line("Use --server PATH or SHARDPACER_SERVER to select the controller. --json produces machine-readable output.",NOTE);
     page.line("0  Success    1  Test failure    2  Invalid or rejected request    3  Infrastructure or connection failure    4  Confirmed batch cancellation",LITERAL);
     page.heading("Examples");
@@ -181,4 +213,28 @@ pub(super) fn parse(args: Vec<std::ffi::OsString>) -> Cli {
     }
     let mut matches = cmd.get_matches_from(args);
     Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|e| e.exit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_public_help_examples_parse_including_the_required_arguments() {
+        let mut root = Cli::command();
+        root.build();
+        let mut pending = vec![(String::from("shardpacer"), &root)];
+        while let Some((path, cmd)) = pending.pop() {
+            let invocation = example(&path);
+            root.clone()
+                .try_get_matches_from(invocation.split_whitespace())
+                .unwrap_or_else(|e| panic!("{invocation}: {e}"));
+            for child in cmd
+                .get_subcommands()
+                .filter(|c| !c.is_hide_set() && c.get_name() != "help")
+            {
+                pending.push((format!("{path} {}", child.get_name()), child));
+            }
+        }
+    }
 }

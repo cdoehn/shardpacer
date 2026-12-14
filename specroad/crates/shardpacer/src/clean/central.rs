@@ -112,7 +112,6 @@ fn rebuild_means(db: &Connection, ids: &str) -> Result<()> {
 }
 pub(super) fn apply(
     db: &Connection,
-    _store: &Store,
     root: &Path,
     kind: Kind,
     items: &Items,
@@ -249,7 +248,7 @@ mod tests {
     #[test]
     fn repeated_remeasurement_survives_an_older_cleanup_and_schema_upgrade() -> Result<()> {
         let home = tempfile::tempdir()?;
-        let store = Store::open(home.path())?;
+        let _store = Store::open(home.path())?;
         let db = Connection::open(home.path().join("shardpacer.sqlite3"))?;
         let request = "INSERT INTO learning_marks VALUES('test','host','class','env',1)
             ON CONFLICT(test,host,profile,environment) DO UPDATE SET requested=1";
@@ -259,7 +258,7 @@ mod tests {
                 ..Items::default()
             })
         };
-        let remove = |items: &Items| apply(&db, &store, home.path(), Kind::Timings, items, false);
+        let remove = |items: &Items| apply(&db, home.path(), Kind::Timings, items, false);
         db.execute(request, [])?;
         let earlier = snapshot()?;
         assert_eq!(earlier.marks.len(), 1);

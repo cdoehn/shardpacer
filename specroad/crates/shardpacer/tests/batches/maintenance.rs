@@ -321,3 +321,92 @@ fn clean_rejects_empty_conflicting_and_non_utc_scopes_before_admission() {
         0
     );
 }
+
+#[test]
+fn documented_public_commands_offer_offline_help_and_examples() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../quellen/SPECIFICATION.md");
+    let source = std::fs::read_to_string(source).unwrap();
+    let table = source
+        .split_once("### Befehle\n")
+        .unwrap()
+        .1
+        .split_once("\n### ")
+        .unwrap()
+        .0;
+    let mut documented = BTreeMap::new();
+    for row in table.lines().filter(|row| row.starts_with("| ")) {
+        let cell = row.split('|').nth(2).unwrap();
+        for usage in cell.split('`').skip(1).step_by(2) {
+            let path: Vec<_> = usage
+                .split_whitespace()
+                .take_while(|word| word.as_bytes().first().is_some_and(u8::is_ascii_lowercase))
+                .collect();
+            if path.is_empty() || usage == "shardpacer" {
+                continue;
+            }
+            let flags: BTreeSet<_> = usage
+                .split_whitespace()
+                .map(|w| w.trim_matches(['[', ']']))
+                .filter(|w| w.starts_with("--"))
+                .collect();
+            documented.insert(path.join(" "), flags);
+        }
+    }
+
+    let empty = tempfile::tempdir().unwrap();
+    let mut pending = vec![String::new()];
+    let mut actual = BTreeSet::new();
+    while let Some(path) = pending.pop() {
+        let output = Command::new(env!("CARGO_BIN_EXE_shardpacer"))
+            .env("SHARDPACER_STATE_DIR", empty.path())
+            .env("CI", "1")
+            .args(path.split_whitespace())
+            .arg("--help")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{path}"
+        );
+        let page = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            page.contains("Usage")
+                && page.contains("Examples")
+                && page.contains("Prerequisites, effects and results")
+                && !page.contains('\x1b'),
+            "{path}"
+        );
+        let children: Vec<_> = page
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("├─ ")
+                    .or_else(|| line.strip_prefix("└─ "))
+                    .and_then(|line| line.split_whitespace().next())
+            })
+            .collect();
+        if children.is_empty() {
+            let flags = documented
+                .get(&path)
+                .unwrap_or_else(|| panic!("undocumented command: {path}"));
+            for flag in flags {
+                assert!(page.contains(flag), "{path} {flag}");
+            }
+            assert!(
+                page.lines()
+                    .last()
+                    .unwrap()
+                    .starts_with(&format!("shardpacer {path}")),
+                "{path}"
+            );
+            actual.insert(path);
+        } else {
+            for child in children {
+                pending.push(format!("{path} {child}").trim_start().to_owned());
+            }
+        }
+    }
+    assert_eq!(actual, documented.into_keys().collect());
+    assert!(empty.path().read_dir().unwrap().next().is_none());
+}

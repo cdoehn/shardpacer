@@ -936,11 +936,13 @@ fn receive_source(
     input: &mut impl BufRead,
     out: &mut impl Write,
 ) -> Result<()> {
+    let _transfer = super::cache_space::transfer(root)?;
     let dst = crate::snapshot::source_dir(root, id)?;
     let target = dst.parent().unwrap();
     let cache = target.parent().unwrap();
     crate::service::create_state(cache)?;
     if dst.is_dir() {
+        File::open(&dst)?.set_modified(std::time::SystemTime::now())?;
         return protocol::write(
             out,
             &AgentReply::Source {

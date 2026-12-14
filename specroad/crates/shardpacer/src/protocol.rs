@@ -268,16 +268,82 @@ pub fn read<T: serde::de::DeserializeOwned>(reader: &mut impl BufRead) -> Result
     }
     Ok(Some(serde_json::from_value(value)?))
 }
+#[derive(Serialize)]
+struct Frame<'a, T> {
+    version: u8,
+    #[serde(flatten)]
+    body: &'a T,
+}
 pub fn write<T: Serialize>(writer: &mut impl Write, body: &T) -> Result<()> {
-    #[derive(Serialize)]
-    struct Frame<'a, T> {
-        version: u8,
-        #[serde(flatten)]
-        body: &'a T,
-    }
     let mut line = serde_json::to_vec(&Frame { version: 1, body })?;
     line.push(b'\n');
     writer.write_all(&line)?;
     writer.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+
+    struct CountWrites {
+        bytes: Vec<u8>,
+        calls: usize,
+        max_chunk: usize,
+    }
+    impl CountWrites {
+        fn new(max_chunk: usize) -> Self {
+            Self {
+                bytes: Vec::new(),
+                calls: 0,
+                max_chunk,
+            }
+        }
+    }
+    impl Write for CountWrites {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            let count = self.max_chunk.min(data.len());
+            self.bytes.extend_from_slice(&data[..count]);
+            self.calls += 1;
+            Ok(count)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn buffered_control_frame_preserves_wire_bytes_and_coalesces_writes() {
+        let request = Request::CleanStatus {
+            id: "job-01".into(),
+        };
+        let mut streamed = CountWrites::new(usize::MAX);
+        serde_json::to_writer(
+            &mut streamed,
+            &Frame {
+                version: 1,
+                body: &request,
+            },
+        )
+        .unwrap();
+        streamed.write_all(b"\n").unwrap();
+        let mut buffered = CountWrites::new(usize::MAX);
+        write(&mut buffered, &request).unwrap();
+        assert_eq!(streamed.bytes, buffered.bytes);
+        assert!(streamed.calls > buffered.calls);
+        assert_eq!(buffered.calls, 1);
+        eprintln!(
+            "control_frame_bytes={} streamed_writes={} buffered_writes={}",
+            buffered.bytes.len(),
+            streamed.calls,
+            buffered.calls
+        );
+        let mut partial = CountWrites::new(3);
+        write(&mut partial, &request).unwrap();
+        assert_eq!(partial.bytes, streamed.bytes);
+        assert!(
+            matches!(read::<Request>(&mut partial.bytes.as_slice()).unwrap(), Some(Request::CleanStatus { id }) if id=="job-01")
+        );
+    }
 }

@@ -318,21 +318,12 @@ pub(super) fn reclaim_with(
                 if !exclusive(&lock)? || dir.metadata()?.modified()? != last_used {
                     continue;
                 }
-                let active:bool=db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM cache_reservations WHERE snapshot=?1) OR EXISTS(SELECT 1 FROM jobs WHERE phase!='released' AND leader IS NULL AND json_extract(grant,'$.snapshot_id')=?1)",
-                    [id.as_str()],|r|r.get(0))?;
-                if active {
+                if snapshot_busy(db, id.as_str())? {
                     continue;
                 }
                 let contents = source_cache::contents(&dir, &id)?;
-                crate::service::create_state(&retired)?;
-                let trash = retired.join(id.as_str());
-                fs::rename(&dir, &trash)?;
-                File::open(dir.parent().unwrap())?.sync_all()?;
-                File::open(&retired)?.sync_all()?;
-                fs::remove_dir_all(trash)?;
+                retire_snapshot(&dir, &retired.join(id.as_str()))?;
                 record_eviction(db)?;
-                File::open(&retired)?.sync_all()?;
                 free = space()?;
                 for hash in contents {
                     let count = refs.get_mut(&hash).expect("inventoried snapshot member");
@@ -370,12 +361,16 @@ pub(super) fn clean_inventory(
 ) -> Result<usize> {
     use crate::clean::{FileItem, Kind, matches_time, stamp};
     let cache = root.join("code-cache");
-    let known = std::mem::take(&mut candidates.snapshots);
+    let known: std::collections::BTreeSet<_> = std::mem::take(&mut candidates.snapshots)
+        .into_iter()
+        .map(|item| item.id)
+        .collect();
     let mut protected = 0;
+    let mut source_objects = BTreeSet::new();
     for (_, victim) in inventory(&cache, false)?.ordered {
         match victim {
             Victim::Snapshot(id) => {
-                if !known.iter().any(|e| e.id == id.as_str()) && s.kind != Kind::Reset {
+                if !known.contains(id.as_str()) && s.kind != Kind::Reset {
                     continue;
                 }
                 let dir = cache.join("snapshots").join(id.as_str());
@@ -389,6 +384,9 @@ pub(super) fn clean_inventory(
                     .is_some_and(|src| src != &snapshot.manifest.source)
                 {
                     continue;
+                }
+                if s.source.is_some() {
+                    source_objects.extend(source_cache::contents(&dir, &id)?);
                 }
                 protected += usize::from(snapshot_busy(db, id.as_str())?);
                 candidates.snapshots.push(FileItem {
@@ -414,7 +412,96 @@ pub(super) fn clean_inventory(
             _ => (),
         }
     }
+    // Keep an object receipt even if a crash removes the manifest before the unlinks finish.
+    for hash in source_objects {
+        for kind in ["objects", "executables"] {
+            let path = cache.join(kind).join(&hash);
+            match path.symlink_metadata() {
+                Ok(meta) if meta.is_file() && matches_time(&meta, s) => {
+                    candidates.objects.push(FileItem {
+                        id: format!("{kind}/{hash}"),
+                        token: stamp(&meta),
+                    })
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+    if s.source.is_none() {
+        for (kind, directory) in retired_directories(root) {
+            for entry in entries(&directory)? {
+                let name = entry.file_name();
+                let Some(id) = name.to_str().filter(|name| is_digest(name)) else {
+                    continue;
+                };
+                let meta = entry.path().symlink_metadata()?;
+                if meta.is_dir() && matches_time(&meta, s) {
+                    candidates.objects.push(FileItem {
+                        id: format!("{kind}/{id}"),
+                        token: stamp(&meta),
+                    });
+                }
+            }
+        }
+    }
+    candidates.objects.sort_by(|a, b| a.id.cmp(&b.id));
+    for entry in entries(&root.join("sources"))? {
+        let name = entry.file_name();
+        let Some(id) = name.to_str().filter(|v| is_digest(v)) else {
+            continue;
+        };
+        if !entry.file_type()?.is_dir() || (s.kind != Kind::Reset && !known.contains(id)) {
+            continue;
+        }
+        let tree = entry.path().join("tree");
+        let meta = match tree.symlink_metadata() {
+            Ok(meta) if meta.is_dir() && matches_time(&meta, s) => meta,
+            Ok(_) => continue,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        candidates.legacy_sources.push(FileItem {
+            id: id.into(),
+            token: stamp(&meta),
+        });
+        protected += usize::from(snapshot_busy(db, id)?);
+    }
+    candidates.legacy_sources.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(protected)
+}
+fn retired_directories(root: &Path) -> [(&'static str, PathBuf); 2] {
+    [
+        ("retired", root.join("code-cache/retired")),
+        ("retired-source", root.join("sources/.retired")),
+    ]
+}
+
+/// A detached directory is no longer visible to checkouts. Its private name survives a crash.
+fn purge_detached(path: &Path) -> Result<bool> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => sandbox::remove_tree(path)?,
+        Ok(_) => {
+            return Err(Error::Conflict(
+                "unexpected entry in retired snapshot area".into(),
+            ));
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    }
+    File::open(path.parent().unwrap())?.sync_all()?;
+    Ok(true)
+}
+fn retire_snapshot(dir: &Path, trash: &Path) -> Result<()> {
+    let retired = trash.parent().unwrap();
+    crate::service::create_state(retired)?;
+    purge_detached(trash)?;
+    fs::rename(dir, trash)?;
+    File::open(dir.parent().unwrap())?.sync_all()?;
+    File::open(retired)?.sync_all()?;
+    purge_detached(trash)?;
+    Ok(())
 }
 fn snapshot_busy(db: &Connection, id: &str) -> Result<bool> {
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM cache_reservations WHERE snapshot=?1)
@@ -427,13 +514,54 @@ pub(super) fn clean_frozen(
 ) -> Result<crate::clean::Counts> {
     let cache = root.join("code-cache");
     let mut n = crate::clean::Counts::default();
-    if items.snapshots.is_empty() && items.objects.is_empty() {
+    let matched = items.snapshots.len() + items.objects.len() + items.legacy_sources.len();
+    if matched == 0 {
         return Ok(n);
     }
     let gate = lock_file(&cache.join("transfers.lock"))?;
     if !exclusive(&gate)? {
-        n.protected = items.snapshots.len() + items.objects.len();
+        n.protected = matched;
         return Ok(n);
+    }
+    for item in &items.legacy_sources {
+        let id: SnapshotId = item.id.clone().try_into()?;
+        let tree = crate::snapshot::source_dir(root, &id)?;
+        let trash = root
+            .join("sources/.retired")
+            .join(crate::domain::digest(item.token.as_bytes()));
+        if purge_detached(&trash)? {
+            n.removed += 1;
+            continue;
+        }
+        let parent = tree.parent().unwrap();
+        let lock = pin_file(&cache, &id)?;
+        match parent.symlink_metadata() {
+            Ok(meta) if !meta.is_dir() => {
+                n.protected += 1;
+                continue;
+            }
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        match tree.symlink_metadata() {
+            Ok(meta)
+                if meta.is_dir()
+                    && crate::clean::stamp(&meta) == item.token
+                    && exclusive(&lock)?
+                    && !snapshot_busy(db, id.as_str())? =>
+            {
+                retire_snapshot(&tree, &trash)?;
+                match fs::remove_dir(parent) {
+                    Ok(()) => File::open(parent.parent().unwrap())?.sync_all()?,
+                    Err(e) if e.kind() == ErrorKind::DirectoryNotEmpty => {}
+                    Err(e) => return Err(e.into()),
+                }
+                n.removed += 1;
+            }
+            Ok(_) => n.protected += 1,
+            Err(e) if e.kind() == ErrorKind::NotFound => n.removed += 1,
+            Err(e) => return Err(e.into()),
+        }
     }
     let mut refs = inventory(&cache, true)?.references;
     for item in &items.snapshots {
@@ -441,6 +569,13 @@ pub(super) fn clean_frozen(
             return Err(Error::Invalid("invalid cleanup snapshot".into()));
         }
         let id: SnapshotId = item.id.clone().try_into()?;
+        let trash = cache
+            .join("retired")
+            .join(crate::domain::digest(item.token.as_bytes()));
+        if purge_detached(&trash)? {
+            n.removed += 1;
+            continue;
+        }
         let dir = cache.join("snapshots").join(&item.id);
         let lock = pin_file(&cache, &id)?;
         let meta = match fs::symlink_metadata(&dir) {
@@ -460,17 +595,7 @@ pub(super) fn clean_frozen(
             continue;
         }
         let hashes = source_cache::contents(&dir, &id)?;
-        let retired = cache.join("retired");
-        crate::service::create_state(&retired)?;
-        let trash = retired.join(&item.id);
-        if trash.exists() {
-            fs::remove_dir_all(&trash)?;
-        }
-        fs::rename(&dir, &trash)?;
-        File::open(dir.parent().unwrap())?.sync_all()?;
-        File::open(&retired)?.sync_all()?;
-        fs::remove_dir_all(&trash)?;
-        File::open(&retired)?.sync_all()?;
+        retire_snapshot(&dir, &trash)?;
         for hash in hashes {
             let count = refs
                 .get_mut(&hash)
@@ -490,7 +615,33 @@ pub(super) fn clean_frozen(
             .id
             .split_once('/')
             .ok_or_else(|| Error::Invalid("invalid cache object".into()))?;
-        if !matches!(kind, "objects" | "executables") || !is_digest(hash) {
+        if !is_digest(hash) {
+            return Err(Error::Invalid("invalid cache object digest".into()));
+        }
+        if let Some((_, parent)) = retired_directories(root)
+            .into_iter()
+            .find(|(name, _)| *name == kind)
+        {
+            let path = parent.join(hash);
+            let trash = parent
+                .join(".cleaning")
+                .join(crate::domain::digest(obj.token.as_bytes()));
+            if purge_detached(&trash)? {
+                n.removed += 1;
+                continue;
+            }
+            match path.symlink_metadata() {
+                Ok(meta) if meta.is_dir() && crate::clean::stamp(&meta) == obj.token => {
+                    retire_snapshot(&path, &trash)?;
+                    n.removed += 1;
+                }
+                Ok(_) => n.protected += 1,
+                Err(e) if e.kind() == ErrorKind::NotFound => n.removed += 1,
+                Err(e) => return Err(e.into()),
+            }
+            continue;
+        }
+        if !matches!(kind, "objects" | "executables") {
             return Err(Error::Invalid("invalid cache object".into()));
         }
         let path = cache.join(kind).join(hash);
@@ -508,4 +659,76 @@ pub(super) fn clean_frozen(
         }
     }
     Ok(n)
+}
+
+#[cfg(test)]
+mod cleanup_recovery {
+    use super::*;
+    use crate::clean::{FileItem, Items, stamp};
+    use crate::domain::digest;
+
+    #[test]
+    fn replay_removes_partly_erased_trees_and_keeps_a_replacement_with_the_same_id() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let db = agent::database(root).unwrap();
+        let cache = root.join("code-cache");
+        let id = digest(b"snapshot");
+        let legacy = root.join("sources").join(&id).join("tree");
+        let snapshot = cache.join("snapshots").join(&id);
+        let orphan = cache.join("retired").join(digest(b"earlier retirement"));
+        let mut items = Items::default();
+        for (dir, destination, bucket, key) in [
+            (
+                &legacy,
+                root.join("sources/.retired"),
+                &mut items.legacy_sources,
+                id.clone(),
+            ),
+            (
+                &snapshot,
+                cache.join("retired"),
+                &mut items.snapshots,
+                id.clone(),
+            ),
+            (
+                &orphan,
+                cache.join("retired/.cleaning"),
+                &mut items.objects,
+                format!("retired/{}", digest(b"earlier retirement")),
+            ),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("removed"), b"before interruption").unwrap();
+            fs::write(dir.join("remaining"), b"after interruption").unwrap();
+            let token = stamp(&dir.symlink_metadata().unwrap());
+            let detached = destination.join(digest(token.as_bytes()));
+            fs::create_dir_all(destination).unwrap();
+            fs::rename(dir, &detached).unwrap();
+            fs::remove_file(detached.join("removed")).unwrap();
+            bucket.push(FileItem { id: key, token });
+        }
+        let blob = b"unreferenced data";
+        let hash = digest(blob);
+        let path = cache.join("objects").join(&hash);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, blob).unwrap();
+        items.objects.push(FileItem {
+            id: format!("objects/{hash}"),
+            token: stamp(&path.symlink_metadata().unwrap()),
+        });
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("new"), b"later checkout").unwrap();
+        let counts = clean_frozen(root, &db, &items).unwrap();
+        assert_eq!((counts.removed, counts.protected), (4, 0));
+        assert_eq!(fs::read(legacy.join("new")).unwrap(), b"later checkout");
+        assert!(!path.exists());
+        for (bucket, destination) in [
+            (&items.legacy_sources[0], root.join("sources/.retired")),
+            (&items.snapshots[0], cache.join("retired")),
+            (&items.objects[0], cache.join("retired/.cleaning")),
+        ] {
+            assert!(!destination.join(digest(bucket.token.as_bytes())).exists());
+        }
+    }
 }
