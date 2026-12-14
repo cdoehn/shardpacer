@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(crate) const RANK: &str = "SELECT batch_id,priority FROM batches WHERE open=1
+    AND NOT EXISTS(SELECT 1 FROM calibration_candidates c WHERE c.batch_id=batches.batch_id)
     ORDER BY priority DESC,batch_id IS (SELECT batch_id FROM queue_focus WHERE singleton=1) DESC,seq";
 
 /// A submitted discovery competes for the next start. A list-only inquiry

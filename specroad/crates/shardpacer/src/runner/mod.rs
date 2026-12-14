@@ -71,6 +71,8 @@ pub enum Operation {
         token: String,
     },
     Collect {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        calibration: bool,
         job: Job,
         collection_id: String,
         snapshot: crate::domain::SnapshotId,
@@ -239,6 +241,8 @@ pub enum AgentReply {
     Capacity {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         resource_observation: bool,
+        #[serde(default)]
+        calibration: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hardware: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -297,6 +301,8 @@ pub struct Registration {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HostStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calibration: Option<crate::calibration::Reservation>,
     pub host: HostId,
     pub slots: u32,
     pub occupied: u32,

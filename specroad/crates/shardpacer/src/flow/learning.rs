@@ -165,7 +165,7 @@ impl Engine {
         let mut lookup=db.prepare_cached("SELECT x.host,x.slot,x.batch,t.unit_no,u.items,v.program
             FROM learning_replacements x JOIN runner_parts p ON p.attempt=x.attempt
             JOIN pytest_retries t ON t.previous_leader=p.leader JOIN prepared_units u ON u.batch_id=x.batch AND u.unit_no=t.unit_no
-            JOIN prepared_batches v ON v.batch_id=x.batch WHERE u.state='ready' ORDER BY t.unit_no")?;
+            JOIN prepared_batches v ON v.batch_id=x.batch WHERE u.state='ready' AND NOT EXISTS(SELECT 1 FROM calibrations s WHERE s.host=x.host AND s.active) ORDER BY t.unit_no")?;
         let mut rows = lookup.query([])?;
         while let Some(row) = rows.next()? {
             let host = HostId::try_from(row.get::<_, String>(0)?)?;

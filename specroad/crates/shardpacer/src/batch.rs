@@ -300,11 +300,15 @@ impl Store {
                 json(&upload.received)?
             ])?;
             if let Some(crate::flow::Prepared {
+                calibration,
                 program,
                 units,
                 optional_sessions,
             }) = prepared
             {
+                if let Some(binding) = calibration {
+                    binding.admit(&tx, &id)?;
+                }
                 tx.execute(
                     "INSERT INTO batch_failfast(batch_id,maximum) VALUES(?,?)",
                     params![id, program.fingerprint.maxfail],
@@ -506,6 +510,8 @@ fn dispatch_state(
         Some("batch_finished")
     } else if crate::failfast::stopped(db, batch.as_str())? {
         Some(crate::failfast::REASON)
+    } else if crate::calibration::running_batch(db, batch.as_str())? {
+        None
     } else if generation != Some(current) {
         Some("stale_generation")
     } else if crate::flow::frontier::yields_to_discovery(priority, pending) {

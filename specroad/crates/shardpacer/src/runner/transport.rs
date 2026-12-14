@@ -654,8 +654,34 @@ impl Runners {
         snapshot: crate::domain::SnapshotId,
         selectors: Vec<String>,
     ) -> Result<crate::pytest::Collected> {
+        self.collect_on(host, job, collection_id, snapshot, selectors, false)
+    }
+    pub(crate) fn collect_on(
+        &self,
+        host: &HostId,
+        job: Job,
+        collection_id: String,
+        snapshot: crate::domain::SnapshotId,
+        selectors: Vec<String>,
+        calibration: bool,
+    ) -> Result<crate::pytest::Collected> {
         let (reg, mut channel) = self.channel(host, true)?;
+        if calibration
+            && !matches!(
+                channel.exchange(&Operation::Check)?,
+                AgentReply::Capacity {
+                    calibration: true,
+                    isolation: true,
+                    ..
+                }
+            )
+        {
+            return Err(Error::Conflict(
+                "runner does not support isolated calibration".into(),
+            ));
+        }
         let op = Operation::Collect {
+            calibration,
             job,
             collection_id,
             snapshot,
@@ -890,10 +916,17 @@ impl Runners {
     fn recorded(&self, host: &HostId, mode: &str, reason: Option<String>) -> Result<()> {
         let (host, mode) = (host.as_str().to_string(), mode.to_string());
         self.store.write(move |db| {
-            db.execute(
+            let tx = db.transaction()?;
+            if mode == "draining"
+                && let Some(r) = crate::calibration::reservation(&tx, &host)?
+            {
+                crate::calibration::cancel(&tx, &r.calibration_id)?;
+            }
+            tx.execute(
                 "UPDATE runner_hosts SET mode=?,reason=? WHERE host=?",
                 params![mode, reason, host],
             )?;
+            tx.commit()?;
             Ok(())
         })
     }
@@ -1006,11 +1039,17 @@ impl Runners {
         let mut rows = query.query(rusqlite::params_from_iter(host.map(HostId::as_str)))?;
         let mut hosts = Vec::new();
         while let Some(row) = rows.next()? {
-            let mode: String = row.get(2)?;
+            let mut mode: String = row.get(2)?;
+            let host: String = row.get(0)?;
+            let calibration = crate::calibration::reservation(db, &host)?;
+            if calibration.is_some() && matches!(mode.as_str(), "ready" | "disk_reserve") {
+                mode = "calibrating".into();
+            }
             let slots: u32 = row.get(1)?;
             let occupied: u32 = row.get(3)?;
             hosts.push(HostStatus {
-                host: row.get::<_, String>(0)?.try_into()?,
+                calibration,
+                host: host.try_into()?,
                 slots,
                 occupied,
                 free_slots: if mode == "ready" {
@@ -1030,14 +1069,11 @@ impl Runners {
         }
         let holder = self.link(id);
         let _guard = holder.lock().unwrap();
-        let (mut reg, _, _) = self.config(id)?;
-        reg.slots = slots;
-        let (host, raw) = (id.as_str().to_owned(), serde_json::to_string(&reg)?);
+        self.config(id)?;
+        let host = id.as_str().to_owned();
         self.store.write(move |db| {
-            db.execute(
-                "UPDATE runner_hosts SET registration=? WHERE host=?",
-                params![raw, host],
-            )?;
+            crate::calibration::ensure_free(db,&host)?;
+            db.execute("UPDATE runner_hosts SET registration=json_set(registration,'$.slots',?) WHERE host=?",params![slots,host])?;
             Ok(())
         })?;
         self.show(id)
@@ -1241,7 +1277,7 @@ impl Runners {
             .clone();
         let holder = self.link(&grant.host_id);
         let mut link = holder.lock().unwrap();
-        let (reg, mode, _) = self.config(&grant.host_id)?;
+        let (mut reg, mode, _) = self.config(&grant.host_id)?;
         let path = self.key_path(&grant.host_id);
         let raw = serde_json::to_string(&job)?;
         let known: Option<String> = self
@@ -1260,7 +1296,12 @@ impl Runners {
             if mode != "ready" && mode != "disk_reserve" {
                 return Err(Error::Conflict(format!("runner_{mode}")));
             }
-            if self.show(&grant.host_id)?.occupied >= reg.slots
+            let candidate = crate::calibration::grant_limit(&self.store.read()?, &grant)?;
+            if let Some(limit) = candidate {
+                reg.slots = limit;
+            }
+            if candidate.is_none()
+                && self.show(&grant.host_id)?.occupied >= reg.slots
                 && !crate::learning::replacement::owner(
                     &self.store.read()?,
                     &grant.host_id,

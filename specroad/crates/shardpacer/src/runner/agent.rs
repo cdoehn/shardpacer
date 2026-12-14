@@ -118,6 +118,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             return Err(Error::Invalid("binary snapshot requires a stream".into()));
         }
         Operation::Collect {
+            calibration,
             mut job,
             collection_id,
             snapshot,
@@ -148,12 +149,13 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
                     );
                 }
             }
-            AgentReply::Collected(Box::new(crate::pytest::collect(
+            AgentReply::Collected(Box::new(crate::pytest::collect_with_cache(
                 root,
                 &job,
                 &collection_id,
                 &snapshot,
                 &selectors,
+                !calibration,
             )?))
         }
         Operation::Resources => {
@@ -167,6 +169,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             let isolation = sandbox::probe(root);
             AgentReply::Capacity {
                 resource_observation: true,
+                calibration: true,
                 hardware: crate::learning::hardware::fingerprint(),
                 live_profile: true,
                 start_observation: true,
@@ -185,6 +188,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             let occupied = db.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
             AgentReply::Capacity {
                 resource_observation: true,
+                calibration: true,
                 hardware: crate::learning::hardware::fingerprint(),
                 live_profile: true,
                 start_observation: true,
@@ -772,7 +776,11 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             crate::pytest::profile_marker(&dir.join("pytest-events.jsonl"), "materialize", start)?;
             cmd.args(["--setenv", "SHARDPACER_PROFILE", "1"]);
         }
-        let cache = super::bytecode::Cache::mount(root, &source, &grant.snapshot_id, &mut cmd)?;
+        let cache = if grant.purpose == crate::domain::Purpose::Calibration {
+            None
+        } else {
+            super::bytecode::Cache::mount(root, &source, &grant.snapshot_id, &mut cmd)?
+        };
         if let Some(gate) = &gate {
             gate.mount(&mut cmd);
             if grants.len() > 1 {

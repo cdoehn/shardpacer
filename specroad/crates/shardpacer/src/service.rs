@@ -131,7 +131,9 @@ impl Service {
                 request => {
                     let changes = matches!(
                         &request,
-                        Request::RunnerAdd(_)
+                        Request::CalibrationRun(_)
+                            | Request::CalibrationCancel { .. }
+                            | Request::RunnerAdd(_)
                             | Request::RunnerSlots { .. }
                             | Request::RunnerRemove { .. }
                             | Request::RunnerCheck { .. }
@@ -233,6 +235,21 @@ impl Service {
                     host,
                     worker,
                     profile: class,
+                })
+            }
+            Request::CalibrationRun(inputs) => Ok(Reply::CalibrationStarted {
+                calibration_id: self.engine.start_calibration(inputs)?,
+            }),
+            Request::CalibrationShow { calibration_id } => Ok(Reply::Calibration {
+                run: self.store.calibration(&calibration_id)?,
+            }),
+            Request::CalibrationList => Ok(Reply::Calibrations {
+                runs: self.store.calibrations()?,
+            }),
+            Request::CalibrationCancel { calibration_id } => {
+                self.store.cancel_calibration(calibration_id.clone())?;
+                Ok(Reply::Calibration {
+                    run: self.store.calibration(&calibration_id)?,
                 })
             }
             Request::RunnerAdd(reg) => Ok(Reply::Runner(self.runners.add(reg)?)),

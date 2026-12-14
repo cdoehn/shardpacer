@@ -14,6 +14,14 @@ pub enum Request {
     Inquire(crate::flow::Inquiry),
     Stop,
     RequestStart(Start),
+    CalibrationRun(crate::calibration::Inputs),
+    CalibrationShow {
+        calibration_id: String,
+    },
+    CalibrationList,
+    CalibrationCancel {
+        calibration_id: String,
+    },
     RunnerAdd(crate::runner::Registration),
     RunnerShow {
         host: HostId,
@@ -115,6 +123,15 @@ pub enum Request {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
+    CalibrationStarted {
+        calibration_id: String,
+    },
+    Calibration {
+        run: crate::calibration::Report,
+    },
+    Calibrations {
+        runs: Vec<crate::calibration::Report>,
+    },
     Settings {
         values: std::collections::BTreeMap<String, u64>,
     },

@@ -95,18 +95,20 @@ fn lines(reader: impl BufRead) -> Result<Vec<String>> {
         })
         .collect()
 }
+pub(crate) fn selection_file(path: &std::path::Path) -> Result<Vec<String>> {
+    if path.as_os_str() == "-" {
+        lines(std::io::stdin().lock())
+    } else {
+        lines(BufReader::new(std::fs::File::open(path)?))
+    }
+}
 impl Submit {
     pub fn query(self) -> Result<Inquiry> {
         let mut query = self.source.query()?;
         query.selection = if self.all {
             None
         } else if let Some(path) = self.tests_from {
-            let ids = if path.as_os_str() == "-" {
-                lines(std::io::stdin().lock())?
-            } else {
-                lines(BufReader::new(std::fs::File::open(path)?))?
-            };
-            Some(ids)
+            Some(selection_file(&path)?)
         } else {
             Some(self.test)
         };

@@ -513,6 +513,16 @@ pub fn collect(
     snapshot_id: &crate::domain::SnapshotId,
     selectors: &[String],
 ) -> Result<Collected> {
+    collect_with_cache(root, job, collection_id, snapshot_id, selectors, true)
+}
+pub(crate) fn collect_with_cache(
+    root: &Path,
+    job: &Job,
+    collection_id: &str,
+    snapshot_id: &crate::domain::SnapshotId,
+    selectors: &[String],
+    shared_bytecode: bool,
+) -> Result<Collected> {
     sandbox::free_bytes(root)?;
     let temp = tempfile::Builder::new()
         .prefix("collect-")
@@ -522,8 +532,11 @@ pub fn collect(
     let run = (|| -> Result<Collected> {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         mount_environment(&mut cmd, &area, &job.python)?;
-        let cache =
-            crate::runner::bytecode::Cache::mount(root, &job.checkout, snapshot_id, &mut cmd)?;
+        let cache = if shared_bytecode {
+            crate::runner::bytecode::Cache::mount(root, &job.checkout, snapshot_id, &mut cmd)?
+        } else {
+            None
+        };
         let process = invocation(&job.python, Mode::Collect, selectors);
         let output = cmd
             .args(["--remount-ro", "/", "--"])

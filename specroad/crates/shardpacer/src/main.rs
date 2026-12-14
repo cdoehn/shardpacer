@@ -43,6 +43,11 @@ enum Action {
         #[command(subcommand)]
         command: Timing,
     },
+    /// Measure the same pytest selection at several worker limits on one runner.
+    Calibration {
+        #[command(subcommand)]
+        command: Calibration,
+    },
     /// Register and inspect authenticated SSH runners.
     Runner {
         #[command(subcommand)]
@@ -122,6 +127,27 @@ enum Timing {
         #[arg(long)]
         env: String,
     },
+}
+#[derive(Subcommand)]
+enum Calibration {
+    /// Reserve a runner and measure each worker count against a fixed test selection.
+    Run {
+        host: String,
+        #[command(flatten)]
+        source: submission::Source,
+        /// One exact pytest node ID per line. Use - for standard input.
+        #[arg(long)]
+        tests_from: PathBuf,
+        /// Positive candidate worker counts in measurement order.
+        #[arg(long, value_delimiter = ',', required = true)]
+        workers: Vec<u32>,
+    },
+    /// Show candidate measurements and the host reservation.
+    Show { id: String },
+    /// List calibration runs in submission order.
+    List,
+    /// End the reservation after already-started work has drained.
+    Cancel { id: String },
 }
 #[derive(Subcommand)]
 enum Runner {
@@ -326,6 +352,30 @@ fn run(cli: Cli) -> Result<i32> {
             };
             service::request(&socket, &request)?
         }
+        Action::Calibration { command } => {
+            let req = match command {
+                Calibration::Run {
+                    host,
+                    source,
+                    tests_from,
+                    workers,
+                } => {
+                    let query = source.query()?;
+                    Request::CalibrationRun(shardpacer::calibration::Inputs {
+                        host: host.try_into()?,
+                        repo: query.repo,
+                        revision: query.revision,
+                        environment: query.environment,
+                        tests: submission::selection_file(&tests_from)?,
+                        workers,
+                    })
+                }
+                Calibration::Show { id } => Request::CalibrationShow { calibration_id: id },
+                Calibration::List => Request::CalibrationList,
+                Calibration::Cancel { id } => Request::CalibrationCancel { calibration_id: id },
+            };
+            service::request(&socket, &req)?
+        }
         Action::Runner { command } => {
             let request = match command {
                 Runner::Add {
@@ -481,6 +531,7 @@ fn run(cli: Cli) -> Result<i32> {
                 }
             }
             Reply::Status { running: true } => println!("running"),
+            Reply::CalibrationStarted { calibration_id } => println!("{calibration_id}"),
             Reply::Accepted { batch_id } => println!("{}", batch_id.as_str()),
             Reply::Listed { selectors } => {
                 for id in selectors {

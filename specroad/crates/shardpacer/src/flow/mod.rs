@@ -1,4 +1,5 @@
 //! Admission and execution share the runner limit. Work is reconsidered on events.
+mod calibration;
 pub(crate) mod copies;
 pub(crate) mod frontier;
 mod learning;
@@ -61,6 +62,7 @@ pub struct Program {
     pub occurrence: String,
 }
 pub struct Prepared {
+    pub(crate) calibration: Option<crate::calibration::Binding>,
     pub program: Program,
     pub units: Vec<Vec<Item>>,
     pub optional_sessions: BTreeSet<usize>,
@@ -109,6 +111,7 @@ struct RunItems {
     estimates: Option<BTreeMap<String, u64>>,
 }
 enum Task {
+    PrepareCalibration(crate::calibration::Candidate),
     Discover(i64, Waiting),
     Run {
         batch: BatchId,
@@ -133,6 +136,7 @@ impl Engine {
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.execute_batch(SCHEMA)?;
             tx.execute_batch("DELETE FROM collection_slots; DELETE FROM collection_queue;
+                UPDATE calibration_candidates SET state='queued' WHERE state='preparing' AND batch_id IS NULL;
                 UPDATE prepared_units SET state=CASE WHEN EXISTS(SELECT 1 FROM runner_parts p WHERE p.batch_id=prepared_units.batch_id AND p.unit_no=prepared_units.unit_no) THEN 'resume' ELSE 'ready' END WHERE state='dispatching';
                 UPDATE prepared_units SET state='resume' WHERE state='blocked' AND EXISTS(SELECT 1 FROM runner_parts p JOIN runner_bookings b ON b.attempt=p.leader WHERE p.batch_id=prepared_units.batch_id AND p.unit_no=prepared_units.unit_no AND b.active);")?;
             tx.execute_batch("DELETE FROM learning_claims WHERE NOT EXISTS(
@@ -305,7 +309,7 @@ impl Engine {
             return Ok(());
         }
         let db = self.store.read()?;
-        let mut hosts=db.prepare("SELECT DISTINCT h.host FROM runner_hosts h JOIN runner_bookings b ON b.host=h.host AND b.active WHERE h.mode='ready' ORDER BY h.host")?;
+        let mut hosts=db.prepare("SELECT DISTINCT h.host FROM runner_hosts h JOIN runner_bookings b ON b.host=h.host AND b.active WHERE h.mode='ready' AND NOT EXISTS(SELECT 1 FROM calibrations s WHERE s.host=h.host AND s.active) ORDER BY h.host")?;
         let busy = hosts
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -397,6 +401,9 @@ impl Engine {
                     saved: Some(saved),
                 },
             )));
+        }
+        if let Some(task) = self.calibration_task(&db, q)? {
+            return Ok(Some(task));
         }
         if let Some(task) = self.held_retry(&db, q)? {
             return Ok(Some(task));
@@ -602,9 +609,16 @@ impl Engine {
             _ => None,
         };
         match task {
+            Task::PrepareCalibration(candidate) => {
+                if let Err(e) = self.prepare_candidate(&candidate)
+                    && let Err(record) = self.invalidate_candidate(candidate, e.to_string())
+                {
+                    eprintln!("calibration: {record}");
+                }
+            }
             Task::Discover(id, w) => {
                 let response = self.discover(&slot, id, &w);
-                if matches!(&response,Err(Error::Conflict(reason)) if reason=="disk_reserve" || reason=="conflict: disk_reserve")
+                if matches!(&response,Err(Error::Conflict(reason)) if reason=="disk_reserve" || reason=="conflict: disk_reserve" || reason.starts_with("calibration_reserved"))
                 {
                     let mut q = self.queue.lock().unwrap();
                     if !q.stopped {
@@ -668,6 +682,7 @@ impl Engine {
                     .any(|key| reason.contains(key));
                     if retry
                         || [
+                            "calibration_reserved",
                             "stale_generation",
                             "learning_context_changed",
                             "not_in_focus",
@@ -746,6 +761,7 @@ impl Engine {
         }
         let (key, host, worker) = (id.clone(), slot.0.as_str().to_owned(), slot.1.clone());
         self.store.write(move |db| {
+            crate::calibration::ensure_free(db, &host)?;
             db.execute(
                 "INSERT INTO collection_slots VALUES(?,?,?)",
                 params![key, host, worker],
@@ -834,6 +850,7 @@ impl Engine {
                 upload,
                 snapshot.id.clone(),
                 Some(Prepared {
+                    calibration: None,
                     program,
                     units,
                     optional_sessions,

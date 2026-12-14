@@ -127,6 +127,7 @@ pub struct AttemptKey {
 #[serde(rename_all = "snake_case")]
 pub enum Purpose {
     Regular,
+    Calibration,
     Learning,
     Copy,
     Retry,

@@ -43,7 +43,7 @@ fn stop_pending(db: &Connection, id: &str) -> Result<()> {
     batch::complete_count(db, id, count)
 }
 fn yield_slot(db: &Connection, start: &Start) -> Result<bool> {
-    let optional:Option<(bool,bool)>=db.prepare_cached("SELECT q.batch_id IS b.batch_id,EXISTS(SELECT 1 FROM collection_queue WHERE priority>b.priority)
+    let optional:Option<(bool,bool)>=db.prepare_cached("SELECT q.batch_id IS b.batch_id,(EXISTS(SELECT 1 FROM collection_queue WHERE priority>b.priority) OR EXISTS(SELECT 1 FROM calibrations s JOIN runner_bookings k ON k.host=s.host WHERE k.attempt=p.leader AND s.active))
         FROM runner_parts p JOIN optional_sessions u USING(batch_id,unit_no) JOIN batches b ON b.batch_id=p.batch_id CROSS JOIN queue_focus q WHERE p.attempt=?")?
         .query_row([start.key.attempt_id.as_str()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
     match optional {

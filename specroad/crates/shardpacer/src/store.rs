@@ -100,6 +100,7 @@ impl Store {
         tx.execute_batch(crate::optional::SCHEMA)?;
         tx.execute_batch(crate::progress::SCHEMA)?;
         tx.execute_batch(crate::batch::SCHEMA)?;
+        tx.execute_batch(crate::calibration::SCHEMA)?;
         tx.execute_batch(crate::monitor::SCHEMA)?;
         tx.execute_batch(crate::failfast::SCHEMA)?;
         tx.execute_batch(crate::flow::SCHEMA)?;
@@ -217,6 +218,8 @@ impl Store {
                 || start.host_id != first.host_id
                 || start.worker_id != first.worker_id
                 || start.occupancy_id != first.occupancy_id
+                || (start.purpose == Purpose::Calibration)
+                    != (first.purpose == Purpose::Calibration)
                 || start.generation != first.generation
                 || start.snapshot_id != first.snapshot_id
                 || start.environment != first.environment
@@ -239,7 +242,9 @@ impl Store {
         self.write(move |db|{
             let tx=db.transaction()?;
             let first=&grants[0];
-            if unit.is_some() && let Some(engine)=&scheduler && engine.higher_copy(&tx,first,&clock.now())? {
+            let candidate = crate::calibration::grant_limit(&tx,first)?;
+            if candidate.is_some() && (unit.is_none() || job.is_none()) {return Err(Error::Conflict("calibration requires a managed unit".into()));}
+            if candidate.is_none() && unit.is_some() && let Some(engine)=&scheduler && engine.higher_copy(&tx,first,&clock.now())? {
                 return Err(Error::Conflict("higher_priority_copy".into()));
             }
             if grants.iter().any(|g| g.purpose == Purpose::Copy) {
@@ -267,7 +272,7 @@ impl Store {
                 }
             }
             if let Some(job)=job {
-                crate::learning::replacement::consume(&tx,first,unit)?;
+                if candidate.is_none() { crate::learning::replacement::consume(&tx,first,unit)?; }
                 tx.execute("INSERT INTO runner_bookings(attempt,host,slot,occupancy,job,active) VALUES(?,?,?,?,?,1)",params![first.key.attempt_id.as_str(),first.host_id.as_str(),first.worker_id.as_str(),first.occupancy_id.as_str(),job])?;
             }else if tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_hosts WHERE host=?)",[first.host_id.as_str()],|r|r.get::<_,bool>(0))? {
                 return Err(Error::Conflict("registered runner requires a managed start".into()));
