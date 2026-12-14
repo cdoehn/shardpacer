@@ -1,0 +1,161 @@
+"""V1 configuration and negative controls. Use the interpreter of the installed SpecRoad."""
+
+import sys
+import tempfile
+import unittest
+from copy import deepcopy
+from pathlib import Path
+
+from specroad.model.canonical import canonical_json_sha256
+from specroad.storage.domain_artifact import DomainArtifact
+from specroad.storage.record_artifact import RecordArtifact
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import abnahme as a
+import freigabe as f
+import paket as pkg
+
+
+class GateTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.records, cls.rows = a.load()
+        cls.cases = a.assignment(cls.records, cls.rows, finished=False)
+        cls.cfg = a.configuration(cls.records)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        original = self.root / "kandidat"
+        original.mkdir()
+        (original / "probe").write_bytes(b"synthetic A")
+        (self.root / "eingaben.json").write_bytes(
+            pkg.encode(
+                {
+                    "format_version": "verification-files-v1",
+                    "root": str(original.resolve()),
+                    "roles": {"probe": "input"},
+                }
+            )
+        )
+        self.runs = self.root / "laeufe"
+        self.runs.mkdir()
+        self.manifest = {
+            "commit": "0" * 40,
+            "configuration": self.cfg.sha256,
+            "inputs": {"probe": pkg.digest(b"synthetic A")},
+        }
+        self.date = "2026-12-14T12:00:00Z"
+        for label, item in self.cases.items():
+            body = ("Synthetische Kontrollprobe " + label).encode()
+            (self.runs / (label + ".log")).write_bytes(body)
+            row = {
+                "candidate": self.manifest,
+                "case": label,
+                "test": item["test"],
+                "exit_code": 0,
+                "result": "passed",
+                "sha256": pkg.digest(body),
+                "run_id": "probe:" + label,
+                "produced_at": self.date,
+            }
+            (self.runs / (label + ".json")).write_bytes(pkg.encode(row))
+
+    def test_exact_v1_independent_of_future_regressions_and_single_missing_step(self):
+        rows = deepcopy(self.rows)
+        for row in rows:
+            row["implemented"] = row["display_id"] in a.STEPS
+        self.assertEqual(len(a.assignment(self.records, rows, finished=True)), 116)
+        next(s for s in rows if s["display_id"] == "15.C")["implemented"] = False
+        with self.assertRaisesRegex(ValueError, "Unfinished"):
+            a.assignment(self.records, rows, finished=True)
+        with self.assertRaisesRegex(ValueError, "V1 steps"):
+            a.assignment(self.records, [s for s in rows if s["display_id"] != "01.W"], finished=False)
+
+    def test_single_failed_missing_stale_or_wrong_build_receipt_blocks(self):
+        path = self.runs / "AK-119.json"
+        saved = a.read(path)
+        for edit in [
+            {"result": "failed"},
+            {"exit_code": 1},
+            {"sha256": "0" * 64},
+            {"candidate": dict(self.manifest, configuration="1" * 64)},
+            {"candidate": dict(self.manifest, inputs={"probe": pkg.digest(b"synthetic B")})},
+        ]:
+            path.write_bytes(pkg.encode(dict(saved, **edit)))
+            with self.assertRaises(ValueError):
+                a.receipts(self.root, self.manifest, self.cases)
+        path.unlink()
+        with self.assertRaises(ValueError):
+            a.receipts(self.root, self.manifest, self.cases)
+
+    def test_original_inputs_and_native_run_bindings(self):
+        runs = a.receipts(self.root, self.manifest, self.cases)
+        selection = f.evaluation(self.root, self.manifest, self.cases, runs, self.cfg, self.date)
+        self.assertEqual(selection.data["configuration_hash"], self.cfg.sha256)
+        self.assertEqual(len(selection.data["required_runs"]), 599)
+        project = self.root / "isolated"
+        for kind in ("tests", "evidence", "releases"):
+            (project / "spec" / kind).mkdir(parents=True)
+        f.project_runs(project, self.records, self.cases, runs, selection, self.date)
+        evidence = list((project / "spec/evidence").glob("*.json"))
+        self.assertEqual(len(evidence), 116)
+        for path in (project / "spec").glob("*/*.json"):
+            data = a.read(path)
+            kind = data["artifact_type"]
+            reader = DomainArtifact if kind == "release" else RecordArtifact
+            reader(path.read_bytes(), expected_type=kind, path=path.relative_to(project).as_posix())
+            if data["artifact_type"] == "evidence":
+                self.assertEqual(data["run_context"]["subject_state_sha256"], selection.state_sha256)
+                self.assertEqual(data["configuration_hash"], self.cfg.sha256)
+        (self.root / "kandidat/probe").write_bytes(b"synthetic B")
+        with self.assertRaisesRegex(ValueError, "Candidate inputs"):
+            f.evaluation(self.root, self.manifest, self.cases, runs, self.cfg, self.date)
+
+    def test_reject_incomplete_provisional_or_unbound_report_even_if_ready(self):
+        subjects = sorted({s for row in self.cases.values() for s in row["subjects"]})
+        tests = sorted(item["test"] for item in self.cases.values())
+        binding = {
+            "release_id": a.RELEASE,
+            "configuration_sha256": self.cfg.sha256,
+            "scope_descriptor": {"configuration_id": a.CONFIG},
+            "evaluation_sha256": "7" * 64,
+            "verification_input_sha256": "8" * 64,
+            "release_scope": {"artifact_ids": subjects + tests},
+        }
+        gates = [
+            {"gate_id": k, "subject_ids": subjects, "findings": [], "status": "passed"}
+            for k in sorted(f.GATES)
+        ]
+        data = {
+            "format_version": "release-readiness-v1",
+            "ready": True,
+            "status": "ready",
+            "provisional": False,
+            "release_id": a.RELEASE,
+            "binding": binding,
+            "input_sha256": canonical_json_sha256(binding),
+            "gates": gates,
+        }
+
+        def validate(result, code=0):
+            report = {"result": result, "status": "success", "diagnostics": []}
+            f.validate_report(code, report, self.cases, self.cfg.sha256, "7" * 64)
+
+        validate(data)
+        for edit in [
+            {"provisional": True},
+            {"ready": False},
+            {"gates": gates[:-1]},
+            {"input_sha256": "0" * 64},
+            {"gates": [dict(gates[0], status="failed"), *gates[1:]]},
+        ]:
+            with self.assertRaises(ValueError):
+                validate(dict(data, **edit))
+        with self.assertRaises(ValueError):
+            validate(data, code=1)
+
+
+if __name__ == "__main__":
+    unittest.main()

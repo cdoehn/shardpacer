@@ -162,12 +162,10 @@ fn separate_batches_reuse_only_imported_snapshot_bytecode() {
         let entries = profile.path();
         let name = entries.file_name().unwrap().to_str().unwrap();
         let root = snapshot.join("bytecode");
-        if shardpacer_pytest::cache_format::entry(&root, name, Path::new("regular.py")).is_file() {
+        if shardpacer_cache_format::entry(&root, name, Path::new("regular.py")).is_file() {
             regular += 1;
         }
-        assert!(
-            !shardpacer_pytest::cache_format::entry(&root, name, Path::new("unused.py")).exists()
-        );
+        assert!(!shardpacer_cache_format::entry(&root, name, Path::new("unused.py")).exists());
     }
     assert_eq!(regular, 1);
     assert!(!snapshot.join("tree/__pycache__").exists());

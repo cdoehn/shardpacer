@@ -1,11 +1,11 @@
 [package]
 name = "shardpacer"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 publish = false
 
 [dependencies]
-shardpacer-pytest-hook = { path = "../pytest-hook" }
+shardpacer-cache-format = { path = "../cache-format" }
 clap = { version = "4.5", features = ["derive", "unstable-v5"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

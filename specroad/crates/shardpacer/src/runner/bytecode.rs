@@ -4,7 +4,7 @@ use super::{agent, sandbox, source_cache};
 use crate::domain::{SnapshotId, is_digest};
 use crate::{Result, service};
 use serde::Deserialize;
-use shardpacer_pytest::cache_format;
+use shardpacer_cache_format as cache_format;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};

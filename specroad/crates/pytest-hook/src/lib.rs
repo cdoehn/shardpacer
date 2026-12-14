@@ -1,6 +1,6 @@
 //! The native plugin observes the repository's ordinary pytest session.
 mod bytecode;
-pub mod cache_format;
+use shardpacer_cache_format as cache_format;
 mod compatible;
 mod profile;
 mod rewrite;

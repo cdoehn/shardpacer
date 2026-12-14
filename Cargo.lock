@@ -1271,7 +1271,7 @@ dependencies = [
 
 [[package]]
 name = "shardpacer"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "clap",
@@ -1284,18 +1284,26 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "shardpacer-pytest-hook",
+ "shardpacer-cache-format",
  "tempfile",
  "thiserror",
 ]
 
 [[package]]
+name = "shardpacer-cache-format"
+version = "1.0.0"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
 name = "shardpacer-pytest-hook"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "pyo3",
  "serde_json",
  "sha2",
+ "shardpacer-cache-format",
 ]
 
 [[package]]

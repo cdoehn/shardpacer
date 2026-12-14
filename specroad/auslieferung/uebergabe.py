@@ -1,0 +1,175 @@
+"""Run only after the release series was validated, fast-forwarded and pushed."""
+
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+import abnahme as check
+import freigabe
+import github_release as github
+import paket as pkg
+from paket import require
+
+sys.path.insert(0, str(pkg.ROOT / "tools"))
+import pruefworker as worker
+
+
+def git(*args):
+    return worker.git(pkg.ROOT, *args)
+
+
+def verify_series(folder, token):
+    root = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    state = worker.read(root / "shardpacer-schleife/zustand.json")
+    require(
+        state["aktiv"] and state["phase"] == "Prüfung" and state["lauf"] == token,
+        "Release run no longer active",
+    )
+    result = worker.read(folder / "pruefausgang.json")
+    require(result["ausgang"] == "gruen" and result["lauf"] == token, "Unverified series")
+    end = worker.read(folder / "serienabschluss.json")
+    series = worker.read(folder / "serie.json")
+    step = series["steps"][-1]
+    require(
+        step["step"].split("-")[0] == "15.C" and "release" in step["strict_reasons"],
+        "Expected 15.C release series",
+    )
+    commit = end["commit"]
+    require(re.fullmatch("[0-9a-f]{40}", commit) and end["base"] == series["base"], "Wrong commit")
+    require(
+        git("remote", "get-url", "--push", "origin") == "https://github.com/" + github.REPO + ".git"
+        and git("remote", "get-url", "origin") == git("remote", "get-url", "--push", "origin"),
+        "Unexpected origin",
+    )
+    require(
+        git("branch", "--show-current") == "dev"
+        and not git("status", "--porcelain")
+        and git("rev-parse", "HEAD") == worker.remote(pkg.ROOT) == commit,
+        "dev and origin/dev must match the validated clean checkout",
+    )
+    proof = worker.read(root / "shardpacer-strict" / (commit + ".json"))
+    require(
+        proof["commit"] == commit
+        and proof["key"]["tree"] == worker.tree(pkg.ROOT, commit) == step["tree"]
+        and proof["key"]["parent"] == git("rev-parse", commit + "^")
+        and {"series-end", "release"} <= set(proof["reasons"]),
+        "Missing release proof",
+    )
+    require(
+        proof["build"] == end["build"] == series["specroad"] == worker.installed_build(os.environ),
+        "SpecRoad build mismatch",
+    )
+    report = Path(proof["report"])
+    require(worker.digest(report) == proof["sha256"] == end["report_sha256"], "Stale validation")
+    worker.strict_result(report, step["artifact_count"])
+    return commit
+
+
+def ensure_tag(commit):
+    ref = "refs/tags/" + pkg.TAG
+    if git("tag", "--list", pkg.TAG):
+        require(git("rev-parse", ref + "^{commit}") == commit, "Conflicting local tag")
+    refs = {
+        name: sha
+        for sha, name in (line.split() for line in git("ls-remote", "origin", ref, ref + "^{}").splitlines())
+    }
+    if not refs:
+        git("push", "origin", f"{commit}:{ref}")
+    else:
+        require(refs.get(ref + "^{}", refs.get(ref)) == commit, "Conflicting remote tag")
+
+
+def wait_for_linux(remote, live):
+    """Wait for a successful, tag-bound draft run with a bounded polling interval."""
+    deadline = time.monotonic() + 2100
+    while time.monotonic() < deadline:
+        live()
+        runs = github.api(
+            github.BASE + "/actions/workflows/release.yml/runs"
+            f"?event=push&head_sha={remote.commit}&per_page=100"
+        )["workflow_runs"]
+        matches = [r for r in runs if r["head_branch"] == pkg.TAG and r["head_sha"] == remote.commit]
+        require(len(matches) <= 1, "Ambiguous release workflow")
+        if matches and matches[0]["status"] == "completed":
+            require(matches[0]["conclusion"] == "success", "Release workflow failed")
+            remote.check_target()
+            release = remote.find()
+            require(release, "Missing GitHub release")
+            return release
+        time.sleep(10)
+    raise TimeoutError("GitHub draft did not finish in time")
+
+
+def finish(remote, release, originals, check_gate):
+    """Revalidate even on restart after an ambiguous publication response."""
+    proof = check_gate()
+    require(re.fullmatch("[0-9a-f]{64}", proof), "Missing product proof")
+    remote.check_target()
+    current = remote.find()
+    require(
+        current["id"] == release["id"] and remote.fetch(current) == originals,
+        "Release changed during acceptance",
+    )
+    if current["draft"]:
+        remote.publish(current)
+    remote.check_target()
+    final = remote.find()
+    require(
+        final["id"] == release["id"] and final["draft"] is False and remote.fetch(final) == originals,
+        "Published release differs",
+    )
+    return {
+        "tag": pkg.TAG,
+        "commit": remote.commit,
+        "release": final["id"],
+        "sha256": pkg.hashes(originals),
+        "readiness": proof,
+    }
+
+
+def handoff(folder, token):
+    commit = verify_series(folder, token)
+    records, rows = check.load()
+    cases = check.assignment(records, rows, finished=True)
+    subjects = {s for item in cases.values() for s in item["subjects"]}
+    require(
+        all(
+            records[i]["maturity"] == "approved" and records[i]["implementation_status"] == "implemented"
+            for i in subjects
+        ),
+        "V1 implementation or formal approval still open",
+    )
+    cfg = check.configuration(records)
+    github.private_repo()
+    ensure_tag(commit)
+    remote = github.GitHub(commit)
+    destination = folder / "release"
+    destination.mkdir(mode=0o700, exist_ok=True)
+
+    def live():
+        state = worker.read(
+            Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+            / "shardpacer-schleife/zustand.json"
+        )
+        require(state["aktiv"] and state["lauf"] == token, "Release stopped")
+
+    release = wait_for_linux(remote, live)
+    originals = remote.fetch(release)
+    manifest = check.prepare(destination, originals, commit, cases, cfg)
+    print("Originaldateien und 116 Laufzuordnungen bereit", flush=True)
+
+    def gate():
+        live()
+        proof = freigabe.readiness(destination, records, cases, cfg, manifest)
+        require(verify_series(folder, token) == commit, "Series changed")
+        return proof
+
+    result = finish(remote, release, originals, gate)
+    worker.save(destination / "veroeffentlicht.json", result)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    handoff(Path(sys.argv[1]).resolve(strict=True), sys.argv[2])

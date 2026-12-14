@@ -1,0 +1,225 @@
+"""Isolated test tags. No GitHub writes and no product approval."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import abnahme
+import github_release as gh
+import paket as pkg
+import uebergabe as transfer
+
+COMMIT = "4" * 40
+
+
+class Remote:
+    def __init__(self):
+        self.commit = COMMIT
+        self.release = {"draft": True, "id": 73, "tag_name": "isolated-test"}
+        self.contents = {}
+        self.starter = None
+        self.published = 0
+
+    def start(self):
+        return self.release
+
+    def find(self):
+        return self.release.copy()
+
+    def assets(self, release):
+        items = {name: {"state": "uploaded", "name": name} for name in self.contents}
+        if self.starter:
+            items[self.starter] = {"state": "starter", "name": self.starter}
+        return items
+
+    def download(self, asset):
+        return self.contents[asset["name"]]
+
+    def discard_partial(self, release, asset):
+        self.starter = None
+
+    def fetch(self, release):
+        return self.contents.copy()
+
+    def put(self, release, name, data):
+        if self.starter is False and self.contents:
+            self.starter = name
+            raise ConnectionError("interrupted upload")
+        self.contents[name] = data
+
+    def check_target(self):
+        pass
+
+    def publish(self, release):
+        self.published += 1
+        self.release["draft"] = False
+        raise ConnectionError("publication response lost")
+
+
+class ReleaseTest(unittest.TestCase):
+    def setUp(self):
+        self.remote = Remote()
+        self.build = {"commit": COMMIT, "tag": pkg.TAG, "target": pkg.TARGET, "profile": "release"}
+        self.products = {pkg.BINARY: b"app", pkg.PLUGIN: b"lib"}
+        self.docs = {"a/LICENSE": b"full text", "b/LICENSE": b"full text 2", "b/NOTICE": b"notice"}
+        self.parts = [
+            {
+                "name": "a",
+                "version": "1",
+                "kind": "direct",
+                "license": "MIT",
+                "documents": ["a/LICENSE"],
+                "sources": [],
+            },
+            {
+                "name": "b",
+                "version": "2",
+                "kind": "transitive",
+                "license": "Apache-2.0",
+                "documents": ["b/LICENSE", "b/NOTICE"],
+                "sources": [],
+            },
+        ]
+        self.sources = {}
+
+    def files(self):
+        return pkg.distribution(self.products, self.build, self.parts, self.docs, self.sources)
+
+    def test_exact_license_annex_without_unrelated_sources(self):
+        files = self.files()
+        gh.upload(self.remote, files)
+        pkg.verify(self.remote.contents, COMMIT)
+        self.assertNotIn(pkg.SOURCES, files)
+        self.assertNotIn("development-only", str(json.loads(files[pkg.INVENTORY])))
+        for name, raw in self.docs.items():
+            self.assertEqual(pkg.read_archive(files[pkg.NOTICES])[name], raw)
+            self.assertEqual(pkg.read_archive(files[pkg.PACKAGE])[pkg.LICENSE_DIR + name], raw)
+        del self.docs["b/NOTICE"]
+        with self.assertRaises(ValueError):
+            self.files()
+        with self.assertRaises(ValueError):
+            pkg.select_license({"name": "unknown", "license": None})
+
+    def test_scoped_sources_required_and_recoverable_partial_upload(self):
+        self.products["bin/fixture"] = b"modified program"
+        self.parts.append(
+            {
+                "name": "fixture",
+                "version": "3",
+                "kind": "separate",
+                "license": "LicenseRef-Example",
+                "documents": ["fixture/LICENSE"],
+                "sources": ["fixture/main.c", "fixture/Makefile"],
+            }
+        )
+        self.docs["fixture/LICENSE"] = b"test license requiring sources and a build file"
+        self.sources["fixture/main.c"] = b"/* local edit */ int main(void) { return 0; }"
+        with self.assertRaisesRegex(ValueError, "Missing source"):
+            self.files()
+        self.sources["fixture/Makefile"] = b"all:\n\tcc main.c\n"
+        self.sources["unrelated/test.py"] = b"not part of fixture"
+        with self.assertRaisesRegex(ValueError, "Unmapped sources"):
+            self.files()
+        del self.sources["unrelated/test.py"]
+        files = self.files()
+        self.remote.starter = False
+        with self.assertRaises(ConnectionError):
+            gh.upload(self.remote, files)
+        self.assertTrue(self.remote.release["draft"])
+        self.assertEqual(len(self.remote.contents), 1)
+        gh.upload(self.remote, files)
+        gh.upload(self.remote, files)
+        self.assertEqual(self.remote.contents, files)
+        self.assertEqual(pkg.read_archive(files[pkg.SOURCES]), self.sources)
+
+    def test_corruption_stale_build_wrong_identity_and_unexpected_files(self):
+        files = self.files()
+        with self.assertRaises(ValueError):
+            pkg.verify(files, "3" * 40)
+        contents = pkg.read_archive(files[pkg.PACKAGE])
+        contents[pkg.BINARY] = b"other binary"
+        files[pkg.PACKAGE] = pkg.archive(contents)
+        files[pkg.CHECKSUMS] = pkg.checksums(files)
+        with self.assertRaises(ValueError):
+            gh.upload(self.remote, files)
+        self.remote.contents["obsolete"] = b"old"
+        with self.assertRaises(ValueError):
+            gh.upload(self.remote, self.files())
+        self.assertTrue(self.remote.release["draft"])
+        with self.assertRaises(ValueError):
+            pkg.archive({"../../bad": b"ignored"})
+
+    def test_never_publish_on_unverified_gate_or_changed_bytes(self):
+        files = self.files()
+        gh.upload(self.remote, files)
+        for proof in ("", "ready"):
+            with self.assertRaises(ValueError):
+                transfer.finish(self.remote, self.remote.find(), files, lambda proof=proof: proof)
+        self.remote.contents[pkg.PACKAGE] = b"stale"
+        with self.assertRaises(ValueError):
+            transfer.finish(self.remote, self.remote.find(), files, lambda: "1" * 64)
+        self.assertEqual(self.remote.published, 0)
+
+    def test_resume_after_publish_does_not_duplicate(self):
+        files = self.files()
+        gh.upload(self.remote, files)
+        with self.assertRaises(ConnectionError):
+            transfer.finish(self.remote, self.remote.find(), files, lambda: "1" * 64)
+        result = transfer.finish(self.remote, self.remote.find(), files, lambda: "1" * 64)
+        self.assertEqual(result["sha256"], pkg.hashes(files))
+        self.assertEqual(self.remote.published, 1)
+
+    def test_tag_target_and_interrupted_push_in_isolated_git(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name)
+            origin = path / "origin"
+            subprocess.run(["git", "init", "-q", "--bare", origin], check=True)
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=path, text=True).strip()
+
+            git("init", "-q")
+            git("remote", "add", "origin", str(origin))
+            with patch.object(transfer, "git", git), patch.object(pkg, "TAG", "v1-isolated"):
+                git(
+                    "-c",
+                    "user.email=fixture@localhost",
+                    "-c",
+                    "user.name=fixture",
+                    "commit",
+                    "-qm",
+                    "test",
+                    "--allow-empty",
+                )
+                commit = git("rev-parse", "HEAD")
+                transfer.ensure_tag(commit)
+                transfer.ensure_tag(commit)
+                with self.assertRaises(ValueError):
+                    transfer.ensure_tag(COMMIT)
+                self.assertEqual(git("ls-remote", "origin").split(), [commit, "refs/tags/v1-isolated"])
+
+    def test_both_effective_profiles_and_cpu_baseline(self):
+        pkg.check_profiles((pkg.ROOT / "Cargo.toml").read_text())
+        args = " -C opt-level=3 -C lto=thin -C codegen-units=16"
+        log = "\n".join(
+            "Running " + chr(96) + "rustc --crate-name " + target + args + chr(96)
+            for target in ["shardpacer --crate-type bin", "shardpacer_pytest --crate-type cdylib"]
+        )
+        self.assertEqual(pkg.effective(log)[pkg.PLUGIN], abnahme.STANDARD)
+        for changed in (
+            log.replace("units=16", "units=1", 1),
+            log.replace("lto=thin", "lto=fat"),
+            log.replace(args, args + " -Ctarget-cpu=native"),
+            log.splitlines()[0],
+        ):
+            with self.assertRaises(ValueError):
+                pkg.effective(changed)
+
+
+if __name__ == "__main__":
+    unittest.main()

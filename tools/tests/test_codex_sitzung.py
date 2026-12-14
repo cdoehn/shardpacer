@@ -111,6 +111,7 @@ class OwnerTest(unittest.TestCase):
                     with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": thread}), mock.patch.object(dev, "WAIT_SECONDS", 0):
                         loop.start()
                         token = loop.claim(folder)
+                        dev.save(folder / "serie.json", {"steps": [{"step": "15.W"}]})
                         dev.save(folder / "serienabschluss.json", {})
                         dev.save(folder / "pruefausgang.json", {"lauf": token, "ausgang": "gruen"})
                         loop.after_worker(folder, token, 0)

@@ -18,7 +18,7 @@ WORKER = """
 import json, os, sys, time
 from pathlib import Path
 folder = Path(sys.argv[1])
-case = json.loads((folder / "serie.json").read_text())
+case = json.loads((folder / "serie.json").read_text())["outcome"]
 outcome = {"lauf": os.environ["SHARDPACER_LOOP_RUN"], "ausgang": case, "grund": "Prüfbefund"}
 if case == "fremd":
     outcome["lauf"] = "anderer Lauf"
@@ -86,8 +86,30 @@ class LoopTest(unittest.TestCase):
     def folder(self, name, outcome):
         folder = self.root / name
         folder.mkdir()
-        (folder / "serie.json").write_text(json.dumps(outcome))
+        (folder / "serie.json").write_text(json.dumps({"outcome": outcome, "steps": [{"step": "15.W"}]}))
         return folder
+
+    def test_release_required_only_at_series_end_after_15c(self):
+        folder = self.folder("produkt", "gruen")
+        token = self.loop.claim(folder)
+        self.assertFalse(self.loop.release_v1(folder, token))
+        step = {"step": "15.C-V1", "strict_reasons": ["release"]}
+        for steps in [[{"step": "15.C"}], [step, {"step": "16.W"}]]:
+            dev.save(folder / "serie.json", {"steps": steps})
+            with self.assertRaises(RuntimeError):
+                self.loop.release_v1(folder, token)
+        dev.save(folder / "serie.json", {"steps": [step]})
+        with mock.patch.object(dev.shutil, "which", return_value=sys.executable), \
+                mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            with self.assertRaisesRegex(RuntimeError, "unbestätigt"):
+                self.loop.release_v1(folder, token)
+            (folder / "release").mkdir()
+            dev.save(folder / "release/veroeffentlicht.json", {"tag": "v1.0.0"})
+            self.assertTrue(self.loop.release_v1(folder, token))
+            self.assertEqual(run.call_args.args[0][-2:], [str(folder), token])
+            self.loop.stop("manuell")
+            self.assertFalse(self.loop.release_v1(folder, token))
+            self.assertEqual(run.call_count, 2)
 
     def test_exact_thread_once_after_worker_exit_for_success_and_repair(self):
         first = self.folder("erste", "gruen")

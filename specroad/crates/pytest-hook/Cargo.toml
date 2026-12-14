@@ -1,16 +1,17 @@
 [package]
 name = "shardpacer-pytest-hook"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 publish = false
 
 [lib]
 name = "shardpacer_pytest"
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib"]
 test = false
 doctest = false
 
 [dependencies]
+shardpacer-cache-format = { path = "../cache-format" }
 pyo3 = { version = "0.30.1", features = ["abi3-py310"] }
 serde_json = "1"
 sha2 = "0.10"

@@ -8,7 +8,25 @@ use shardpacer::{clock::Stamp, domain::digest};
 use std::path::Path;
 use std::process::Command;
 
-fn sample(f: &Fixture, repo: &Path, env: &str) -> Value {
+// One controller with three independent local SSH endpoints for the V1 series.
+// Keep the endpoint fixtures alive until the last measured batch has finished.
+fn cluster(program: &str, full: bool) -> Vec<Fixture> {
+    let first = Fixture::with_binary(if full { 1 } else { 2 }, program);
+    first.add();
+    let mut group = vec![first];
+    if full {
+        for name in ["fixture-two", "fixture-three"] {
+            let runner = Fixture::with_binary(1, program);
+            super::learning::attach(&group[0], &runner, name);
+            group.push(runner);
+        }
+    }
+    group
+}
+
+fn sample(group: &[Fixture], repo: &Path, env: &str) -> Value {
+    let f = &group[0];
+    let load_before = std::fs::read_to_string("/proc/loadavg").unwrap();
     let program = &f.registration.binary;
     let batch = checked(
         Command::new(program)
@@ -50,6 +68,7 @@ fn sample(f: &Fixture, repo: &Path, env: &str) -> Value {
     let mut latencies = Vec::new();
     let mut end = 0;
     let mut ids = Vec::new();
+    let mut events = Vec::new();
     let mut q=db.prepare("SELECT a.test_id,a.attempt_id,r.binding,a.ready,a.grant_sent,r.durable,w.test_id,json_extract(r.delivery,'$.outcome')
         FROM attempts a JOIN results r USING(attempt_id) JOIN winners w USING(attempt_id) WHERE a.batch_id=? ORDER BY a.test_id").unwrap();
     let mut rows = q.query([batch]).unwrap();
@@ -68,9 +87,22 @@ fn sample(f: &Fixture, repo: &Path, env: &str) -> Value {
         assert_eq!(ready.domain, grant.domain);
         assert_eq!(received.domain, durable.domain);
         latencies.push(grant.nanos.checked_sub(ready.nanos).unwrap());
+        events.push(
+            json!({"attempt":row.get::<_, String>(1).unwrap(),"ready":ready,
+                           "sent":grant,"durable":durable}),
+        );
         end = end.max(durable.nanos);
     }
-    assert_eq!(latencies.len(), 24);
+    let hosts: usize = db
+        .query_row(
+            "SELECT count(DISTINCT json_extract(a.start,'$.host_id'))
+        FROM attempts a JOIN winners w USING(attempt_id) WHERE a.batch_id=?",
+            [batch],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(hosts, group.len());
+    assert_eq!(latencies.len(), if group.len() == 3 { 1500 } else { 24 });
     let body = vec![b'B'; 1024 * 1024];
     let hash = digest(&body);
     let n:usize=db.query_row("SELECT count(*) FROM artifact_refs f JOIN attempts a USING(attempt_id) WHERE a.batch_id=? AND f.name='stderr' AND f.sha256=? AND f.length=?",
@@ -89,39 +121,44 @@ fn sample(f: &Fixture, repo: &Path, env: &str) -> Value {
     assert_eq!(std::fs::read(out).unwrap(), body);
     latencies.sort_unstable();
     let rank = |percent: usize| latencies[(percent * latencies.len()).div_ceil(100) - 1];
-    json!({"batch":batch,"batch_ns":end-received.nanos,"p50_ns":rank(50),"p95_ns":rank(95),"p99_ns":rank(99),"grant_ns":latencies,"receipts":ids,"artifact":hash})
+    let middle = latencies.len() / 2;
+    let median = (latencies[(latencies.len() - 1) / 2] as f64 + latencies[middle] as f64) / 2.0;
+    json!({"runners":hosts,"load_before":load_before,"load_after":std::fs::read_to_string("/proc/loadavg").unwrap(),"batch":batch,"received":received,"last_required_ack_ns":end,"events":events,"batch_ns":end-received.nanos,"p50_ns":median,"p95_ns":rank(95),"p99_ns":rank(99),"grant_ns":latencies,"receipts":ids,"artifact":hash})
 }
 #[test]
 fn short_cli_batch_binds_all_receipts_and_keeps_large_bytes_on_the_data_channel() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path();
     std::fs::write(repo.join("pytest.ini"), "[pytest]\naddopts=-s\n").unwrap();
-    for index in 0..12 {
+    let full = std::env::var_os("SHARDPACER_BENCH_V1").is_some();
+    for index in 0..if full { 60 } else { 12 } {
         let write = if index == 0 {
             "import os; os.write(2,b'B'*(1024*1024))"
         } else {
             "pass"
         };
-        std::fs::write(
-            repo.join(format!("test_{index:02}.py")),
-            format!("def test_a(): {write}\ndef test_b(): pass\n"),
-        )
-        .unwrap();
+        let mut source = format!("def test_a(): {write}\ndef test_b(): pass\n");
+        if full {
+            for number in 2..25 {
+                source.push_str(&format!("def test_case_{number:02}(): pass\n"));
+            }
+        }
+        std::fs::write(repo.join(format!("test_{index:02}.py")), source).unwrap();
     }
     let env = python();
     let Some(ref_path) = std::env::var_os("SHARDPACER_BENCH_REFERENCE") else {
         let program =
             std::env::var("SHARDPACER_MEASURE_BINARY").unwrap_or_else(|_| binary().into());
-        let f = Fixture::with_binary(2, &program);
-        f.add();
-        sample(&f, repo, &env);
+        let group = cluster(&program, full);
+        let result = sample(&group, repo, &env);
+        if let Some(output) = std::env::var_os("SHARDPACER_BENCH_REPORT") {
+            std::fs::write(output, serde_json::to_vec_pretty(&result).unwrap()).unwrap();
+        }
         return;
     };
     let candidate = std::env::var("SHARDPACER_BENCH_CANDIDATE").unwrap_or_else(|_| binary().into());
-    let reference = Fixture::with_binary(2, ref_path.to_str().unwrap());
-    reference.add();
-    let variant = Fixture::with_binary(2, &candidate);
-    variant.add();
+    let reference = cluster(ref_path.to_str().unwrap(), full);
+    let variant = cluster(&candidate, full);
     let output = std::env::var_os("SHARDPACER_BENCH_REPORT").unwrap();
     let mut measures = Vec::new();
     sample(&reference, repo, &env);

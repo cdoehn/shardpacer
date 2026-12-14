@@ -158,3 +158,106 @@ fn ungrouped_tests_that_write_files_receive_separate_workspaces() {
         2,
     );
 }
+
+#[test]
+fn shared_fixture_and_required_bytes_match_the_direct_pytest_reference() {
+    use std::process::Command;
+
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("reference");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("pytest.ini"), "[pytest]\naddopts=-s -q\n").unwrap();
+    fs::write(
+        repo.join("test_pair.py"),
+        r#"import os, pytest
+
+@pytest.fixture(scope="module")
+def sequence():
+    values = []
+    yield values
+    assert values == ["first", "second"]
+
+def test_first(sequence):
+    assert not sequence
+    sequence.append("first")
+    os.write(2, b"first\x00\xfe")
+
+def test_second(sequence):
+    assert sequence == ["first"]
+    sequence.append("second")
+    os.write(2, b"second\x00\xff")
+"#,
+    )
+    .unwrap();
+    let python = super::planning::python();
+    let direct = Command::new(&python)
+        .current_dir(&repo)
+        .args([
+            "-B",
+            "-m",
+            "pytest",
+            "-p",
+            "no:cacheprovider",
+            "test_pair.py",
+        ])
+        .output()
+        .unwrap();
+    assert!(direct.status.success(), "{direct:?}");
+    let expected: [&[u8]; 2] = [b"first\x00\xfe", b"second\x00\xff"];
+    assert_eq!(direct.stderr, expected.concat());
+    assert_eq!(fs::read_dir(&repo).unwrap().count(), 2);
+    let id = checked(
+        command(&f, &repo, &python, &["batch", "submit"])
+            .args([
+                "--all",
+                "--group",
+                "test_pair.py::test_first",
+                "test_pair.py::test_second",
+            ])
+            .output()
+            .unwrap(),
+    );
+    let id = id.trim();
+    checked(
+        Command::new(super::binary())
+            .arg("--server")
+            .arg(&f.socket)
+            .args(["batch", "wait", id])
+            .output()
+            .unwrap(),
+    );
+    await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+    let db = database(&f);
+    let mut trace = Vec::new();
+    for (selector, raw) in ["test_pair.py::test_first", "test_pair.py::test_second"]
+        .into_iter()
+        .zip(expected)
+    {
+        let (attempt, hash, result): (String, String, String) = db
+            .query_row(
+                "SELECT a.attempt_id,x.sha256,json_extract(r.delivery,'$.outcome')
+             FROM attempts a JOIN artifact_refs x USING(attempt_id) JOIN results r USING(attempt_id)
+             JOIN winners w USING(attempt_id)
+             WHERE a.batch_id=? AND json_extract(a.start,'$.selector')=? AND x.name='stderr'",
+                [id, selector],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(hash, digest(raw));
+        assert_eq!(
+            fs::read(f.root.join("controller/objects").join(&hash)).unwrap(),
+            raw
+        );
+        assert_eq!(result, "passed");
+        trace.push(
+            serde_json::json!({"selector":selector,"attempt":attempt,"outcome":result,
+              "stderr_sha256":hash,"stderr_bytes":raw.len()}),
+        );
+    }
+    println!(
+        "fixture_check {}",
+        serde_json::json!({"batch":id,
+        "direct_stderr_sha256":digest(&direct.stderr),"shared_sequence":["first","second"],"tests":trace})
+    );
+}

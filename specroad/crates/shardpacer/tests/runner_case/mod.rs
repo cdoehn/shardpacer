@@ -30,7 +30,28 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub fn binary() -> &'static str {
-    env!("CARGO_BIN_EXE_shardpacer")
+    // A standalone cdylib has no Rust test harness. Build it once for a cold
+    // cargo test, or exercise the already packaged pair from the release.
+    static PROGRAM: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        if let Ok(path) = std::env::var("SHARDPACER_TEST_BINARY") {
+            assert!(Path::new(&path).is_absolute());
+            return path;
+        }
+        let program = env!("CARGO_BIN_EXE_shardpacer");
+        let mut build = Command::new(env!("CARGO"));
+        build.current_dir(env!("CARGO_MANIFEST_DIR")).args([
+            "build",
+            "--locked",
+            "-p",
+            "shardpacer-pytest-hook",
+        ]);
+        if Path::new(program).parent().unwrap().ends_with("release") {
+            build.arg("--release");
+        }
+        assert!(build.status().unwrap().success());
+        program.into()
+    });
+    &PROGRAM
 }
 fn generate_key(file: &Path) {
     assert!(

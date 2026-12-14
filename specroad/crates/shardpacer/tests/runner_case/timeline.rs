@@ -118,6 +118,15 @@ def test_long():
         )
         .unwrap();
     let received: shardpacer::clock::Stamp = serde_json::from_str(&raw).unwrap();
+    await_value(
+        &controller,
+        "SELECT count(DISTINCT b.occupancy) FROM runner_bookings b
+           JOIN attempts a ON a.attempt_id=b.attempt JOIN results r USING(attempt_id)
+           JOIN profile_events e ON e.batch=a.batch_id AND e.host=b.host AND e.worker=b.slot
+           WHERE e.phase='scheduler_slot_returned' AND e.domain=json_extract(r.durable,'$.domain')
+           AND e.ended>=json_extract(r.durable,'$.nanos') AND b.active=0",
+        2,
+    );
     let mut q=db.prepare("SELECT a.start,r.delivery,r.durable FROM attempts a JOIN results r USING(attempt_id) WHERE a.batch_id=? ORDER BY r.durable").unwrap();
     let mut rows = Vec::new();
     let mut hosts = BTreeSet::new();
@@ -141,6 +150,21 @@ def test_long():
         let durable: shardpacer::clock::Stamp = serde_json::from_str(&t).unwrap();
         assert_eq!(received.domain, durable.domain);
         last = last.max(durable.nanos);
+        let (occupancy, returned): (String, u64) = db
+            .query_row(
+                "SELECT b.occupancy, min(e.ended) FROM runner_bookings b
+             JOIN profile_events e ON e.host=b.host AND e.worker=b.slot
+             WHERE b.attempt=? AND e.phase='scheduler_slot_returned'
+             AND e.batch=? AND e.domain=? AND e.ended>=?",
+                rusqlite::params![
+                    g.key.attempt_id.as_str(),
+                    batch,
+                    received.domain,
+                    durable.nanos
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
         let slices = f.adapter_report.as_ref().unwrap()["profile_slices"]
             .as_array()
             .unwrap();
@@ -178,7 +202,7 @@ def test_long():
         workers.insert(g.worker_id.clone());
         outcomes.insert(format!("{:?}", f.outcome));
         windows.push((phase.start.nanos, phase.end.nanos));
-        rows.push(serde_json::json!({"host":g.host_id,"worker":g.worker_id,"batch":g.key.batch_id,"snapshot":g.snapshot_id,"attempt":g.key.attempt_id,"test":g.key.test_id,"block":g.block_id,"outcome":f.outcome,"call":phase,"runtime_ns":measured,"durable_ns":durable.nanos}));
+        rows.push(serde_json::json!({"host":g.host_id,"worker":g.worker_id,"batch":g.key.batch_id,"snapshot":g.snapshot_id,"attempt":g.key.attempt_id,"test":g.key.test_id,"block":g.block_id,"outcome":f.outcome,"call":phase,"runtime_ns":measured,"durable_ns":durable.nanos,"occupancy":occupancy,"slot_returned_ns":returned}));
     }
     assert_eq!((hosts.len(), workers.len(), outcomes.len()), (2, 1, 2));
     assert_eq!(windows.len(), 2);
@@ -193,7 +217,7 @@ def test_long():
     assert_eq!(stamps.last(), Some(&last));
     println!(
         "overlap_check {}",
-        serde_json::json!({"batch_ns":last-received.nanos,"received_ns":received.nanos,"server_domain":received.domain,"attempts":rows})
+        serde_json::json!({"last_required_ack_ns":last,"batch_ns":last-received.nanos,"received_ns":received.nanos,"server_domain":received.domain,"attempts":rows})
     );
 }
 

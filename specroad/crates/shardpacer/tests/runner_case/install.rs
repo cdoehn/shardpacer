@@ -24,11 +24,15 @@ fn installed_shardpacer_tests_an_unmodified_repo_without_specroad() {
         fs::create_dir_all(prefix.join(dir)).unwrap();
     }
     fs::copy(binary(), prefix.join("bin/shardpacer")).unwrap();
-    fs::copy(
-        shardpacer::pytest::plugin_path().unwrap(),
-        prefix.join("lib/shardpacer/_shardpacer_pytest.so"),
-    )
-    .unwrap();
+    let hook = if std::env::var_os("SHARDPACER_TEST_BINARY").is_some() {
+        Path::new(binary())
+            .parent()
+            .unwrap()
+            .join("../lib/shardpacer/_shardpacer_pytest.so")
+    } else {
+        shardpacer::pytest::plugin_path().unwrap()
+    };
+    fs::copy(hook, prefix.join("lib/shardpacer/_shardpacer_pytest.so")).unwrap();
 
     // Trace the installed controller, its SSH runner and the real pytest invocation.
     let probe = scratch.path().join("probe");

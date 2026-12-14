@@ -98,6 +98,27 @@ class Loop:
             if state["aktiv"] and state.get("lauf") == token:
                 self.publish(state, "Angehalten", reason, aktiv=False)
 
+    def release_v1(self, folder, token):
+        series = read(folder / "serie.json")
+        steps = series.get("steps", [])
+        if not any(step["step"].split("-")[0] == "15.C" for step in steps):
+            return False
+        if steps[-1]["step"].split("-")[0] != "15.C" or "release" not in steps[-1].get("strict_reasons", []):
+            raise RuntimeError("15.C muss die Serie mit dem Prüfgrund release abschließen.")
+        with self.lock():
+            state = self.state()
+            if not state["aktiv"] or state.get("lauf") != token or state["phase"] != "Prüfung":
+                return False
+            self.publish(state, "Prüfung", "15.C bestätigt. Prüfe das private Linux-Release v1.0.0.")
+        interpreter = Path(shutil.which("specroad")).resolve().with_name("python3")
+        script = self.repo / "specroad/auslieferung/uebergabe.py"
+        with (folder / "release.log").open("ab") as log:
+            result = subprocess.run([str(interpreter), "-E", "-B", str(script), str(folder), token],
+                                    cwd=self.repo, stdout=log, stderr=subprocess.STDOUT, check=False)
+        if result.returncode or not (folder / "release/veroeffentlicht.json").is_file():
+            raise RuntimeError(f"V1-Veröffentlichung unbestätigt. Siehe {folder / 'release.log'}.")
+        return True
+
     def after_worker(self, folder, token, returncode):
         ended = time.time()
         deadline = time.monotonic() + WAIT_SECONDS
@@ -109,12 +130,18 @@ class Loop:
         repair = returncode > 0 and outcome["ausgang"] == "korrigieren"
         if not (success or repair):
             raise RuntimeError(outcome.get("grund", "Der Worker lieferte keinen gültigen Serienabschluss."))
+        released = success and self.release_v1(folder, token)
+        if released:
+            ended = time.time()
+            deadline = time.monotonic() + WAIT_SECONDS
         due = datetime.fromtimestamp(ended + WAIT_SECONDS).astimezone().isoformat(timespec="seconds")
         with self.lock():
             state = self.state()
             if not state["aktiv"] or state.get("lauf") != token or state["phase"] != "Prüfung":
                 return
             message = "Serie auf dev bestätigt." if success else "Pflichtprüfung fehlgeschlagen. " + outcome["grund"]
+            if released:
+                message = "v1.0.0 veröffentlicht und überprüft. Weiter mit 16.W."
             self.publish(state, "Wartezeit", message, faellig=due)
         time.sleep(max(0, deadline - time.monotonic()))
         self.resume(folder, token)

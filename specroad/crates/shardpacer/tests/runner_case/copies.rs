@@ -761,3 +761,79 @@ fn attempt_history_reads_existing_and_pregrant_rows_without_inventing_a_start() 
     assert!(!unknown.status.success());
     assert!(String::from_utf8_lossy(&unknown.stdout).contains("batch"));
 }
+
+#[test]
+fn later_learning_ack_and_slot_return_keep_the_completed_batch_endpoint() {
+    let f = Fixture::new(1);
+    let peer = Fixture::new(1);
+    f.add();
+    attach(&f, &peer, "second");
+    cli(&f, &["config", "set", "profiling_enabled", "1"]);
+    let gate = TcpListener::bind("127.0.0.1:0").unwrap();
+    gate.set_nonblocking(true).unwrap();
+    let first = gated_repo(&f, &gate, "focus", &[("one", b'A')]);
+    let second = gated_repo(&f, &gate, "next", &[("two", b'B')]);
+    let focus = submit_all(&f, &first, "8", &[]);
+    let mut leading = step(&gate, b'A');
+    let next = submit_all(&f, &second, "1", &[]);
+    let mut learning = step(&gate, b'B');
+    leading.write_all(b"G").unwrap();
+    cli(&f, &["batch", "wait", &focus]);
+    let db = database(&f);
+    let endpoint = || {
+        db.query_row(
+            "SELECT b.received, r.durable, a.attempt_id
+        FROM batches b JOIN attempts a USING(batch_id) JOIN results r USING(attempt_id)
+        JOIN winners w USING(attempt_id) WHERE b.batch_id=?",
+            [&focus],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    let counted = endpoint();
+    learning.write_all(b"G").unwrap();
+    cli(&f, &["batch", "wait", &next]);
+    await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+    await_value(
+        &f,
+        "SELECT count(*) FROM profile_events e JOIN attempts a ON a.batch_id=e.batch
+        JOIN results r USING(attempt_id) JOIN runner_bookings b ON b.attempt=a.attempt_id
+        WHERE e.phase='scheduler_slot_returned' AND e.host=b.host AND e.worker=b.slot
+        AND e.ended>=json_extract(r.durable,'$.nanos')",
+        2,
+    );
+    let purpose: String = db
+        .query_row(
+            "SELECT json_extract(start,'$.purpose') FROM attempts WHERE batch_id=?",
+            [&next],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(purpose, "learning");
+    let (attempt,occupancy,stamp,returned):(String,String,String,u64) = db.query_row(
+        "SELECT a.attempt_id,b.occupancy,r.durable,min(e.ended)
+         FROM attempts a JOIN results r USING(attempt_id) JOIN runner_bookings b ON b.attempt=a.attempt_id
+         JOIN profile_events e ON e.batch=a.batch_id AND e.host=b.host AND e.worker=b.slot
+         WHERE a.batch_id=? AND json_extract(a.start,'$.purpose')='learning'
+         AND e.phase='scheduler_slot_returned' AND e.domain=json_extract(r.durable,'$.domain')
+         AND e.ended>=json_extract(r.durable,'$.nanos')",[&next],
+         |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).unwrap();
+    assert_eq!(counted, endpoint());
+    let parse = |s: &str| serde_json::from_str::<shardpacer::clock::Stamp>(s).unwrap();
+    let (start, end, late) = (parse(&counted.0), parse(&counted.1), parse(&stamp));
+    assert_eq!(start.domain, end.domain);
+    assert_eq!(start.domain, late.domain);
+    assert!(start.nanos < end.nanos && end.nanos < late.nanos && late.nanos <= returned);
+    println!(
+        "late_learning {}",
+        serde_json::json!({"batch":focus,"received":start,"last_required":end,
+        "attempt":counted.2,"learning_batch":next,"learning_attempt":attempt,"learning_ack":late,
+        "occupancy":occupancy,"slot_return_ns":returned})
+    );
+}
