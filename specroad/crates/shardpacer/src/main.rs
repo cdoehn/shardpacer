@@ -22,7 +22,15 @@ struct Cli {
 #[derive(Subcommand)]
 enum Action {
     /// Show batch progress, predicted completion, focus and occupied slots.
-    Status,
+    Status {
+        /// Include one page of tests and their measurements for this batch.
+        #[arg(long)]
+        batch: Option<String>,
+        #[arg(long, default_value_t = 0, requires = "batch")]
+        offset: u64,
+        #[arg(long,default_value_t=16,value_parser=clap::value_parser!(u16).range(1..=64),requires="batch")]
+        limit: u16,
+    },
     /// Follow the running controller in an interactive terminal.
     Monitor,
     /// Inspect or change the controller's effective settings.
@@ -250,8 +258,21 @@ fn run(cli: Cli) -> Result<i32> {
     let root = state()?;
     let socket = cli.server.unwrap_or_else(|| root.join("controller.sock"));
     let reply = match cli.action {
-        Action::Status => {
-            terminal::status(&socket, cli.json)?;
+        Action::Status {
+            batch,
+            offset,
+            limit,
+        } => {
+            let query = batch
+                .map(|id| {
+                    Ok::<_, Error>(shardpacer::monitor::PageRequest {
+                        batch: id.try_into()?,
+                        offset,
+                        limit,
+                    })
+                })
+                .transpose()?;
+            terminal::status(&socket, cli.json, query.as_ref())?;
             return Ok(0);
         }
         Action::Monitor => {

@@ -112,6 +112,28 @@ def test_last(shared): pass
     let early = completion(&f, &batch);
     assert_eq!(early["wait_reason"], "shared_fixture_teardown");
     assert!(early["estimated_finish_unix_ms"].is_null() && early["remaining_ms"].is_null());
+    let observe = |complete: bool| {
+        use shardpacer::monitor::Reader;
+        let mut reader = Reader::connect(&f.socket).unwrap();
+        reader
+            .set_read_timeout(Some(std::time::Duration::from_secs(6)))
+            .unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        loop {
+            let frame = reader.receive().unwrap();
+            if let Some(b) = frame.batches.iter().find(|b| b.batch_id.as_str() == batch) {
+                if complete && !b.open && b.remaining_ms == Some(0) && b.cleanup_slots == 1 {
+                    break;
+                }
+                if !complete && b.wait_reason.as_deref() == Some("shared_fixture_teardown") {
+                    assert!(b.estimated_finish_unix_ms.is_none() && b.remaining_ms.is_none());
+                    break;
+                }
+            }
+            assert!(std::time::Instant::now() < end, "{:?}", frame.batches);
+        }
+    };
+    observe(false);
     let id:String=db.query_row("SELECT attempt_id FROM attempts WHERE json_extract(start,'$.selector') LIKE '%::test_last'",[],|r|r.get(0)).unwrap();
     let show = || match f.call(&Request::AttemptShow {
         attempt_id: id.clone().try_into().unwrap(),
@@ -139,6 +161,7 @@ def test_last(shared): pass
     let final_state = completion(&f, &batch);
     assert_eq!(final_state["remaining_ms"], 0);
     assert_eq!(final_state["occupied_after_completion"], 1);
+    observe(true);
     let original = show();
     assert!(original.pending_reason.is_none() && original.ack.is_some());
     let real = original.result.unwrap();

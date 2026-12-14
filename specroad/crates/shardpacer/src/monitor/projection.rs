@@ -2,7 +2,7 @@ use crate::Result;
 use crate::batch::Focus;
 use crate::domain::BatchId;
 use crate::flow::{Engine, planning::forecast::Forecast};
-use crate::runner::{HostStatus, transport::Runners};
+use crate::runner::transport::{RunnerView, Runners};
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -10,11 +10,16 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Status {
     pub version: u64,
+    pub instance: String,
+    pub server_pid: u32,
     pub observed_unix_ms: u64,
     pub focus: Focus,
     pub batches: Vec<BatchView>,
-    pub hosts: Vec<HostStatus>,
+    pub hosts: Vec<RunnerView>,
     pub events: Vec<FocusChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<super::DetailPage>,
+    pub transfers: crate::transfer::TransferStatus,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BatchView {
@@ -25,6 +30,7 @@ pub struct BatchView {
     pub remaining_tests: u64,
     pub running_attempts: u64,
     pub occupied_slots: u32,
+    pub cleanup_slots: u32,
     pub waiting_without_focus_ms: Option<u64>,
     pub estimated_finish_unix_ms: Option<u64>,
     pub remaining_ms: Option<u64>,
@@ -39,19 +45,55 @@ pub struct FocusChange {
     pub at_unix_ms: u64,
 }
 
+struct Observation<'a> {
+    version: u64,
+    instance: &'a str,
+    wall: u64,
+    now: crate::clock::Stamp,
+}
 impl Status {
-    pub(super) fn observe(store: &Store, engine: &Engine, version: u64) -> Result<Self> {
-        let mut connection = store.read()?;
-        let db = connection.transaction()?;
-        let focus = crate::batch::read_focus(&db)?;
+    pub(super) fn observe(
+        db: &rusqlite::Connection,
+        store: &Store,
+        engine: &Engine,
+        version: u64,
+        poll: bool,
+        instance: &str,
+    ) -> Result<Self> {
         let observed_unix_ms: u64 = db.query_row(
             "SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)",
             [],
             |r| r.get(0),
         )?;
-        let now = store.clock.now();
-        let hosts = Runners::inventory(&db, None)?;
-        let mut forecast = Forecast::observe(&db, &now)?;
+        Self::at(
+            db,
+            store,
+            engine,
+            poll,
+            Observation {
+                version,
+                instance,
+                wall: observed_unix_ms,
+                now: store.clock.now(),
+            },
+        )
+    }
+    fn at(
+        db: &rusqlite::Connection,
+        store: &Store,
+        engine: &Engine,
+        poll: bool,
+        at: Observation<'_>,
+    ) -> Result<Self> {
+        let Observation {
+            version,
+            instance,
+            wall: observed_unix_ms,
+            now,
+        } = at;
+        let focus = crate::batch::read_focus(db)?;
+        let hosts = Runners::inventory(db, None)?;
+        let mut forecast = Forecast::observe(db, &now)?;
         let mut uses = BTreeMap::new();
         let mut q=db.prepare("SELECT a.batch_id,count(DISTINCT b.attempt),count(*)-count(r.attempt_id)
             FROM runner_bookings b JOIN attempts a ON a.attempt_id=b.attempt
@@ -85,11 +127,11 @@ impl Status {
             let id: BatchId = row.get::<_, String>(0)?.try_into()?;
             let open: bool = row.get(2)?;
             let (occupied_slots, running_attempts) = uses.remove(id.as_str()).unwrap_or_default();
-            let completion = store.completion(&db, &id)?;
+            let completion = store.completion(db, &id)?;
             let mut reason = completion.wait_reason;
             let mut left = completion.remaining_ms;
             if open && reason.as_deref() == Some("execution_pending") {
-                match forecast.batch(engine, &db, &id, &hosts, completion.remaining_tests)? {
+                match forecast.batch(engine, db, &id, &hosts, completion.remaining_tests)? {
                     Ok(nanos) => {
                         left = Some(nanos.div_ceil(1_000_000));
                         reason = None;
@@ -112,6 +154,7 @@ impl Status {
                 remaining_tests: completion.remaining_tests,
                 running_attempts,
                 occupied_slots,
+                cleanup_slots: completion.occupied_after_completion,
                 waiting_without_focus_ms: row.get(4)?,
                 estimated_finish_unix_ms: finish,
                 remaining_ms: left,
@@ -132,11 +175,153 @@ impl Status {
             .collect::<rusqlite::Result<_>>()?;
         Ok(Self {
             version,
+            instance: instance.into(),
+            server_pid: std::process::id(),
             observed_unix_ms,
             focus,
             batches,
-            hosts,
+            hosts: engine.runners.observed_hosts(db, &hosts, poll)?,
             events,
+            detail: None,
+            transfers: store.transfers.status(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{clock::Clock, runner::transport::Runners};
+    use rusqlite::params;
+    use std::sync::Arc;
+
+    #[test]
+    fn replay_at_1458_predicts_each_batch_through_its_own_receipt_for_sparse_and_dense_history() {
+        let home = tempfile::tempdir().unwrap();
+        let store = Store::open(home.path()).unwrap();
+        let clock = Clock::linux().unwrap();
+        let runners = Arc::new(Runners::new(home.path(), store.clone()).unwrap());
+        let engine = Engine::new(home.path(), store.clone(), runners, clock.clone()).unwrap();
+        let stamp = clock.at(0);
+        let raw = serde_json::to_string(&stamp).unwrap();
+        // Keep all clock domains fixed so that neither test speed nor wall time can affect the oracle.
+        let wall = 14 * 3_600_000 + 58 * 60_000;
+        store.write(move |db|{
+            let tx=db.transaction()?;
+            for (id,minutes) in [("A",12),("B",4)] {
+                tx.execute("INSERT INTO batches(batch_id,source,requested,snapshot,selection,priority,received) VALUES(?,'src','[]','snap','[]',1,?)",params![id,raw])?;
+                tx.execute("INSERT INTO batch_work VALUES(?,1)",[id])?;
+                tx.execute("INSERT INTO batch_members VALUES(?,?)", [id,id])?;
+                tx.execute("INSERT INTO test_proofs VALUES(?,'{}')",[id])?;
+                tx.execute("INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready) VALUES(?1,?1,?1,'{}',?2,?2)",params![id,raw])?;
+                tx.execute("INSERT INTO runner_bookings VALUES(?1,?1,'worker-1',?1,'{}',1)",[id])?;
+                tx.execute("INSERT INTO learning_context VALUES(?1,?1,?1,'model/','env',?2)",params![id,raw])?;
+                tx.execute("INSERT INTO learning_means VALUES(?1,?1,'model/','env',?2,1)",params![id,minutes as f64*60_000_000_000.0])?;
+            }
+            Ok(tx.commit()?)
+        }).unwrap();
+        let view = || {
+            Status::at(
+                &store.read().unwrap(),
+                &store,
+                &engine,
+                false,
+                Observation {
+                    instance: "replay",
+                    version: 7,
+                    wall,
+                    now: stamp.clone(),
+                },
+            )
+            .unwrap()
+        };
+        let expected = || {
+            let frame = view();
+            for (id, minutes) in [("A", 12), ("B", 4)] {
+                let b = frame
+                    .batches
+                    .iter()
+                    .find(|b| b.batch_id.as_str() == id)
+                    .unwrap();
+                assert_eq!(
+                    (
+                        b.remaining_ms,
+                        b.estimated_finish_unix_ms,
+                        b.wait_reason.as_deref()
+                    ),
+                    (Some(minutes * 60_000), Some(wall + minutes * 60_000), None)
+                );
+                assert_eq!((b.running_attempts, b.occupied_slots), (1, 1));
+            }
+        };
+        expected();
+        store
+            .write(|db| Ok(db.execute_batch("UPDATE learning_means SET samples=90")?))
+            .unwrap();
+        expected();
+        store
+            .write(move |db| {
+                Ok(db.execute_batch(
+                    "UPDATE learning_context SET environment='other' WHERE attempt='A'",
+                )?)
+            })
+            .unwrap();
+        let unavailable = view();
+        let a = unavailable
+            .batches
+            .iter()
+            .find(|b| b.batch_id.as_str() == "A")
+            .unwrap();
+        assert_eq!(
+            (
+                a.remaining_ms,
+                a.estimated_finish_unix_ms,
+                a.wait_reason.as_deref()
+            ),
+            (None, None, Some("running_time_unknown"))
+        );
+        store
+            .write(|db| {
+                Ok(db.execute_batch(
+                    "UPDATE learning_context SET environment='env' WHERE attempt='A'",
+                )?)
+            })
+            .unwrap();
+        expected();
+        // Disk pressure blocks the queued A. B has already started and keeps its own deadline.
+        store.write(|db| {
+            let reg=serde_json::json!({"host":"A","ssh":"operator@fixture","slots":1,"min_free_bytes":10000000000_u64,"known_hosts":"known_hosts","binary":"shardpacer","state":null});
+            db.execute("INSERT INTO runner_hosts(host,registration,pins,mode,reason) VALUES('A',?,'','disk_reserve','disk_reserve')",[reg.to_string()])?;
+            db.execute("INSERT INTO prepared_batches VALUES('A','{}')",[])?;
+            db.execute("UPDATE runner_bookings SET active=0 WHERE attempt='A'",[])?;
+            Ok(())
+        }).unwrap();
+        let unavailable = view();
+        let a = unavailable
+            .batches
+            .iter()
+            .find(|b| b.batch_id.as_str() == "A")
+            .unwrap();
+        assert_eq!(
+            (
+                a.remaining_ms,
+                a.estimated_finish_unix_ms,
+                a.wait_reason.as_deref()
+            ),
+            (None, None, Some("disk_reserve"))
+        );
+        assert_eq!(unavailable.hosts[0].min_free_disk_bytes, 10_000_000_000);
+        assert_ne!(unavailable.hosts[0].packet_limit_bytes, 10_000_000_000);
+        assert_eq!(
+            unavailable
+                .batches
+                .iter()
+                .find(|b| b.batch_id.as_str() == "B")
+                .unwrap()
+                .remaining_ms,
+            Some(240_000)
+        );
+        store.write(|db|Ok(db.execute_batch("UPDATE runner_hosts SET mode='ready',reason=NULL; UPDATE runner_bookings SET active=1 WHERE attempt='A'")?)).unwrap();
+        expected();
     }
 }

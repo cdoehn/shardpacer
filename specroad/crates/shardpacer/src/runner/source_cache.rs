@@ -30,6 +30,21 @@ struct FileStamp {
     changed: (i64, i64),
 }
 
+impl Binding {
+    fn warm_bytes(&self) -> SourceBytes {
+        SourceBytes {
+            transferred: 0,
+            reused: self.distinct_bytes.expect("validated binding"),
+            hits: self
+                .members
+                .values()
+                .filter_map(|(_, hash)| hash.as_ref())
+                .collect::<BTreeSet<_>>()
+                .len() as u64,
+            misses: 0,
+        }
+    }
+}
 impl FileStamp {
     fn read(path: &Path) -> Result<Self> {
         let m = fs::symlink_metadata(path)?;
@@ -377,6 +392,8 @@ fn missing_objects(
         .map(|m| (&m.digest, m.length))
         .collect();
     let transferred = sum_bytes(missing.iter().map(|a| a.length))?;
+    let misses = missing.len() as u64;
+    let hits = known.len() as u64 - misses;
     let distinct = sum_bytes(known.into_values())?;
     let space = sum_bytes(std::iter::once(transferred).chain(extra.values().copied()))?;
     if total != length {
@@ -387,6 +404,8 @@ fn missing_objects(
         missing,
         space,
         bytes: SourceBytes {
+            hits,
+            misses,
             transferred,
             reused: distinct - transferred,
         },
@@ -483,16 +502,20 @@ pub(super) fn receive_wire(
             temp.persist(&manifest).map_err(|e| e.error)?;
             File::open(dir)?.sync_all()?;
         }
-        SourceBytes {
-            transferred: 0,
-            reused: saved.distinct_bytes.expect("validated binding"),
-        }
+        saved.warm_bytes()
     } else {
         materialize(root, id, &dst, metadata_length, length, wire, out)?
     };
-    db.execute("INSERT INTO source_cache_bytes(id,transferred,reused) VALUES(1,?,?)
+    let tx = db.unchecked_transaction()?;
+    tx.execute("INSERT INTO source_cache_bytes(id,transferred,reused) VALUES(1,?,?)
         ON CONFLICT(id) DO UPDATE SET transferred=transferred+excluded.transferred,reused=reused+excluded.reused",
         rusqlite::params![bytes.transferred,bytes.reused])?;
+    tx.execute(
+        "INSERT INTO source_cache_counts(id,hits,misses) VALUES(1,?,?)
+        ON CONFLICT(id) DO UPDATE SET hits=hits+excluded.hits,misses=misses+excluded.misses",
+        rusqlite::params![bytes.hits, bytes.misses],
+    )?;
+    tx.commit()?;
     protocol::write(
         out,
         &AgentReply::Source {
@@ -532,10 +555,7 @@ fn materialize(
     let cache = root.join("code-cache");
     let _lock = publication_lock(&cache, id)?;
     if let Some(saved) = binding(dst, id)? {
-        return Ok(SourceBytes {
-            transferred: 0,
-            reused: saved.distinct_bytes.expect("validated binding"),
-        });
+        return Ok(saved.warm_bytes());
     }
     protocol::write(out, &AgentReply::SendManifest)?;
     let mut metadata = input.take(metadata_length);

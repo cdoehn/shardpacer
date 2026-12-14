@@ -69,7 +69,7 @@ fn reservation(agent: &mut Channel) -> Option<shardpacer::runner::prefetch::Rese
 }
 #[test]
 fn live_budget_interrupts_stalled_payload_and_disable_drops_only_unclaimed_buffers() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(std::env::var_os("HOME").unwrap()).unwrap();
     let mut admin = Channel::open(root.path());
     let mut sender = Channel::open(root.path());
     let selection = br#"["opaque|selection"]"#;
@@ -111,6 +111,21 @@ fn live_budget_interrupts_stalled_payload_and_disable_drops_only_unclaimed_buffe
     sender.1.write_all(&bytes[..4096]).unwrap();
     sender.1.flush().unwrap();
     let pending = reservation(&mut admin).unwrap();
+    let mut observer = Channel::open(root.path());
+    let observe = |channel: &mut Channel| match channel.call(&Operation::Resources) {
+        AgentReply::Resources(v) => v,
+        reply => panic!("resource view {reply:?}"),
+    };
+    let initial = observe(&mut observer);
+    assert_eq!(initial.prefetch.as_ref(), Some(&pending));
+    assert_eq!(
+        (
+            initial.code_cache.bytes,
+            initial.bytecode.bytes,
+            initial.workspace_bytes
+        ),
+        (0, 0, 0)
+    );
     assert!(!pending.buffered);
     assert_eq!(pending.bytes, offer.selection_bytes + object.length);
     let mut other = Channel::open(root.path());
@@ -120,6 +135,7 @@ fn live_budget_interrupts_stalled_payload_and_disable_drops_only_unclaimed_buffe
     ));
     limits(&mut admin, policy(2, 8 * 1024 * 1024, true));
     assert!(reservation(&mut admin).is_none());
+    assert!(observe(&mut observer).prefetch.is_none());
     assert!(!root.path().join("code-cache").exists());
     drop(sender);
     let mut small = Channel::open(root.path());

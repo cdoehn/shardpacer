@@ -1,7 +1,9 @@
 //! A read-only local status stream. The controller publishes one immutable frame
 //! for all readers. A client requests the next version after consuming its frame.
+mod details;
 mod projection;
 use crate::{Error, Result, flow::Engine, store::Store};
+pub use details::{DetailPage, PageRequest, TestDetail};
 pub use projection::{BatchView, FocusChange, Status};
 use std::collections::BTreeMap;
 use std::fs;
@@ -50,12 +52,22 @@ fn socket_call<T>(path: &Path, op: impl FnOnce(&Path) -> Result<T>) -> Result<T>
 }
 struct Frame {
     version: u64,
-    bytes: Vec<u8>,
+    bytes: Arc<[u8]>,
+    snapshot: Mutex<rusqlite::Connection>,
+    status: Status,
     ticking: bool,
 }
 impl Frame {
-    fn build(store: &Store, engine: &Engine, version: u64) -> Result<Self> {
-        let status = Status::observe(store, engine, version)?;
+    fn build(
+        store: &Store,
+        engine: &Engine,
+        version: u64,
+        poll: bool,
+        instance: &str,
+    ) -> Result<Self> {
+        let snapshot = store.read()?;
+        snapshot.execute_batch("BEGIN DEFERRED")?;
+        let status = Status::observe(&snapshot, store, engine, version, poll, instance)?;
         let ticking = status.batches.iter().any(|b| {
             b.open
                 && (b.wait_reason.as_deref() == Some("required_artifacts")
@@ -67,19 +79,44 @@ impl Frame {
         bytes.push(b'\n');
         Ok(Self {
             version,
-            bytes,
+            bytes: bytes.into(),
+            snapshot: Mutex::new(snapshot),
+            status,
             ticking,
         })
     }
+    fn render(&self, selection: Option<&PageRequest>) -> Result<Arc<[u8]>> {
+        let Some(request) = selection else {
+            return Ok(self.bytes.clone());
+        };
+        let detail = details::page(&self.snapshot.lock().unwrap(), request)?;
+        #[derive(serde::Serialize)]
+        struct Visible<'a> {
+            #[serde(flatten)]
+            status: &'a Status,
+            detail: DetailPage,
+        }
+        let mut bytes = serde_json::to_vec(&Visible {
+            status: &self.status,
+            detail,
+        })?;
+        bytes.push(b'\n');
+        Ok(bytes.into())
+    }
 }
 struct Shared {
+    instance: String,
     latest: Mutex<Option<Arc<Frame>>>,
     changed: Condvar,
     clients: Mutex<BTreeMap<u64, UnixStream>>,
+    interest: Mutex<Option<Instant>>,
+    dirty: mpsc::SyncSender<()>,
 }
 impl Shared {
-    fn send(&self, mut stream: UnixStream) -> Result<()> {
+    fn send(&self, stream: UnixStream) -> Result<()> {
+        let mut stream = BufReader::new(stream);
         let mut seen = 0;
+        let mut selection = None;
         loop {
             let frame = {
                 let latest = self
@@ -88,17 +125,30 @@ impl Shared {
                         v.as_ref().is_some_and(|f| f.version == seen)
                     })
                     .unwrap();
-                let Some(frame) = latest.as_ref() else {
+                let Some(f) = latest.as_ref() else {
                     return Ok(());
                 };
-                frame.clone()
+                f.clone()
             };
-            stream.write_all(&frame.bytes)?;
             seen = frame.version;
+            let bytes = frame.render(selection.as_ref())?;
+            // A stalled kernel write can retain one wire frame, never a WAL read transaction.
             drop(frame);
-            let mut next = [0];
-            if stream.read(&mut next)? == 0 || next != [1] {
-                return Ok(());
+            stream.get_mut().write_all(&bytes)?;
+            drop(bytes);
+            match stream.fill_buf()?.first().copied() {
+                Some(1) => stream.consume(1),
+                Some(2) => {
+                    stream.consume(1);
+                    let mut line = Vec::new();
+                    (&mut stream).take(4097).read_until(b'\n', &mut line)?;
+                    if line.len() > 4096 || line.last() != Some(&b'\n') {
+                        return Ok(());
+                    }
+                    selection = serde_json::from_slice::<Option<PageRequest>>(&line)?;
+                    seen = 0;
+                }
+                _ => return Ok(()),
             }
         }
     }
@@ -116,6 +166,8 @@ impl Shared {
                     continue;
                 };
                 clients.insert(id as u64, close);
+                *self.interest.lock().unwrap() = Some(Instant::now() + INTERVAL * 3);
+                let _ = self.dirty.try_send(());
                 scope.spawn(move || {
                     let _ = self.send(stream);
                     self.clients.lock().unwrap().remove(&(id as u64));
@@ -123,16 +175,25 @@ impl Shared {
             }
         });
     }
+    fn watching(&self) -> bool {
+        !self.clients.lock().unwrap().is_empty()
+            || self
+                .interest
+                .lock()
+                .unwrap()
+                .is_some_and(|until| Instant::now() < until)
+    }
     fn publish(&self, store: Store, engine: Arc<Engine>, dirty: mpsc::Receiver<()>) {
         let mut last = Instant::now();
         let mut version = 1;
         loop {
-            let ticking = self
-                .latest
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|f| f.ticking);
+            let ticking = self.watching()
+                || self
+                    .latest
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|f| f.ticking);
             let next = last + INTERVAL;
             if ticking {
                 if dirty.recv_timeout(next.saturating_duration_since(Instant::now()))
@@ -158,7 +219,13 @@ impl Shared {
                 return;
             }
             last = Instant::now();
-            match Frame::build(&store, &engine, version + 1) {
+            match Frame::build(
+                &store,
+                &engine,
+                version + 1,
+                self.watching(),
+                &self.instance,
+            ) {
                 Ok(frame) => {
                     let mut current = self.latest.lock().unwrap();
                     if current.is_none() {
@@ -186,13 +253,23 @@ impl Server {
             .status_changed
             .set(dirty.clone())
             .map_err(|_| Error::Conflict("status publisher already running".into()))?;
-        let initial = Frame::build(&store, &engine, 1)?;
+        let started = store.clock.now();
+        let instance = format!(
+            "{}-{}-{}",
+            started.domain,
+            std::process::id(),
+            started.nanos
+        );
+        let initial = Frame::build(&store, &engine, 1, false, &instance)?;
         let path = socket_path(control);
         let listener = socket_call(&path, crate::service::bind)?;
         let shared = Arc::new(Shared {
+            instance,
             latest: Mutex::new(Some(Arc::new(initial))),
             changed: Condvar::new(),
             clients: Mutex::new(BTreeMap::new()),
+            interest: Mutex::new(None),
+            dirty: dirty.clone(),
         });
         let mut server = Self {
             shared: shared.clone(),
@@ -250,6 +327,18 @@ impl Reader {
         if !self.first {
             self.stream.get_mut().write_all(&[1])?;
         }
+        self.read_frame()
+    }
+    pub fn page(&mut self, query: Option<&PageRequest>) -> Result<Status> {
+        if self.first {
+            self.receive()?;
+        }
+        self.stream.get_mut().write_all(&[2])?;
+        serde_json::to_writer(self.stream.get_mut(), &query)?;
+        self.stream.get_mut().write_all(b"\n")?;
+        self.read_frame()
+    }
+    fn read_frame(&mut self) -> Result<Status> {
         self.first = false;
         let mut raw = Vec::new();
         if self.stream.read_until(b'\n', &mut raw)? == 0 {

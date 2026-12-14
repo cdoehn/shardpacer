@@ -31,6 +31,7 @@ pub(super) struct Agenda {
     batch: BatchId,
     generation: u64,
     topology: Vec<(HostId, u32, bool)>,
+    previews: BTreeMap<HostId, crate::runner::prefetch::Binding>,
     slots: Vec<(Slot, Option<String>)>,
     entries: Vec<Entry>,
     remaining: BTreeMap<i64, usize>,
@@ -134,6 +135,21 @@ pub(super) fn durable_cost(
         }))
 }
 
+// The verified bytes avoid the wire transfer. Reading and claiming the buffer still costs a lookup.
+fn preparation_cost(
+    delivery: Option<(
+        &crate::runner::prefetch::Binding,
+        &crate::runner::prefetch::Binding,
+    )>,
+    direct: u64,
+    lookup: u64,
+) -> u64 {
+    if delivery.is_some_and(|(ready, needed)| ready == needed) {
+        lookup
+    } else {
+        direct
+    }
+}
 fn topology(hosts: &[HostStatus]) -> Vec<(HostId, u32, bool)> {
     hosts
         .iter()
@@ -189,6 +205,17 @@ impl Agenda {
             AND (t.available_ms IS NULL OR t.available_ms<=unixepoch('subsec')*1000)
             AND NOT EXISTS(SELECT 1 FROM learning_replacements x JOIN runner_parts p ON p.attempt=x.attempt WHERE p.leader=t.previous_leader)
             ORDER BY u.unit_no")?;
+        let previews = engine.runners.ready_previews();
+        let repository = if previews.is_empty() {
+            None
+        } else {
+            Some(db.query_row(
+                "SELECT source FROM batches WHERE batch_id=?",
+                [batch.as_str()],
+                |r| r.get::<_, String>(0),
+            )?)
+        };
+        let limits = engine.store.transfers.block_limits();
         let mut members = Vec::new();
         let mut unique = BTreeSet::new();
         for row in query.query_map([batch.as_str()], |r| {
@@ -213,7 +240,29 @@ impl Agenda {
                 .map(|i| prefix.id(&i.logical_path, &i.identity_parameters(&program.occurrence)))
                 .collect::<Result<Vec<_>>>()?;
             unique.extend(ids.iter().map(|id| id.as_str().to_owned()));
-            members.push((unit, ids, module, retry));
+            let mut expected_previews = BTreeMap::new();
+            for (host, offer) in &previews {
+                if offer.batch != *batch
+                    || offer.block.as_str() != format!("block-{}-{unit}", batch.as_str())
+                {
+                    continue;
+                }
+                let (needed, _) = crate::runner::transport::preview_binding(
+                    host,
+                    (batch, unit),
+                    program,
+                    repository
+                        .as_deref()
+                        .expect("ready preview has batch source"),
+                    generation,
+                    limits,
+                    &items,
+                )?;
+                if limits.prefetch {
+                    expected_previews.insert(host.clone(), needed);
+                }
+            }
+            members.push((unit, ids, module, retry, expected_previews));
         }
         let all = serde_json::to_string(&unique)?;
         let topology = topology(hosts);
@@ -255,7 +304,7 @@ impl Agenda {
             {
                 workers.insert(w);
             }
-            let (warm, setup) =
+            let (warm, setup, lookup) =
                 engine
                     .runners
                     .source_hint(host, &program.snapshot, source.distinct_bytes);
@@ -282,7 +331,7 @@ impl Agenda {
                     warm,
                 });
 
-                preparation.push(setup);
+                preparation.push((setup, lookup));
                 slots.push((slot, profile));
             }
         }
@@ -291,11 +340,11 @@ impl Agenda {
         let mut rows_by_test = BTreeMap::<_, Vec<_>>::new();
         let mut entries = Vec::with_capacity(members.len());
         let mut rows = Vec::with_capacity(members.len());
-        for (unit, ids, module, retry) in members {
+        for (unit, ids, module, retry, expected_previews) in members {
             let costs: Vec<_> = slots
                 .iter()
                 .zip(&preparation)
-                .map(|((slot, profile), setup)| {
+                .map(|((slot, profile), (setup, lookup))| {
                     let h = histories.get(&(slot.0.clone(), profile.clone()?))?;
                     let mut exec = 0u64;
                     let mut overhead = 0u64;
@@ -307,7 +356,14 @@ impl Agenda {
                         exec = exec.saturating_add(m.nanos);
                         overhead = overhead.max(m.overhead.unwrap_or(0));
                     }
-                    Some(exec.saturating_add(overhead).saturating_add(*setup))
+                    Some(
+                        exec.saturating_add(overhead)
+                            .saturating_add(preparation_cost(
+                                previews.get(&slot.0).zip(expected_previews.get(&slot.0)),
+                                *setup,
+                                *lookup,
+                            )),
+                    )
                 })
                 .collect();
             let missing = retry || costs.is_empty() || costs.iter().any(Option::is_none);
@@ -340,6 +396,7 @@ impl Agenda {
             batch: batch.clone(),
             generation,
             topology,
+            previews,
             lane_index: slots
                 .iter()
                 .enumerate()
@@ -363,11 +420,13 @@ impl Agenda {
         generation: u64,
         hosts: &[HostStatus],
         first: i64,
+        runners: &crate::runner::transport::Runners,
     ) -> bool {
         &self.batch == batch
             && self.generation == generation
             && self.topology == topology(hosts)
             && self.remaining.contains_key(&first)
+            && self.previews == runners.ready_previews()
     }
 
     pub fn pick(&mut self, available: &Available, now: u64) -> Option<Pick> {
@@ -575,6 +634,53 @@ impl crate::store::Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn forecast_restores_transfer_time_for_each_crossed_or_discarded_buffer() {
+        use crate::domain::digest;
+        use crate::runner::prefetch::Binding;
+        let needed = Binding {
+            batch: "a".to_owned().try_into().unwrap(),
+            host: "h".to_owned().try_into().unwrap(),
+            block: "a-1".to_owned().try_into().unwrap(),
+            snapshot: digest(b"code").try_into().unwrap(),
+            adapter: "pytest".into(),
+            repository: "repo".into(),
+            environment: "env".into(),
+            focus_generation: 2,
+            plan_generation: 3,
+            selection_sha256: digest(b"same selected test"),
+        };
+        let projected = |offered: Option<&Binding>| {
+            let setup = super::preparation_cost(offered.map(|b| (b, &needed)), 30, 3);
+            let plan = super::greedy::Plan::build(
+                vec![super::greedy::Row {
+                    cost: vec![Some(120 + setup)],
+                    module: None,
+                }],
+                &[super::greedy::Lane {
+                    host: 0,
+                    free_at: 0,
+                    warm: false,
+                }],
+            );
+            plan.queued_costs(0).unwrap().0
+        };
+        assert_eq!(projected(Some(&needed)), 123);
+        assert_eq!(projected(None), 150);
+        for field in 0..6 {
+            let mut foreign = needed.clone();
+            match field {
+                0 => foreign.batch = "b".to_owned().try_into().unwrap(),
+                1 => foreign.host = "other".to_owned().try_into().unwrap(),
+                2 => foreign.block = "a-2".to_owned().try_into().unwrap(),
+                3 => foreign.snapshot = digest(b"changed").try_into().unwrap(),
+                4 => foreign.focus_generation += 1,
+                _ => foreign.plan_generation += 1,
+            }
+            assert_eq!(projected(Some(&foreign)), 150);
+        }
+    }
+
     #[test]
     fn cumulative_session_receipts_charge_shared_overhead_once() {
         let temp = tempfile::tempdir().unwrap();

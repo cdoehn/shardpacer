@@ -59,11 +59,13 @@ impl Forecast {
         let mut previous = String::new();
         let mut exec = Some(0_u64);
         let mut overhead = 0;
+        let mut unfinished = false;
         for (leader, slot, batch, test, start, key, won) in pending {
             if previous != leader {
                 previous = leader;
                 exec = Some(0);
                 overhead = 0;
+                unfinished = false;
             }
             // One group shares startup and delivery. Later members' deadlines
             // also contain the executed work of their predecessors.
@@ -76,7 +78,10 @@ impl Forecast {
                 0
             };
             let left = exec.map(|n| n.saturating_add(overhead).saturating_sub(elapsed));
-            f.lanes.insert(slot, left);
+            // The last durable result can precede release. With no remaining work
+            // its cleanup duration is unknown and cannot supply another batch a free lane.
+            unfinished |= !won;
+            f.lanes.insert(slot, if unfinished { left } else { None });
             if !won {
                 f.logical
                     .entry(batch)
@@ -137,7 +142,15 @@ impl Forecast {
             .collect::<Vec<_>>();
         if ready.is_empty() {
             self.gate = None;
-            return Ok(Err("no_ready_runner"));
+            return Ok(Err(
+                if hosts.iter().any(|h| {
+                    h.status == "disk_reserve" || h.reason.as_deref() == Some("disk_reserve")
+                }) {
+                    "disk_reserve"
+                } else {
+                    "no_ready_runner"
+                },
+            ));
         }
         let program: Program = serde_json::from_str(&raw)?;
         let env = crate::learning::environment(&program.fingerprint)?;
@@ -159,7 +172,8 @@ impl Forecast {
                 .or_default()
                 .insert(worker.clone());
         }
-        let agenda = match Agenda::load(engine, db, id, 0, &program, &ready, &occupied) {
+        let generation = db.query_row("SELECT generation FROM queue_focus", [], |r| r.get(0))?;
+        let agenda = match Agenda::load(engine, db, id, generation, &program, &ready, &occupied) {
             Ok(agenda) => agenda,
             Err(crate::Error::Missing(_)) => {
                 self.gate = None;

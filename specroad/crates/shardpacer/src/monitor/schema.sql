@@ -16,3 +16,4 @@ CREATE TRIGGER IF NOT EXISTS monitor_change_focus AFTER INSERT ON monitor_focus 
         WHERE batch_id=NEW.previous AND focused_since_ms IS NOT NULL;
     UPDATE monitor_clock SET focused_since_ms=NEW.at_ms WHERE batch_id=NEW.batch_id;
 END;
+CREATE INDEX IF NOT EXISTS monitor_attempt_selector ON attempts(batch_id,json_extract(start,'$.selector'));

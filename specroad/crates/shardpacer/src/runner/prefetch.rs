@@ -59,7 +59,7 @@ pub struct Offer {
     pub objects: Vec<Artifact>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reservation {
     pub binding: Binding,
     pub token: String,
@@ -287,7 +287,7 @@ fn cgroup_headroom(root: &Path, relative: &Path) -> Option<u64> {
     available
 }
 
-fn available_ram() -> Option<u64> {
+pub(super) fn available_ram() -> Option<u64> {
     let host = fs::read_to_string("/proc/meminfo").ok().and_then(|raw| {
         raw.lines().find_map(|line| {
             line.strip_prefix("MemAvailable:")?

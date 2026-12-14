@@ -3,6 +3,7 @@ mod optional;
 mod preloading;
 pub(crate) use preloading::binding as preview_binding;
 mod reservation;
+mod telemetry;
 use super::{AgentReply, HostStatus, Job, Operation, Registration};
 use crate::clock::{Clock, Stamp};
 use crate::domain::{AttemptId, HostId, Start, digest};
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+pub use telemetry::RunnerView;
 
 pub const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS runner_hosts(host TEXT PRIMARY KEY, registration TEXT NOT NULL, pins TEXT NOT NULL,
@@ -116,6 +118,7 @@ fn remote_arg(value: &str) -> String {
 }
 
 struct Channel {
+    resource_observation: bool,
     live_profile: bool,
     start_observation: bool,
     member_observation: bool,
@@ -224,6 +227,7 @@ impl Channel {
             .stderr(Stdio::inherit())
             .spawn()?;
         Ok(Self {
+            resource_observation: false,
             live_profile: false,
             start_observation: false,
             member_observation: false,
@@ -252,6 +256,7 @@ impl Channel {
         protocol::write(&mut self.input, operation)?;
         let reply = protocol::read(&mut self.output)?.ok_or(Error::Closed)?;
         if let AgentReply::Capacity {
+            resource_observation,
             block_delivery,
             live_profile,
             start_observation,
@@ -259,6 +264,7 @@ impl Channel {
             ..
         } = &reply
         {
+            self.resource_observation = *resource_observation;
             self.live_profile = *live_profile;
             self.start_observation = *start_observation;
             self.member_observation = *member_observation;
@@ -370,6 +376,7 @@ struct Preparation {
 }
 
 pub struct Runners {
+    probes: telemetry::Probes,
     optional: optional::Wake,
     store: Store,
     pins: PathBuf,
@@ -396,6 +403,7 @@ impl Runners {
             links: Mutex::default(),
             previews: Mutex::default(),
             recent_sources: Default::default(),
+            probes: Default::default(),
             optional: Default::default(),
         })
     }
@@ -480,10 +488,10 @@ impl Runners {
         host: &HostId,
         source: &crate::domain::SnapshotId,
         bytes: u64,
-    ) -> (bool, u64) {
+    ) -> (bool, u64, u64) {
         let recent = self.recent_sources.lock().unwrap();
         let Some(p) = recent.get(host) else {
-            return (false, 0);
+            return (false, 0, 0);
         };
         let warm = p.latest.as_ref() == Some(source);
         let lookup = p.lookup_ns.unwrap_or(0);
@@ -496,7 +504,7 @@ impl Runners {
                 lookup.saturating_add(u64::try_from(scaled).unwrap_or(u64::MAX))
             })
         };
-        (warm, estimate)
+        (warm, estimate, lookup)
     }
 
     pub(crate) fn reserve_source(

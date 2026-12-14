@@ -1,3 +1,4 @@
+mod details;
 use chrono::{DateTime, Local};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
@@ -12,7 +13,7 @@ use ratatui::{
 };
 use shardpacer::{
     Error, Result,
-    monitor::{BatchView, Reader, Status},
+    monitor::{BatchView, PageRequest, Reader, Status},
     protocol::{Reply, Request},
     service,
 };
@@ -28,7 +29,11 @@ fn duration(ms: u64) -> String {
     if s < 60 {
         return format!("{s} s");
     }
-    format!("{} min {:02} s", s / 60, s % 60)
+    if s.is_multiple_of(60) {
+        format!("{} Minuten", s / 60)
+    } else {
+        format!("{} min {:02} s", s / 60, s % 60)
+    }
 }
 fn local_time(ms: u64) -> String {
     i64::try_from(ms)
@@ -39,11 +44,15 @@ fn local_time(ms: u64) -> String {
 }
 fn timing(b: &BatchView) -> String {
     if !b.open {
-        return "abgeschlossen".into();
+        return if b.cleanup_slots > 0 {
+            format!("abgeschlossen · Nachlauf {} Slots", b.cleanup_slots)
+        } else {
+            "abgeschlossen".into()
+        };
     }
     if let (Some(at), Some(left)) = (b.estimated_finish_unix_ms, b.remaining_ms) {
         format!(
-            "voraussichtlich gegen {} Uhr · Rest {}",
+            "voraussichtlich gegen {} Uhr · noch {}",
             local_time(at),
             duration(left)
         )
@@ -54,6 +63,7 @@ fn timing(b: &BatchView) -> String {
                 Some("missing_comparable_history" | "running_time_unknown") =>
                     "vergleichbare Laufzeit fehlt",
                 Some("higher_priority_work") => "höher priorisierter Auftrag",
+                Some("disk_reserve") => "Mindestfreiraum unterschritten",
                 Some("no_ready_runner") => "kein startbereiter Runner",
                 Some("awaiting_snapshot") => "Snapshot wird bereitgestellt",
                 Some("awaiting_dispatch") => "Zuteilung ausstehend",
@@ -77,8 +87,13 @@ fn batch_line(b: &BatchView) -> String {
         b.occupied_slots
     )
 }
-pub(super) fn status(socket: &Path, json: bool) -> Result<()> {
-    let v = Reader::connect(socket)?.receive()?;
+pub(super) fn status(socket: &Path, json: bool, query: Option<&PageRequest>) -> Result<()> {
+    let mut reader = Reader::connect(socket)?;
+    let v = if query.is_some() {
+        reader.page(query)?
+    } else {
+        reader.receive()?
+    };
     if json {
         println!("{}", serde_json::to_string(&v)?);
     } else {
@@ -90,13 +105,12 @@ pub(super) fn status(socket: &Path, json: bool) -> Result<()> {
             println!("{} · {}", batch_line(b), timing(b));
         }
         for h in &v.hosts {
-            println!(
-                "{} · {}/{} Slots · {}",
-                h.host.as_str(),
-                h.occupied,
-                h.slots,
-                h.status
-            );
+            for line in details::host_lines(h) {
+                println!("{line}");
+            }
+        }
+        if let Some(page) = &v.detail {
+            details::plain_page(page);
         }
     }
     Ok(())
@@ -107,8 +121,20 @@ struct Screen {
     list: ListState,
     edit: Option<(String, String)>,
     message: String,
-    history: bool,
+    tab: Tab,
+    test_index: usize,
+    host_index: usize,
+    detail_scroll: u16,
 }
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Batches,
+    History,
+    Hosts,
+    Tests,
+}
+const PAGE: u16 = 16;
 impl Screen {
     fn select(&mut self, v: &Status, delta: isize) {
         let index = self
@@ -139,7 +165,49 @@ impl Screen {
             )),
             title,
         );
-        if self.history {
+        if self.tab == Tab::Tests {
+            let page = v
+                .detail
+                .as_ref()
+                .filter(|p| Some(p.batch.as_str()) == self.selected.as_deref());
+            let actual = page.and_then(|p| {
+                self.test_index
+                    .checked_sub(p.offset as usize)
+                    .and_then(|i| p.tests.get(i))
+            });
+            let mut lines = actual
+                .map(details::test_lines)
+                .unwrap_or_else(|| vec!["Testdetails werden geladen".into()]);
+            if page.is_some_and(|p| p.more_attempts) {
+                lines.push("Weitere Versuche mit batch attempts abrufbar".into());
+            }
+            let title = format!(
+                "Tests · {} / {}",
+                self.test_index + 1,
+                page.map_or(0, |p| p.total)
+            );
+            frame.render_widget(
+                Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
+                    .wrap(Wrap { trim: false })
+                    .scroll((self.detail_scroll, 0))
+                    .block(Block::bordered().title(title)),
+                area,
+            );
+        } else if self.tab == Tab::Hosts {
+            self.host_index = self.host_index.min(v.hosts.len().saturating_sub(1));
+            let lines = v
+                .hosts
+                .get(self.host_index)
+                .map(details::host_lines)
+                .unwrap_or_else(|| vec!["Kein registrierter Runner".into()]);
+            frame.render_widget(
+                Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
+                    .wrap(Wrap { trim: false })
+                    .scroll((self.detail_scroll, 0))
+                    .block(Block::bordered().title("Runner-Ressourcen")),
+                area,
+            );
+        } else if self.tab == Tab::History {
             let lines = v
                 .events
                 .iter()
@@ -202,11 +270,48 @@ impl Screen {
             format!("Priorität für {id}  {value}   Eingabe bestätigen · Esc zurück")
         } else {
             format!(
-                "↑↓ Auftrag · p Priorität · Tab Verlauf · q Ende\n{}",
+                "↑↓ Auswahl · p Priorität · Tab Ansicht · t Tests · r Runner · q Ende\n{}",
                 self.message
             )
         };
         frame.render_widget(Paragraph::new(hint), footer);
+    }
+    fn query(&self) -> Option<PageRequest> {
+        let id = self.selected.as_deref()?;
+        (self.tab == Tab::Tests).then(|| PageRequest {
+            batch: id
+                .to_owned()
+                .try_into()
+                .expect("displayed batch identifier"),
+            offset: self.test_index as u64 / u64::from(PAGE) * u64::from(PAGE),
+            limit: PAGE,
+        })
+    }
+    fn navigate(&mut self, v: &Status, by: isize) {
+        self.detail_scroll = 0;
+        match self.tab {
+            Tab::Tests => {
+                let count = self
+                    .list
+                    .selected()
+                    .and_then(|i| v.batches.get(i))
+                    .map_or(0, |b| b.total_tests as usize);
+                self.test_index = self
+                    .test_index
+                    .saturating_add_signed(by)
+                    .min(count.saturating_sub(1));
+            }
+            Tab::Hosts => {
+                self.host_index = self
+                    .host_index
+                    .saturating_add_signed(by)
+                    .min(v.hosts.len().saturating_sub(1))
+            }
+            _ => {
+                self.select(v, by);
+                self.test_index = 0;
+            }
+        }
     }
     fn key(&mut self, key: event::KeyEvent, v: &Status, socket: &Path) -> Result<bool> {
         if key.kind == KeyEventKind::Release {
@@ -249,11 +354,24 @@ impl Screen {
         } else {
             match key.code {
                 KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
-                KeyCode::Down => self.select(v, 1),
-                KeyCode::Up => self.select(v, -1),
-                KeyCode::PageDown => self.select(v, 8),
-                KeyCode::PageUp => self.select(v, -8),
-                KeyCode::Tab => self.history = !self.history,
+                KeyCode::Down => self.navigate(v, 1),
+                KeyCode::Up => self.navigate(v, -1),
+                KeyCode::PageDown => self.navigate(v, PAGE as isize),
+                KeyCode::PageUp => self.navigate(v, -(PAGE as isize)),
+                KeyCode::Tab => {
+                    self.detail_scroll = 0;
+                    self.tab = match self.tab {
+                        Tab::Batches => Tab::History,
+                        Tab::History => Tab::Hosts,
+                        Tab::Hosts => Tab::Tests,
+                        Tab::Tests => Tab::Batches,
+                    };
+                }
+                KeyCode::Char('t') => self.tab = Tab::Tests,
+                KeyCode::Char('r') => self.tab = Tab::Hosts,
+                KeyCode::Char('b') => self.tab = Tab::Batches,
+                KeyCode::Right => self.detail_scroll = self.detail_scroll.saturating_add(1),
+                KeyCode::Left => self.detail_scroll = self.detail_scroll.saturating_sub(1),
                 KeyCode::Char('p') => {
                     if let Some(b) = self
                         .list
@@ -271,6 +389,7 @@ impl Screen {
     }
 }
 enum Wake {
+    Page,
     Input(Event),
     Status,
     Closed(String),
@@ -282,7 +401,7 @@ pub(super) fn monitor(socket: &Path) -> Result<()> {
         ));
     }
     let mut reader = Reader::connect(socket)?;
-    let mut view = reader.receive()?;
+    let mut overview = reader.receive()?;
     let (wake, events) = mpsc::channel();
     let pending = Arc::new(Mutex::new(None));
     let newest = pending.clone();
@@ -310,6 +429,44 @@ pub(super) fn monitor(socket: &Path) -> Result<()> {
     execute!(io::stdout(), terminal::EnterAlternateScreen)?;
     let mut screen = DefaultTerminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))?;
     screen.hide_cursor()?;
+    let pages = Arc::new(Mutex::new(None::<PageRequest>));
+    let result = Arc::new(Mutex::new(None::<Status>));
+    let (page_tx, page_rx) = mpsc::sync_channel(1);
+    let work = pages.clone();
+    let answer = result.clone();
+    let ready = wake.clone();
+    let path = socket.to_owned();
+    std::thread::Builder::new()
+        .name("monitor-page".into())
+        .spawn(move || {
+            let mut reader = None;
+            while page_rx.recv().is_ok() {
+                let Some(query) = work.lock().unwrap().take() else {
+                    continue;
+                };
+                let fetched = (|| {
+                    if reader.is_none() {
+                        reader = Some(Reader::connect(&path)?);
+                    }
+                    reader
+                        .as_mut()
+                        .expect("connected page reader")
+                        .page(Some(&query))
+                })();
+                match fetched {
+                    Ok(v) => {
+                        let signal = answer.lock().unwrap().replace(v).is_none();
+                        if signal && ready.send(Wake::Page).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = ready.send(Wake::Closed(e.to_string()));
+                        break;
+                    }
+                }
+            }
+        })?;
     std::thread::Builder::new()
         .name("monitor-input".into())
         .spawn(move || {
@@ -328,16 +485,52 @@ pub(super) fn monitor(socket: &Path) -> Result<()> {
             }
         })?;
     let mut ui = Screen::default();
+    let mut requested = None;
+    let mut detail: Option<Status> = None;
     loop {
-        screen.draw(|f| ui.draw(f, &view))?;
+        // Keep displaying the last complete page until its replacement arrives.
+        // Mixing a fresh overview with old detail would splice different SQLite snapshots.
+        let query = ui.query();
+        let view = detail
+            .as_ref()
+            .filter(|v| {
+                query.as_ref().zip(v.detail.as_ref()).is_some_and(|(q, p)| {
+                    q.batch == p.batch
+                        && q.offset == p.offset
+                        && overview.batches.iter().any(|b| b.batch_id == p.batch)
+                })
+            })
+            .unwrap_or(&overview);
+        screen.draw(|f| ui.draw(f, view))?;
+        let needed = ui.query().map(|q| (q, overview.version));
+        if needed != requested {
+            requested = needed.clone();
+            if let Some((q, _)) = needed {
+                *pages.lock().unwrap() = Some(q);
+                let _ = page_tx.try_send(());
+            }
+        }
         match events.recv().map_err(|_| Error::Closed)? {
+            Wake::Page => {
+                if let Some(v) = result.lock().unwrap().take()
+                    && v.version >= detail.as_ref().map_or(0, |d| d.version)
+                    && let (Some(p), Some(q)) = (&v.detail, ui.query())
+                    && p.batch == q.batch
+                    && p.offset == q.offset
+                {
+                    requested = Some((q, overview.version.min(v.version)));
+                    detail = Some(v);
+                }
+            }
             Wake::Status => {
-                if let Some(v) = pending.lock().unwrap().take() {
-                    view = v;
+                if let Some(v) = pending.lock().unwrap().take()
+                    && v.version > overview.version
+                {
+                    overview = v;
                 }
             }
             Wake::Input(Event::Key(key)) => {
-                if !ui.key(key, &view, socket)? {
+                if !ui.key(key, view, socket)? {
                     break;
                 }
             }

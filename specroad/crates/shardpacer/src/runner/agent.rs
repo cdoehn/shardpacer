@@ -156,11 +156,17 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
                 &selectors,
             )?))
         }
+        Operation::Resources => {
+            return Err(Error::Invalid(
+                "resource observation expects a dedicated channel".into(),
+            ));
+        }
         Operation::Check => {
             super::discovery::reap(&db)?;
             let occupied = db.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
             let isolation = sandbox::probe(root);
             AgentReply::Capacity {
+                resource_observation: true,
                 hardware: crate::learning::hardware::fingerprint(),
                 live_profile: true,
                 start_observation: true,
@@ -178,6 +184,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             db.execute("UPDATE settings SET draining=? WHERE id=1", [draining])?;
             let occupied = db.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
             AgentReply::Capacity {
+                resource_observation: true,
                 hardware: crate::learning::hardware::fingerprint(),
                 live_profile: true,
                 start_observation: true,
@@ -952,6 +959,7 @@ pub fn serve(root: &Path) -> Result<()> {
     let mut input = BufReader::new(std::io::stdin().lock());
     let mut out = std::io::stdout().lock();
     let mut _source_pin = None;
+    let mut monitor_db = None;
     let mut manifest_at_handoff = false;
     loop {
         let op = match protocol::read(&mut input) {
@@ -960,6 +968,25 @@ pub fn serve(root: &Path) -> Result<()> {
             Err(e @ (Error::Invalid(_) | Error::Json(_))) => return failure(&mut out, &e),
             Err(e) => return Err(e),
         };
+        if matches!(op, Operation::Resources) {
+            let read = (|| -> Result<_> {
+                if monitor_db.is_none() {
+                    monitor_db = Some(Connection::open_with_flags(
+                        root.join("runner.sqlite3"),
+                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                    )?);
+                }
+                Ok(AgentReply::Resources(Box::new(super::resources::observe(
+                    root,
+                    monitor_db.as_ref().unwrap(),
+                )?)))
+            })();
+            match read {
+                Ok(report) => protocol::write(&mut out, &report)?,
+                Err(e) => failure(&mut out, &e)?,
+            }
+            continue;
+        }
         if let Operation::Prefetch {
             offer,
             profile_owner,

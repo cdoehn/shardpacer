@@ -8,6 +8,7 @@ mod group_workspace;
 mod install;
 mod learning;
 mod learning_deadline;
+mod monitor;
 mod optional;
 mod planning;
 mod prefetch;

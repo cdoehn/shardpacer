@@ -69,6 +69,9 @@ fn start() -> Start {
     .unwrap()
 }
 fn register(c: &Controller, priority: i64) -> Start {
+    register_members(c, priority, &[start().identity.logical_path])
+}
+fn register_members(c: &Controller, priority: i64, members: &[String]) -> Start {
     let mut g = start();
     let node = g.identity.logical_path.clone();
     let header = shardpacer::batch::Submission {
@@ -82,14 +85,9 @@ fn register(c: &Controller, priority: i64) -> Start {
         pytest_retry: Default::default(),
         pytest_parallel: Default::default(),
     };
-    g.key.batch_id = service::submit_collected(
-        &c.socket,
-        header,
-        std::slice::from_ref(&node),
-        std::slice::from_ref(&node),
-        g.snapshot_id.clone(),
-    )
-    .unwrap();
+    g.key.batch_id =
+        service::submit_collected(&c.socket, header, members, members, g.snapshot_id.clone())
+            .unwrap();
     let Reply::Focus(f) = c.call(Request::QueueFocus) else {
         panic!("no focus")
     };
@@ -426,15 +424,15 @@ fn clock_domains_and_measurement_qualities_survive_reopen() {
     let qualities = [
         Runtime::Measured { nanos: 12 },
         Runtime::Estimated {
-            nanos: 15,
+            nanos: 12,
             reference_host: "h1".to_string().try_into().unwrap(),
-            reference_nanos: 10,
-            host_factor: 1.5,
-            sample_size: 4,
-            lower_bound_nanos: 9,
+            reference_nanos: 8,
+            host_factor: 1.25,
+            sample_size: 2,
+            lower_bound_nanos: 12,
         },
         Runtime::Incomplete {
-            lower_bound_nanos: 8,
+            lower_bound_nanos: 12,
         },
     ];
     let span = |a, b, domain: &str| Interval {
@@ -488,11 +486,53 @@ fn clock_domains_and_measurement_qualities_survive_reopen() {
         }) else {
             panic!("missing")
         };
+        let args = ["status", "--batch", f.key.batch_id.as_str()];
+        let page: shardpacer::monitor::Status = serde_json::from_slice(&c.cli(&args)).unwrap();
+        let test = page.detail.unwrap().tests.pop().unwrap();
+        assert_eq!(test.selector, start().identity.logical_path);
+        assert_eq!(test.attempts[0].runtime.as_ref(), Some(&f.runtime));
+        let stored: String = rusqlite::Connection::open(c.dir.path().join("shardpacer.sqlite3"))
+            .unwrap()
+            .query_row(
+                "SELECT runtime FROM timings WHERE attempt_id=?",
+                [f.key.attempt_id.as_str()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(serde_json::from_str::<Runtime>(&stored).unwrap(), f.runtime);
         assert_eq!(record.result, Some(f));
     }
 }
 
 mod batches;
+
+fn observed_batch(
+    socket: &std::path::Path,
+    batch: &BatchId,
+    accept: impl Fn(&shardpacer::monitor::BatchView) -> bool,
+) -> shardpacer::monitor::Status {
+    use std::time::{Duration, Instant};
+    let mut reader = shardpacer::monitor::Reader::connect(socket).unwrap();
+    reader
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        let status = reader.receive().unwrap();
+        if status
+            .batches
+            .iter()
+            .any(|b| b.batch_id == *batch && accept(b))
+        {
+            return status;
+        }
+        assert!(
+            Instant::now() < until,
+            "batch projection did not converge: {:?}",
+            status.batches
+        );
+    }
+}
 
 #[test]
 fn batch_show_tracks_the_last_required_stream_and_forgets_a_lost_connection() {
@@ -541,6 +581,13 @@ fn batch_show_tracks_the_last_required_stream_and_forgets_a_lost_connection() {
     assert!(
         at_unknown["estimated_finish_unix_ms"].is_null() && at_unknown["remaining_ms"].is_null()
     );
+    let id = &grant.key.batch_id;
+    let unknown = |b: &shardpacer::monitor::BatchView| {
+        b.wait_reason.as_deref() == Some("required_artifacts")
+            && b.estimated_finish_unix_ms.is_none()
+            && b.remaining_ms.is_none()
+    };
+    observed_batch(&c.socket, id, unknown);
     let partial = || {
         let mut stream = UnixStream::connect(&c.socket).unwrap();
         protocol::write(&mut stream, &Request::ArtifactUpload(object.clone())).unwrap();
@@ -568,7 +615,16 @@ fn batch_show_tracks_the_last_required_stream_and_forgets_a_lost_connection() {
         }
         assert!(Instant::now() < deadline, "{progress}");
     }
+    let status = observed_batch(&c.socket, id, |b| {
+        b.remaining_ms.is_some_and(|n| n > 0) && b.wait_reason.is_none()
+    });
+    let row = status.batches.iter().find(|b| &b.batch_id == id).unwrap();
+    assert_eq!(
+        row.estimated_finish_unix_ms,
+        Some(status.observed_unix_ms + row.remaining_ms.unwrap())
+    );
     drop(stream);
+    observed_batch(&c.socket, id, unknown);
     // Detached streams cannot supply a rate after the controller restarts.
     c.cli(&["server", "stop"]);
     c.cli(&["server", "start"]);
@@ -576,6 +632,9 @@ fn batch_show_tracks_the_last_required_stream_and_forgets_a_lost_connection() {
     assert!(read()["remaining_ms"].is_null());
     c.upload(&object, &data);
     assert!(matches!(c.call(Request::Result(finish)), Reply::Ack(_)));
+    observed_batch(&c.socket, id, |b| {
+        !b.open && b.remaining_ms == Some(0) && b.estimated_finish_unix_ms.is_some()
+    });
     let final_state = read();
     assert_eq!(final_state["remaining_ms"], 0);
     assert!(
@@ -913,7 +972,13 @@ fn status_shows_durable_focus_history_and_monitor_changes_selected_batch_over_a_
     use shardpacer::monitor::{self, Status};
     use std::os::unix::fs::PermissionsExt;
     let c = Controller::new();
-    let first = register(&c, 7).key.batch_id;
+    let mut members = vec![
+        start().identity.logical_path,
+        "aaaa_FIRST".into(),
+        "bbbb_SECOND".into(),
+    ];
+    members.extend((0..29_997).map(|i| format!("unit_{i:05}")));
+    let first = register_members(&c, 7, &members).key.batch_id;
     let second = register(&c, 2).key.batch_id;
     let mut reader = monitor::Reader::connect(&c.socket).unwrap();
     reader
@@ -955,7 +1020,7 @@ fn status_shows_durable_focus_history_and_monitor_changes_selected_batch_over_a_
         "off-focus time must advance while the control socket is idle"
     );
     let run = r#"
-import fcntl, os, pty, select, signal, struct, sys, termios, time
+import fcntl, json, os, pty, select, signal, socket, struct, sys, termios, time
 binary, ctl, first, second = sys.argv[1:]
 pid, master = pty.fork()
 if pid == 0:
@@ -970,6 +1035,30 @@ def until(needle):
         seen += os.read(master,65536)
 try:
     fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH',32,140,0,0))
+    until(second.encode())
+    os.write(master,b't')
+    until(b'aaaa_FIRST')
+    tap=socket.socket(socket.AF_UNIX)
+    tap.settimeout(8)
+    tap.connect(ctl+'.status')
+    frames=tap.makefile('rb')
+    frames.readline()
+    def next_frame():
+        tap.sendall(b'\x01')
+        return json.loads(frames.readline())
+    tick=next_frame()
+    begin=time.time_ns()//1_000_000
+    os.write(master,b'\x1b[B')
+    until(b'SECOND')
+    visible=time.time_ns()//1_000_000
+    following=next_frame()
+    assert visible<following['observed_unix_ms'],(tick['version'],begin,visible,following)
+    print('PTY Serverbild / Eingabe / sichtbar / nächstes Serverbild in ms',tick['observed_unix_ms'],begin,visible,following['observed_unix_ms'],flush=True)
+    frames.close()
+    tap.close()
+    os.write(master,b'r')
+    until(b'Runner-Ressourcen')
+    os.write(master,b'b')
     until(second.encode())
     os.write(master,b'\x1b[Bp')
     until(b'Priorit')
@@ -1019,10 +1108,149 @@ finally:
                 && e.cause == "priority_changed")
     );
     let same: Status = serde_json::from_slice(&c.cli(&["status"])).unwrap();
+    assert_eq!(
+        (view.server_pid, &view.instance),
+        (same.server_pid, &same.instance)
+    );
     assert_eq!(view.focus, same.focus);
+    assert_eq!(
+        view.batches
+            .iter()
+            .find(|b| b.batch_id == first)
+            .unwrap()
+            .total_tests,
+        30_000
+    );
+    eprintln!("{}", String::from_utf8_lossy(&out.stdout));
     c.cli(&["server", "stop"]);
     c.cli(&["server", "start"]);
     let recovered: Status = serde_json::from_slice(&c.cli(&["status"])).unwrap();
+    assert_ne!(same.instance, recovered.instance);
     assert_eq!(same.focus, recovered.focus);
     assert_eq!(same.events[0].generation, recovered.events[0].generation);
+}
+
+#[test]
+fn stalled_monitor_keeps_one_page_while_start_and_durable_ack_proceed() {
+    use shardpacer::monitor::{self, PageRequest, Reader, Status};
+    use std::{
+        io::BufRead,
+        time::{Duration, Instant},
+    };
+    let c = Controller::new();
+    let mut names: Vec<_> = (0..64)
+        .map(|i| format!("long_{i:03}_{}", "x".repeat(9000)))
+        .collect();
+    names.push(start().identity.logical_path);
+    let grant = register_members(&c, 7, &names);
+    let other = register(&c, 2).key.batch_id;
+    let batch = &grant.key.batch_id;
+    let mut normal = Reader::connect(&c.socket).unwrap();
+    normal
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    let mut current = normal.receive().unwrap();
+    while current.focus.batch_id.as_ref() != Some(batch) || current.batches.len() != 2 {
+        current = normal.receive().unwrap();
+    }
+    let mut stalled = BufReader::new(UnixStream::connect(monitor::socket_path(&c.socket)).unwrap());
+    stalled
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    fn read(r: &mut BufReader<UnixStream>) -> (Status, usize) {
+        let mut bytes = Vec::new();
+        r.read_until(b'\n', &mut bytes).unwrap();
+        (serde_json::from_slice(&bytes).unwrap(), bytes.len())
+    }
+    let initial = read(&mut stalled).0;
+    let rss = || {
+        let text = std::fs::read_to_string(format!("/proc/{}/status", initial.server_pid)).unwrap();
+        text.lines()
+            .find(|line| line.starts_with("VmRSS:"))
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let before = rss();
+    stalled.get_mut().write_all(&[2]).unwrap();
+    serde_json::to_writer(
+        stalled.get_mut(),
+        &Some(PageRequest {
+            batch: batch.clone(),
+            offset: 0,
+            limit: 64,
+        }),
+    )
+    .unwrap();
+    stalled.get_mut().write_all(b"\n").unwrap();
+    let until = Instant::now() + Duration::from_secs(8);
+    let mut ticks = Vec::new();
+    while current.version < initial.version + 3 {
+        let next = normal.receive().unwrap();
+        assert!(next.version > current.version);
+        ticks.push(next.observed_unix_ms);
+        current = next;
+        assert!(Instant::now() < until);
+    }
+    assert!(matches!(
+        c.call(Request::RequestStart(grant.clone())),
+        Reply::Start(_)
+    ));
+    let meta = Artifact {
+        sha256: digest(b"durable"),
+        length: 7,
+    };
+    assert!(matches!(
+        c.upload(&meta, b"durable"),
+        Reply::ArtifactStored(_)
+    ));
+    assert!(
+        matches!(c.call(Request::Result(result(&grant,meta))),Reply::Ack(ack) if ack.key==grant.key)
+    );
+    let db = rusqlite::Connection::open(c.dir.path().join("shardpacer.sqlite3")).unwrap();
+    assert_eq!(db.query_row("SELECT count(*) FROM winners JOIN results USING(attempt_id) WHERE winners.attempt_id=?", [grant.key.attempt_id.as_str()],|r|r.get::<_,usize>(0)).unwrap(),1);
+    let cmd = c.cli(&["batch", "set-priority", other.as_str(), "12"]);
+    assert!(!cmd.is_empty());
+    while current.focus.batch_id.as_ref() != Some(&other) {
+        current = normal.receive().unwrap();
+    }
+    let increase = rss().saturating_sub(before);
+    assert!(increase < 32 * 1024, "server RSS grew by {increase} KiB");
+    let (page, bytes) = read(&mut stalled);
+    assert!(bytes > 512 * 1024 && page.version < current.version);
+    assert_eq!(page.detail.unwrap().tests.len(), 64);
+    stalled.get_mut().write_all(&[1]).unwrap();
+    let (caught, _) = read(&mut stalled);
+    assert!(caught.version >= current.version);
+    assert_eq!(
+        (&caught.instance, &caught.focus),
+        (&current.instance, &current.focus)
+    );
+    let denied = Request::BatchSetPriority {
+        batch_id: other.clone(),
+        priority: -99,
+    };
+    stalled.get_mut().write_all(&[2]).unwrap();
+    serde_json::to_writer(stalled.get_mut(), &denied).unwrap();
+    stalled.get_mut().write_all(b"\n").unwrap();
+    let mut eof = Vec::new();
+    assert_eq!(stalled.read_until(b'\n', &mut eof).unwrap(), 0);
+    let fresh: Status = serde_json::from_slice(&c.cli(&["status"])).unwrap();
+    assert_eq!(fresh.instance, current.instance);
+    assert_eq!(
+        fresh
+            .batches
+            .iter()
+            .find(|b| b.batch_id == other)
+            .unwrap()
+            .priority,
+        12
+    );
+    eprintln!(
+        "Leserkredit: {bytes} B blockiert; normale Serverbilder {ticks:?}; RSS-Anstieg {increase} KiB; ACK vor Aufholen bestätigt"
+    );
 }

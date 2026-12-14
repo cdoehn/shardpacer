@@ -136,7 +136,7 @@ impl Engine {
         if issued || !supports_gate(db, &slot.0)? {
             return Ok(None);
         }
-        let (warm, setup) = self
+        let (warm, setup, _) = self
             .runners
             .source_hint(&slot.0, &origin.program.snapshot, bytes);
         if !warm && setup == 0 {

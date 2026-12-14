@@ -48,6 +48,15 @@ impl Drop for Pending {
 }
 
 impl Runners {
+    pub(crate) fn ready_previews(&self) -> std::collections::BTreeMap<HostId, Binding> {
+        self.previews
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, p)| p.channel.is_some())
+            .map(|(h, p)| (h.clone(), p.binding.clone()))
+            .collect()
+    }
     pub(crate) fn discard_stale_previews(&self, focus_generation: u64, plan_generation: u64) {
         let removed = self
             .previews

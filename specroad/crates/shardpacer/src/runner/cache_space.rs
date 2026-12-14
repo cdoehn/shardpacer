@@ -14,6 +14,7 @@ pub(super) const SCHEMA: &str =
     "CREATE TABLE IF NOT EXISTS cache_reservations(token TEXT PRIMARY KEY, snapshot TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS cache_reserved_snapshot ON cache_reservations(snapshot);
 CREATE TABLE IF NOT EXISTS cache_cancelled_offers(token TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS source_cache_counts(id INTEGER PRIMARY KEY CHECK(id=1),hits INTEGER NOT NULL DEFAULT 0,misses INTEGER NOT NULL DEFAULT 0,evictions INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS source_cache_bytes(id INTEGER PRIMARY KEY CHECK(id=1),transferred INTEGER NOT NULL,reused INTEGER NOT NULL);";
 
 fn release_in(db: &Connection, tokens: &[String]) -> Result<()> {
@@ -226,6 +227,10 @@ fn unlink_unshared(path: &Path) -> Result<bool> {
     }
 }
 
+fn record_eviction(db: &Connection) -> Result<()> {
+    db.execute("INSERT INTO source_cache_counts(id,evictions) VALUES(1,1) ON CONFLICT(id) DO UPDATE SET evictions=evictions+1",[])?;
+    Ok(())
+}
 pub(super) fn reclaim(root: &Path, db: &Connection, needed: u64) -> Result<u64> {
     reclaim_with(root, db, needed, || sandbox::free_bytes(root))
 }
@@ -300,6 +305,7 @@ pub(super) fn reclaim_with(
         match victim {
             Victim::Object(path) => {
                 if unlink_unshared(&path)? {
+                    record_eviction(db)?;
                     free = space()?;
                 }
             }
@@ -322,6 +328,7 @@ pub(super) fn reclaim_with(
                 File::open(dir.parent().unwrap())?.sync_all()?;
                 File::open(&retired)?.sync_all()?;
                 fs::remove_dir_all(trash)?;
+                record_eviction(db)?;
                 File::open(&retired)?.sync_all()?;
                 free = space()?;
                 for hash in contents {
@@ -330,6 +337,7 @@ pub(super) fn reclaim_with(
                     if *count == 0 {
                         for kind in ["executables", "objects"] {
                             if free < needed && unlink_unshared(&cache.join(kind).join(&hash))? {
+                                record_eviction(db)?;
                                 free = space()?;
                             }
                         }

@@ -500,7 +500,7 @@ impl Engine {
             let id = batch.as_str().to_owned();
             if q.agenda
                 .as_ref()
-                .is_none_or(|a| !a.current(&batch, generation, &hosts, first))
+                .is_none_or(|a| !a.current(&batch, generation, &hosts, first, &self.runners))
             {
                 let building = self.store.span();
                 q.agenda = Some(planning::Agenda::load(
