@@ -394,7 +394,7 @@ impl Engine {
         if let Some(task) = self.held_retry(&db, q)? {
             return Ok(Some(task));
         }
-        let mut hosts = self.runners.list()?;
+        let mut hosts = Runners::inventory(&db, None)?;
         hosts.retain(|host| !q.delays.contains_key(&host.host));
         let mut candidates = Vec::new();
         let mut available = planning::Available::new();
@@ -633,23 +633,31 @@ impl Engine {
                 };
                 let mut status = if result.is_ok() { "done" } else { "blocked" };
                 let reason = result.err().map(|e| e.to_string());
-                if reason.as_deref().is_some_and(|s| {
-                    [
-                        "stale_generation",
-                        "learning_context_changed",
-                        "not_in_focus",
-                        "slot_limit",
+                if let Some(reason) = reason.as_deref() {
+                    // A change of focus is an immediate queue event. Backoff
+                    // belongs only to a runner which actually needs to retry.
+                    retry = [
                         "disk_reserve",
                         "ssh_retry_pending",
-                        "unused_start_revoked",
-                        "runner_draining",
                         "runner_capacity_or_draining",
+                        "unused_start_revoked",
                     ]
                     .iter()
-                    .any(|r| s.contains(r))
-                }) {
-                    status = "ready";
-                    retry = true;
+                    .any(|key| reason.contains(key));
+                    if retry
+                        || [
+                            "stale_generation",
+                            "learning_context_changed",
+                            "not_in_focus",
+                            "higher_priority_collection",
+                            "slot_limit",
+                            "runner_draining",
+                        ]
+                        .iter()
+                        .any(|key| reason.contains(key))
+                    {
+                        status = "ready";
+                    }
                 }
                 if reason.is_some() && self.store.read().and_then(|db|Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM runner_parts p JOIN runner_bookings b ON b.attempt=p.leader WHERE p.batch_id=? AND p.unit_no=? AND b.active=1)",params![batch.as_str(),unit],|r|r.get::<_,bool>(0))?)).unwrap_or(false){
                     status="resume";retry=true;

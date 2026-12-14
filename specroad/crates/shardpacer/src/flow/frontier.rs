@@ -6,8 +6,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const RANK: &str = "SELECT batch_id,priority FROM batches WHERE open=1
+pub(crate) const RANK: &str = "SELECT batch_id,priority FROM batches WHERE open=1
     ORDER BY priority DESC,batch_id IS (SELECT batch_id FROM queue_focus WHERE singleton=1) DESC,seq";
+
+/// A submitted discovery competes for the next start. A list-only inquiry
+/// has no priority, and an equal priority leaves the active batch in front.
+pub(crate) fn yields_to_discovery(priority: i64, discovery: Option<i64>) -> bool {
+    discovery.is_some_and(|pending| pending > priority)
+}
 
 fn endphase(db: &Connection, batch: &str) -> Result<bool> {
     // Rows without prepared-unit evidence include older and externally
@@ -61,7 +67,7 @@ impl Engine {
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let priority: i64 = row.get(1)?;
-            if pending.is_some_and(|p| p > priority) {
+            if yields_to_discovery(priority, pending) {
                 break;
             }
             let next=db.prepare_cached("SELECT u.unit_no,p.program,(SELECT generation FROM queue_focus) FROM prepared_units u JOIN prepared_batches p USING(batch_id)

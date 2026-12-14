@@ -24,7 +24,18 @@ CREATE TABLE IF NOT EXISTS runner_bookings(attempt TEXT PRIMARY KEY,host TEXT NO
 CREATE TABLE IF NOT EXISTS runner_source_offers(token TEXT PRIMARY KEY,host TEXT NOT NULL,snapshot TEXT NOT NULL,releasing INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS outstanding_source_offers ON runner_source_offers(host,releasing);
 CREATE TABLE IF NOT EXISTS runner_waits(attempt TEXT PRIMARY KEY,reason TEXT NOT NULL);
-CREATE UNIQUE INDEX IF NOT EXISTS runner_active_slot ON runner_bookings(host,slot) WHERE active=1;";
+CREATE UNIQUE INDEX IF NOT EXISTS runner_active_slot ON runner_bookings(host,slot) WHERE active=1;
+CREATE VIEW IF NOT EXISTS runner_inventory AS
+    SELECT h.host,json_extract(h.registration,'$.slots') slots,h.mode,
+        (SELECT count(*) FROM runner_bookings b WHERE b.host=h.host AND b.active)
+        +(SELECT count(*) FROM collection_slots c WHERE c.host=h.host)
+        +(SELECT count(*) FROM learning_replacements x WHERE x.host=h.host AND NOT EXISTS(
+            SELECT 1 FROM collection_slots c WHERE c.host=x.host AND c.slot=x.slot)) occupied,
+        coalesce((SELECT w.reason FROM runner_waits w JOIN runner_bookings b USING(attempt)
+                    WHERE b.host=h.host AND b.active ORDER BY b.slot LIMIT 1),
+                 (SELECT 'start_unconfirmed' FROM runner_bookings b JOIN attempts a ON a.attempt_id=b.attempt
+                    WHERE b.host=h.host AND b.active AND a.grant_sent IS NULL LIMIT 1),h.reason) reason
+    FROM runner_hosts h;";
 
 fn settings(config: &Registration) -> Result<String> {
     if config.ssh.is_empty()
@@ -940,35 +951,46 @@ impl Runners {
         self.add(reg)
     }
     pub fn show(&self, id: &HostId) -> Result<HostStatus> {
-        let (reg, mode, _) = self.config(id)?;
-        let db = self.store.read()?;
-        let occupied = crate::learning::replacement::occupied(&db, id)?;
-        let reason = db.query_row(
-            "SELECT coalesce((SELECT w.reason FROM runner_waits w JOIN runner_bookings b USING(attempt) WHERE b.host=h.host AND b.active=1 ORDER BY b.slot LIMIT 1),
-             (SELECT 'start_unconfirmed' FROM runner_bookings b JOIN attempts a ON a.attempt_id=b.attempt
-               WHERE b.host=h.host AND b.active AND a.grant_sent IS NULL LIMIT 1),h.reason) FROM runner_hosts h WHERE host=?",
-            [id.as_str()],
-            |r| r.get(0),
-        )?;
-        Ok(HostStatus {
-            host: id.clone(),
-            slots: reg.slots,
-            occupied,
-            free_slots: if mode == "ready" {
-                reg.slots.saturating_sub(occupied)
-            } else {
-                0
-            },
-            status: mode,
-            reason,
-        })
+        Self::inventory(&self.store.read()?, Some(id))?
+            .pop()
+            .ok_or_else(|| Error::Missing("runner".into()))
     }
     pub fn list(&self) -> Result<Vec<HostStatus>> {
-        let db = self.store.read()?;
-        let mut stmt = db.prepare("SELECT host FROM runner_hosts ORDER BY host")?;
-        stmt.query_map([], |r| r.get::<_, String>(0))?
-            .map(|id| self.show(&HostId::try_from(id?)?))
-            .collect()
+        Self::inventory(&self.store.read()?, None)
+    }
+
+    /// The CLI and scheduler see the same coherent registration, occupancy and
+    /// wait reasons. A replacement performing collection owns only one slot.
+    pub(crate) fn inventory(
+        db: &rusqlite::Connection,
+        host: Option<&HostId>,
+    ) -> Result<Vec<HostStatus>> {
+        let sql = if host.is_some() {
+            "SELECT host,slots,mode,occupied,reason FROM runner_inventory WHERE host=?"
+        } else {
+            "SELECT host,slots,mode,occupied,reason FROM runner_inventory ORDER BY host"
+        };
+        let mut query = db.prepare_cached(sql)?;
+        let mut rows = query.query(rusqlite::params_from_iter(host.map(HostId::as_str)))?;
+        let mut hosts = Vec::new();
+        while let Some(row) = rows.next()? {
+            let mode: String = row.get(2)?;
+            let slots: u32 = row.get(1)?;
+            let occupied: u32 = row.get(3)?;
+            hosts.push(HostStatus {
+                host: row.get::<_, String>(0)?.try_into()?,
+                slots,
+                occupied,
+                free_slots: if mode == "ready" {
+                    slots.saturating_sub(occupied)
+                } else {
+                    0
+                },
+                status: mode,
+                reason: row.get(4)?,
+            });
+        }
+        Ok(hosts)
     }
     pub fn slots(&self, id: &HostId, slots: u32) -> Result<HostStatus> {
         if slots == 0 {

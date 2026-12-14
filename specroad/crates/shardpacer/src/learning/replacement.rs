@@ -4,18 +4,6 @@ use crate::domain::{HostId, Start};
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// A held replacement and its targeted discovery use the same physical slot.
-pub(crate) fn occupied(db: &Connection, host: &HostId) -> Result<u32> {
-    Ok(db
-        .prepare_cached(
-            "SELECT (SELECT count(*) FROM runner_bookings WHERE host=?1 AND active)
-        +(SELECT count(*) FROM collection_slots WHERE host=?1)
-        +(SELECT count(*) FROM learning_replacements x WHERE host=?1 AND NOT EXISTS(
-            SELECT 1 FROM collection_slots c WHERE c.host=x.host AND c.slot=x.slot))",
-        )?
-        .query_row([host.as_str()], |r| r.get(0))?)
-}
-
 pub(super) fn reserve(
     db: &Connection,
     start: &Start,
@@ -32,10 +20,10 @@ pub(super) fn reserve(
     };
     let measured: Option<f64> = db
         .prepare_cached(
-            "SELECT s.mean_ns FROM learning_means s JOIN runner_hosts h USING(host)
+            "SELECT s.mean_ns FROM learning_means s JOIN runner_inventory h USING(host)
          WHERE s.test=?1 AND s.host=?2 AND s.profile=?3 AND s.environment=?4 AND h.mode='ready'
-         AND CAST(substr(?5,8) AS INTEGER) BETWEEN 1 AND json_extract(h.registration,'$.slots')
-         AND ?6<json_extract(h.registration,'$.slots')
+         AND CAST(substr(?5,8) AS INTEGER) BETWEEN 1 AND h.slots
+         AND h.occupied<h.slots
          AND NOT EXISTS(SELECT 1 FROM runner_bookings WHERE host=?2 AND slot=?5 AND active)
          AND NOT EXISTS(SELECT 1 FROM collection_slots WHERE host=?2 AND slot=?5)",
         )?
@@ -45,8 +33,7 @@ pub(super) fn reserve(
                 slot.0.as_str(),
                 class,
                 env,
-                slot.1,
-                occupied(db, &slot.0)?
+                slot.1
             ],
             |r| r.get(0),
         )

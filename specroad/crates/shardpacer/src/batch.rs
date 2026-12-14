@@ -142,12 +142,8 @@ fn read_focus(db: &Connection) -> Result<Focus> {
     })
 }
 pub(crate) fn rerank(db: &Connection) -> Result<()> {
-    let ranked = "SELECT batch_id FROM batches WHERE open=1
-                  ORDER BY priority DESC,
-                           batch_id IS (SELECT batch_id FROM queue_focus WHERE singleton=1) DESC,
-                           seq ASC LIMIT 1";
     let candidate: Option<String> = db
-        .prepare_cached(ranked)?
+        .prepare_cached(&format!("{} LIMIT 1", crate::flow::frontier::RANK))?
         .query_row([], |row| row.get(0))
         .optional()?;
     let change = "UPDATE queue_focus SET batch_id=?1, generation=generation+1
@@ -448,30 +444,36 @@ fn dispatch_state(
     generation: Option<u64>,
 ) -> Result<DispatchState> {
     let sql =
-        "SELECT b.open,q.batch_id,q.generation,b.source,b.snapshot,c.environment,c.single_session
+        "SELECT b.open,q.batch_id,q.generation,b.source,b.snapshot,c.environment,c.single_session,
+                    b.priority,(SELECT priority FROM collection_queue WHERE priority IS NOT NULL
+                    ORDER BY priority DESC,sequence LIMIT 1)
              FROM batches b JOIN batch_contexts c USING(batch_id) CROSS JOIN queue_focus q
              WHERE b.batch_id=? AND q.singleton=1";
-    let (open, active, current, source, snapshot, environment, single_session) = db
-        .prepare_cached(sql)?
-        .query_row([batch.as_str()], |r| {
-            Ok((
-                r.get::<_, bool>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, u64>(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
-            ))
-        })
-        .optional()?
-        .ok_or_else(|| Error::Missing("batch".into()))?;
+    let (open, active, current, source, snapshot, environment, single_session, priority, pending) =
+        db.prepare_cached(sql)?
+            .query_row([batch.as_str()], |r| {
+                Ok((
+                    r.get::<_, bool>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, u64>(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                ))
+            })
+            .optional()?
+            .ok_or_else(|| Error::Missing("batch".into()))?;
     let reason = if !open {
         Some("batch_finished")
     } else if crate::failfast::stopped(db, batch.as_str())? {
         Some(crate::failfast::REASON)
     } else if generation != Some(current) {
         Some("stale_generation")
+    } else if crate::flow::frontier::yields_to_discovery(priority, pending) {
+        Some("higher_priority_collection")
     } else if active.as_deref() != Some(batch.as_str())
         && !crate::flow::frontier::reachable(db, batch.as_str())?
     {

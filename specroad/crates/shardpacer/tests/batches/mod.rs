@@ -408,3 +408,53 @@ fn status_and_start_report_the_same_current_admission_reason() {
         );
     }
 }
+
+#[test]
+fn discovery_arriving_before_reservation_uses_the_same_priority_as_the_queue() {
+    let c = Controller::new();
+    let ids = ["one".to_owned()];
+    let batch = accepted(transmit(
+        &c.socket,
+        header("repo", None, 4),
+        &ids,
+        &ids,
+        "snapshot",
+    ));
+    let generation = focus(&c).generation;
+    let grant = grant_for(&c, &batch, "one", "delayed", generation);
+    // Pause at the boundary between selection and durable reservation. The
+    // normal CLI/SSH test exercises the corresponding queue-side competition.
+    let db = rusqlite::Connection::open(c.dir.path().join("shardpacer.sqlite3")).unwrap();
+    db.execute("INSERT INTO collection_queue VALUES(77,5)", [])
+        .unwrap();
+    let eligibility = || {
+        let Reply::Eligibility(e) = c.call(Request::Eligibility {
+            batch_id: batch.clone(),
+            generation,
+        }) else {
+            panic!()
+        };
+        e.wait_reason
+    };
+    assert_eq!(eligibility().as_deref(), Some("higher_priority_collection"));
+    assert_eq!(action(&c, &grant), "higher_priority_collection");
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM reservations", [], |r| r
+            .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+    db.execute(
+        "UPDATE collection_queue SET priority=4 WHERE sequence=77",
+        [],
+    )
+    .unwrap();
+    assert!(eligibility().is_none());
+    db.execute(
+        "UPDATE collection_queue SET priority=NULL WHERE sequence=77",
+        [],
+    )
+    .unwrap();
+    assert!(eligibility().is_none());
+    assert_eq!(action(&c, &grant), "start");
+}

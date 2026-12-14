@@ -1,6 +1,8 @@
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
+// The benchmark uses the private production scheduler directly. Its search and
+// recovery methods are exercised by the library and system tests.
 #[allow(dead_code)]
 #[path = "../src/flow/planning/greedy.rs"]
 mod greedy;
