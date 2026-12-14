@@ -198,7 +198,7 @@ impl Store {
     pub fn boundary(&self, leader: AttemptId, event: Event) -> Result<Decision> {
         let session_ended = matches!(event.notice, Notice::SessionExit { .. });
         let clock = self.clock.clone();
-        let decision = self.write(move|db|{
+        let (decision,learning_started) = self.write(move|db|{
             let tx=db.transaction()?;
             let id=event.key.batch_id.as_str();
             let raw=serde_json::to_string(&event)?;
@@ -208,7 +208,7 @@ impl Store {
                 .query_row(params![leader.as_str(),event.number],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
             if let Some((original,allow,deferred))=previous{
                 if raw!=original{return Err(Error::Conflict("conflicting replay of pytest boundary".into()));}
-                return Ok(Decision::BoundaryDecision{number:event.number,allow,deferred});
+                return Ok((Decision::BoundaryDecision{number:event.number,allow,deferred},false));
             }
             let expected:u64=tx.query_row("SELECT coalesce(max(number),0)+1 FROM boundary_decisions WHERE leader=?",[leader.as_str()],|r|r.get(0))?;
             if event.number!=expected{return Err(Error::Conflict("missing preceding pytest boundary".into()));}
@@ -218,6 +218,7 @@ impl Store {
                 return Err(Error::Conflict("boundary belongs to a different attempt".into()));
             }
             let mut deferred=false;
+            let mut learning_started=false;
             let allow=match event.notice {
                 Notice::SessionExit{code, reason,..} => {
                     record_pytest_exit(&tx,&event.key,&crate::pytest::SessionExit{code,reason})?;
@@ -235,7 +236,7 @@ impl Store {
                     if deferred {
                         tx.execute("INSERT INTO deferred_boundaries VALUES(?,?)",params![leader.as_str(),event.number])?;
                     } else if !stopped && tx.execute("INSERT OR IGNORE INTO permitted_tests VALUES(?)",[start.key.attempt_id.as_str()])? != 0 {
-                        crate::learning::started(&tx,&start,&clock.now())?;
+                        learning_started=crate::learning::started(&tx,&start,&clock.now())?;
                         crate::profile::decision(&tx,id,Some(start.key.attempt_id.as_str()),"start_granted")?;
                     }
                     !stopped && !deferred
@@ -243,8 +244,13 @@ impl Store {
                 Notice::Failures{total,..}=>{account_failures(&tx,&leader,&start,total)?;true}
             };
             tx.execute("INSERT INTO boundary_decisions VALUES(?,?,?,?)",params![leader.as_str(),event.number,raw,allow])?;
-            tx.commit()?;Ok(Decision::BoundaryDecision{number:event.number,allow,deferred})
+            tx.commit()?;Ok((Decision::BoundaryDecision{number:event.number,allow,deferred},learning_started))
         })?;
+        if learning_started
+            && let Some(engine) = self.scheduler.get().and_then(std::sync::Weak::upgrade)
+        {
+            engine.learning_started();
+        }
         if session_ended {
             self.wake_waiters();
         }

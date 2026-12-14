@@ -23,3 +23,13 @@ CREATE TABLE IF NOT EXISTS learning_stops(
     attempt TEXT PRIMARY KEY REFERENCES learning_context(attempt), reference_host TEXT NOT NULL,
     reference_profile TEXT NOT NULL, reference_ns INTEGER NOT NULL, factor REAL, samples INTEGER NOT NULL,
     elapsed_ns INTEGER NOT NULL, reason TEXT NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0);
+
+CREATE TABLE IF NOT EXISTS learning_active(
+    attempt TEXT PRIMARY KEY REFERENCES learning_context(attempt));
+CREATE TABLE IF NOT EXISTS learning_replacements(
+    attempt TEXT PRIMARY KEY REFERENCES learning_context(attempt), batch TEXT NOT NULL,
+    host TEXT NOT NULL, slot TEXT NOT NULL, profile TEXT NOT NULL, UNIQUE(host,slot));
+CREATE TABLE IF NOT EXISTS learning_stop_routes(
+    attempt TEXT PRIMARY KEY REFERENCES learning_stops(attempt), host TEXT NOT NULL, slot TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS learning_issued(
+    attempt TEXT PRIMARY KEY REFERENCES learning_stops(attempt));

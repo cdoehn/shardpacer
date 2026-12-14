@@ -18,6 +18,25 @@ pub struct Timing {
     pub fingerprint: Option<String>,
     pub performance: Option<String>,
     pub runtime: Runtime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub learning_cutoff: Option<LearningCutoff>,
+}
+
+/// The reference used at the time of a confirmed stop, even after later full runs.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LearningCutoff {
+    pub reference_runner: String,
+    pub reference_performance: String,
+    pub reference_nanos: u64,
+    pub host_factor: Option<f64>,
+    pub sample_size: u64,
+    pub elapsed_nanos: u64,
+    pub protection: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement_runner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement_worker: Option<String>,
+    pub runner_runtime: Runtime,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -37,16 +56,35 @@ impl Store {
     ) -> Result<Vec<Timing>> {
         let db = self.read()?;
         let mut query=db.prepare("SELECT a.batch_id,a.test_id,a.attempt_id,json_extract(a.start,'$.host_id'),json_extract(a.start,'$.worker_id'),
-                json_extract(a.start,'$.purpose'),json_extract(a.start,'$.environment'),c.environment,c.profile,t.runtime
-            FROM attempts a JOIN timings t USING(attempt_id) JOIN batches b USING(batch_id)
-            LEFT JOIN learning_context c ON c.attempt=a.attempt_id WHERE b.source=?1
+                json_extract(a.start,'$.purpose'),json_extract(a.start,'$.environment'),c.environment,c.profile,t.runtime,
+                s.reference_host,s.reference_profile,s.reference_ns,s.factor,s.samples,s.elapsed_ns,s.reason,
+                CASE WHEN s.attempt IS NOT NULL THEN json_extract(r.delivery,'$.runtime') END,route.host,route.slot
+            FROM attempts a JOIN timings t USING(attempt_id) JOIN results r USING(attempt_id) JOIN batches b USING(batch_id)
+            LEFT JOIN learning_context c ON c.attempt=a.attempt_id
+            LEFT JOIN learning_stops s ON s.attempt=a.attempt_id AND s.confirmed=1 LEFT JOIN learning_stop_routes route ON route.attempt=s.attempt WHERE b.source=?1
               AND (?2 IS NULL OR a.test_id=?2 OR json_extract(a.start,'$.selector')=?2)
               AND (?3 IS NULL OR json_extract(a.start,'$.host_id')=?3) ORDER BY b.seq,a.rowid")?;
         let mut rows = query.query(params![source, test, host.map(HostId::as_str)])?;
         let mut out = Vec::new();
         while let Some(r) = rows.next()? {
             let purpose = serde_json::from_value(serde_json::Value::String(r.get(5)?))?;
+            let learning_cutoff = match r.get::<_, Option<String>>(10)? {
+                Some(reference_runner) => Some(LearningCutoff {
+                    reference_runner,
+                    reference_performance: r.get(11)?,
+                    reference_nanos: r.get(12)?,
+                    host_factor: r.get(13)?,
+                    sample_size: r.get(14)?,
+                    elapsed_nanos: r.get(15)?,
+                    protection: r.get(16)?,
+                    replacement_runner: r.get(18)?,
+                    replacement_worker: r.get(19)?,
+                    runner_runtime: serde_json::from_str(&r.get::<_, String>(17)?)?,
+                }),
+                None => None,
+            };
             out.push(Timing {
+                learning_cutoff,
                 batch: r.get(0)?,
                 test: r.get(1)?,
                 attempt: r.get(2)?,

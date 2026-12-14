@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 pub(crate) mod hardware;
 pub mod history;
+pub(crate) mod replacement;
 pub(crate) mod stops;
 
 pub(crate) const SCHEMA: &str = include_str!("learning/schema.sql");
@@ -29,7 +30,7 @@ pub(crate) fn environment(env: &crate::pytest::Environment) -> Result<String> {
     Ok(digest(&serde_json::to_vec(env)?))
 }
 
-fn profile(db: &Connection, slot: &Slot) -> Result<Option<String>> {
+pub(crate) fn profile(db: &Connection, slot: &Slot) -> Result<Option<String>> {
     Ok(db
         .prepare_cached(
             "SELECT h.hardware || '/' || coalesce(
@@ -229,7 +230,7 @@ pub(crate) fn bind(db: &Connection, start: &Start, unit: i64, fallback_env: &str
     Ok(())
 }
 
-pub(crate) fn started(db: &Connection, start: &Start, at: &Stamp) -> Result<()> {
+pub(crate) fn started(db: &Connection, start: &Start, at: &Stamp) -> Result<bool> {
     if start.purpose == Purpose::Learning
         && db
             .prepare_cached(
@@ -238,18 +239,30 @@ pub(crate) fn started(db: &Connection, start: &Start, at: &Stamp) -> Result<()> 
             .execute(params![json(at)?, start.key.attempt_id.as_str()])?
             == 1
     {
+        db.prepare_cached("INSERT INTO learning_active VALUES(?)")?
+            .execute([start.key.attempt_id.as_str()])?;
         db.prepare_cached(
             "DELETE FROM learning_marks WHERE requested=1 AND (test,host,profile,environment) IN
             (SELECT test,host,profile,environment FROM learning_context WHERE attempt=?)",
         )?
         .execute([start.key.attempt_id.as_str()])?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 pub(crate) fn finished(db: &Connection, start: &Start, finish: &Finish) -> Result<()> {
     stops::confirm(db, finish)?;
     let attempt = start.key.attempt_id.as_str();
+    if start.purpose == Purpose::Learning {
+        db.prepare_cached("DELETE FROM learning_active WHERE attempt=?")?
+            .execute([attempt])?;
+        if finish.outcome != Outcome::Aborted || finish.reason.as_deref() != Some(stops::TIMEOUT) {
+            db.prepare_cached("DELETE FROM learning_replacements WHERE attempt=?")?
+                .execute([attempt])?;
+            replacement::discard_unissued(db, attempt)?;
+        }
+    }
     if let Runtime::Measured { nanos } = finish.runtime
         && matches!(finish.outcome, Outcome::Passed | Outcome::Failed)
     {

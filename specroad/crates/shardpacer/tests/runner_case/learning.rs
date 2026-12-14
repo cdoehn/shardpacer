@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 
-fn attach(control: &Fixture, other: &Fixture, name: &str) {
+pub(super) fn attach(control: &Fixture, other: &Fixture, name: &str) {
     checked(
         Command::new("ssh-add")
             .env("SSH_AUTH_SOCK", control._runtime.path().join("agent"))

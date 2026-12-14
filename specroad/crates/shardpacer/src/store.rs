@@ -12,6 +12,7 @@ use std::thread;
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 #[derive(Clone)]
 pub struct Store {
+    pub(crate) scheduler: std::sync::Arc<std::sync::OnceLock<std::sync::Weak<crate::flow::Engine>>>,
     pub(crate) batch_changes: std::sync::Arc<(std::sync::Mutex<(u64, bool)>, std::sync::Condvar)>,
     db: PathBuf,
     writer: mpsc::Sender<Job>,
@@ -89,7 +90,17 @@ impl Store {
         tx.execute_batch(crate::batch::SCHEMA)?;
         tx.execute_batch(crate::failfast::SCHEMA)?;
         tx.execute_batch(crate::flow::SCHEMA)?;
+        let upgrade_cutoffs: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='learning_stops')
+             AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='learning_issued')",
+            [],
+            |row| row.get(0),
+        )?;
         tx.execute_batch(crate::learning::SCHEMA)?;
+        if upgrade_cutoffs {
+            // Previous servers persisted this proof immediately before sending a stop.
+            tx.execute("INSERT INTO learning_issued SELECT attempt FROM learning_stops WHERE reason='durable_batch_result'", [])?;
+        }
         tx.execute_batch(crate::runner::transport::SCHEMA)?;
         let transfers = crate::transfer::Transfers::load(&tx)?;
         let clock = Clock::linux()?;
@@ -107,6 +118,7 @@ impl Store {
             })?;
         Ok(Self {
             batch_changes: Default::default(),
+            scheduler: Default::default(),
             db,
             writer,
             objects,
@@ -219,6 +231,7 @@ impl Store {
                 }
             }
             if let Some(job)=job {
+                crate::learning::replacement::consume(&tx,first,unit)?;
                 tx.execute("INSERT INTO runner_bookings(attempt,host,slot,occupancy,job,active) VALUES(?,?,?,?,?,1)",params![first.key.attempt_id.as_str(),first.host_id.as_str(),first.worker_id.as_str(),first.occupancy_id.as_str(),job])?;
             }else if tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_hosts WHERE host=?)",[first.host_id.as_str()],|r|r.get::<_,bool>(0))? {
                 return Err(Error::Conflict("registered runner requires a managed start".into()));
@@ -432,7 +445,7 @@ impl Store {
         let entered = std::time::Instant::now();
         let latency = self.receipt_latency.clone();
         let store = self.clone();
-        self.write(move |db| {
+        let ack = self.write(move |db| {
             let a = finish.key.attempt_id.as_str();
             let tx = db.transaction()?;
             let prior: Option<String> = tx
@@ -506,6 +519,10 @@ impl Store {
                 key: finish.key,
                 binding_sha256: binding,
             })
-        })
+        })?;
+        if let Some(engine) = self.scheduler.get().and_then(std::sync::Weak::upgrade) {
+            engine.measurements_changed();
+        }
+        Ok(ack)
     }
 }

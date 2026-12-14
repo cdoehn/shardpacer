@@ -875,11 +875,7 @@ impl Runners {
     pub fn show(&self, id: &HostId) -> Result<HostStatus> {
         let (reg, mode, _) = self.config(id)?;
         let db = self.store.read()?;
-        let occupied: u32 = db.query_row(
-            "SELECT (SELECT count(*) FROM runner_bookings WHERE host=?1 AND active=1)+(SELECT count(*) FROM collection_slots WHERE host=?1)",
-            [id.as_str()],
-            |r| r.get(0),
-        )?;
+        let occupied = crate::learning::replacement::occupied(&db, id)?;
         let reason = db.query_row(
             "SELECT coalesce((SELECT w.reason FROM runner_waits w JOIN runner_bookings b USING(attempt) WHERE b.host=h.host AND b.active=1 ORDER BY b.slot LIMIT 1),h.reason) FROM runner_hosts h WHERE host=?",
             [id.as_str()],
@@ -1097,7 +1093,18 @@ impl Runners {
             if mode != "ready" && mode != "disk_reserve" {
                 return Err(Error::Conflict(format!("runner_{mode}")));
             }
-            if self.show(&grant.host_id)?.occupied >= reg.slots {
+            if self.show(&grant.host_id)?.occupied >= reg.slots
+                && !crate::learning::replacement::owner(
+                    &self.store.read()?,
+                    &grant.host_id,
+                    grant.worker_id.as_str(),
+                )?
+                .is_some_and(|(batch, n)| {
+                    n.is_some()
+                        && batch == grant.key.batch_id.as_str()
+                        && n == unit.as_ref().map(|v| v.0)
+                })
+            {
                 return Err(Error::Conflict("slot_limit".into()));
             }
             let disk = link.call(
@@ -1228,9 +1235,41 @@ impl Runners {
     }
     pub fn abort(&self, id: &AttemptId, reason: String) -> Result<AgentReply> {
         let grant = self.store.attempt(id)?.start;
+        let mut _replacement_source = None;
         if reason == crate::learning::stops::TIMEOUT {
-            self.store
-                .permit_learning_stop(&grant, self.store.clock.now())?;
+            if let Some(slot) = crate::learning::replacement::target(&self.store.read()?, &grant)? {
+                let engine = self
+                    .store
+                    .scheduler
+                    .get()
+                    .and_then(std::sync::Weak::upgrade)
+                    .ok_or_else(|| Error::Conflict("scheduler unavailable".into()))?;
+                let check = engine.verify_replacement(&grant, &slot).and_then(|pin| {
+                    self.store.issue_learning_stop(
+                        &grant,
+                        self.store.clock.now(),
+                        Some(slot.clone()),
+                    )?;
+                    Ok(pin)
+                });
+                match check {
+                    Ok(pin) => _replacement_source = Some(pin),
+                    Err(e) => {
+                        let error = Error::Conflict(format!(
+                            "replacement check on {}: {e}",
+                            slot.0.as_str()
+                        ));
+                        let id = id.clone();
+                        self.store.write(move |db| {
+                            crate::learning::replacement::failed_check(db, id.as_str(), &slot)
+                        })?;
+                        return Err(error);
+                    }
+                }
+            } else {
+                self.store
+                    .permit_learning_stop(&grant, self.store.clock.now())?;
+            }
         }
         let holder = self.link(&grant.host_id);
         let mut link = holder.lock().unwrap();

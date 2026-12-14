@@ -159,7 +159,9 @@ fn check_confirmed_cutoff(factor: Option<u64>) {
     let start:Start=serde_json::from_value(json!({"batch_id":"active","attempt_id":"slow-a","test_id":"t","snapshot_id":"snap",
         "identity":{"source":"repo","manifest":{"test.py":digest(b"test")},"adapter":"pytest/v1","logical_path":"test.py::test","parameters":{}},
         "environment":"env","host_id":"slow","worker_id":"worker-1","block_id":"q","occupancy_id":"o","purpose":"learning","required":[]})).unwrap();
+    let saved_start = crate::store::json(&start).unwrap();
     store.write(move |db|{
+        db.execute("INSERT INTO batches(batch_id,source,requested,snapshot,selection,priority,received) VALUES('active','repo',json_object('header',json_object('environment','env','single_session',0,'groups',json_array())),'snap','[]',0,'{}')",[])?;
         add_host(db,"fast");add_host(db,"slow");
         db.execute_batch("INSERT INTO test_proofs VALUES('t','{}');
             INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready) VALUES('slow-a','active','t','{}','{}','{}'),('fast-old','prior','t','{}','{}','{}'),('copy','active','t','{}','{}','{}');
@@ -167,6 +169,7 @@ fn check_confirmed_cutoff(factor: Option<u64>) {
             INSERT INTO winners VALUES('prior','t','fast-old');
             INSERT INTO learning_context VALUES('slow-a','t','slow','cpu1/','env','{\"domain\":\"clock\",\"nanos\":0}');")?;
         db.execute("INSERT INTO learning_means VALUES('t','fast','cpu1/','env',?,1)",[120*MIN])?;
+        db.execute("UPDATE attempts SET start=? WHERE attempt_id='slow-a'",[saved_start])?;
         if let Some(value) = factor {
             db.execute("INSERT INTO learning_means VALUES('other','fast','cpu1/','env',10,1),('other','slow','cpu1/','env',?,2)",[value*10])?;
         }
@@ -205,9 +208,19 @@ fn check_confirmed_cutoff(factor: Option<u64>) {
             Ok(())
         })
         .unwrap();
-    store
-        .permit_learning_stop(&start, stamp(150 * MIN))
-        .unwrap();
+    assert_eq!(
+        store
+            .reserve_learning_stop(&start, stamp(150 * MIN), vec![])
+            .unwrap(),
+        None
+    );
+    store.learning_tolerance(Some("31")).unwrap();
+    assert!(
+        store
+            .permit_learning_stop(&start, stamp(150 * MIN))
+            .is_err()
+    );
+    store.learning_tolerance(Some("30")).unwrap();
     let finish = Finish {
         key: start.key.clone(),
         outcome: Outcome::Aborted,
@@ -221,6 +234,21 @@ fn check_confirmed_cutoff(factor: Option<u64>) {
         phase: None,
         adapter_report: None,
     };
+    let candidate = finish.clone();
+    store
+        .write(move |db| {
+            stops::confirm(db, &candidate)?;
+            assert_eq!(
+                db.query_row("SELECT confirmed FROM learning_stops", [], |row| row
+                    .get::<_, usize>(0))?,
+                0
+            );
+            Ok(())
+        })
+        .unwrap();
+    store
+        .permit_learning_stop(&start, stamp(150 * MIN))
+        .unwrap();
     store
         .write(move |db| {
             assert_eq!(
@@ -290,7 +318,209 @@ fn check_confirmed_cutoff(factor: Option<u64>) {
             .unwrap(),
         1
     );
+    let mut later = start.clone();
+    later.key.attempt_id = "later".to_owned().try_into().unwrap();
+    later.key.batch_id = "followup".to_owned().try_into().unwrap();
+    later.purpose = Purpose::Regular;
+    reopened.write(move |db| {
+        let tx=db.transaction()?;
+        tx.execute("INSERT INTO batches(batch_id,source,requested,snapshot,selection,priority,received) VALUES('followup','repo',json_object('header',json_object('environment','env','single_session',0,'groups',json_array())),'snap','[]',0,'{}')",[])?;
+        tx.execute("INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready) VALUES('later','followup','t',?,'{}','{}')",[crate::store::json(&later)?])?;
+        tx.execute("INSERT INTO learning_context VALUES('later','t','slow','cpu1/','env',NULL)",[])?;
+        let finish=Finish{key:later.key.clone(),outcome:Outcome::Passed,reason:None,
+            runtime:Runtime::Measured{nanos:200*MIN},artifacts:Default::default(),optional_artifacts:Default::default(),phases:vec![],phase:None,adapter_report:None};
+        tx.execute("INSERT INTO results(attempt_id,delivery,binding) VALUES('later',?,'complete')",[crate::store::json(&finish)?])?;
+        tx.execute("INSERT INTO timings VALUES('later',?)",[crate::store::json(&finish.runtime)?])?;
+        finished(&tx,&later,&finish)?;
+        tx.commit()?;Ok(())
+    }).unwrap();
+    let history = reopened.timing_list("repo", Some("t"), None).unwrap();
+    assert_eq!(history.len(), 2);
+    let cutoff = history[0].learning_cutoff.as_ref().unwrap();
+    assert_eq!(
+        (
+            cutoff.reference_runner.as_str(),
+            cutoff.reference_performance.as_str()
+        ),
+        ("fast", "cpu1/")
+    );
+    assert_eq!(cutoff.reference_nanos, 120 * MIN);
+    assert_eq!(cutoff.elapsed_nanos, 150 * MIN);
+    assert_eq!(cutoff.host_factor, factor.map(|k| k as f64));
+    assert_eq!(cutoff.sample_size, u64::from(factor.is_some()));
+    assert_eq!(cutoff.protection, "durable_batch_result");
+    assert_eq!(
+        cutoff.runner_runtime,
+        Runtime::Incomplete {
+            lower_bound_nanos: 150 * MIN + 2
+        }
+    );
+    assert!(history[1].learning_cutoff.is_none());
+    assert_eq!(history[1].runtime, Runtime::Measured { nanos: 200 * MIN });
     assert_eq!(reopened.learning_tolerance(Some("10")).unwrap(), 10);
     assert!(stops::due(120 * MIN, 10, 130 * MIN));
     assert!(!stops::due(120 * MIN, 10, 130 * MIN - 1));
+}
+
+#[test]
+fn arithmetic_host_factor_uses_full_observations_and_gives_each_test_one_vote() {
+    let db = memory();
+    db.execute_batch("CREATE TABLE runner_parts(attempt TEXT PRIMARY KEY, unit_no INTEGER)")
+        .unwrap();
+    let reference = stops::Reference {
+        runner: "ref".to_owned().try_into().unwrap(),
+        performance: "class".into(),
+        nanos: 120,
+    };
+    let read = || stops::factor(&db, "waiting", ("target", "class"), "python", &reference).unwrap();
+    let record = |id: &str, attempt: &str, host: &str, nanos: u64| {
+        let start:Start=serde_json::from_value(json!({"batch_id":attempt,"attempt_id":attempt,"test_id":id,"snapshot_id":"s",
+            "identity":{"source":"repo","manifest":{"tests.py":digest(b"test")},"adapter":"pytest/v1","logical_path":id,"parameters":{}},
+            "environment":"env","host_id":host,"worker_id":"worker-1","block_id":"b","occupancy_id":"o","purpose":"regular","required":[]})).unwrap();
+        db.execute("INSERT INTO attempts VALUES(?)", [attempt])
+            .unwrap();
+        db.execute(
+            "INSERT INTO learning_context VALUES(?,?,?,'class','python',NULL)",
+            params![attempt, id, host],
+        )
+        .unwrap();
+        let finish = Finish {
+            key: start.key.clone(),
+            outcome: Outcome::Passed,
+            reason: None,
+            runtime: Runtime::Measured { nanos },
+            artifacts: Default::default(),
+            optional_artifacts: Default::default(),
+            phases: vec![],
+            phase: None,
+            adapter_report: None,
+        };
+        finished(&db, &start, &finish).unwrap();
+    };
+    assert_eq!(read(), (None, 0));
+    record("test_a", "ref-a", "ref", 10);
+    record("test_a", "target-a1", "target", 18);
+    record("test_a", "target-a2", "target", 22);
+    assert_eq!(read(), (Some(2.), 1));
+    record("test_b", "ref-b", "ref", 100);
+    record("test_b", "target-b", "target", 100);
+    assert_eq!(read(), (Some(1.5), 2));
+    record("test_zero", "zero-r", "ref", 0);
+    record("test_zero", "zero-t", "target", 17);
+    assert_eq!(read(), (Some(1.5), 2));
+}
+
+#[test]
+fn the_reference_uses_a_performance_class_assigned_to_a_current_worker() {
+    let db = memory();
+    add_host(&db, "reference");
+    db.execute_batch("INSERT INTO learning_means VALUES('t','reference','cpu1/','env',10,1),('t','reference','cpu1/other','env',20,1);
+        INSERT INTO learning_classes VALUES('reference','worker-1','other'),('reference','worker-3','retired')").unwrap();
+    let reference = || {
+        stops::reference(&db, "t", "target", "env")
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(reference().nanos, 10);
+    db.execute(
+        "INSERT INTO learning_classes VALUES('reference','worker-2','other')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(reference().nanos, 20);
+    db.execute("DELETE FROM learning_classes WHERE worker='worker-1'", [])
+        .unwrap();
+    assert_eq!(reference().nanos, 10);
+}
+
+#[test]
+fn existing_issued_stops_survive_the_upgrade_without_promoting_new_pending_intents() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let store = Store::open(dir.path()).unwrap();
+        store.write(|db| {
+            db.execute_batch("INSERT INTO test_proofs VALUES('t','{}');
+                INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready) VALUES('legacy','batch','t','{}','{}','{}');
+                INSERT INTO learning_context VALUES('legacy','t','h','p','env','{}');
+                INSERT INTO learning_stops(attempt,reference_host,reference_profile,reference_ns,samples,elapsed_ns,reason)
+                    VALUES('legacy','other','p',5,0,10,'durable_batch_result');
+                DROP TABLE learning_issued")?;
+            Ok(())
+        }).unwrap();
+    }
+    {
+        let store = Store::open(dir.path()).unwrap();
+        let db = store.read().unwrap();
+        assert_eq!(
+            db.query_row("SELECT attempt FROM learning_issued", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "legacy"
+        );
+        store.write(|db|{
+            db.execute_batch("INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready) VALUES('pending','batch','t','{}','{}','{}');
+                INSERT INTO learning_context VALUES('pending','t','h','p','env','{}');
+                INSERT INTO learning_stops(attempt,reference_host,reference_profile,reference_ns,samples,elapsed_ns,reason)
+                    VALUES('pending','other','p',5,0,10,'durable_batch_result')")?;
+            Ok(())
+        }).unwrap();
+    }
+    let store = Store::open(dir.path()).unwrap();
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .query_row("SELECT count(*) FROM learning_issued", [], |r| r
+                .get::<_, usize>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn suspended_series_yields_to_unmeasured_and_known_hosts_without_excluding_regular_work() {
+    let db = memory();
+    for host in ["fast", "slow", "third"] {
+        add_host(&db, host);
+    }
+    db.execute_batch(
+        "INSERT INTO learning_means VALUES('t','fast','cpu1/','env',50,1);
+        INSERT INTO learning_marks VALUES('t','slow','cpu1/','env',0)",
+    )
+    .unwrap();
+    let test = TestId::try_from("t".to_owned()).unwrap();
+    let select = |names: &[&str]| {
+        choose(
+            &db,
+            names
+                .iter()
+                .map(|name| candidate(name, "worker-1"))
+                .collect(),
+            std::slice::from_ref(&test),
+            "env",
+        )
+        .unwrap()
+    };
+    let third = select(&["slow", "fast", "third"]);
+    assert_eq!(third.slot.0.as_str(), "third");
+    assert!(third.learners.contains(&test));
+    db.execute(
+        "INSERT INTO learning_means VALUES('t','third','cpu1/','env',75,1)",
+        [],
+    )
+    .unwrap();
+    let known = select(&["slow", "third", "fast"]);
+    assert_eq!(known.slot.0.as_str(), "fast");
+    assert!(known.learners.is_empty());
+    let alone = select(&["slow"]);
+    assert_eq!(alone.slot.0.as_str(), "slow");
+    assert!(alone.learners.is_empty());
+    db.execute(
+        "INSERT INTO learning_classes VALUES('slow','worker-1','changed')",
+        [],
+    )
+    .unwrap();
+    let changed = select(&["third", "slow"]);
+    assert_eq!(changed.slot.0.as_str(), "slow");
+    assert!(changed.learners.contains(&test));
 }

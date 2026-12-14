@@ -1,4 +1,5 @@
 //! Admission and execution share the runner limit. Work is reconsidered on events.
+mod learning;
 mod results;
 pub(crate) mod retry;
 use crate::batch::{Submission, Upload};
@@ -70,6 +71,7 @@ struct Queue {
     units: BTreeSet<(BatchId, i64)>,
     delays: BTreeMap<HostId, Instant>,
     retry_deadline: Option<Instant>,
+    learning: learning::Watch,
 }
 struct VerifiedSource {
     snapshot: Arc<Snapshot>,
@@ -82,6 +84,7 @@ pub struct Engine {
     root: PathBuf,
     sources: Mutex<VecDeque<Arc<VerifiedSource>>>,
     clock: Clock,
+    learning_updates: std::sync::atomic::AtomicBool,
     queue: Mutex<Queue>,
     wake: Condvar,
 }
@@ -116,18 +119,31 @@ impl Engine {
                 SELECT 1 FROM runner_parts p JOIN runner_bookings b ON b.attempt=p.leader JOIN attempts a ON a.attempt_id=p.attempt
                 WHERE p.batch_id=learning_claims.batch AND p.unit_no=learning_claims.unit AND a.test_id=learning_claims.test
                 AND b.active AND NOT EXISTS(SELECT 1 FROM results r WHERE r.attempt_id=p.attempt))")?;
+            tx.execute_batch("INSERT OR IGNORE INTO learning_active SELECT c.attempt FROM runner_bookings k
+                JOIN runner_parts p ON p.leader=k.attempt JOIN learning_context c ON c.attempt=p.attempt
+                WHERE k.active AND c.started IS NOT NULL AND NOT EXISTS(SELECT 1 FROM results r WHERE r.attempt_id=c.attempt)")?;
             retry::restore(&tx)?;
             Ok(tx.commit()?)
         })?;
-        Ok(Arc::new(Self {
+        let engine = Arc::new(Self {
             runners,
             store,
             root,
             sources: Mutex::default(),
             clock,
-            queue: Mutex::default(),
+            learning_updates: std::sync::atomic::AtomicBool::new(true),
+            queue: Mutex::new(Queue {
+                learning: learning::Watch::restored(),
+                ..Default::default()
+            }),
             wake: Condvar::new(),
-        }))
+        });
+        engine
+            .store
+            .scheduler
+            .set(Arc::downgrade(&engine))
+            .map_err(|_| Error::Conflict("scheduler already registered".into()))?;
+        Ok(engine)
     }
     fn cached_source(&self, id: &SnapshotId) -> Option<Arc<VerifiedSource>> {
         let mut recent = self.sources.lock().unwrap();
@@ -214,7 +230,13 @@ impl Engine {
         loop {
             let mut q = self.queue.lock().unwrap();
             while !q.stopped && observed == Some(q.epoch) {
-                let deadline = q.delays.values().copied().chain(q.retry_deadline).min();
+                let deadline = q
+                    .delays
+                    .values()
+                    .copied()
+                    .chain(q.retry_deadline)
+                    .chain(q.learning.deadline)
+                    .min();
                 if let Some(at) = deadline {
                     let left = at.saturating_duration_since(Instant::now());
                     if left.is_zero() {
@@ -299,7 +321,7 @@ impl Engine {
         }
         Ok(())
     }
-    fn next(&self, q: &mut Queue) -> Result<Option<(Slot, Task)>> {
+    fn next(self: &Arc<Self>, q: &mut Queue) -> Result<Option<(Slot, Task)>> {
         q.retry_deadline = None;
         let db = self.store.read()?;
         // A live booking keeps its slot across a controller restart. Reattach to the same
@@ -349,6 +371,9 @@ impl Engine {
                 },
             )));
         }
+        if let Some(task) = self.held_retry(&db, q)? {
+            return Ok(Some(task));
+        }
         let hosts = self.runners.list()?;
         let mut candidates = Vec::new();
         for host in hosts {
@@ -362,7 +387,7 @@ impl Engine {
             let mut used = db
                 .prepare_cached(
                     "SELECT slot FROM runner_bookings WHERE host=? AND active=1
-                UNION SELECT slot FROM collection_slots WHERE host=?1",
+                UNION SELECT slot FROM collection_slots WHERE host=?1 UNION SELECT slot FROM learning_replacements WHERE host=?1",
                 )?
                 .query_map([host.host.as_str()], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<BTreeSet<_>>>()?;
@@ -406,15 +431,18 @@ impl Engine {
                 });
             }
         }
+        if self.check_learning(&db, q, &candidates)? {
+            return Ok(None);
+        }
         candidates.sort_by_key(|s| s.disk_wait);
         let Some(mut slot) = candidates.first().map(|s| s.slot.clone()) else {
             return Ok(None);
         };
-        let next= db.query_row("SELECT b.batch_id,b.priority,u.unit_no,u.items,p.program,t.unit_no IS NOT NULL FROM queue_focus q JOIN batches b ON b.batch_id=q.batch_id JOIN prepared_batches p ON p.batch_id=b.batch_id JOIN prepared_units u ON u.batch_id=b.batch_id LEFT JOIN pytest_retries t ON t.batch_id=u.batch_id AND t.unit_no=u.unit_no WHERE u.state='ready' AND (t.available_ms IS NULL OR t.available_ms<=unixepoch('subsec')*1000) ORDER BY u.unit_no LIMIT 1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,bool>(5)?))).optional()?;
+        let next= db.query_row("SELECT b.batch_id,b.priority,u.unit_no,u.items,p.program,t.unit_no IS NOT NULL FROM queue_focus q JOIN batches b ON b.batch_id=q.batch_id JOIN prepared_batches p ON p.batch_id=b.batch_id JOIN prepared_units u ON u.batch_id=b.batch_id LEFT JOIN pytest_retries t ON t.batch_id=u.batch_id AND t.unit_no=u.unit_no WHERE u.state='ready' AND NOT EXISTS(SELECT 1 FROM learning_replacements x JOIN runner_parts xp ON xp.attempt=x.attempt WHERE xp.leader=t.previous_leader) AND (t.available_ms IS NULL OR t.available_ms<=unixepoch('subsec')*1000) ORDER BY u.unit_no LIMIT 1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,bool>(5)?))).optional()?;
         if next.is_none() {
             let wait: Option<i64> = db.query_row("SELECT min(t.available_ms)-CAST(unixepoch('subsec')*1000 AS INTEGER)
                 FROM queue_focus q JOIN pytest_retries t ON t.batch_id=q.batch_id
-                JOIN prepared_units u ON u.batch_id=t.batch_id AND u.unit_no=t.unit_no WHERE u.state='ready'",[], |r|r.get(0))?;
+                JOIN prepared_units u ON u.batch_id=t.batch_id AND u.unit_no=t.unit_no WHERE u.state='ready' AND t.available_ms>unixepoch('subsec')*1000",[], |r|r.get(0))?;
             q.retry_deadline =
                 wait.map(|ms| Instant::now() + Duration::from_millis(ms.clamp(1, 30_000) as u64));
         }

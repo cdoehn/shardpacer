@@ -6,6 +6,7 @@ mod failfast;
 mod group_workspace;
 mod install;
 mod learning;
+mod learning_deadline;
 mod optional;
 mod prefetch;
 mod profiles;
