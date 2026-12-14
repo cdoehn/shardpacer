@@ -197,6 +197,10 @@ fn the_deadline_requires_a_safe_current_replacement_and_survives_controller_rest
             |r| r.get(0),
         )
         .unwrap();
+    let observed: u64 = db.query_row(
+        "SELECT r.observed_at_ms FROM learning_stops s JOIN results r ON r.attempt_id=s.attempt",
+        [], |row| row.get(0),
+    ).unwrap();
     f.stop_controller();
     f.start_controller();
     for _ in 0..2 {
@@ -246,6 +250,9 @@ fn the_deadline_requires_a_safe_current_replacement_and_survives_controller_rest
         .find(|r| r["batch"] == regular)
         .unwrap();
     assert_eq!(attempt["learning_cutoff"]["replacement_runner"], "fixture");
+    assert_eq!(attempt["measured_series_sample"], false);
+    assert_eq!(attempt["observed_at_unix_ms"].as_u64(), Some(observed));
+    assert!(attempt["age_ms"].as_u64().is_some());
     assert_eq!(
         attempt["learning_cutoff"]["reference_nanos"].as_u64(),
         Some(reference_ns)

@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS attempts(
 );
 CREATE INDEX IF NOT EXISTS attempt_batch ON attempts(batch_id,test_id);
 CREATE TABLE IF NOT EXISTS results(
-    attempt_id TEXT PRIMARY KEY REFERENCES attempts,delivery TEXT NOT NULL,binding TEXT NOT NULL,durable TEXT
+    attempt_id TEXT PRIMARY KEY REFERENCES attempts,delivery TEXT NOT NULL,binding TEXT NOT NULL,durable TEXT,
+    observed_at_ms INTEGER
 );
 CREATE TABLE IF NOT EXISTS artifact_refs(
     attempt_id TEXT NOT NULL REFERENCES results,name TEXT NOT NULL,sha256 TEXT NOT NULL,length INTEGER NOT NULL,
@@ -85,6 +86,14 @@ impl Store {
         )?;
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA)?;
+        let has_observation_time: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('results') WHERE name='observed_at_ms')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_observation_time {
+            tx.execute_batch("ALTER TABLE results ADD COLUMN observed_at_ms INTEGER")?;
+        }
         tx.execute_batch(crate::optional::SCHEMA)?;
         tx.execute_batch(crate::progress::SCHEMA)?;
         tx.execute_batch(crate::batch::SCHEMA)?;
@@ -460,7 +469,8 @@ impl Store {
                 }
             } else {
                 tx.prepare_cached(
-                    "INSERT INTO results(attempt_id,delivery,binding) VALUES(?,?,?)",
+                    "INSERT INTO results(attempt_id,delivery,binding,observed_at_ms)
+                     VALUES(?,?,?,CAST(unixepoch('subsec')*1000 AS INTEGER))",
                 )?
                 .execute(params![a, raw, binding])?;
                 tx.prepare_cached("DELETE FROM pending_deliveries WHERE attempt_id=?")?

@@ -148,11 +148,12 @@ fn host_factor_weights_each_other_paired_test_once_and_accepts_a_zero_numerator(
 #[test]
 fn cutoff_uses_only_this_batch_and_suspends_only_after_the_runner_confirms() {
     for factor in [None, Some(0), Some(2)] {
-        check_confirmed_cutoff(factor);
+        let first = replay_confirmed_cutoff(factor);
+        assert_eq!(first, replay_confirmed_cutoff(factor));
     }
 }
 
-fn check_confirmed_cutoff(factor: Option<u64>) {
+fn replay_confirmed_cutoff(factor: Option<u64>) -> (Vec<String>, u128, Vec<Runtime>) {
     const MIN: u64 = 60_000_000_000;
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path()).unwrap();
@@ -234,10 +235,10 @@ fn check_confirmed_cutoff(factor: Option<u64>) {
         phase: None,
         adapter_report: None,
     };
-    let candidate = finish.clone();
+    let unconfirmed = finish.clone();
     store
         .write(move |db| {
-            stops::confirm(db, &candidate)?;
+            stops::confirm(db, &unconfirmed)?;
             assert_eq!(
                 db.query_row("SELECT confirmed FROM learning_stops", [], |row| row
                     .get::<_, usize>(0))?,
@@ -336,6 +337,9 @@ fn check_confirmed_cutoff(factor: Option<u64>) {
     }).unwrap();
     let history = reopened.timing_list("repo", Some("t"), None).unwrap();
     assert_eq!(history.len(), 2);
+    assert_eq!(history[0].measured_series_sample, Some(false));
+    assert_eq!(history[1].measured_series_sample, Some(true));
+    assert!(history[0].observed_at_unix_ms.is_none() && history[0].age_ms.is_none());
     let cutoff = history[0].learning_cutoff.as_ref().unwrap();
     assert_eq!(
         (
@@ -360,6 +364,37 @@ fn check_confirmed_cutoff(factor: Option<u64>) {
     assert_eq!(reopened.learning_tolerance(Some("10")).unwrap(), 10);
     assert!(stops::due(120 * MIN, 10, 130 * MIN));
     assert!(!stops::due(120 * MIN, 10, 130 * MIN - 1));
+    let threshold = stops::limit_nanos(cutoff.reference_nanos, 30);
+    reopened
+        .write(|db| {
+            add_host(db, "fresh");
+            Ok(())
+        })
+        .unwrap();
+    let db = reopened.read().unwrap();
+    let test = TestId::try_from("t".to_owned()).unwrap();
+    let gaps: Vec<_> = ["fast", "slow", "fresh"]
+        .into_iter()
+        .filter(|host| {
+            choose(
+                &db,
+                vec![candidate(host, "worker-1")],
+                std::slice::from_ref(&test),
+                "env",
+            )
+            .unwrap()
+            .learners
+            .contains(&test)
+        })
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(gaps, ["fresh"]);
+    assert_eq!(threshold, u128::from(150 * MIN));
+    (
+        gaps,
+        threshold,
+        history.into_iter().map(|row| row.runtime).collect(),
+    )
 }
 
 #[test]

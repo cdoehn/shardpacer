@@ -176,6 +176,14 @@ pub struct Ack {
 }
 
 impl Runtime {
+    /// Only a completed test contributes a full sample to its measured host series.
+    pub(crate) fn measured_sample(&self, outcome: Outcome) -> Option<u64> {
+        match self {
+            Self::Measured { nanos } if outcome.is_test_result() => Some(*nanos),
+            _ => None,
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         if let Self::Estimated {
             nanos,

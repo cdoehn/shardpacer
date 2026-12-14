@@ -1,6 +1,6 @@
 //! The immutable runner report and the scheduler's comparable timing series share attempt IDs.
 use super::profile;
-use crate::domain::{HostId, Runtime, TestId};
+use crate::domain::{HostId, Outcome, Runtime, TestId};
 use crate::store::Store;
 use crate::{Error, Result};
 use rusqlite::{OptionalExtension, params};
@@ -18,6 +18,14 @@ pub struct Timing {
     pub fingerprint: Option<String>,
     pub performance: Option<String>,
     pub runtime: Runtime,
+    /// Controller wall time when the result was first written. Older rows can lack it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_at_unix_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age_ms: Option<u64>,
+    /// Eligibility as a full sample for the original host, performance class and environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_series_sample: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub learning_cutoff: Option<LearningCutoff>,
 }
@@ -58,7 +66,8 @@ impl Store {
         let mut query=db.prepare("SELECT a.batch_id,a.test_id,a.attempt_id,json_extract(a.start,'$.host_id'),json_extract(a.start,'$.worker_id'),
                 json_extract(a.start,'$.purpose'),json_extract(a.start,'$.environment'),c.environment,c.profile,t.runtime,
                 s.reference_host,s.reference_profile,s.reference_ns,s.factor,s.samples,s.elapsed_ns,s.reason,
-                CASE WHEN s.attempt IS NOT NULL THEN json_extract(r.delivery,'$.runtime') END,route.host,route.slot
+                CASE WHEN s.attempt IS NOT NULL THEN json_extract(r.delivery,'$.runtime') END,route.host,route.slot,
+                r.observed_at_ms,CAST(unixepoch('subsec')*1000 AS INTEGER)-r.observed_at_ms,json_extract(r.delivery,'$.outcome')
             FROM attempts a JOIN timings t USING(attempt_id) JOIN results r USING(attempt_id) JOIN batches b USING(batch_id)
             LEFT JOIN learning_context c ON c.attempt=a.attempt_id
             LEFT JOIN learning_stops s ON s.attempt=a.attempt_id AND s.confirmed=1 LEFT JOIN learning_stop_routes route ON route.attempt=s.attempt WHERE b.source=?1
@@ -83,6 +92,18 @@ impl Store {
                 }),
                 None => None,
             };
+            let runtime: Runtime = serde_json::from_str(&r.get::<_, String>(9)?)?;
+            let performance: Option<String> = r.get(8)?;
+            let fingerprint: Option<String> = r.get(7)?;
+            let outcome: Option<Outcome> = r
+                .get::<_, Option<String>>(22)?
+                .map(|s| serde_json::from_value(serde_json::Value::String(s)))
+                .transpose()?;
+            let measured_series_sample = outcome.map(|o| {
+                performance.is_some()
+                    && fingerprint.is_some()
+                    && runtime.measured_sample(o).is_some()
+            });
             out.push(Timing {
                 learning_cutoff,
                 batch: r.get(0)?,
@@ -92,9 +113,14 @@ impl Store {
                 worker: r.get(4)?,
                 purpose,
                 environment: r.get(6)?,
-                fingerprint: r.get(7)?,
-                performance: r.get(8)?,
-                runtime: serde_json::from_str(&r.get::<_, String>(9)?)?,
+                fingerprint,
+                performance,
+                runtime,
+                observed_at_unix_ms: r.get(20)?,
+                age_ms: r
+                    .get::<_, Option<i64>>(21)?
+                    .and_then(|ms| ms.try_into().ok()),
+                measured_series_sample,
             });
         }
         Ok(out)

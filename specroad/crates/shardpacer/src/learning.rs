@@ -1,7 +1,7 @@
 //! Allocate existing first runs to comparable host series. Claims span the interval
 //! from dispatch through the durable result, including preparation before the grant.
 use crate::clock::Stamp;
-use crate::domain::{Finish, HostId, Outcome, Purpose, Runtime, Start, TestId, digest};
+use crate::domain::{Finish, HostId, Outcome, Purpose, Start, TestId, digest};
 use crate::store::json;
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -263,9 +263,7 @@ pub(crate) fn finished(db: &Connection, start: &Start, finish: &Finish) -> Resul
             replacement::discard_unissued(db, attempt)?;
         }
     }
-    if let Runtime::Measured { nanos } = finish.runtime
-        && matches!(finish.outcome, Outcome::Passed | Outcome::Failed)
-    {
+    if let Some(nanos) = finish.runtime.measured_sample(finish.outcome) {
         db.prepare_cached(
             "INSERT INTO learning_means(test,host,profile,environment,mean_ns,samples)
             SELECT test,host,profile,environment,?2,1 FROM learning_context WHERE attempt=?1

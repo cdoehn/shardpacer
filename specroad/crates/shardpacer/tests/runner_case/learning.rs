@@ -202,6 +202,9 @@ fn recurring_unchanged_tests_fill_three_ssh_runner_series_without_extra_attempts
     let last = entries.iter().find(|r| r["batch"] == fifth).unwrap();
     assert_eq!(last["purpose"], "learning");
     assert_eq!(last["runtime"]["quality"], "measured");
+    assert_eq!(last["measured_series_sample"], true);
+    assert!(last["observed_at_unix_ms"].as_u64().unwrap() > 0);
+    assert!(last["age_ms"].as_u64().is_some());
     assert_eq!(
         db.query_row("SELECT count(*) FROM learning_marks", [], |r| r
             .get::<_, usize>(0))
