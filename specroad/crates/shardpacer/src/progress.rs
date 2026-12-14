@@ -1,14 +1,14 @@
 //! Measurements of live byte streams are volatile. A durable wait or result survives restart.
+use crate::Result;
 use crate::clock::Stamp;
 use crate::domain::{Artifact, AttemptKey, BatchId, Finish};
 use crate::store::Store;
-use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS fixture_waits(
     attempt_id TEXT PRIMARY KEY REFERENCES attempts, batch_id TEXT NOT NULL);
@@ -136,7 +136,12 @@ pub struct Completion {
 }
 
 impl Store {
-    pub(crate) fn completion(&self, db: &Connection, id: &BatchId) -> Result<Completion> {
+    pub(crate) fn completion(
+        &self,
+        db: &Connection,
+        id: &BatchId,
+        observed_unix_ms: u64,
+    ) -> Result<Completion> {
         let batch = id.as_str();
         let (open,remaining):(bool,u64)=db.query_row("SELECT b.open,w.remaining FROM batches b JOIN batch_work w USING(batch_id) WHERE batch_id=?",[batch],|r|Ok((r.get(0)?,r.get(1)?)))?;
         let mut status = Completion {
@@ -150,8 +155,12 @@ impl Store {
         };
         if !open {
             status.remaining_ms = Some(0);
-            let stamp:Option<String>=db.query_row("SELECT r.durable FROM winners w JOIN results r USING(attempt_id) JOIN batch_terminal t ON t.batch_id=w.batch_id WHERE w.batch_id=? AND t.exit_code IN (0,1) ORDER BY r.rowid DESC LIMIT 1",[batch],|r|r.get(0)).optional()?.flatten();
-            status.last_required_result = stamp.map(|s| serde_json::from_str(&s)).transpose()?;
+            let receipt:Option<(Option<String>,Option<u64>)>=db.query_row("SELECT r.durable,r.observed_at_ms FROM winners w JOIN results r USING(attempt_id) JOIN batch_terminal t ON t.batch_id=w.batch_id WHERE w.batch_id=? AND t.exit_code IN (0,1) ORDER BY r.rowid DESC LIMIT 1",[batch],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+            if let Some((stamp, finish)) = receipt {
+                status.last_required_result =
+                    stamp.map(|s| serde_json::from_str(&s)).transpose()?;
+                status.estimated_finish_unix_ms = finish;
+            }
             status.occupied_after_completion=db.query_row("SELECT count(*) FROM runner_bookings k JOIN attempts a ON a.attempt_id=k.attempt WHERE a.batch_id=? AND k.active",[batch],|r|r.get(0))?;
             return Ok(status);
         }
@@ -197,11 +206,8 @@ impl Store {
         {
             let end = last_commit(estimates.into_values().collect(), commit);
             let ms = end.as_nanos().div_ceil(1_000_000).min(u128::from(u64::MAX)) as u64;
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(|_| Error::Invalid("system time before UNIX epoch".into()))?;
             status.remaining_ms = Some(ms);
-            status.estimated_finish_unix_ms = Some((now.as_millis() as u64).saturating_add(ms));
+            status.estimated_finish_unix_ms = Some(observed_unix_ms.saturating_add(ms));
         } else {
             status.wait_reason = Some(
                 if pending {

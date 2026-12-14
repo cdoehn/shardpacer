@@ -608,6 +608,17 @@ fn monitor_reforecasts_a_batch_when_work_moves_between_two_ssh_runners() {
                     v.observed_unix_ms + b.remaining_ms.unwrap(),
                     b.estimated_finish_unix_ms.unwrap()
                 );
+                let public: serde_json::Value =
+                    serde_json::from_str(&cli(&f, &["--json", "batch", "show", &id])).unwrap();
+                let completion = &public["completion"];
+                assert_eq!(completion["remaining_tests"], remaining);
+                let finish = completion["estimated_finish_unix_ms"].as_u64().unwrap();
+                // Both readers see the same work until the controlled fixture receives its release.
+                assert!(
+                    finish.abs_diff(b.estimated_finish_unix_ms.unwrap()) < 1200,
+                    "{b:?} vs {completion}"
+                );
+                assert!(completion["remaining_ms"].is_u64() && completion["wait_reason"].is_null());
                 return b.clone();
             }
             assert!(

@@ -551,3 +551,71 @@ impl Drop for Restore {
         let _ = terminal::disable_raw_mode();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+    use ratatui::backend::TestBackend;
+    use serde_json::json;
+
+    #[test]
+    fn replay_renders_the_same_durable_projection_in_terminal_and_json() {
+        let wall = Local
+            .with_ymd_and_hms(2026, 1, 1, 14, 58, 0)
+            .unwrap()
+            .timestamp_millis() as u64;
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(145, 26)).unwrap();
+        let mut screen = Screen::default();
+        for (generation, focus, remaining, slots, reason) in [
+            (7, "A", Some(720_000), 1, None),
+            (8, "B", None, 0, Some("disk_reserve")),
+            (9, "B", Some(240_000), 1, None),
+        ] {
+            let frame = serde_json::json!({"version":generation,"instance":"instance","server_pid":12,"observed_unix_ms":wall,"focus":{"batch_id":focus,"generation":generation},"events":[],"hosts":[],"transfers":{"limit":4,"active":0,"waiting":0},
+                "batches":[{"batch_id":focus,"priority":11,"open":true,"total_tests":15,"remaining_tests":4,"running_attempts":slots,"occupied_slots":slots,"cleanup_slots":0,"waiting_without_focus_ms":0,"estimated_finish_unix_ms":remaining.map(|ms|wall+ms),"remaining_ms":remaining,"wait_reason":reason}]});
+            let status: Status =
+                serde_json::from_slice(&serde_json::to_vec(&frame).unwrap()).unwrap();
+            terminal.draw(|f| screen.draw(f, &status)).unwrap();
+            let text = terminal
+                .backend()
+                .buffer()
+                .content()
+                .chunks(145)
+                .map(|line| line.iter().map(|cell| cell.symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let served = serde_json::to_value(&status).unwrap();
+            assert_eq!(served["focus"], frame["focus"]);
+            assert_eq!(served["batches"], frame["batches"]);
+            assert!(
+                text.contains(&format!("Fokus {focus}"))
+                    && text.contains(&format!("Stand {generation}"))
+            );
+            assert!(text.contains(&format!(
+                "{focus} · Prio 11 · 11/15 erledigt · {slots} Versuche · {slots} Slots"
+            )));
+            if let Some(ms) = remaining {
+                let (at, left) = if ms == 720_000 {
+                    ("15:10", "12 Minuten")
+                } else {
+                    ("15:02", "4 Minuten")
+                };
+                assert!(text.contains(&format!("voraussichtlich gegen {at} Uhr · noch {left}")));
+                assert_eq!(
+                    served["batches"][0]["estimated_finish_unix_ms"],
+                    json!(wall + ms)
+                );
+            } else {
+                assert!(
+                    text.contains("Mindestfreiraum unterschritten")
+                        && !text.contains("voraussichtlich gegen")
+                );
+                assert!(
+                    served["batches"][0]["remaining_ms"].is_null()
+                        && served["batches"][0]["estimated_finish_unix_ms"].is_null()
+                );
+            }
+        }
+    }
+}

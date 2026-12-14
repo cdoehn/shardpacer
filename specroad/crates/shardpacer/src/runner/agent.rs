@@ -960,6 +960,7 @@ pub fn serve(root: &Path) -> Result<()> {
     let mut out = std::io::stdout().lock();
     let mut _source_pin = None;
     let mut monitor_db = None;
+    let mut inventory = super::resources::Inventory::default();
     let mut manifest_at_handoff = false;
     loop {
         let op = match protocol::read(&mut input) {
@@ -976,10 +977,9 @@ pub fn serve(root: &Path) -> Result<()> {
                         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
                     )?);
                 }
-                Ok(AgentReply::Resources(Box::new(super::resources::observe(
-                    root,
-                    monitor_db.as_ref().unwrap(),
-                )?)))
+                Ok(AgentReply::Resources(Box::new(
+                    inventory.observe(root, monitor_db.as_ref().unwrap())?,
+                )))
             })();
             match read {
                 Ok(report) => protocol::write(&mut out, &report)?,

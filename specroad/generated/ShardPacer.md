@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 857cd333bf9e9230b3a693f1f4084d91442090a9d0810017e4417601f4364fac
+model\_root\_sha256: cc157a5e6c70295927b2d4c833a95b6ec29bbb003777e9662eac5fb70d5ac5bf
 
 tool\_version: 0\.2\.4
 
@@ -3938,7 +3938,7 @@ Die ETA reicht bis zur dauerhaften Übernahme des letzten logischen Ergebnisses 
 
 artifact\_type: requirement
 
-revision: 38
+revision: 39
 
 <a id="artifact-53502d424c4f434b2d31545a525a32344b5a53315032515a53394852394658455a4657"></a>
 
@@ -4010,7 +4010,7 @@ Die Versuchsansicht trennt Lernabdeckung und logischen Fortschritt\. Beim letzte
 
 artifact\_type: requirement
 
-revision: 37
+revision: 38
 
 <a id="artifact-53502d424c4f434b2d324a4647374135394d5641593941304e37484747504b4238455a"></a>
 
@@ -4064,7 +4064,7 @@ Der Linux\-Dienst liest seinen eigenen Arbeitsspeicher und sendet einem berechti
 
 artifact\_type: requirement
 
-revision: 32
+revision: 33
 
 <a id="artifact-53502d424c4f434b2d34444e43384d424a584b42383142314a51504142534534474e46"></a>
 
@@ -4082,7 +4082,7 @@ Nach dem ersten Stand liefert ein eigener Ausgabetask bei Änderungen höchstens
 
 artifact\_type: requirement
 
-revision: 32
+revision: 33
 
 <a id="artifact-53502d424c4f434b2d3458534b4342594a583341453032574e334e3258544448524e30"></a>
 

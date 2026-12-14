@@ -2,7 +2,7 @@ use super::{
     Fixture,
     collection::await_value,
     learning::{attach, run_batch},
-    planning::python,
+    planning::{cli, python},
 };
 use shardpacer::{monitor::Reader, runner::transport::RunnerView};
 use std::{
@@ -75,7 +75,7 @@ fn monitor_accounts_for_cold_warm_and_changed_source_on_the_owning_ssh_host() {
         warm.code_cache.hits >= cold.code_cache.hits + 2 && warm.bytecode.hits > cold.bytecode.hits
     );
     fs::write(repo.join("helper.py"), changed).unwrap();
-    run_batch(&f, &repo, &python());
+    let batch = run_batch(&f, &repo, &python());
     let updated = primary(&mut observer);
     assert_eq!(
         updated.code_cache.transferred_bytes - warm.code_cache.transferred_bytes,
@@ -85,6 +85,46 @@ fn monitor_accounts_for_cold_warm_and_changed_source_on_the_owning_ssh_host() {
     assert!(
         updated.code_cache.saved_ssh_bytes >= warm.code_cache.saved_ssh_bytes + test.len() as u64
     );
+    let query = shardpacer::monitor::PageRequest {
+        batch: batch.try_into().unwrap(),
+        offset: 0,
+        limit: 1,
+    };
+    let coverage = |reader: &mut Reader| {
+        reader
+            .page(Some(&query))
+            .unwrap()
+            .detail
+            .unwrap()
+            .tests
+            .remove(0)
+    };
+    let known = coverage(&mut observer);
+    assert!(known.coverage_known && known.measured_hosts == ["fixture"]);
+    cli(
+        &f,
+        &[
+            "runner",
+            "set-performance",
+            "fixture",
+            "--worker",
+            "worker-1",
+            "--profile",
+            "new-class",
+        ],
+    );
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        observer.receive().unwrap();
+        let next = coverage(&mut observer);
+        if next.coverage_known && next.measured_hosts.is_empty() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "obsolete class counted toward coverage: {next:?}"
+        );
+    }
     let second = Fixture::new(1);
     attach(&f, &second, "second");
     let other = sample(&mut observer, "second", |_| true)

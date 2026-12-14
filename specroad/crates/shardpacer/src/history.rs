@@ -64,22 +64,26 @@ pub(crate) fn attempts(
     if !exists {
         return Err(Error::Missing("batch".into()));
     }
+    // Old grants may predate the transmitted selector. Prefer the actual reserved node ID;
+    // a logical path is the final fallback for callers that never used reservations.
+    let selector = "coalesce(json_extract(a.start,'$.selector'),(SELECT selector FROM reservations z WHERE z.attempt_id=a.attempt_id),json_extract(a.start,'$.identity.logical_path'))";
     let (regular, copy, value, limit) = match filter {
         Filter::Single(value) => (
-            "(?2 IS NULL OR a.test_id=?2 OR json_extract(a.start,'$.selector')=?2)",
+            format!("(?2 IS NULL OR a.test_id=?2 OR {selector}=?2)"),
             "(?2 IS NULL OR c.test_id=?2 OR json_extract(u.items,'$[0].nodeid')=?2)",
             value,
             -1_i64,
         ),
         Filter::Page(values) => (
-            "json_extract(a.start,'$.selector') IN (SELECT value FROM json_each(?2))",
+            format!("(json_extract(a.start,'$.selector') IN (SELECT value FROM json_each(?2))
+                OR (json_extract(a.start,'$.selector') IS NULL AND {selector} IN (SELECT value FROM json_each(?2))))"),
             "json_extract(u.items,'$[0].nodeid') IN (SELECT value FROM json_each(?2))",
             Some(values),
             257,
         ),
     };
     let sql=format!("WITH ledger AS (
-            SELECT a.rowid seq,0 draft,a.test_id,json_extract(a.start,'$.selector') selector,a.attempt_id,
+            SELECT a.rowid seq,0 draft,a.test_id,{selector} selector,a.attempt_id,
                 json_extract(a.start,'$.host_id') host,json_extract(a.start,'$.worker_id') worker,
                 json_extract(a.start,'$.purpose') purpose,c.origin,c.original_remaining_ns,c.copy_ns,
                 a.grant_sent,c.revoked

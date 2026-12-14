@@ -104,10 +104,22 @@ fn current(d: &Path, proposed: Policy) -> Result<Policy> {
 }
 
 pub(super) fn status(root: &Path) -> Result<Option<Reservation>> {
-    let d = dir(root)?;
-    let policy = lock(&d, "admit")?;
+    let directory = root.join("prefetch-control");
+    let existing = |name: &str| -> io::Result<Option<File>> {
+        match File::open(directory.join(name)) {
+            Ok(f) => Ok(Some(f)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    };
+    let Some(policy) = existing("admit")? else {
+        return Ok(None);
+    };
     policy.lock_shared()?;
-    active(&d, &lock(&d, "slot")?)
+    let Some(slot) = existing("slot")? else {
+        return Ok(None);
+    };
+    active(&directory, &slot)
 }
 // The sender requests its receipt only after closing the transfer. Wait for
 // that receiver to finish writing before reading its samples on another channel.

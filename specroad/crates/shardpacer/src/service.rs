@@ -267,7 +267,7 @@ impl Service {
                 batch_id,
             }),
             Request::BatchShow { batch_id } => Ok(Reply::Batch {
-                batch: Box::new(self.store.batch_status(&batch_id)?),
+                batch: Box::new(self.store.batch_status(&batch_id, &self.engine)?),
             }),
             Request::RequestStart(start) => {
                 self.store

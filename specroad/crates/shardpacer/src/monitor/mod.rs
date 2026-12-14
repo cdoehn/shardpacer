@@ -4,6 +4,7 @@ mod details;
 mod projection;
 use crate::{Error, Result, flow::Engine, store::Store};
 pub use details::{DetailPage, PageRequest, TestDetail};
+pub(crate) use projection::batch_completion;
 pub use projection::{BatchView, FocusChange, Status};
 use std::collections::BTreeMap;
 use std::fs;

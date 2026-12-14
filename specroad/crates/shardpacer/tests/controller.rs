@@ -479,6 +479,9 @@ fn clock_domains_and_measurement_qualities_survive_reopen() {
         expected.push(f);
     }
     c.cli(&["server", "stop"]);
+    // A pre-selector grant retains the same node ID through its durable reservation.
+    rusqlite::Connection::open(c.dir.path().join("shardpacer.sqlite3")).unwrap()
+        .execute("UPDATE attempts SET start=json_remove(start,'$.selector') WHERE attempt_id='attempt-0'",[]).unwrap();
     c.cli(&["server", "start"]);
     for f in expected {
         let Reply::Attempt { record } = c.call(Request::AttemptShow {

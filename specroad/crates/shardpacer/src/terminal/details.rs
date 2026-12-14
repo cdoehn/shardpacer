@@ -88,7 +88,9 @@ pub(super) fn test_lines(test: &TestDetail) -> Vec<String> {
         test.selector.clone(),
         format!(
             "Gemessene Runner  {}",
-            if test.measured_hosts.is_empty() {
+            if !test.coverage_known {
+                "Vergleichsidentität ausstehend".into()
+            } else if test.measured_hosts.is_empty() {
                 "—".into()
             } else {
                 test.measured_hosts.join(", ")

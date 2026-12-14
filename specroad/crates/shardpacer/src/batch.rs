@@ -355,11 +355,11 @@ impl Store {
     pub fn batch(&self, id: &BatchId) -> Result<Batch> {
         Self::batch_from(&self.read()?, id)
     }
-    pub(crate) fn batch_status(&self, id: &BatchId) -> Result<Batch> {
+    pub(crate) fn batch_status(&self, id: &BatchId, engine: &crate::flow::Engine) -> Result<Batch> {
         let mut db = self.read()?;
         let tx = db.transaction()?;
         let mut batch = Self::batch_from(&tx, id)?;
-        batch.completion = Some(self.completion(&tx, id)?);
+        batch.completion = Some(crate::monitor::batch_completion(&tx, self, engine, id)?);
         Ok(batch)
     }
     fn batch_from(conn: &Connection, id: &BatchId) -> Result<Batch> {

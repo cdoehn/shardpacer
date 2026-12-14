@@ -2,7 +2,11 @@ use crate::Result;
 use crate::batch::Focus;
 use crate::domain::BatchId;
 use crate::flow::{Engine, planning::forecast::Forecast};
-use crate::runner::transport::{RunnerView, Runners};
+use crate::progress::Completion;
+use crate::runner::{
+    HostStatus,
+    transport::{RunnerView, Runners},
+};
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -51,6 +55,78 @@ struct Observation<'a> {
     wall: u64,
     now: crate::clock::Stamp,
 }
+fn wall_time(db: &rusqlite::Connection) -> Result<u64> {
+    Ok(db.query_row(
+        "SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)",
+        [],
+        |r| r.get(0),
+    )?)
+}
+struct BatchForecast<'a> {
+    db: &'a rusqlite::Connection,
+    engine: &'a Engine,
+    wall: u64,
+    hosts: Vec<HostStatus>,
+    forecast: Forecast,
+}
+impl<'a> BatchForecast<'a> {
+    fn new(
+        db: &'a rusqlite::Connection,
+        engine: &'a Engine,
+        wall: u64,
+        now: &crate::clock::Stamp,
+    ) -> Result<Self> {
+        Ok(Self {
+            db,
+            engine,
+            wall,
+            hosts: Runners::inventory(db, None)?,
+            forecast: Forecast::observe(db, now)?,
+        })
+    }
+    fn project(&mut self, id: &BatchId, mut c: Completion) -> Result<Completion> {
+        if c.wait_reason.as_deref() == Some("execution_pending") {
+            match self
+                .forecast
+                .batch(self.engine, self.db, id, &self.hosts, c.remaining_tests)?
+            {
+                Ok(nanos) => {
+                    let ms = nanos.div_ceil(1_000_000);
+                    c.remaining_ms = Some(ms);
+                    c.estimated_finish_unix_ms = Some(self.wall.saturating_add(ms));
+                    c.wait_reason = None;
+                }
+                Err(reason) => c.wait_reason = Some(reason.into()),
+            }
+        }
+        Ok(c)
+    }
+}
+/// Apply the same ranked forecast as the monitor, inside the caller's read transaction.
+/// Completed batches and pending uploads already carry their own durable or transfer deadline.
+pub(crate) fn batch_completion(
+    db: &rusqlite::Connection,
+    store: &Store,
+    engine: &Engine,
+    id: &BatchId,
+) -> Result<Completion> {
+    let wall = wall_time(db)?;
+    let own = store.completion(db, id, wall)?;
+    if own.wait_reason.as_deref() != Some("execution_pending") {
+        return Ok(own);
+    }
+    let mut forecast = BatchForecast::new(db, engine, wall, &store.clock.now())?;
+    let mut query = db.prepare_cached(crate::flow::frontier::RANK)?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let batch: BatchId = row.get::<_, String>(0)?.try_into()?;
+        if batch == *id {
+            return forecast.project(id, own);
+        }
+        forecast.project(&batch, store.completion(db, &batch, wall)?)?;
+    }
+    Ok(own)
+}
 impl Status {
     pub(super) fn observe(
         db: &rusqlite::Connection,
@@ -60,11 +136,7 @@ impl Status {
         poll: bool,
         instance: &str,
     ) -> Result<Self> {
-        let observed_unix_ms: u64 = db.query_row(
-            "SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)",
-            [],
-            |r| r.get(0),
-        )?;
+        let observed_unix_ms = wall_time(db)?;
         Self::at(
             db,
             store,
@@ -92,8 +164,7 @@ impl Status {
             now,
         } = at;
         let focus = crate::batch::read_focus(db)?;
-        let hosts = Runners::inventory(db, None)?;
-        let mut forecast = Forecast::observe(db, &now)?;
+        let mut forecast = BatchForecast::new(db, engine, observed_unix_ms, &now)?;
         let mut uses = BTreeMap::new();
         let mut q=db.prepare("SELECT a.batch_id,count(DISTINCT b.attempt),count(*)-count(r.attempt_id)
             FROM runner_bookings b JOIN attempts a ON a.attempt_id=b.attempt
@@ -127,25 +198,7 @@ impl Status {
             let id: BatchId = row.get::<_, String>(0)?.try_into()?;
             let open: bool = row.get(2)?;
             let (occupied_slots, running_attempts) = uses.remove(id.as_str()).unwrap_or_default();
-            let completion = store.completion(db, &id)?;
-            let mut reason = completion.wait_reason;
-            let mut left = completion.remaining_ms;
-            if open && reason.as_deref() == Some("execution_pending") {
-                match forecast.batch(engine, db, &id, &hosts, completion.remaining_tests)? {
-                    Ok(nanos) => {
-                        left = Some(nanos.div_ceil(1_000_000));
-                        reason = None;
-                    }
-                    Err(why) => reason = Some(why.to_owned()),
-                }
-            }
-            // Completion already supplies an actual durable deadline for transfers.
-            // Every displayed prediction uses this snapshot's single observation time.
-            let finish = if open {
-                left.map(|n| observed_unix_ms.saturating_add(n))
-            } else {
-                db.query_row("SELECT max(r.observed_at_ms) FROM winners w JOIN results r USING(attempt_id) WHERE w.batch_id=?",[id.as_str()],|r|r.get(0))?
-            };
+            let completion = forecast.project(&id, store.completion(db, &id, observed_unix_ms)?)?;
             batches.push(BatchView {
                 batch_id: id,
                 priority: row.get(1)?,
@@ -156,9 +209,9 @@ impl Status {
                 occupied_slots,
                 cleanup_slots: completion.occupied_after_completion,
                 waiting_without_focus_ms: row.get(4)?,
-                estimated_finish_unix_ms: finish,
-                remaining_ms: left,
-                wait_reason: reason,
+                estimated_finish_unix_ms: completion.estimated_finish_unix_ms,
+                remaining_ms: completion.remaining_ms,
+                wait_reason: completion.wait_reason,
             });
         }
         let mut q=db.prepare("SELECT generation,previous,batch_id,cause,at_ms FROM monitor_focus ORDER BY generation DESC LIMIT 32")?;
@@ -180,7 +233,7 @@ impl Status {
             observed_unix_ms,
             focus,
             batches,
-            hosts: engine.runners.observed_hosts(db, &hosts, poll)?,
+            hosts: engine.runners.observed_hosts(db, &forecast.hosts, poll)?,
             events,
             detail: None,
             transfers: store.transfers.status(),
