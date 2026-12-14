@@ -1,4 +1,5 @@
 mod submission;
+mod terminal;
 use clap::{Parser, Subcommand};
 use shardpacer::protocol::{Reply, Request};
 use shardpacer::{Error, Result, service};
@@ -20,6 +21,10 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Show batch progress, predicted completion, focus and occupied slots.
+    Status,
+    /// Follow the running controller in an interactive terminal.
+    Monitor,
     /// Inspect or change the controller's effective settings.
     Config {
         #[command(subcommand)]
@@ -245,6 +250,14 @@ fn run(cli: Cli) -> Result<i32> {
     let root = state()?;
     let socket = cli.server.unwrap_or_else(|| root.join("controller.sock"));
     let reply = match cli.action {
+        Action::Status => {
+            terminal::status(&socket, cli.json)?;
+            return Ok(0);
+        }
+        Action::Monitor => {
+            terminal::monitor(&socket)?;
+            return Ok(0);
+        }
         Action::Config { command } => {
             let (key, value) = match command {
                 Config::List => (None, None),

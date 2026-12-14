@@ -14,6 +14,7 @@ type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 pub struct Store {
     pub(crate) scheduler: std::sync::Arc<std::sync::OnceLock<std::sync::Weak<crate::flow::Engine>>>,
     pub(crate) batch_changes: std::sync::Arc<(std::sync::Mutex<(u64, bool)>, std::sync::Condvar)>,
+    pub(crate) status_changed: std::sync::Arc<std::sync::OnceLock<mpsc::SyncSender<()>>>,
     db: PathBuf,
     writer: mpsc::Sender<Job>,
     objects: Objects,
@@ -99,6 +100,7 @@ impl Store {
         tx.execute_batch(crate::optional::SCHEMA)?;
         tx.execute_batch(crate::progress::SCHEMA)?;
         tx.execute_batch(crate::batch::SCHEMA)?;
+        tx.execute_batch(crate::monitor::SCHEMA)?;
         tx.execute_batch(crate::failfast::SCHEMA)?;
         tx.execute_batch(crate::flow::SCHEMA)?;
         tx.execute_batch(crate::flow::copies::SCHEMA)?;
@@ -122,14 +124,24 @@ impl Store {
         tx.commit()?;
         let objects = Objects::open(root)?;
         let (writer, jobs) = mpsc::channel::<Job>();
+        let status_changed: std::sync::Arc<std::sync::OnceLock<mpsc::SyncSender<()>>> =
+            Default::default();
+        let changes = status_changed.clone();
         thread::Builder::new()
             .name("sqlite-writer".into())
             .spawn(move || {
                 for job in jobs {
+                    let before = conn.total_changes();
                     job(&mut conn);
+                    if conn.total_changes() != before
+                        && let Some(sender) = changes.get()
+                    {
+                        let _ = sender.try_send(());
+                    }
                 }
             })?;
         Ok(Self {
+            status_changed,
             batch_changes: Default::default(),
             scheduler: Default::default(),
             db,

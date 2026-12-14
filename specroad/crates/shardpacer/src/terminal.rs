@@ -1,0 +1,360 @@
+use chrono::{DateTime, Local};
+use crossterm::{
+    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    execute, terminal,
+};
+use ratatui::{
+    DefaultTerminal, Frame,
+    layout::{Constraint, Layout},
+    style::{Modifier, Style},
+    text::Line,
+    widgets::{Block, List, ListItem, ListState, Paragraph, Wrap},
+};
+use shardpacer::{
+    Error, Result,
+    monitor::{BatchView, Reader, Status},
+    protocol::{Reply, Request},
+    service,
+};
+use std::io::{self, IsTerminal};
+use std::path::Path;
+use std::sync::{Arc, Mutex, mpsc};
+
+fn duration(ms: u64) -> String {
+    if ms < 1000 {
+        return format!("{ms} ms");
+    }
+    let s = ms.div_ceil(1000);
+    if s < 60 {
+        return format!("{s} s");
+    }
+    format!("{} min {:02} s", s / 60, s % 60)
+}
+fn local_time(ms: u64) -> String {
+    i64::try_from(ms)
+        .ok()
+        .and_then(DateTime::from_timestamp_millis)
+        .map(|t| t.with_timezone(&Local).format("%H:%M").to_string())
+        .unwrap_or_else(|| "—".into())
+}
+fn timing(b: &BatchView) -> String {
+    if !b.open {
+        return "abgeschlossen".into();
+    }
+    if let (Some(at), Some(left)) = (b.estimated_finish_unix_ms, b.remaining_ms) {
+        format!(
+            "voraussichtlich gegen {} Uhr · Rest {}",
+            local_time(at),
+            duration(left)
+        )
+    } else {
+        format!(
+            "Wartet · {}",
+            match b.wait_reason.as_deref() {
+                Some("missing_comparable_history" | "running_time_unknown") =>
+                    "vergleichbare Laufzeit fehlt",
+                Some("higher_priority_work") => "höher priorisierter Auftrag",
+                Some("no_ready_runner") => "kein startbereiter Runner",
+                Some("awaiting_snapshot") => "Snapshot wird bereitgestellt",
+                Some("awaiting_dispatch") => "Zuteilung ausstehend",
+                Some("shared_fixture_teardown") => "gemeinsamer Fixture-Abbau",
+                Some("required_artifacts") => "Pflichtartefakte ausstehend",
+                Some("slot_release_unknown") => "Slotfreigabe ungewiss",
+                Some(v) => v,
+                None => "Prognose ausstehend",
+            }
+        )
+    }
+}
+fn batch_line(b: &BatchView) -> String {
+    format!(
+        "{} · Prio {} · {}/{} erledigt · {} Versuche · {} Slots",
+        b.batch_id.as_str(),
+        b.priority,
+        b.total_tests.saturating_sub(b.remaining_tests),
+        b.total_tests,
+        b.running_attempts,
+        b.occupied_slots
+    )
+}
+pub(super) fn status(socket: &Path, json: bool) -> Result<()> {
+    let v = Reader::connect(socket)?.receive()?;
+    if json {
+        println!("{}", serde_json::to_string(&v)?);
+    } else {
+        println!(
+            "Fokus {}",
+            v.focus.batch_id.as_ref().map_or("—", |id| id.as_str())
+        );
+        for b in &v.batches {
+            println!("{} · {}", batch_line(b), timing(b));
+        }
+        for h in &v.hosts {
+            println!(
+                "{} · {}/{} Slots · {}",
+                h.host.as_str(),
+                h.occupied,
+                h.slots,
+                h.status
+            );
+        }
+    }
+    Ok(())
+}
+#[derive(Default)]
+struct Screen {
+    selected: Option<String>,
+    list: ListState,
+    edit: Option<(String, String)>,
+    message: String,
+    history: bool,
+}
+impl Screen {
+    fn select(&mut self, v: &Status, delta: isize) {
+        let index = self
+            .selected
+            .as_deref()
+            .and_then(|id| v.batches.iter().position(|b| b.batch_id.as_str() == id))
+            .unwrap_or_default();
+        let next = index
+            .saturating_add_signed(delta)
+            .min(v.batches.len().saturating_sub(1));
+        self.selected = v.batches.get(next).map(|b| b.batch_id.as_str().into());
+        self.list.select(self.selected.as_ref().map(|_| next));
+    }
+    fn draw(&mut self, frame: &mut Frame, v: &Status) {
+        self.select(v, 0);
+        let [title, area, detail, footer] = Layout::vertical([
+            Constraint::Length(2),
+            Constraint::Min(2),
+            Constraint::Length(5),
+            Constraint::Length(2),
+        ])
+        .areas(frame.area());
+        let focus = v.focus.batch_id.as_ref().map_or("—", |x| x.as_str());
+        frame.render_widget(
+            Paragraph::new(format!(
+                "ShardPacer   ·   Fokus {focus}   ·   Stand {}",
+                v.version
+            )),
+            title,
+        );
+        if self.history {
+            let lines = v
+                .events
+                .iter()
+                .map(|e| {
+                    Line::from(format!(
+                        "{}  {} → {}  ({})",
+                        local_time(e.at_unix_ms),
+                        e.previous.as_deref().unwrap_or("—"),
+                        e.batch_id.as_deref().unwrap_or("—"),
+                        e.cause
+                    ))
+                })
+                .collect::<Vec<_>>();
+            frame.render_widget(
+                Paragraph::new(lines).block(Block::bordered().title("Fokuswechsel")),
+                area,
+            );
+        } else {
+            let entries = v
+                .batches
+                .iter()
+                .map(|b| ListItem::new(vec![Line::from(batch_line(b)), Line::from(timing(b))]));
+            frame.render_stateful_widget(
+                List::new(entries)
+                    .block(Block::bordered().title("Testaufträge"))
+                    .highlight_symbol("› ")
+                    .highlight_style(Style::new().add_modifier(Modifier::REVERSED)),
+                area,
+                &mut self.list,
+            );
+        }
+        let wait = self
+            .list
+            .selected()
+            .and_then(|i| v.batches.get(i))
+            .and_then(|b| b.waiting_without_focus_ms)
+            .map(duration)
+            .unwrap_or_else(|| "unbekannt".into());
+        let hosts = v
+            .hosts
+            .iter()
+            .map(|h| {
+                format!(
+                    "{} {}/{} {}",
+                    h.host.as_str(),
+                    h.occupied,
+                    h.slots,
+                    h.reason.as_deref().unwrap_or(&h.status)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("   ");
+        frame.render_widget(
+            Paragraph::new(format!("Wartezeit ohne Fokus  {wait}\n{hosts}"))
+                .wrap(Wrap { trim: false })
+                .block(Block::bordered().title("Belegung")),
+            detail,
+        );
+        let hint = if let Some((id, value)) = &self.edit {
+            format!("Priorität für {id}  {value}   Eingabe bestätigen · Esc zurück")
+        } else {
+            format!(
+                "↑↓ Auftrag · p Priorität · Tab Verlauf · q Ende\n{}",
+                self.message
+            )
+        };
+        frame.render_widget(Paragraph::new(hint), footer);
+    }
+    fn key(&mut self, key: event::KeyEvent, v: &Status, socket: &Path) -> Result<bool> {
+        if key.kind == KeyEventKind::Release {
+            return Ok(true);
+        }
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return Ok(false);
+        }
+        if let Some((id, value)) = &mut self.edit {
+            match key.code {
+                KeyCode::Esc => self.edit = None,
+                KeyCode::Char(c) if c.is_ascii_digit() || c == '-' && value.is_empty() => {
+                    if value.len() < 21 {
+                        value.push(c);
+                    }
+                }
+                KeyCode::Backspace => {
+                    value.pop();
+                }
+                KeyCode::Enter => match value.parse::<i64>() {
+                    Ok(priority) => {
+                        let req = Request::BatchSetPriority {
+                            batch_id: id.clone().try_into()?,
+                            priority,
+                        };
+                        self.message = match service::request(socket, &req) {
+                            Ok(Reply::PrioritySet { .. }) => {
+                                format!("{id} · Priorität {priority} bestätigt")
+                            }
+                            Ok(Reply::Error { message, .. }) => message,
+                            Ok(_) => "Unerwartete Dienstantwort".into(),
+                            Err(e) => e.to_string(),
+                        };
+                        self.edit = None;
+                    }
+                    Err(_) => self.message = "Ganze Zahl eingeben".into(),
+                },
+                _ => {}
+            }
+        } else {
+            match key.code {
+                KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
+                KeyCode::Down => self.select(v, 1),
+                KeyCode::Up => self.select(v, -1),
+                KeyCode::PageDown => self.select(v, 8),
+                KeyCode::PageUp => self.select(v, -8),
+                KeyCode::Tab => self.history = !self.history,
+                KeyCode::Char('p') => {
+                    if let Some(b) = self
+                        .list
+                        .selected()
+                        .and_then(|i| v.batches.get(i))
+                        .filter(|b| b.open)
+                    {
+                        self.edit = Some((b.batch_id.as_str().into(), String::new()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(true)
+    }
+}
+enum Wake {
+    Input(Event),
+    Status,
+    Closed(String),
+}
+pub(super) fn monitor(socket: &Path) -> Result<()> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err(Error::Invalid(
+            "monitor requires an interactive terminal".into(),
+        ));
+    }
+    let mut reader = Reader::connect(socket)?;
+    let mut view = reader.receive()?;
+    let (wake, events) = mpsc::channel();
+    let pending = Arc::new(Mutex::new(None));
+    let newest = pending.clone();
+    let output = wake.clone();
+    std::thread::Builder::new()
+        .name("monitor-status".into())
+        .spawn(move || {
+            loop {
+                match reader.receive() {
+                    Ok(v) => {
+                        let signal = newest.lock().unwrap().replace(v).is_none();
+                        if signal && output.send(Wake::Status).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = output.send(Wake::Closed(e.to_string()));
+                        break;
+                    }
+                }
+            }
+        })?;
+    terminal::enable_raw_mode()?;
+    let _restore = Restore;
+    execute!(io::stdout(), terminal::EnterAlternateScreen)?;
+    let mut screen = DefaultTerminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))?;
+    screen.hide_cursor()?;
+    std::thread::Builder::new()
+        .name("monitor-input".into())
+        .spawn(move || {
+            loop {
+                match event::read() {
+                    Ok(e) => {
+                        if wake.send(Wake::Input(e)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = wake.send(Wake::Closed(e.to_string()));
+                        break;
+                    }
+                }
+            }
+        })?;
+    let mut ui = Screen::default();
+    loop {
+        screen.draw(|f| ui.draw(f, &view))?;
+        match events.recv().map_err(|_| Error::Closed)? {
+            Wake::Status => {
+                if let Some(v) = pending.lock().unwrap().take() {
+                    view = v;
+                }
+            }
+            Wake::Input(Event::Key(key)) => {
+                if !ui.key(key, &view, socket)? {
+                    break;
+                }
+            }
+            Wake::Input(_) => {}
+            Wake::Closed(why) => return Err(Error::Invalid(why)),
+        }
+    }
+    Ok(())
+}
+struct Restore;
+impl Drop for Restore {
+    fn drop(&mut self) {
+        let _ = execute!(
+            io::stdout(),
+            crossterm::cursor::Show,
+            terminal::LeaveAlternateScreen
+        );
+        let _ = terminal::disable_raw_mode();
+    }
+}

@@ -466,27 +466,7 @@ fn a_free_runner_finishes_the_slowed_batch_earlier_than_the_fixed_assignment() {
     for tag in ['A', 'B', 'C'] {
         std::fs::write(repo.join(format!("test_{tag}.py")),format!("import socket,time\ndef test_case():\n    with socket.create_connection(('127.0.0.1',{}),timeout=30) as c:\n        c.sendall(b'{tag}')\n        assert c.recv(1)==b'G'\n    if '{tag}'=='C': time.sleep(1)\n",listener.local_addr().unwrap().port())).unwrap();
     }
-    let receive = || {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    stream
-                        .set_read_timeout(Some(Duration::from_secs(5)))
-                        .unwrap();
-                    let mut tag = [0];
-                    stream.read_exact(&mut tag).unwrap();
-                    break (tag[0], stream);
-                }
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(5))
-                }
-                Err(e) => panic!("missing process entry: {e}"),
-            }
-        }
-    };
+    let receive = || receive_tag(&listener);
     let warmup = submit(&f, &repo, "0");
     for _ in 0..3 {
         receive().1.write_all(b"G").unwrap();
@@ -496,13 +476,7 @@ fn a_free_runner_finishes_the_slowed_batch_earlier_than_the_fixed_assignment() {
     let mut measurements = Vec::new();
     for fixed in [false, true] {
         await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
-        let count=db.execute("INSERT OR REPLACE INTO learning_means(test,host,profile,environment,mean_ns,samples)
-            SELECT c.test,h.host,h.hardware||'/',c.environment,10000000000.0 * CASE
-            WHEN json_extract(a.start,'$.selector') LIKE 'test_A.%' THEN CASE h.host WHEN 'fixture' THEN 9 ELSE 90 END
-            WHEN json_extract(a.start,'$.selector') LIKE 'test_B.%' THEN CASE h.host WHEN 'fixture' THEN 80 ELSE 8 END
-            ELSE CASE h.host WHEN 'fixture' THEN 2 ELSE 6 END END,1
-            FROM attempts a JOIN learning_context c ON c.attempt=a.attempt_id CROSS JOIN learning_hosts h WHERE a.batch_id=?",[&warmup]).unwrap();
-        assert_eq!(count, 6);
+        seed_runtimes(&db, &warmup);
         let batch = submit(&f, &repo, "0");
         let mut started = std::collections::BTreeMap::new();
         for _ in 0..2 {
@@ -557,4 +531,105 @@ fn a_free_runner_finishes_the_slowed_batch_earlier_than_the_fixed_assignment() {
         measurements.push(after_brake);
     }
     assert!(measurements[0] < measurements[1], "{measurements:?}");
+}
+
+fn receive_tag(listener: &TcpListener) -> (u8, TcpStream) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut tag = [0];
+                stream.read_exact(&mut tag).unwrap();
+                break (tag[0], stream);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            Err(e) => panic!("missing process entry: {e}"),
+        }
+    }
+}
+
+fn seed_runtimes(db: &rusqlite::Connection, warmup: &str) {
+    let count=db.execute("INSERT OR REPLACE INTO learning_means(test,host,profile,environment,mean_ns,samples)
+            SELECT c.test,h.host,h.hardware||'/',c.environment,10000000000.0 * CASE
+            WHEN json_extract(a.start,'$.selector') LIKE 'test_A.%' THEN CASE h.host WHEN 'fixture' THEN 9 ELSE 90 END
+            WHEN json_extract(a.start,'$.selector') LIKE 'test_B.%' THEN CASE h.host WHEN 'fixture' THEN 80 ELSE 8 END
+            ELSE CASE h.host WHEN 'fixture' THEN 2 ELSE 6 END END,1
+            FROM attempts a JOIN learning_context c ON c.attempt=a.attempt_id CROSS JOIN learning_hosts h WHERE a.batch_id=?",[warmup]).unwrap();
+    assert_eq!(count, 6);
+}
+
+#[test]
+fn monitor_reforecasts_a_batch_when_work_moves_between_two_ssh_runners() {
+    use shardpacer::monitor::{BatchView, Status};
+    let f = Fixture::new(1);
+    let peer = Fixture::new(1);
+    f.add();
+    attach(&f, &peer, "second");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let repo = f.root.join("monitor-eta");
+    std::fs::create_dir(&repo).unwrap();
+    for tag in ['A', 'B', 'C'] {
+        std::fs::write(repo.join(format!("test_{tag}.py")),format!("import socket\ndef test_case():\n    with socket.create_connection(('127.0.0.1',{}),timeout=30) as c:\n        c.sendall(b'{tag}')\n        assert c.recv(1)==b'G'\n",listener.local_addr().unwrap().port())).unwrap();
+    }
+    let warm = submit(&f, &repo, "0");
+    for _ in 0..3 {
+        receive_tag(&listener).1.write_all(b"G").unwrap();
+    }
+    cli(&f, &["batch", "wait", &warm]);
+    await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+    seed_runtimes(&database(&f), &warm);
+    let id = submit(&f, &repo, "7");
+    let mut started = std::collections::BTreeMap::new();
+    for _ in 0..2 {
+        let (tag, body) = receive_tag(&listener);
+        started.insert(tag, body);
+    }
+    let mut slow = started.remove(&b'A').unwrap();
+    let mut early = started.remove(&b'B').unwrap();
+    let sample = |remaining: u64| -> BatchView {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            let v: Status = serde_json::from_str(&cli(&f, &["--json", "status"])).unwrap();
+            if let Some(b) = v.batches.iter().find(|b| {
+                b.batch_id.as_str() == id
+                    && b.remaining_tests == remaining
+                    && b.running_attempts == 2
+                    && b.remaining_ms.is_some()
+            }) {
+                assert_eq!(b.occupied_slots, 2);
+                assert_eq!(v.focus.batch_id.as_ref().unwrap(), &b.batch_id);
+                assert_eq!(
+                    v.observed_unix_ms + b.remaining_ms.unwrap(),
+                    b.estimated_finish_unix_ms.unwrap()
+                );
+                return b.clone();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "status never reached {remaining}: {v:?}"
+            );
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    };
+    let before = sample(3);
+    early.write_all(b"G").unwrap();
+    let mut stolen = step(&listener, b'C');
+    let after = sample(2);
+    // With A still running, C's completion on the other host removes ~20 s
+    // of predicted work from A's lane. A ticking wall clock cannot explain it.
+    assert!(
+        after.estimated_finish_unix_ms.unwrap() + 10_000 < before.estimated_finish_unix_ms.unwrap(),
+        "{before:?} {after:?}"
+    );
+    assert!(after.remaining_ms.unwrap() + 10_000 < before.remaining_ms.unwrap());
+    assert_eq!(database(&f).query_row("SELECT k.host FROM runner_bookings k JOIN attempts a ON a.attempt_id=k.attempt WHERE a.batch_id=? AND json_extract(a.start,'$.selector') LIKE 'test_C.%'",[&id],|r|r.get::<_,String>(0)).unwrap(),"second");
+    stolen.write_all(b"G").unwrap();
+    slow.write_all(b"G").unwrap();
+    cli(&f, &["batch", "wait", &id]);
 }

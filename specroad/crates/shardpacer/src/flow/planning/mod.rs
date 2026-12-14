@@ -1,4 +1,5 @@
 //! Prepare a batch's comparable host costs once and consume its assigned queues on slot events.
+pub(crate) mod forecast;
 mod greedy;
 use super::{Engine, Program, Queue, Slot};
 use crate::domain::{BatchId, HostId, TestId};

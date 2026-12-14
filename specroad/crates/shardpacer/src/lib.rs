@@ -9,6 +9,7 @@ pub mod failfast;
 pub mod flow;
 pub mod history;
 pub mod learning;
+pub mod monitor;
 mod optional;
 mod payload;
 mod profile;

@@ -94,6 +94,14 @@ impl Plan {
         plan
     }
 
+    pub fn queued_costs(&self, lane: usize) -> Option<(u64, u64)> {
+        let (_, row) = self.lanes[lane].last()?;
+        Some((
+            self.queued[lane].min(u128::from(u64::MAX)) as u64,
+            self.rows[*row].cost[lane]?,
+        ))
+    }
+
     fn finish(&self, slot: usize, now: u128) -> u128 {
         self.free_at[slot].max(now) + self.queued[slot]
     }

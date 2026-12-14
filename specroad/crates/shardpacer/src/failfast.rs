@@ -144,7 +144,7 @@ pub(crate) fn stop_after_terminal(db: &Connection, batch: &str, reason: &str) ->
     )?;
     db.execute("UPDATE prepared_units SET state='not_run',reason=?2
         WHERE batch_id=?1 AND (state='ready' OR (state='dispatching' AND NOT EXISTS(SELECT 1 FROM runner_parts p WHERE p.batch_id=?1 AND p.unit_no=prepared_units.unit_no)))",params![batch, reason])?;
-    batch::rerank(db)
+    batch::rerank(db, "batch_terminated")
 }
 pub(crate) fn record_pytest_exit(
     tx: &rusqlite::Transaction<'_>,

@@ -236,8 +236,7 @@ impl<'a> Cache<'a> {
             Err(e) if e.kind() == ErrorKind::CrossesDevices => {
                 let staging = self.directory.join(".publishing");
                 service::create_state(&staging)?;
-                let gate = File::open(&staging)?;
-                gate.lock_shared()?;
+                let _gate = PublicationGate::writer(&staging)?;
                 let mut file = tempfile::Builder::new()
                     .prefix("pending-")
                     .tempfile_in(&staging)?;
@@ -307,6 +306,23 @@ impl<'a> Cache<'a> {
     }
 }
 
+// flock belongs to the open file description, which a concurrent fork can
+// inherit. Explicit unlock ends the critical section even while a child still
+// has a copy of the descriptor before exec. Other producers open their own.
+struct PublicationGate(File);
+impl PublicationGate {
+    fn writer(directory: &Path) -> Result<Self> {
+        let file = File::open(directory)?;
+        file.lock_shared()?;
+        Ok(Self(file))
+    }
+}
+impl Drop for PublicationGate {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 // When the work directory is on another disk, publication needs a private file
 // on the cache volume. An exclusive gate proves that a pending file is orphaned.
 fn sweep_publications(directory: &Path) -> Result<()> {
@@ -321,6 +337,7 @@ fn sweep_publications(directory: &Path) -> Result<()> {
         Err(std::fs::TryLockError::WouldBlock) => return Ok(()),
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
     }
+    let _gate = PublicationGate(gate);
     for entry in fs::read_dir(&path)? {
         let entry = entry?;
         if entry
@@ -422,12 +439,21 @@ mod tests {
         let retained = stage.join("unrelated");
         fs::write(&pending, "partial").unwrap();
         fs::write(&retained, "keep").unwrap();
-        let producer = File::open(&stage).unwrap();
-        producer.lock_shared().unwrap();
+        let producer = PublicationGate::writer(&stage).unwrap();
+        // A fork in another thread inherits this open file description until exec.
+        let inherited = producer.0.try_clone().unwrap();
         sweep_publications(cache.path()).unwrap();
         assert!(pending.is_file());
+        let concurrent = PublicationGate::writer(&stage).unwrap();
         drop(producer);
         sweep_publications(cache.path()).unwrap();
+        assert!(
+            pending.is_file(),
+            "another producer still owns its own lock"
+        );
+        drop(concurrent);
+        sweep_publications(cache.path()).unwrap();
         assert!(!pending.exists() && retained.is_file());
+        drop(inherited);
     }
 }

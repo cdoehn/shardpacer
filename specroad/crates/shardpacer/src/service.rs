@@ -292,7 +292,7 @@ impl Service {
     }
 }
 
-fn bind(path: &Path) -> Result<UnixListener> {
+pub(crate) fn bind(path: &Path) -> Result<UnixListener> {
     match UnixListener::bind(path) {
         Ok(listener) => Ok(listener),
         Err(e)
@@ -331,6 +331,7 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
         store.clone(),
     )?);
     let engine = crate::flow::Engine::new(state, store.clone(), runners.clone(), Clock::linux()?)?;
+    let status = crate::monitor::Server::start(socket, store.clone(), engine.clone())?;
     let service = Service {
         engine: engine.clone(),
         runners,
@@ -391,6 +392,7 @@ pub fn serve(state: &Path, socket: &Path, ready: impl FnOnce() -> Result<()>) ->
         }
         Ok(())
     });
+    drop(status);
     drop(listener);
     fs::remove_file(socket)?;
     let replies = service.stops.lock().unwrap().drain(..).collect::<Vec<_>>();

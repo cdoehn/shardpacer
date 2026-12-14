@@ -135,7 +135,7 @@ pub(crate) fn normalized_groups(groups: &[Vec<String>]) -> Result<Vec<Vec<String
     result.sort();
     Ok(result)
 }
-fn read_focus(db: &Connection) -> Result<Focus> {
+pub(crate) fn read_focus(db: &Connection) -> Result<Focus> {
     let (id, generation): (Option<String>, u64) = db.query_row(
         "SELECT batch_id,generation FROM queue_focus WHERE singleton=1",
         [],
@@ -146,17 +146,21 @@ fn read_focus(db: &Connection) -> Result<Focus> {
         generation,
     })
 }
-pub(crate) fn rerank(db: &Connection) -> Result<()> {
+pub(crate) fn rerank(db: &Connection, cause: &str) -> Result<()> {
     let candidate: Option<String> = db
         .prepare_cached(&format!("{} LIMIT 1", crate::flow::frontier::RANK))?
         .query_row([], |row| row.get(0))
         .optional()?;
+    let previous = read_focus(db)?;
     let change = "UPDATE queue_focus SET batch_id=?1, generation=generation+1
                   WHERE singleton=1 AND batch_id IS NOT ?1";
-    if db.prepare_cached(change)?.execute([candidate.as_deref()])? != 0
-        && let Some(batch) = candidate
-    {
-        crate::profile::decision(db, &batch, None, "focus_changed")?;
+    if db.prepare_cached(change)?.execute([candidate.as_deref()])? != 0 {
+        db.prepare_cached("INSERT INTO monitor_focus(generation,previous,batch_id,cause,at_ms)
+            SELECT generation,?1,batch_id,?2,CAST(unixepoch('subsec')*1000 AS INTEGER) FROM queue_focus")?
+            .execute(params![previous.batch_id.as_ref().map(BatchId::as_str),cause])?;
+        if let Some(batch) = candidate {
+            crate::profile::decision(db, &batch, None, "focus_changed")?;
+        }
     }
     Ok(())
 }
@@ -340,7 +344,7 @@ impl Store {
             }
             index_members(&tx, &id)?;
             index_context(&tx, &id)?;
-            rerank(&tx)?;
+            rerank(&tx, "batch_admitted")?;
             tx.commit()?;
             id.try_into()
         })
@@ -451,7 +455,7 @@ pub(crate) fn upgrade(db: &Connection) -> Result<i64> {
         index_context(db, &id?)?;
     }
     db.execute_batch("INSERT OR IGNORE INTO batch_terminal SELECT b.batch_id,EXISTS(SELECT 1 FROM winners w JOIN results r USING(attempt_id) WHERE w.batch_id=b.batch_id AND json_extract(r.delivery,'$.outcome')='failed') FROM batches b WHERE b.open=0;")?;
-    rerank(db)?;
+    rerank(db, "controller_recovered")?;
     Ok(
         db.query_row("SELECT COALESCE(max(seq),0) FROM batches", [], |row| {
             row.get(0)
@@ -544,7 +548,7 @@ impl Store {
             {
                 return Err(Error::Conflict("batch is missing or finished".into()));
             }
-            rerank(&tx)?;
+            rerank(&tx, "priority_changed")?;
             let focus = read_focus(&tx)?;
             crate::profile::decision(&tx, batch.as_str(), None, "priority_changed")?;
             tx.commit()?;
@@ -610,7 +614,7 @@ pub(crate) fn complete_count(db: &Connection, b: &str, count: usize) -> Result<(
         db.execute("INSERT OR IGNORE INTO batch_terminal SELECT ?1, EXISTS(SELECT 1 FROM winners w JOIN results r USING(attempt_id) WHERE w.batch_id=?1 AND json_extract(r.delivery,'$.outcome')='failed') OR EXISTS(SELECT 1 FROM batch_failfast WHERE batch_id=?1 AND stopped)",[b])?;
         db.prepare_cached("UPDATE batches SET open=0 WHERE batch_id=?")?
             .execute([b])?;
-        rerank(db)?;
+        rerank(db, "batch_completed")?;
     }
     Ok(())
 }

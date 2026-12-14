@@ -907,3 +907,122 @@ fn immediate_controller_restart_waits_for_the_last_sqlite_writer() {
         "final"
     );
 }
+
+#[test]
+fn status_shows_durable_focus_history_and_monitor_changes_selected_batch_over_a_pty() {
+    use shardpacer::monitor::{self, Status};
+    use std::os::unix::fs::PermissionsExt;
+    let c = Controller::new();
+    let first = register(&c, 7).key.batch_id;
+    let second = register(&c, 2).key.batch_id;
+    let mut reader = monitor::Reader::connect(&c.socket).unwrap();
+    reader
+        .set_read_timeout(Some(std::time::Duration::from_secs(8)))
+        .unwrap();
+    let mut view = reader.receive().unwrap();
+    while view.batches.len() != 2 {
+        view = reader.receive().unwrap();
+    }
+    assert_eq!(view.focus.batch_id.as_ref(), Some(&first));
+    assert!(
+        view.batches
+            .iter()
+            .all(|b| b.estimated_finish_unix_ms.is_none()
+                && b.remaining_ms.is_none()
+                && b.wait_reason.is_some())
+    );
+    assert_eq!(
+        std::fs::metadata(monitor::socket_path(&c.socket))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    let wait = |status: &Status| {
+        status
+            .batches
+            .iter()
+            .find(|b| b.batch_id == second)
+            .unwrap()
+            .waiting_without_focus_ms
+            .unwrap()
+    };
+    let before = wait(&view);
+    let next = reader.receive().unwrap();
+    assert!(
+        wait(&next) > before,
+        "off-focus time must advance while the control socket is idle"
+    );
+    let run = r#"
+import fcntl, os, pty, select, signal, struct, sys, termios, time
+binary, ctl, first, second = sys.argv[1:]
+pid, master = pty.fork()
+if pid == 0:
+    os.environ['TERM'] = 'xterm-256color'
+    os.execl(binary, binary, '--server', ctl, 'monitor')
+def until(needle):
+    seen = b''
+    end = time.monotonic() + 8
+    while needle not in seen:
+        if not select.select([master], [], [], max(0, end-time.monotonic()))[0]:
+            raise RuntimeError((needle,seen[-1600:]))
+        seen += os.read(master,65536)
+try:
+    fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH',32,140,0,0))
+    until(second.encode())
+    os.write(master,b'\x1b[Bp')
+    until(b'Priorit')
+    os.write(master,b'12\r')
+    until(b'best')
+    os.write(master,b'\t')
+    until(b'Fokuswechsel')
+    os.write(master,b'q')
+    end=time.monotonic()+5
+    while True:
+        child,status=os.waitpid(pid,os.WNOHANG)
+        if child:
+            assert os.waitstatus_to_exitcode(status)==0
+            pid=0
+            break
+        if time.monotonic()>end: raise RuntimeError('monitor did not exit')
+        time.sleep(0.01)
+finally:
+    if pid:
+        try: os.kill(pid,signal.SIGKILL)
+        except ProcessLookupError: pass
+        os.waitpid(pid,0)
+    os.close(master)
+"#;
+    let out = Command::new("python3")
+        .args(["-c", run, env!("CARGO_BIN_EXE_shardpacer")])
+        .arg(&c.socket)
+        .args([first.as_str(), second.as_str()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    while view.focus.batch_id.as_ref() != Some(&second) {
+        view = reader.receive().unwrap();
+    }
+    let top = &view.batches[0];
+    assert_eq!((&top.batch_id, top.priority), (&second, 12));
+    assert!(top.waiting_without_focus_ms.is_some_and(|n| n > 0));
+    assert!(
+        view.events
+            .iter()
+            .any(|e| e.previous.as_deref() == Some(first.as_str())
+                && e.batch_id.as_deref() == Some(second.as_str())
+                && e.cause == "priority_changed")
+    );
+    let same: Status = serde_json::from_slice(&c.cli(&["status"])).unwrap();
+    assert_eq!(view.focus, same.focus);
+    c.cli(&["server", "stop"]);
+    c.cli(&["server", "start"]);
+    let recovered: Status = serde_json::from_slice(&c.cli(&["status"])).unwrap();
+    assert_eq!(same.focus, recovered.focus);
+    assert_eq!(same.events[0].generation, recovered.events[0].generation);
+}
