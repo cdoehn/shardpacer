@@ -234,6 +234,7 @@ impl Engine {
                 batch,
                 unit,
                 data: RunItems {
+                    ready: None,
                     items,
                     estimates: None,
                 },

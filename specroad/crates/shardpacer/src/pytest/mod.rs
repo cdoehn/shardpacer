@@ -478,6 +478,39 @@ pub enum Mode {
     Collect,
     Execute,
 }
+/// Pytest expands one UTF-8 argument per line. A private read-only file avoids Linux execve argv limits.
+pub(crate) fn selector_file<'a>(
+    cmd: &mut Command,
+    area: &Path,
+    selectors: &'a [String],
+) -> Result<std::borrow::Cow<'a, [String]>> {
+    if selectors
+        .iter()
+        .map(|s| s.len() + 1 + std::mem::size_of::<usize>())
+        .sum::<usize>()
+        < 96 * 1024
+    {
+        return Ok(std::borrow::Cow::Borrowed(selectors));
+    }
+    if selectors.iter().any(|s| s.contains(['\n', '\r'])) {
+        return Err(Error::Invalid(
+            "multiline selectors cannot be represented in a pytest argument file".into(),
+        ));
+    }
+    let file = area.join("pytest-arguments");
+    let mut out = std::io::BufWriter::new(File::create(&file)?);
+    use std::io::Write;
+    for arg in selectors {
+        writeln!(out, "{arg}")?;
+    }
+    out.flush()?;
+    cmd.arg("--ro-bind")
+        .arg(&file)
+        .arg("/run/shardpacer/arguments");
+    Ok(std::borrow::Cow::Owned(vec![
+        "@/run/shardpacer/arguments".into(),
+    ]))
+}
 pub fn invocation(python: &Path, mode: Mode, selectors: &[String]) -> Command {
     let mut command = Command::new(python);
     command.args(["-m", "pytest", "-p", "_shardpacer_pytest"]);
@@ -537,7 +570,8 @@ pub(crate) fn collect_with_cache(
         } else {
             None
         };
-        let process = invocation(&job.python, Mode::Collect, selectors);
+        let args = selector_file(&mut cmd, &area, selectors)?;
+        let process = invocation(&job.python, Mode::Collect, &args);
         let output = cmd
             .args(["--remount-ro", "/", "--"])
             .arg(process.get_program())

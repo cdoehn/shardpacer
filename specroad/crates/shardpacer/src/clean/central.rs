@@ -42,7 +42,7 @@ pub(super) fn select(db: &Connection, root: &Path, s: &Scope) -> Result<Items> {
                 continue;
             };
             let meta = entry.metadata()?;
-            if !entry.file_type()?.is_dir() || !matches_time(&meta, s.before_ms) {
+            if !entry.file_type()?.is_dir() || !matches_time(&meta, s) {
                 continue;
             }
             let snap = Snapshot::load(&snapshots, &name.clone().try_into()?)?;
@@ -58,6 +58,13 @@ pub(super) fn select(db: &Connection, root: &Path, s: &Scope) -> Result<Items> {
         }
         items.snapshots.sort_by(|a, b| a.id.cmp(&b.id));
     }
+    if s.kind == Kind::Tests {
+        for attempt in &items.attempts {
+            if tests_protected(db, attempt)? {
+                items.blocked.push(attempt.clone());
+            }
+        }
+    }
     Ok(items)
 }
 pub(super) fn tests_protected(db: &Connection, id: &str) -> Result<bool> {
@@ -65,7 +72,7 @@ pub(super) fn tests_protected(db: &Connection, id: &str) -> Result<bool> {
         OR NOT EXISTS(SELECT 1 FROM results WHERE attempt_id=?1)
         OR EXISTS(SELECT 1 FROM runner_bookings k LEFT JOIN runner_parts p ON p.leader=k.attempt WHERE k.active AND (k.attempt=?1 OR p.attempt=?1))
         OR EXISTS(SELECT 1 FROM pending_deliveries WHERE attempt_id=?1)
-        OR EXISTS(SELECT 1 FROM optional_deliveries d LEFT JOIN artifact_refs a USING(attempt_id,name) WHERE d.attempt_id=?1 AND a.name IS NULL)",
+        OR EXISTS(SELECT 1 FROM optional_deliveries d LEFT JOIN artifact_refs a USING(attempt_id,name) WHERE d.attempt_id=?1 AND (a.name IS NULL OR NOT d.remote_done))",
         [id],|r|r.get(0))?)
 }
 fn snapshot_protected(db: &Connection, id: &str) -> Result<bool> {
@@ -122,6 +129,14 @@ pub(super) fn apply(
                 [&ids],
             )?;
             rebuild_means(db, &ids)?;
+            for table in ["learning_stop_routes", "learning_issued", "learning_stops"] {
+                db.execute(
+                    &format!(
+                        "DELETE FROM {table} WHERE attempt IN (SELECT value FROM json_each(?))"
+                    ),
+                    [&ids],
+                )?;
+            }
             counts.removed += db.execute("DELETE FROM learning_marks WHERE (test,host,profile,environment) IN
                 (SELECT test,host,profile,environment FROM clean_mark_version WHERE token IN (SELECT value FROM json_each(?)))",
                 [serde_json::to_string(&items.marks)?])?;
@@ -129,8 +144,9 @@ pub(super) fn apply(
     }
     let mut hashes = std::collections::BTreeSet::new();
     if matches!(kind, Kind::Tests | Kind::Reset) {
+        let blocked: std::collections::BTreeSet<_> = items.blocked.iter().collect();
         for attempt in &items.attempts {
-            if tests_protected(db, attempt)? && kind != Kind::Reset {
+            if kind != Kind::Reset && (blocked.contains(attempt) || tests_protected(db, attempt)?) {
                 counts.protected += 1;
                 continue;
             }

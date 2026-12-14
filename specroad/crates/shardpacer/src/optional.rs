@@ -70,11 +70,12 @@ impl Store {
     }
 
     pub(crate) fn attempt_logs(&self, id: &AttemptId) -> Result<Reply> {
+        let reply = self.attempt_artifacts(id)?;
         let Reply::Artifacts {
             key, mut artifacts, ..
-        } = self.attempt_artifacts(id)?
+        } = reply
         else {
-            return Err(Error::Missing("attempt artifacts".into()));
+            return Ok(reply);
         };
         artifacts.retain(|name, _| matches!(name.as_str(), "stdout" | "stderr"));
         Ok(Reply::Logs {
@@ -94,6 +95,13 @@ impl Store {
             .optional()?
             .ok_or_else(|| Error::Missing("attempt".into()))?;
         let start: Start = serde_json::from_str(&start)?;
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM cleaned_attempts WHERE attempt=?)",
+            [id.as_str()],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Ok(Reply::CleanedDetails { key: start.key });
+        }
         let artifacts = tx
             .prepare(
                 "SELECT name,sha256,length FROM artifact_refs WHERE attempt_id=? ORDER BY name",

@@ -380,7 +380,7 @@ pub(super) fn clean_inventory(
                 }
                 let dir = cache.join("snapshots").join(id.as_str());
                 let meta = fs::symlink_metadata(&dir)?;
-                if !matches_time(&meta, s.before_ms) {
+                if !matches_time(&meta, s) {
                     continue;
                 }
                 let snapshot = crate::snapshot::Snapshot::load(&cache.join("snapshots"), &id)?;
@@ -398,7 +398,7 @@ pub(super) fn clean_inventory(
             }
             Victim::Object(path) if s.source.is_none() => {
                 let meta = fs::symlink_metadata(&path)?;
-                if !matches_time(&meta, s.before_ms) {
+                if !matches_time(&meta, s) {
                     continue;
                 }
                 let id = path

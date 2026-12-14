@@ -128,6 +128,7 @@ impl Engine {
                                 batch: id,
                                 unit,
                                 data: RunItems {
+                                    ready: None,
                                     items,
                                     estimates: None,
                                 },
@@ -192,7 +193,7 @@ impl Engine {
             |r| r.get(0),
         )?;
         let conditions = json(&(
-            identities,
+            &identities,
             &col.environment,
             hardware,
             reserve,
@@ -224,6 +225,11 @@ impl Engine {
             upload,
             c.snapshot.clone(),
             Some(Prepared {
+                identities: items
+                    .iter()
+                    .map(|i| i.nodeid.clone())
+                    .zip(identities)
+                    .collect(),
                 calibration: Some(Binding {
                     candidate: c.clone(),
                     conditions,

@@ -2,7 +2,7 @@ use super::{Connection, Path, Result, params, text_rows};
 use crate::domain::{digest, is_digest};
 
 // Only tables owned by this controller are reset. The schema and the latest receipt survive.
-const MANAGED:&str="artifact_refs attempts batch_contexts batch_failfast batch_infrastructure_failures batch_members
+const MANAGED:&str="artifact_refs attempts batch_identities batch_contexts batch_failfast batch_infrastructure_failures batch_members
 batch_omissions batch_pytest_exits batch_terminal batch_work batches block_plan block_policy block_revision
 block_session_policy boundary_decisions calibration_candidates calibrations clean_mark_version clean_snapshot_use
 cleaned_attempts collection_queue collection_slots deferred_attempts deferred_boundaries end_copy_agents end_copy_closed

@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS batches(
 CREATE INDEX IF NOT EXISTS batch_rank ON batches(open, priority DESC, seq);
 CREATE TABLE IF NOT EXISTS queue_focus(singleton INTEGER PRIMARY KEY CHECK(singleton=1), batch_id TEXT, generation INTEGER NOT NULL);
 INSERT OR IGNORE INTO queue_focus VALUES(1,NULL,0);
+CREATE TABLE IF NOT EXISTS batch_identities(batch_id TEXT,selector TEXT,test_id TEXT NOT NULL,PRIMARY KEY(batch_id,selector));
 CREATE TABLE IF NOT EXISTS batch_members(batch_id TEXT NOT NULL,selector TEXT NOT NULL,PRIMARY KEY(batch_id,selector));
 CREATE TABLE IF NOT EXISTS batch_work(batch_id TEXT PRIMARY KEY,remaining INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS reservations(batch_id TEXT NOT NULL,selector TEXT NOT NULL,attempt_id TEXT UNIQUE NOT NULL,PRIMARY KEY(batch_id,selector));
@@ -300,12 +301,14 @@ impl Store {
                 json(&upload.received)?
             ])?;
             if let Some(crate::flow::Prepared {
+                identities,
                 calibration,
                 program,
                 units,
                 optional_sessions,
             }) = prepared
             {
+                tx.execute("INSERT INTO batch_identities SELECT ?1,json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?2)",params![id,json(&identities)?])?;
                 if let Some(binding) = calibration {
                     binding.admit(&tx, &id)?;
                 }
@@ -408,6 +411,46 @@ impl Store {
                 .optional()?,
         })
     }
+}
+
+pub(crate) fn upgrade_identities(db: &Connection, snapshots: &std::path::Path) -> Result<()> {
+    let mut programs=db.prepare("SELECT p.batch_id,p.program,b.source FROM prepared_batches p JOIN batches b USING(batch_id)")?;
+    let mut units =
+        db.prepare("SELECT items FROM prepared_units WHERE batch_id=? ORDER BY unit_no")?;
+    let mut save = db.prepare("INSERT OR IGNORE INTO batch_identities VALUES(?,?,?)")?;
+    for row in programs.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })? {
+        let (batch, raw, source) = row?;
+        let program: crate::flow::Program = serde_json::from_str(&raw)?;
+        if !snapshots
+            .join(program.snapshot.as_str())
+            .join("manifest")
+            .is_file()
+        {
+            continue;
+        }
+        let snapshot = crate::snapshot::Snapshot::load(snapshots, &program.snapshot)?;
+        let prefix = crate::domain::IdentityPrefix::new(
+            &source,
+            &snapshot.identity_manifest(),
+            "pytest/v1",
+        )?;
+        for raw in units.query_map([&batch], |r| r.get::<_, String>(0))? {
+            for item in serde_json::from_str::<Vec<crate::pytest::Item>>(&raw?)? {
+                let id = prefix.id(
+                    &item.logical_path,
+                    &item.identity_parameters(&program.occurrence),
+                )?;
+                save.execute(params![batch, item.nodeid, id.as_str()])?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn index_context(db: &Connection, id: &str) -> Result<()> {

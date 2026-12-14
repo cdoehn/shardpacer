@@ -57,6 +57,12 @@ pub struct Scope {
     pub runner: Option<HostId>,
     /// Exclusive upper bound on millisecond observations. Non-integral CLI bounds round upward.
     pub before_ms: Option<i64>,
+    /// Difference between the rounded database bound and the exact filesystem bound.
+    #[serde(default, skip_serializing_if = "no_rounding")]
+    pub before_roundup_ns: u32,
+}
+fn no_rounding(value: &u32) -> bool {
+    *value == 0
 }
 impl Scope {
     pub fn validate(&self) -> Result<()> {
@@ -65,7 +71,9 @@ impl Scope {
             || self.source.is_some()
             || self.runner.is_some()
             || self.before_ms.is_some();
-        if self.all == filtered
+        if self.before_roundup_ns >= 1_000_000
+            || (self.before_roundup_ns != 0 && self.before_ms.is_none())
+            || self.all == filtered
             || (self.kind == Kind::Reset && !self.all)
             || (self.kind == Kind::Cache && (self.batch.is_some() || self.test_id.is_some()))
         {
@@ -132,7 +140,7 @@ fn idle(db: &Connection) -> Result<bool> {
     Ok(db.query_row("SELECT NOT (EXISTS(SELECT 1 FROM batches WHERE open) OR EXISTS(SELECT 1 FROM runner_bookings WHERE active)
         OR EXISTS(SELECT 1 FROM pending_deliveries) OR EXISTS(SELECT 1 FROM collection_queue) OR EXISTS(SELECT 1 FROM collection_slots)
         OR EXISTS(SELECT 1 FROM calibrations WHERE active) OR EXISTS(SELECT 1 FROM clean_jobs WHERE NOT done)
-        OR EXISTS(SELECT 1 FROM optional_deliveries d LEFT JOIN artifact_refs a USING(attempt_id,name) WHERE a.name IS NULL)
+        OR EXISTS(SELECT 1 FROM optional_deliveries d LEFT JOIN artifact_refs a USING(attempt_id,name) WHERE a.name IS NULL OR NOT d.remote_done)
         OR EXISTS(SELECT 1 FROM runner_source_offers))",[],|r|r.get(0))?)
 }
 
@@ -211,10 +219,12 @@ pub(crate) fn stamp(meta: &std::fs::Metadata) -> String {
         meta.mtime_nsec()
     )
 }
-pub(crate) fn matches_time(meta: &std::fs::Metadata, before: Option<i64>) -> bool {
+pub(crate) fn matches_time(meta: &std::fs::Metadata, scope: &Scope) -> bool {
     use std::os::unix::fs::MetadataExt;
-    before.is_none_or(|b| {
-        i128::from(meta.mtime()) * 1000 + i128::from(meta.mtime_nsec() / 1_000_000) < i128::from(b)
+    scope.before_ms.is_none_or(|ms| {
+        let file_ns = i128::from(meta.mtime()) * 1_000_000_000 + i128::from(meta.mtime_nsec());
+        let bound_ns = i128::from(ms) * 1_000_000 - i128::from(scope.before_roundup_ns);
+        file_ns < bound_ns
     })
 }
 pub(crate) fn directories(path: &Path) -> Result<Vec<std::fs::DirEntry>> {
@@ -233,4 +243,25 @@ pub(crate) fn text_rows<const N: usize>(
         .prepare(sql)?
         .query_map(rusqlite::params_from_iter(values), |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::FileTimes;
+    use std::time::Duration;
+
+    #[test]
+    fn exclusive_utc_cut_uses_nanoseconds_on_files_and_accepts_old_scopes() {
+        let mut scope: Scope =
+            serde_json::from_str(r#"{"kind":"cache","all":false,"before_ms":2}"#).unwrap();
+        scope.validate().unwrap();
+        let file = tempfile::tempfile().unwrap();
+        scope.before_roundup_ns = 400_000;
+        for (nanos, selected) in [(1_599_999, true), (1_600_000, false), (1_600_001, false)] {
+            file.set_times(FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_nanos(nanos)))
+                .unwrap();
+            assert_eq!(matches_time(&file.metadata().unwrap(), &scope), selected);
+        }
+    }
 }

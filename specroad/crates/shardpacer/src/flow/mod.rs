@@ -65,6 +65,7 @@ pub struct Prepared {
     pub(crate) calibration: Option<crate::calibration::Binding>,
     pub program: Program,
     pub units: Vec<Vec<Item>>,
+    pub(crate) identities: Vec<(String, crate::domain::TestId)>,
     pub optional_sessions: BTreeSet<usize>,
 }
 struct Waiting {
@@ -107,6 +108,7 @@ pub struct Engine {
 }
 #[derive(Default)]
 struct RunItems {
+    ready: Option<Stamp>,
     items: Vec<Item>,
     estimates: Option<BTreeMap<String, u64>>,
 }
@@ -291,7 +293,10 @@ impl Engine {
             }
             drop(q);
             match decision {
-                Ok(Some((slot, task))) => {
+                Ok(Some((slot, mut task))) => {
+                    if let Task::Run { data, .. } = &mut task {
+                        data.ready = Some(self.clock.now());
+                    }
                     let engine = self.clone();
                     std::thread::spawn(move || engine.work(slot, task));
                     observed = None;
@@ -584,6 +589,7 @@ impl Engine {
                 batch,
                 unit,
                 data: RunItems {
+                    ready: None,
                     items: data,
                     estimates: pick.estimates,
                 },
@@ -636,7 +642,10 @@ impl Engine {
             }
             Task::Discover(id, w) => {
                 let response = self.discover(&slot, id, &w);
-                if matches!(&response,Err(Error::Conflict(reason)) if reason=="disk_reserve" || reason=="conflict: disk_reserve" || reason.starts_with("calibration_reserved"))
+                if matches!(&response, Err(Error::SshRetry(_)))
+                    || matches!(&response, Err(Error::Conflict(reason))
+                        if reason == "disk_reserve" || reason == "conflict: disk_reserve"
+                            || reason.starts_with("calibration_reserved"))
                 {
                     let mut q = self.queue.lock().unwrap();
                     if !q.stopped {
@@ -869,11 +878,29 @@ impl Engine {
                 fingerprint: col.environment,
                 occurrence: id.clone(),
             };
+            let prefix = crate::domain::IdentityPrefix::new(
+                &snapshot.manifest.source,
+                &source.identity,
+                "pytest/v1",
+            )?;
+            let identities = selected
+                .iter()
+                .map(|item| {
+                    Ok((
+                        item.nodeid.clone(),
+                        prefix.id(
+                            &item.logical_path,
+                            &item.identity_parameters(&program.occurrence),
+                        )?,
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?;
             let batch = self.store.accept_prepared(
                 upload,
                 snapshot.id.clone(),
                 Some(Prepared {
                     calibration: None,
+                    identities,
                     program,
                     units,
                     optional_sessions,
@@ -960,6 +987,7 @@ impl Engine {
             self.confirm_copy_origin(batch, unit)?;
         }
         let adapter = crate::pytest::execution::AssignedPytest {
+            ready: selection.ready.clone().unwrap_or_else(|| self.clock.now()),
             items: data,
             estimates: selection.estimates.as_ref(),
             batch: info,

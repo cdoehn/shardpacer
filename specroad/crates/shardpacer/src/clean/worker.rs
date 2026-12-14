@@ -64,9 +64,11 @@ impl Worker {
                   AND NOT EXISTS(SELECT 1 FROM clean_snapshot_use u WHERE u.host=?1 AND u.snapshot=json_extract(start,'$.snapshot_id'))")?
                 .query_map(params![host.as_str(),s.source.as_deref()],|r|Ok(FileItem{id:r.get(0)?,token:r.get(1)?}))?.collect::<rusqlite::Result<_>>()?;
         }
-        for a in &items.attempts {
-            if s.kind != Kind::Reset && central::tests_protected(&db, a)? {
-                items.blocked.push(a.clone());
+        if s.kind == Kind::Cache {
+            for a in &items.attempts {
+                if central::tests_protected(&db, a)? {
+                    items.blocked.push(a.clone());
+                }
             }
         }
         items.marks.clear();
@@ -232,13 +234,29 @@ impl Worker {
                     return Ok(false);
                 }
             }
-            let _gate = self.gate.write().unwrap();
+            // An inquiry can wait for a new runner. Never queue a writer ahead of its registration.
+            let _gate = if matches!(scope.kind, Kind::Cache | Kind::Reset) {
+                match self.gate.try_write() {
+                    Ok(guard) => Some(guard),
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        return Err(Error::Conflict(
+                            "active request temporarily protects cache".into(),
+                        ));
+                    }
+                    Err(_) => return Err(Error::Closed),
+                }
+            } else {
+                None
+            };
             let root = self.root.clone();
             let store = self.store.clone();
             let id = job.to_owned();
             let kind = scope.kind;
-            self.store.write(move |db| {
+            let n=self.store.write(move |db| {
                 let tx = db.transaction()?;
+                if let Some(previous)=tx.query_row("SELECT removed,protected FROM clean_sites WHERE job=? AND location='controller' AND state='files_pending'",[&id],|r|Ok(Counts{removed:r.get(0)?,protected:r.get(1)?})).optional()? {
+                    return Ok(previous);
+                }
                 let n = central::apply(&tx, &store, &root, kind, &items, false)?;
                 if kind == Kind::Reset {
                     if n.protected != 0 {
@@ -246,10 +264,17 @@ impl Worker {
                     }
                     super::reset::controller(&tx, &root, &id)?;
                 }
+                tx.execute("UPDATE clean_sites SET state='files_pending',removed=?,protected=? WHERE job=? AND location='controller'",
+                    params![n.removed,n.protected,id])?;
+                tx.commit()?;Ok(n)
+            })?;
+            central::sweep_objects(&self.store)?;
+            let id = job.to_owned();
+            self.store.write(move |db| {
+                let tx = db.transaction()?;
                 finish(&tx, &id, "controller", &n)?;
                 Ok(tx.commit()?)
             })?;
-            central::sweep_objects(&self.store)?;
             self.engine.invalidate_cleaned_sources();
             self.engine.inventory_changed();
             return Ok(scope.kind == Kind::Reset);
@@ -262,7 +287,11 @@ impl Worker {
         if !discovered {
             let mut frozen = scope.clone();
             if frozen.kind != Kind::Reset {
-                frozen.before_ms = Some(frozen.before_ms.unwrap_or(i64::MAX).min(cut));
+                frozen.all = false;
+                if frozen.before_ms.is_none_or(|limit| limit > cut) {
+                    frozen.before_ms = Some(cut);
+                    frozen.before_roundup_ns = 0;
+                }
             }
             let (found, _) = self.discover(&host, &frozen, items)?;
             items = found;
@@ -308,7 +337,7 @@ impl Worker {
     fn drain(&self) -> Result<(bool, bool)> {
         let db = self.store.read()?;
         let mut stmt=db.prepare("SELECT j.id,s.location,j.scope,s.items,s.discovered,j.cut FROM clean_jobs j
-            JOIN clean_sites s ON s.job=j.id WHERE NOT j.done AND s.state='pending' ORDER BY j.rowid,(s.location='controller'),s.location")?;
+            JOIN clean_sites s ON s.job=j.id WHERE NOT j.done AND s.state IN ('pending','files_pending') ORDER BY j.rowid,(s.location='controller'),s.location")?;
         let rows = stmt
             .query_map([], |r| {
                 Ok((
@@ -332,7 +361,8 @@ impl Worker {
                 Ok(true) => return Ok((false, true)),
                 Ok(false) => (),
                 Err(error) => {
-                    let network = site != "controller" && !matches!(error, Error::Invalid(_));
+                    let network = (site != "controller" && !matches!(error, Error::Invalid(_)))
+                        || matches!(&error,Error::Conflict(reason) if reason=="active request temporarily protects cache");
                     let state = if network { "pending" } else { "failed" };
                     retry |= network;
                     let message = error.to_string();

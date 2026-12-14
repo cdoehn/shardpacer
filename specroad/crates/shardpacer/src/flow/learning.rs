@@ -199,6 +199,7 @@ impl Engine {
                     batch,
                     unit,
                     data: super::RunItems {
+                        ready: None,
                         items: data,
                         estimates: None,
                     },

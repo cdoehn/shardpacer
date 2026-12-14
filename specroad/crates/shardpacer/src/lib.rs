@@ -39,6 +39,9 @@ pub enum Error {
     Sql(#[from] rusqlite::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    /// The SSH peer has yet to accept a command on this connection.
+    #[error("ssh_retry_pending: {0}")]
+    SshRetry(String),
     #[error("database writer stopped")]
     Closed,
 }

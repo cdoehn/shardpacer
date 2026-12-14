@@ -158,8 +158,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
     cmd.override_help(page.content)
 }
 
-pub(super) fn parse() -> Cli {
-    let args: Vec<_> = std::env::args_os().collect();
+pub(super) fn parse(args: Vec<std::ffi::OsString>) -> Cli {
     let mut cmd = Cli::command();
     let colour = std::env::var_os("NO_COLOR").is_none()
         && std::env::var_os("CI").is_none()

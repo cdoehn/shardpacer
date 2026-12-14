@@ -15,6 +15,7 @@ mod planning;
 mod prefetch;
 mod profiles;
 mod public_cli;
+mod public_cli_measure;
 mod retry;
 mod teardown;
 mod timeline;

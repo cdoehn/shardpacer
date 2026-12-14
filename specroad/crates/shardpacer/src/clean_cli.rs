@@ -64,13 +64,15 @@ pub(super) struct Reset {
     #[command(flatten)]
     action: Apply,
 }
-fn utc_bound(s: &str) -> Result<i64> {
+fn utc_bound(s: &str) -> Result<(i64, u32)> {
     let d = chrono::DateTime::parse_from_rfc3339(s)
         .map_err(|_| Error::Invalid("expected RFC 3339 timestamp in UTC".into()))?;
     if d.offset().local_minus_utc() != 0 {
         return Err(Error::Invalid("expected UTC timestamp".into()));
     }
-    Ok(d.timestamp_millis() + i64::from(d.timestamp_subsec_nanos() % 1_000_000 != 0))
+    let fraction = d.timestamp_subsec_nanos() % 1_000_000;
+    let roundup = (1_000_000 - fraction) % 1_000_000;
+    Ok((d.timestamp_millis() + i64::from(roundup != 0), roundup))
 }
 impl Clean {
     pub fn request(self) -> Result<Request> {
@@ -102,6 +104,7 @@ impl Clean {
             Self::Status { id } => return Ok(Request::CleanStatus { id }),
         };
         let f = selection.filter;
+        let bound = f.before.as_deref().map(utc_bound).transpose()?;
         let scope = Scope {
             kind,
             all: f.all,
@@ -113,7 +116,8 @@ impl Clean {
             batch: selection.batch.map(TryInto::try_into).transpose()?,
             test_id: selection.test_id.map(TryInto::try_into).transpose()?,
             runner: f.runner.map(TryInto::try_into).transpose()?,
-            before_ms: f.before.as_deref().map(utc_bound).transpose()?,
+            before_ms: bound.map(|(ms, _)| ms),
+            before_roundup_ns: bound.map_or(0, |(_, ns)| ns),
         };
         scope.validate()?;
         Ok(Request::Clean {

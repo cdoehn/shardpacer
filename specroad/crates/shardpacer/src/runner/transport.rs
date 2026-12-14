@@ -253,8 +253,21 @@ impl Channel {
     }
 
     fn exchange(&mut self, operation: &Operation) -> Result<AgentReply> {
+        self.exchange_after_write(operation, || {})
+    }
+    fn exchange_after_write(
+        &mut self,
+        operation: &Operation,
+        after: impl FnOnce(),
+    ) -> Result<AgentReply> {
         protocol::write(&mut self.input, operation)?;
-        let reply = protocol::read(&mut self.output)?.ok_or(Error::Closed)?;
+        after();
+        let reply = protocol::read(&mut self.output)?.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "SSH channel closed before runner reply",
+            )
+        })?;
         if let AgentReply::Capacity {
             resource_observation,
             block_delivery,
@@ -310,7 +323,7 @@ impl Link {
     ) -> Result<T> {
         let handshake = if self.channel.is_none() {
             if self.retry_at.is_some_and(|t| t > Instant::now()) {
-                return Err(Error::Conflict("ssh_retry_pending".into()));
+                return Err(Error::SshRetry("waiting to reconnect".into()));
             }
             let mut channel = Channel::open(reg, pins, None)?;
             // A new connection negotiates capabilities before its first operation body.
@@ -327,10 +340,13 @@ impl Link {
                 Ok(reply @ AgentReply::Capacity { .. }) => reply,
                 Ok(AgentReply::Failure { message }) => return Err(Error::Conflict(message)),
                 Ok(_) => return Err(Error::Conflict("unexpected reconnect response".into())),
-                Err(e) => {
+                // Only the capability probe was sent. A failed handshake cannot
+                // have started a test or a collection on this runner.
+                Err(Error::Io(e)) => {
                     self.retry_at = Some(Instant::now() + Duration::from_secs(1));
-                    return Err(e);
+                    return Err(Error::SshRetry(e.to_string()));
                 }
+                Err(e) => return Err(e),
             };
             if channel.live_profile
                 && let Err(error) = channel.set_profile(self.store.profile.policy())
@@ -1433,8 +1449,12 @@ impl Runners {
             }
             self.store.record_grants(
                 grants.clone(),
-                received,
-                clock.now(),
+                received.clone(),
+                if unit.is_some() {
+                    received
+                } else {
+                    clock.now()
+                },
                 Some(raw),
                 unit.as_ref().map(|v| v.0),
             )?;
@@ -1455,17 +1475,21 @@ impl Runners {
         let block_delivery = link.channel.as_ref().is_some_and(|c| c.block_delivery);
         let live_profile = link.channel.as_ref().is_some_and(|c| c.live_profile);
         drop(link);
+        let mut sent_at = None;
         let response = if let Some((_, expected, claimed)) = unit {
             let mut data = Channel::open(&reg, &path, mux)?;
             if !block_delivery {
                 // Older v1 agents already implement the session, member receipts and boundary grants.
-                match data.exchange(&Operation::Unit {
-                    grants: grants.clone(),
-                    job,
-                    slots: reg.slots,
-                    reserve: reg.min_free_bytes,
-                    expected,
-                })? {
+                match data.exchange_after_write(
+                    &Operation::Unit {
+                        grants: grants.clone(),
+                        job,
+                        slots: reg.slots,
+                        reserve: reg.min_free_bytes,
+                        expected,
+                    },
+                    || sent_at = Some(clock.now()),
+                )? {
                     AgentReply::Failure { message } => Err(Error::Conflict(message)),
                     reply => Ok(reply),
                 }
@@ -1499,6 +1523,7 @@ impl Runners {
                             );
                             protocol::write(&mut data.input, &manifest)?;
                         }
+                        sent_at = Some(clock.now());
                         self.store.span().mark(
                             &self.store,
                             (&grant).into(),
@@ -1542,8 +1567,9 @@ impl Runners {
             }
             Err(e) => return Err(e),
         };
+        let sent_at = sent_at.unwrap_or_else(|| clock.now());
         for member in grants {
-            self.store.sent(member.key.attempt_id, clock.now())?;
+            self.store.sent(member.key.attempt_id, sent_at.clone())?;
         }
         Ok(response)
     }

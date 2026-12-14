@@ -31,6 +31,7 @@ pub(super) fn inspect(
     if matches!(s.kind, Kind::Cache | Kind::Reset) {
         count += cache_space::clean_inventory(root, db, s, &mut items)?;
     }
+    let blocked: BTreeSet<_> = items.blocked.iter().collect();
     let attempts = std::mem::take(&mut items.attempts);
     for id in attempts {
         let grant: Option<String> = db
@@ -43,7 +44,7 @@ pub(super) fn inspect(
             if s.kind == Kind::Cache && !agent::area(root, &start.key).exists() {
                 continue;
             }
-            if protected(db, &id)? || items.blocked.contains(&id) {
+            if protected(db, &id)? || blocked.contains(&id) {
                 count += 1;
             }
             items.attempts.push(id);

@@ -101,11 +101,15 @@ impl Store {
         }
         tx.execute_batch(crate::optional::SCHEMA)?;
         tx.execute_batch(crate::progress::SCHEMA)?;
+        let upgrade_ids:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='prepared_batches') AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='batch_identities')",[],|r|r.get(0))?;
         tx.execute_batch(crate::batch::SCHEMA)?;
         tx.execute_batch(crate::calibration::SCHEMA)?;
         tx.execute_batch(crate::monitor::SCHEMA)?;
         tx.execute_batch(crate::failfast::SCHEMA)?;
         tx.execute_batch(crate::flow::SCHEMA)?;
+        if upgrade_ids {
+            crate::batch::upgrade_identities(&tx, &root.join("snapshots"))?;
+        }
         tx.execute_batch(crate::flow::copies::SCHEMA)?;
         let upgrade_cutoffs: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='learning_stops')

@@ -182,3 +182,142 @@ fn help_is_offline_and_uses_the_same_content_for_tty_pipe_and_no_color() {
     }
     assert!(empty.path().read_dir().unwrap().next().is_none());
 }
+
+#[test]
+fn selective_cleanup_preserves_shared_bytes_and_replay_cannot_restore_cleaned_rows() {
+    let c = Controller::new();
+    let data = b"shared binary\0";
+    let obj = Artifact {
+        sha256: digest(data),
+        length: data.len() as u64,
+    };
+    let mut grants = Vec::new();
+    for index in 0..2 {
+        let mut grant = register(&c, 1);
+        grant.key.attempt_id = format!("attempt-clean-{index}").try_into().unwrap();
+        assert!(matches!(
+            c.call(Request::RequestStart(grant.clone())),
+            Reply::Start(_)
+        ));
+        assert!(matches!(c.upload(&obj, data), Reply::ArtifactStored(_)));
+        let delivery = result(&grant, obj.clone());
+        assert!(matches!(c.call(Request::Result(delivery)), Reply::Ack(_)));
+        grants.push(grant);
+    }
+    let a = &grants[0];
+    let b = &grants[1];
+    let filters = [
+        "clean",
+        "tests",
+        "--batch",
+        a.key.batch_id.as_str(),
+        "--test-id",
+        a.key.test_id.as_str(),
+        "--apply",
+    ];
+    let job = output(&c, &filters);
+    complete(&c, job["id"].as_str().unwrap());
+    assert_eq!(
+        output(&c, &["attempt", "logs", a.key.attempt_id.as_str()])["type"],
+        "cleaned_details"
+    );
+    let received = output(&c, &["attempt", "artifacts", b.key.attempt_id.as_str()]);
+    assert_eq!(received["artifacts"]["stdout"]["sha256"], obj.sha256);
+    let path = c.dir.path().join("download");
+    c.cli(&[
+        "artifact",
+        "get",
+        &obj.sha256,
+        "--output",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(std::fs::read(&path).unwrap(), data);
+    let times = output(
+        &c,
+        &[
+            "clean",
+            "timings",
+            "--batch",
+            a.key.batch_id.as_str(),
+            "--apply",
+        ],
+    );
+    complete(&c, times["id"].as_str().unwrap());
+    assert!(matches!(
+        c.call(Request::Result(result(a, obj.clone()))),
+        Reply::Ack(_)
+    ));
+    let db = rusqlite::Connection::open(c.dir.path().join("shardpacer.sqlite3")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM timings", [], |r| r.get::<_, usize>(0))
+            .unwrap(),
+        1
+    );
+    let done = output(
+        &c,
+        &[
+            "clean",
+            "tests",
+            "--batch",
+            b.key.batch_id.as_str(),
+            "--apply",
+        ],
+    );
+    complete(&c, done["id"].as_str().unwrap());
+    assert!(matches!(
+        c.call(Request::Result(result(b, obj.clone()))),
+        Reply::Ack(_)
+    ));
+    let bad = c.cmd(&[
+        "artifact",
+        "get",
+        &obj.sha256,
+        "--output",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert_eq!(std::fs::read(&path).unwrap(), data);
+    assert!(matches!(
+        c.call(Request::Result(Finish {
+            outcome: Outcome::Failed,
+            ..result(b, obj)
+        })),
+        Reply::Error { .. }
+    ));
+}
+#[test]
+fn clean_rejects_empty_conflicting_and_non_utc_scopes_before_admission() {
+    let c = Controller::new();
+    for args in [
+        vec!["clean", "timings"],
+        vec!["clean", "tests", "--all", "--batch", "b"],
+        vec!["clean", "cache", "--batch", "b"],
+        vec!["clean", "cache", "--test-id", "t"],
+        vec!["clean", "tests", "--before", "2026-03-99T12:30:00Z"],
+        vec!["clean", "timings", "--before", "2026-03-22T12:30:00+02:00"],
+        vec!["clean", "reset"],
+        vec!["clean", "reset", "--all", "--runner", "r"],
+        vec!["clean", "tests", "--all", "--request-id", "p"],
+    ] {
+        assert_eq!(c.cmd(&args).status.code(), Some(2), "{args:?}");
+    }
+    assert_eq!(
+        output(
+            &c,
+            &[
+                "clean",
+                "timings",
+                "--before",
+                "2026-03-22T12:30:00.000001Z"
+            ]
+        )["state"],
+        "preview"
+    );
+    let db = rusqlite::Connection::open(c.dir.path().join("shardpacer.sqlite3")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM clean_jobs", [], |r| r
+            .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+}

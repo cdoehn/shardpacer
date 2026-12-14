@@ -157,6 +157,9 @@ pub enum Reply {
         batch_id: BatchId,
         results: Vec<crate::inspection::TestResult>,
     },
+    CleanedDetails {
+        key: AttemptKey,
+    },
     Logs {
         key: AttemptKey,
         logs: std::collections::BTreeMap<String, Artifact>,
@@ -272,8 +275,9 @@ pub fn write<T: Serialize>(writer: &mut impl Write, body: &T) -> Result<()> {
         #[serde(flatten)]
         body: &'a T,
     }
-    serde_json::to_writer(&mut *writer, &Frame { version: 1, body })?;
-    writer.write_all(b"\n")?;
+    let mut line = serde_json::to_vec(&Frame { version: 1, body })?;
+    line.push(b'\n');
+    writer.write_all(&line)?;
     writer.flush()?;
     Ok(())
 }

@@ -803,7 +803,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
                 cmd.args(["--setenv", "SHARDPACER_CHECK_TEARDOWN", "1"]);
             }
         }
-        let selectors: Vec<_> = grants.iter().filter_map(|g| g.selector.as_ref()).collect();
+        let selectors: Vec<_> = grants.iter().filter_map(|g| g.selector.clone()).collect();
         if let Some(env) = expected.as_ref() {
             crate::pytest::bind_selection(&mut cmd, &dir, &grants)?;
             cmd.args(["--setenv", "SHARDPACER_EXPECT_ENV"])
@@ -822,6 +822,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             cmd.args(["--setenv", "SHARDPACER_ARTIFACT_MAP"])
                 .arg(serde_json::to_string(&paths)?);
         }
+        let arguments = crate::pytest::selector_file(&mut cmd, &dir, &selectors)?;
         let marker = dir.join("entered");
         File::create(&marker)?;
         cmd.arg("--bind")
@@ -839,7 +840,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
                 "--",
             ])
             .arg(&job.python)
-            .args(selectors);
+            .args(arguments.iter());
         let listener = super::control::AbortListener::bind(&dir)?;
         let start = Instant::now();
         rustix::io::fcntl_setfd(&namespace_lease, rustix::io::FdFlags::empty())

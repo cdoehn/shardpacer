@@ -651,6 +651,7 @@ fn run(cli: Cli) -> Result<i32> {
         }
     } else {
         match &reply {
+            Reply::CleanedDetails { key } => println!("{}: cleaned", key.attempt_id.as_str()),
             Reply::Logs { logs, .. } => {
                 for (name, artifact) in logs {
                     let dir = tempfile::tempdir()?;
@@ -705,8 +706,48 @@ fn run(cli: Cli) -> Result<i32> {
     }
     Ok(code)
 }
+// These exact envelopes are emitted by our SSH and supervisor code. Tests and grants never construct the public clap tree.
+fn worker_entry(args: &[std::ffi::OsString]) -> Option<Action> {
+    match args {
+        [op] if op == "runner-agent" => Some(Action::RunnerAgent { state: None }),
+        [op, flag, path] if op == "runner-agent" && flag == "--state" => {
+            Some(Action::RunnerAgent {
+                state: Some(path.into()),
+            })
+        }
+        [op] if op == "runner-probe" => Some(Action::RunnerProbe),
+        [op, state, flag, id] if op == "runner-supervise" && flag == "--" => {
+            Some(Action::RunnerSupervise {
+                state: state.into(),
+                attempt: id.to_str()?.into(),
+            })
+        }
+        [op, flag, python, selectors @ ..]
+            if op == "runner-exec" && flag == "--" && !selectors.is_empty() =>
+        {
+            Some(Action::RunnerExec {
+                python: python.into(),
+                selectors: selectors
+                    .iter()
+                    .map(|s| s.to_str().map(str::to_owned))
+                    .collect::<Option<_>>()?,
+            })
+        }
+        _ => None,
+    }
+}
 fn main() -> ExitCode {
-    match run(help::parse()) {
+    let args: Vec<_> = std::env::args_os().collect();
+    let cli = match worker_entry(&args[1..]) {
+        Some(action) => Cli {
+            server: None,
+            json: false,
+            no_color: false,
+            action,
+        },
+        None => help::parse(args),
+    };
+    match run(cli) {
         Ok(code) => ExitCode::from(code as u8),
         Err(e) => {
             eprintln!("{e}");

@@ -11,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 pub struct AssignedPytest<'a> {
+    pub ready: crate::clock::Stamp,
     pub items: &'a [Item],
     pub estimates: Option<&'a BTreeMap<String, u64>>,
     pub batch: Batch,
@@ -116,7 +117,7 @@ impl TestAdapter for AssignedPytest<'_> {
         self.runners.start_deliveries(
             grants.clone(),
             job,
-            self.clock.now(),
+            self.ready.clone(),
             self.clock,
             Some((
                 self.unit,
