@@ -95,6 +95,10 @@ pub enum Operation {
         token: String,
         reserve: u64,
     },
+    ObserveUnitStart {
+        leader: AttemptKey,
+        indivisible: bool,
+    },
     UnitResults {
         leader: AttemptKey,
     },
@@ -170,6 +174,10 @@ pub enum AgentReply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         completed: Option<Box<Finish>>,
     },
+    UnitStart {
+        leader: AttemptKey,
+        entered: bool,
+    },
     BoundariesEnded,
     UnitResultsEnd {
         count: usize,
@@ -219,6 +227,8 @@ pub enum AgentReply {
         hardware: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         live_profile: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        start_observation: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         block_delivery: bool,
         occupied: u32,

@@ -1,0 +1,485 @@
+//! Prepare a batch's comparable host costs once and consume its assigned queues on slot events.
+mod greedy;
+use super::{Engine, Program, Queue, Slot};
+use crate::domain::{BatchId, HostId, TestId};
+use crate::learning;
+use crate::pytest::Item;
+use crate::runner::HostStatus;
+use crate::{Error, Result};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+pub(crate) const BUDGET: &str = "optimizer_time_budget";
+pub(crate) const SCHEMA:&str="
+CREATE TABLE IF NOT EXISTS optimizer_policy(id INTEGER PRIMARY KEY CHECK(id=1),budget_ms INTEGER NOT NULL);
+INSERT OR IGNORE INTO optimizer_policy VALUES(1,10);
+CREATE INDEX IF NOT EXISTS measured_intervals ON learning_context(test,host,profile,environment);
+CREATE TABLE IF NOT EXISTS execution_starts(attempt TEXT PRIMARY KEY REFERENCES attempts);
+";
+
+pub(super) type Available = BTreeMap<HostId, BTreeSet<String>>;
+pub(super) struct Entry {
+    unit: i64,
+    pub ids: Vec<TestId>,
+    cold: bool,
+}
+pub(super) struct Agenda {
+    batch: BatchId,
+    topology: Vec<(HostId, u32, bool)>,
+    slots: Vec<(Slot, Option<String>)>,
+    entries: Vec<Entry>,
+    remaining: BTreeMap<i64, usize>,
+    cold: BTreeSet<i64>,
+    schedule: greedy::Plan,
+}
+pub(super) struct Pick {
+    pub unit: i64,
+    pub ids: Vec<TestId>,
+    pub known: Option<(Slot, String)>,
+}
+
+struct Measured {
+    nanos: u64,
+    overhead: u64,
+    requested: bool,
+}
+
+fn history(
+    db: &Connection,
+    ids: &str,
+    host: &HostId,
+    profile: &str,
+    env: &str,
+) -> Result<BTreeMap<String, Measured>> {
+    let mut query=db.prepare_cached("SELECT i.value,m.mean_ns,coalesce(k.requested,0) FROM json_each(?1) i
+        JOIN learning_means m ON m.test=i.value AND m.host=?2 AND m.profile=?3 AND m.environment=?4
+        LEFT JOIN learning_marks k ON k.test=m.test AND k.host=m.host AND k.profile=m.profile AND k.environment=m.environment")?;
+    let mut result = BTreeMap::new();
+    for row in query.query_map(params![ids, host.as_str(), profile, env], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, f64>(1)?,
+            r.get::<_, bool>(2)?,
+        ))
+    })? {
+        let (id, mean, requested) = row?;
+        result.insert(
+            id,
+            Measured {
+                nanos: mean.round() as u64,
+                overhead: 0,
+                requested,
+            },
+        );
+    }
+    // Members of one session share startup and delivery. A later member's
+    // grant-to-result interval also contains its predecessors' runtimes.
+    // Subtract the complete session's measured work exactly once.
+    let mut elapsed=db.prepare_cached("WITH matched(test,leader) AS MATERIALIZED (
+        SELECT c.test,coalesce(p.leader,c.attempt) FROM json_each(?1) i
+        JOIN learning_context c ON c.test=i.value AND c.host=?2 AND c.profile=?3 AND c.environment=?4
+        LEFT JOIN runner_parts p ON p.attempt=c.attempt),
+      leaders AS MATERIALIZED (SELECT DISTINCT leader FROM matched),
+      members(leader,attempt) AS (
+        SELECT l.leader,p.attempt FROM leaders l JOIN runner_parts p ON p.leader=l.leader
+        UNION ALL SELECT l.leader,l.leader FROM leaders l WHERE NOT EXISTS(SELECT 1 FROM runner_parts p WHERE p.leader=l.leader)),
+      spans AS (
+        SELECT u.leader,max(0,max(json_extract(r.durable,'$.nanos'))-min(json_extract(a.ready,'$.nanos'))-total(json_extract(t.runtime,'$.nanos'))) AS overhead
+        FROM members u JOIN attempts a ON a.attempt_id=u.attempt LEFT JOIN results r ON r.attempt_id=u.attempt LEFT JOIN timings t ON t.attempt_id=u.attempt
+        GROUP BY u.leader HAVING count(*)=count(CASE WHEN json_extract(t.runtime,'$.quality')='measured'
+          AND json_extract(r.delivery,'$.outcome') IN ('passed','failed') AND json_extract(r.durable,'$.domain')=json_extract(a.ready,'$.domain')
+          AND json_extract(r.durable,'$.nanos')>=json_extract(a.ready,'$.nanos') THEN 1 END)
+          AND count(DISTINCT json_extract(r.durable,'$.domain'))=1)
+      SELECT m.test,avg(s.overhead) FROM matched m JOIN spans s USING(leader) GROUP BY m.test")?;
+    for row in elapsed.query_map(params![ids, host.as_str(), profile, env], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?))
+    })? {
+        let (id, n) = row?;
+        if let Some(value) = result.get_mut(&id) {
+            value.overhead = n.round() as u64;
+        }
+    }
+    Ok(result)
+}
+
+fn topology(hosts: &[HostStatus]) -> Vec<(HostId, u32, bool)> {
+    hosts
+        .iter()
+        .filter(|h| matches!(h.status.as_str(), "ready" | "disk_reserve"))
+        .map(|h| (h.host.clone(), h.slots, h.status == "disk_reserve"))
+        .collect()
+}
+
+fn fixed(db: &Connection, slot: &Slot, clock: &crate::clock::Stamp) -> Result<u64> {
+    let running: Option<(Option<f64>, String)> = db
+        .prepare_cached(
+            "SELECT sum(m.mean_ns),a.ready FROM runner_bookings b
+        JOIN runner_parts p ON p.leader=b.attempt JOIN attempts a ON a.attempt_id=p.attempt
+        LEFT JOIN learning_context c ON c.attempt=p.attempt LEFT JOIN learning_means m
+        ON m.test=c.test AND m.host=c.host AND m.profile=c.profile AND m.environment=c.environment
+        WHERE b.active AND b.host=?1 AND b.slot=?2 GROUP BY b.attempt",
+        )?
+        .query_row(params![slot.0.as_str(), slot.1], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    let Some((Some(estimate), raw)) = running else {
+        return Ok(0);
+    };
+    let start: crate::clock::Stamp = serde_json::from_str(&raw)?;
+    let elapsed = if start.domain == clock.domain {
+        clock.nanos.saturating_sub(start.nanos)
+    } else {
+        0
+    };
+    Ok((estimate.ceil() as u64).saturating_sub(elapsed))
+}
+
+impl Agenda {
+    pub fn load(
+        engine: &Engine,
+        db: &Connection,
+        batch: &BatchId,
+        program: &Program,
+        hosts: &[HostStatus],
+        available: &Available,
+    ) -> Result<Self> {
+        let source = engine.verified_source(&program.snapshot)?;
+        let env = learning::environment(&program.fingerprint)?;
+        let mut query=db.prepare_cached("SELECT u.unit_no,u.items,t.unit_no IS NOT NULL FROM prepared_units u
+            LEFT JOIN pytest_retries t USING(batch_id,unit_no) WHERE u.batch_id=? AND u.state='ready'
+            AND (t.available_ms IS NULL OR t.available_ms<=unixepoch('subsec')*1000)
+            AND NOT EXISTS(SELECT 1 FROM learning_replacements x JOIN runner_parts p ON p.attempt=x.attempt WHERE p.leader=t.previous_leader)
+            ORDER BY u.unit_no")?;
+        let mut members = Vec::new();
+        let mut unique = BTreeSet::new();
+        for row in query.query_map([batch.as_str()], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
+        })? {
+            let (unit, raw, retry) = row?;
+            let items: Vec<Item> = serde_json::from_str(&raw)?;
+            let module = items
+                .first()
+                .and_then(|i| i.compatible_module.clone())
+                .filter(|m| {
+                    items
+                        .iter()
+                        .all(|i| i.compatible_module.as_ref() == Some(m))
+                });
+            let ids = items
+                .iter()
+                .map(|i| {
+                    i.identity(
+                        &source.snapshot.manifest.source,
+                        &source.identity,
+                        &program.occurrence,
+                    )
+                    .id()
+                })
+                .collect::<Result<Vec<_>>>()?;
+            unique.extend(ids.iter().map(|id| id.as_str().to_owned()));
+            members.push((unit, ids, module, retry));
+        }
+        let all = serde_json::to_string(&unique)?;
+        let topology = topology(hosts);
+        let ready = topology.iter().any(|(_, _, disk)| !*disk);
+        let now = engine.clock.now();
+        let mut slots = Vec::new();
+        let mut lanes = Vec::new();
+        let mut preparation = Vec::new();
+        let mut histories = BTreeMap::new();
+
+        for (host_index, (host, limit, disk)) in topology.iter().enumerate() {
+            if *disk && ready {
+                continue;
+            }
+            let mut configured = db.prepare_cached(
+                "SELECT worker FROM learning_classes WHERE host=? AND worker<>''",
+            )?;
+            let special = configured
+                .query_map([host.as_str()], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+            let mut workers = BTreeSet::new();
+            for w in &special {
+                if w.strip_prefix("worker-")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .is_some_and(|n| n > 0 && n <= *limit)
+                {
+                    workers.insert(w.clone());
+                }
+            }
+            // Even a very high configured limit needs at most one generic slot per unit, plus incumbents.
+            // A full host is absent from the free-capacity map. Keep each
+            // occupied lane so a later high-numbered release can take work.
+            let used = available.get(host).map_or(*limit as usize, BTreeSet::len);
+            for w in (1..=*limit)
+                .map(|i| format!("worker-{i}"))
+                .filter(|w| !special.contains(w))
+                .take(members.len().max(1).saturating_add(used))
+            {
+                workers.insert(w);
+            }
+            let (warm, setup) =
+                engine
+                    .runners
+                    .source_hint(host, &program.snapshot, source.distinct_bytes);
+            for worker in workers {
+                let slot = (host.clone(), worker);
+                let profile = learning::profile(db, &slot)?;
+                if let Some(key) = &profile {
+                    let k = (host.clone(), key.clone());
+                    if let std::collections::btree_map::Entry::Vacant(entry) = histories.entry(k) {
+                        entry.insert(history(db, &all, host, key, &env)?);
+                    }
+                }
+                let busy = available
+                    .get(host)
+                    .is_none_or(|used| used.contains(&slot.1));
+                let delay = if busy { fixed(db, &slot, &now)? } else { 0 };
+                lanes.push(greedy::Lane {
+                    host: host_index,
+                    free_at: u128::from(now.nanos) + u128::from(delay),
+                    warm,
+                });
+
+                preparation.push(setup);
+                slots.push((slot, profile));
+            }
+        }
+        let mut cold = BTreeSet::new();
+        let mut remaining = BTreeMap::new();
+        let mut entries = Vec::with_capacity(members.len());
+        let mut rows = Vec::with_capacity(members.len());
+        for (unit, ids, module, retry) in members {
+            let costs: Vec<_> = slots
+                .iter()
+                .zip(&preparation)
+                .map(|((slot, profile), setup)| {
+                    let h = histories.get(&(slot.0.clone(), profile.clone()?))?;
+                    let mut exec = 0u64;
+                    let mut overhead = 0u64;
+                    for id in &ids {
+                        let m = h.get(id.as_str())?;
+                        if m.requested {
+                            return None;
+                        }
+                        exec = exec.saturating_add(m.nanos);
+                        overhead = overhead.max(m.overhead);
+                    }
+                    Some(exec.saturating_add(overhead).saturating_add(*setup))
+                })
+                .collect();
+            let missing = retry || costs.is_empty() || costs.iter().any(Option::is_none);
+            if missing {
+                cold.insert(unit);
+            }
+            remaining.insert(unit, entries.len());
+            rows.push(greedy::Row {
+                cost: if missing {
+                    vec![None; lanes.len()]
+                } else {
+                    costs
+                },
+                module,
+            });
+            entries.push(Entry {
+                unit,
+                ids,
+                cold: missing,
+            });
+        }
+        Ok(Self {
+            batch: batch.clone(),
+            topology,
+            slots,
+            entries,
+            remaining,
+            cold,
+            schedule: greedy::Plan::build(rows, &lanes),
+        })
+    }
+
+    pub fn current(&self, batch: &BatchId, hosts: &[HostStatus], first: i64) -> bool {
+        &self.batch == batch
+            && self.topology == topology(hosts)
+            && self.remaining.contains_key(&first)
+    }
+
+    pub fn pick(&mut self, available: &Available, now: u64) -> Option<Pick> {
+        if let Some(unit) = self.cold.pop_first() {
+            let i = self.remaining.remove(&unit)?;
+            debug_assert!(self.entries[i].cold);
+            return Some(Pick {
+                unit,
+                ids: self.entries[i].ids.clone(),
+                known: None,
+            });
+        }
+        let free: Vec<_> = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (slot, _))| {
+                available
+                    .get(&slot.0)
+                    .is_some_and(|used| !used.contains(&slot.1))
+                    .then_some(i)
+            })
+            .collect();
+        if let Some((row, slot)) = self.schedule.next(&free, u128::from(now)) {
+            let unit = self.entries[row].unit;
+            self.schedule.take(row, slot, u128::from(now));
+            self.remaining.remove(&unit);
+            return Some(Pick {
+                unit,
+                ids: self.entries[row].ids.clone(),
+                known: Some((
+                    self.slots[slot].0.clone(),
+                    self.slots[slot].1.clone().expect("comparable series"),
+                )),
+            });
+        }
+        None
+    }
+
+    pub fn released(&mut self, slot: &Slot, now: u64) {
+        if let Some(i) = self.slots.iter().position(|(s, _)| s == slot) {
+            self.schedule.release(i, u128::from(now));
+        }
+    }
+}
+
+impl Engine {
+    pub(super) fn improve(self: &Arc<Self>, q: &mut Queue) {
+        let budget = self.budget_ms.load(Ordering::Acquire);
+        if budget == 0
+            || q.searched_version == Some(q.plan_version)
+            || self.searching.swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+        q.searched_version = Some(q.plan_version);
+        let Some(deadline) = Instant::now().checked_add(Duration::from_millis(budget)) else {
+            self.searching.store(false, Ordering::Release);
+            return;
+        };
+        let Some(round) = q.agenda.as_ref().and_then(|a| {
+            a.schedule
+                .sample(u128::from(self.clock.now().nanos), deadline)
+        }) else {
+            self.searching.store(false, Ordering::Release);
+            return;
+        };
+        let version = q.plan_version;
+        let engine = Arc::clone(self);
+        std::thread::spawn(move || {
+            if let Some(change) = round.improve(deadline)
+                && let Ok(mut q) = engine.queue.try_lock()
+                && q.plan_version == version
+                && !q.stopped
+                && let Some(a) = &mut q.agenda
+                && a.schedule
+                    .apply(change, u128::from(engine.clock.now().nanos), deadline)
+            {
+                q.epoch = q.epoch.wrapping_add(1);
+                engine.wake.notify_one();
+            }
+            engine.searching.store(false, Ordering::Release);
+            let mut queue = engine.queue.lock().unwrap();
+            if !queue.stopped && queue.searched_version != Some(queue.plan_version) {
+                queue.epoch = queue.epoch.wrapping_add(1);
+                engine.wake.notify_one();
+            }
+        });
+    }
+
+    pub(crate) fn inventory_changed(&self) {
+        let mut q = self.queue.lock().unwrap();
+        q.agenda = None;
+        q.plan_version = q.plan_version.wrapping_add(1);
+        q.epoch = q.epoch.wrapping_add(1);
+        self.wake.notify_one();
+    }
+}
+
+impl crate::store::Store {
+    pub(crate) fn optimizer_budget(&self, value: Option<&str>) -> Result<u64> {
+        if let Some(raw) = value {
+            let ms = raw
+                .parse::<u64>()
+                .ok()
+                .filter(|n| {
+                    *n <= i64::MAX as u64
+                        && Instant::now()
+                            .checked_add(Duration::from_millis(*n))
+                            .is_some()
+                })
+                .ok_or_else(|| {
+                    Error::Invalid("optimizer_time_budget requires nonnegative milliseconds".into())
+                })?;
+            self.write(move |db| {
+                db.execute("UPDATE optimizer_policy SET budget_ms=? WHERE id=1", [ms])?;
+                Ok(())
+            })?;
+            if let Some(engine) = self.scheduler.get().and_then(std::sync::Weak::upgrade) {
+                engine.budget_ms.store(ms, Ordering::Release);
+                engine.inventory_changed();
+            }
+            Ok(ms)
+        } else {
+            Ok(self.read()?.query_row(
+                "SELECT budget_ms FROM optimizer_policy WHERE id=1",
+                [],
+                |row| row.get(0),
+            )?)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cumulative_session_receipts_charge_shared_overhead_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let _store = crate::store::Store::open(temp.path()).unwrap();
+        let db = Connection::open(temp.path().join("shardpacer.sqlite3")).unwrap();
+        for (key, nanos, finished) in [("a", 10, 115), ("b", 20, 145)] {
+            db.execute("INSERT INTO test_proofs VALUES(?,'{}')", [key])
+                .unwrap();
+            db.execute("INSERT INTO attempts VALUES(?1,'batch',?1,'{}','{}',json_object('domain','boot','nanos',100),NULL)",[key]).unwrap();
+            db.execute(
+                "INSERT INTO learning_means VALUES(?,'runner','class','env',?,1)",
+                params![key, nanos],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO learning_context VALUES(?1,?1,'runner','class','env',NULL)",
+                [key],
+            )
+            .unwrap();
+            db.execute("INSERT INTO runner_parts VALUES(?,'a','batch',0)", [key])
+                .unwrap();
+            db.execute("INSERT INTO results(attempt_id,delivery,binding,durable) VALUES(?,'{\"outcome\":\"passed\"}','hash',json_object('domain','boot','nanos',?))",params![key,finished]).unwrap();
+            db.execute(
+                "INSERT INTO timings VALUES(?,json_object('quality','measured','nanos',?))",
+                params![key, nanos],
+            )
+            .unwrap();
+        }
+        let host = HostId::try_from("runner".to_string()).unwrap();
+        let costs = || history(&db, r#"["a","b"]"#, &host, "class", "env").unwrap();
+        let sample = costs();
+        assert_eq!((sample["a"].overhead, sample["b"].overhead), (15, 15));
+        db.execute("DELETE FROM timings WHERE attempt_id='b'", [])
+            .unwrap();
+        assert_eq!(costs()["a"].overhead, 0);
+    }
+}

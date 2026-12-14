@@ -214,7 +214,7 @@ impl Service {
                 let mark = self
                     .store
                     .remeasure(source, test, runner, worker, environment)?;
-                self.engine.notify();
+                self.engine.inventory_changed();
                 Ok(Reply::Remeasurement(mark))
             }
             Request::RunnerPerformance {
@@ -224,7 +224,7 @@ impl Service {
             } => {
                 self.store
                     .set_performance(host.clone(), worker.clone(), class.clone())?;
-                self.engine.notify();
+                self.engine.inventory_changed();
                 Ok(Reply::Performance {
                     host,
                     worker,

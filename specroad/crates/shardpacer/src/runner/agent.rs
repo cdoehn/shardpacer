@@ -163,6 +163,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             AgentReply::Capacity {
                 hardware: crate::learning::hardware::fingerprint(),
                 live_profile: true,
+                start_observation: true,
                 block_delivery: true,
                 occupied,
                 free_bytes: sandbox::free_bytes(root).unwrap_or(0),
@@ -177,6 +178,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             AgentReply::Capacity {
                 hardware: crate::learning::hardware::fingerprint(),
                 live_profile: true,
+                start_observation: true,
                 block_delivery: true,
                 occupied,
                 free_bytes: sandbox::free_bytes(root)?,
@@ -219,6 +221,13 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
         Operation::UnitResults { leader } => {
             return super::session::write_results(root, &db, &leader, out);
         }
+        Operation::ObserveUnitStart {
+            leader,
+            indivisible,
+        } => AgentReply::UnitStart {
+            entered: super::session::observe_start(root, &db, &leader, indivisible)?,
+            leader,
+        },
         Operation::Inspect { key, wait } => super::recovery::observe(root, &db, &key, wait)?,
         Operation::Abort {
             key,

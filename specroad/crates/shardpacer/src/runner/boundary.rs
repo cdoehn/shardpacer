@@ -102,6 +102,14 @@ fn persist(path: &Path, data: &[u8]) -> Result<()> {
 fn until<T>(
     dir: &Path,
     lease: Option<&Path>,
+    check: impl FnMut() -> Result<Option<T>>,
+) -> Result<T> {
+    until_journal(dir, lease, None, check)
+}
+pub(super) fn until_journal<T>(
+    dir: &Path,
+    lease: Option<&Path>,
+    journal: Option<&Path>,
     mut check: impl FnMut() -> Result<Option<T>>,
 ) -> Result<T> {
     if let Some(value) = check()? {
@@ -128,8 +136,20 @@ fn until<T>(
         }
     }
     let mut buffer = [MaybeUninit::uninit(); 1024];
-    let mut reader = inotify::Reader::new(fd, &mut buffer);
+    let mut reader = inotify::Reader::new(&fd, &mut buffer);
+    let mut watch_file = journal;
     loop {
+        if let Some(path) = watch_file {
+            match inotify::add_watch(
+                &fd,
+                path,
+                inotify::WatchFlags::MODIFY | inotify::WatchFlags::DELETE_SELF,
+            ) {
+                Ok(_) => watch_file = None,
+                Err(rustix::io::Errno::NOENT) => (),
+                Err(e) => return Err(std::io::Error::from(e).into()),
+            }
+        }
         if let Some(value) = check()? {
             return Ok(value);
         }

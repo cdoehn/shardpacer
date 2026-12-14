@@ -133,6 +133,13 @@ pub(crate) fn choose(
 }
 
 impl Choice {
+    pub(crate) fn planned(slot: Slot, profile: String) -> Self {
+        Self {
+            slot,
+            profile: Some(profile),
+            learners: BTreeSet::new(),
+        }
+    }
     pub fn claim(
         self,
         db: &Connection,

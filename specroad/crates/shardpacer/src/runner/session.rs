@@ -166,3 +166,68 @@ pub fn omission(db: &Connection, key: &AttemptKey) -> Result<Option<crate::failf
         .optional()?;
     Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
 }
+
+/// Only the post-permission Pytest event proves actual execution. A mandatory
+/// group binds its other members on entry. An optional session still has
+/// independently startable members until every required selector has entered.
+pub(super) fn observe_start(
+    root: &Path,
+    db: &Connection,
+    leader: &AttemptKey,
+    indivisible: bool,
+) -> Result<bool> {
+    use std::collections::BTreeSet;
+    use std::fs::File;
+    use std::io::{BufRead, BufReader, ErrorKind};
+    let members = grants(db, leader.attempt_id.as_str())?;
+    if members.first().is_none_or(|g| g.key != *leader) {
+        return Err(Error::Conflict(
+            "invalid execution observation owner".into(),
+        ));
+    }
+    let mut waiting = members
+        .iter()
+        .map(|g| {
+            g.selector
+                .as_deref()
+                .ok_or_else(|| Error::Conflict("expected pytest selector".into()))
+        })
+        .collect::<Result<BTreeSet<_>>>()?;
+    let dir = super::agent::area(root, leader);
+    let path = dir.join("pytest-events.jsonl");
+    let lease = dir.join("execution.lock");
+    let mut reader = None;
+    let mut line = Vec::new();
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    super::boundary::until_journal(&dir, Some(&lease), Some(&path), || {
+        if reader.is_none() {
+            match File::open(&path) {
+                Ok(f) => reader = Some(BufReader::new(f)),
+                Err(e) if e.kind() == ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        if let Some(input) = &mut reader {
+            while input.read_until(b'\n', &mut line)? > 0 {
+                if line.last() != Some(&b'\n') {
+                    break;
+                }
+                let event: serde_json::Value = serde_json::from_slice(&line)?;
+                if event["version"] == 1
+                    && event["type"] == "started"
+                    && event["nodeid"].as_str().is_some_and(|s| waiting.remove(s))
+                    && (indivisible || waiting.is_empty())
+                {
+                    return Ok(Some(true));
+                }
+                line.clear();
+            }
+        }
+        // Per-member receipts may release the leader's result early in a
+        // shared session. Look at all members before abandoning the journal.
+        let live:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE (attempt=?1 OR leader=?1) AND phase IN ('accepted','running') AND result IS NULL)",[leader.attempt_id.as_str()],|r|r.get(0))?;
+        Ok((!live).then_some(false))
+    })
+}

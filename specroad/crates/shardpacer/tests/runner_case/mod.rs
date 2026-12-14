@@ -8,6 +8,7 @@ mod install;
 mod learning;
 mod learning_deadline;
 mod optional;
+mod planning;
 mod prefetch;
 mod profiles;
 mod retry;

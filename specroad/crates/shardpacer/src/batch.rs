@@ -472,7 +472,9 @@ fn dispatch_state(
         Some(crate::failfast::REASON)
     } else if generation != Some(current) {
         Some("stale_generation")
-    } else if active.as_deref() != Some(batch.as_str()) {
+    } else if active.as_deref() != Some(batch.as_str())
+        && !crate::flow::frontier::reachable(db, batch.as_str())?
+    {
         Some("not_in_focus")
     } else {
         None

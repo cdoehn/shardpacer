@@ -23,7 +23,7 @@ pub(super) fn attach(control: &Fixture, other: &Fixture, name: &str) {
     ));
 }
 
-fn run_batch(f: &Fixture, repo: &Path, env: &str) -> String {
+pub(super) fn run_batch(f: &Fixture, repo: &Path, env: &str) -> String {
     let batch = checked(
         command(f, repo, env, &["batch", "submit"])
             .arg("--all")

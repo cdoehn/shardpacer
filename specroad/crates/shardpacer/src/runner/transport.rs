@@ -106,6 +106,7 @@ fn remote_arg(value: &str) -> String {
 
 struct Channel {
     live_profile: bool,
+    start_observation: bool,
     block_delivery: bool,
     child: Child,
     mux: Arc<tempfile::TempDir>,
@@ -212,6 +213,7 @@ impl Channel {
             .spawn()?;
         Ok(Self {
             live_profile: false,
+            start_observation: false,
             block_delivery: false,
             mux,
             input: child.stdin.take().unwrap(),
@@ -239,10 +241,12 @@ impl Channel {
         if let AgentReply::Capacity {
             block_delivery,
             live_profile,
+            start_observation,
             ..
         } = &reply
         {
             self.live_profile = *live_profile;
+            self.start_observation = *start_observation;
             self.block_delivery = *block_delivery;
         }
         Ok(reply)
@@ -337,12 +341,20 @@ impl Link {
     }
 }
 type Links = Mutex<BTreeMap<HostId, Arc<Mutex<Link>>>>;
+#[derive(Default)]
+struct Preparation {
+    latest: Option<crate::domain::SnapshotId>,
+    lookup_ns: Option<u64>,
+    transferred: Option<(u64, u64)>,
+}
+
 pub struct Runners {
     optional: optional::Wake,
     store: Store,
     pins: PathBuf,
     links: Links,
     previews: Mutex<BTreeMap<HostId, preloading::Pending>>,
+    recent_sources: Mutex<BTreeMap<HostId, Preparation>>,
 }
 impl Runners {
     pub fn new(state: &Path, store: Store) -> Result<Self> {
@@ -362,6 +374,7 @@ impl Runners {
             pins,
             links: Mutex::default(),
             previews: Mutex::default(),
+            recent_sources: Default::default(),
             optional: Default::default(),
         })
     }
@@ -395,8 +408,24 @@ impl Runners {
         let mut channel = Channel::open(&reg, &path, Some(master.mux.clone()))?;
         channel.block_delivery = master.block_delivery;
         channel.live_profile = master.live_profile;
+        channel.start_observation = master.start_observation;
         Ok((reg, channel))
     }
+    pub(crate) fn observe_unit_start(&self, start: &Start, indivisible: bool) -> Result<bool> {
+        let (_, mut channel) = self.channel(&start.host_id, false)?;
+        if !channel.start_observation {
+            return Ok(false);
+        }
+        match channel.exchange(&Operation::ObserveUnitStart {
+            leader: start.key.clone(),
+            indivisible,
+        })? {
+            AgentReply::UnitStart { leader, entered } if leader == start.key => Ok(entered),
+            AgentReply::Failure { message } => Err(Error::Conflict(message)),
+            _ => Err(Error::Conflict("unexpected execution observation".into())),
+        }
+    }
+
     pub fn prepare(
         &self,
         host: &HostId,
@@ -409,6 +438,32 @@ impl Runners {
             .clone())
     }
 
+    /// Successful source reservations measure preparation before the execution
+    /// grant. The cache and its free-space checks remain authoritative at use.
+    pub(crate) fn source_hint(
+        &self,
+        host: &HostId,
+        source: &crate::domain::SnapshotId,
+        bytes: u64,
+    ) -> (bool, u64) {
+        let recent = self.recent_sources.lock().unwrap();
+        let Some(p) = recent.get(host) else {
+            return (false, 0);
+        };
+        let warm = p.latest.as_ref() == Some(source);
+        let lookup = p.lookup_ns.unwrap_or(0);
+        let estimate = if warm {
+            lookup
+        } else {
+            p.transferred.map_or(lookup, |(n, elapsed)| {
+                let wire = elapsed.saturating_sub(lookup);
+                let scaled = u128::from(wire) * u128::from(bytes) / u128::from(n);
+                lookup.saturating_add(u64::try_from(scaled).unwrap_or(u64::MAX))
+            })
+        };
+        (warm, estimate)
+    }
+
     pub(crate) fn reserve_source(
         &self,
         host: &HostId,
@@ -417,6 +472,7 @@ impl Runners {
         distinct_bytes: u64,
         target: Option<crate::profile::Target<'_>>,
     ) -> Result<PreparedSource> {
+        let began = Instant::now();
         let (_, mut channel) = self.channel(host, true)?;
         let dir = root.join(source.id.as_str());
         let mut raw = std::fs::File::open(dir.join("manifest"))?;
@@ -508,6 +564,17 @@ impl Runners {
                     }
                 }
                 lease.acknowledged(reservation.as_deref())?;
+                let elapsed = u64::try_from(began.elapsed().as_nanos()).unwrap_or(u64::MAX);
+                {
+                    let mut recent = self.recent_sources.lock().unwrap();
+                    let p = recent.entry(host.clone()).or_default();
+                    p.latest = Some(source.id.clone());
+                    if transferred == 0 {
+                        p.lookup_ns = Some(elapsed);
+                    } else if distinct_bytes > 0 {
+                        p.transferred = Some((distinct_bytes, elapsed));
+                    }
+                }
                 Ok(PreparedSource {
                     path,
                     channel,

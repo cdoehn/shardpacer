@@ -43,15 +43,17 @@ fn stop_pending(db: &Connection, id: &str) -> Result<()> {
     batch::complete_count(db, id, count)
 }
 fn yield_slot(db: &Connection, start: &Start) -> Result<bool> {
-    Ok(db
-        .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM runner_parts p
-           JOIN optional_sessions u ON u.batch_id=p.batch_id AND u.unit_no=p.unit_no
-           JOIN batches b ON b.batch_id=p.batch_id CROSS JOIN queue_focus q
-           WHERE p.attempt=? AND (q.batch_id IS NOT b.batch_id OR EXISTS(
-             SELECT 1 FROM collection_queue WHERE priority>b.priority)))",
-        )?
-        .query_row([start.key.attempt_id.as_str()], |r| r.get(0))?)
+    let optional:Option<(bool,bool)>=db.prepare_cached("SELECT q.batch_id IS b.batch_id,EXISTS(SELECT 1 FROM collection_queue WHERE priority>b.priority)
+        FROM runner_parts p JOIN optional_sessions u USING(batch_id,unit_no) JOIN batches b ON b.batch_id=p.batch_id CROSS JOIN queue_focus q WHERE p.attempt=?")?
+        .query_row([start.key.attempt_id.as_str()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    match optional {
+        Some((_, true)) => Ok(true),
+        Some((false, false)) => Ok(!crate::flow::frontier::reachable(
+            db,
+            start.key.batch_id.as_str(),
+        )?),
+        _ => Ok(false),
+    }
 }
 fn account_failures(db: &Connection, leader: &AttemptId, start: &Start, total: u64) -> Result<()> {
     let began: bool = db

@@ -106,6 +106,7 @@ impl Store {
             |row| row.get(0),
         )?;
         tx.execute_batch(crate::learning::SCHEMA)?;
+        tx.execute_batch(crate::flow::planning::SCHEMA)?;
         if upgrade_cutoffs {
             // Previous servers persisted this proof immediately before sending a stop.
             tx.execute("INSERT INTO learning_issued SELECT attempt FROM learning_stops WHERE reason='durable_batch_result'", [])?;

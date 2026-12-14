@@ -200,6 +200,12 @@ impl Store {
         key: Option<&str>,
         value: Option<&str>,
     ) -> Result<BTreeMap<String, u64>> {
+        if key == Some(crate::flow::planning::BUDGET) {
+            return Ok(BTreeMap::from([(
+                crate::flow::planning::BUDGET.to_owned(),
+                self.optimizer_budget(value)?,
+            )]));
+        }
         if key == Some(crate::learning::stops::SETTING) {
             return Ok(BTreeMap::from([(
                 crate::learning::stops::SETTING.to_owned(),
@@ -268,6 +274,10 @@ impl Store {
         };
         if key.is_none() {
             settings.extend(self.profiling_setting(None, None)?);
+            settings.insert(
+                crate::flow::planning::BUDGET.to_owned(),
+                self.optimizer_budget(None)?,
+            );
             settings.insert(
                 crate::learning::stops::SETTING.to_owned(),
                 self.learning_tolerance(None)?,

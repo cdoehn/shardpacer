@@ -1,5 +1,7 @@
 //! Admission and execution share the runner limit. Work is reconsidered on events.
+pub(crate) mod frontier;
 mod learning;
+pub(crate) mod planning;
 mod results;
 pub(crate) mod retry;
 use crate::batch::{Submission, Upload};
@@ -72,6 +74,10 @@ struct Queue {
     delays: BTreeMap<HostId, Instant>,
     retry_deadline: Option<Instant>,
     learning: learning::Watch,
+    agenda: Option<planning::Agenda>,
+    plan_version: u64,
+    searched_version: Option<u64>,
+    observing: BTreeMap<(BatchId, i64, AttemptId), Option<Instant>>,
 }
 struct VerifiedSource {
     snapshot: Arc<Snapshot>,
@@ -85,6 +91,8 @@ pub struct Engine {
     sources: Mutex<VecDeque<Arc<VerifiedSource>>>,
     clock: Clock,
     learning_updates: std::sync::atomic::AtomicBool,
+    budget_ms: std::sync::atomic::AtomicU64,
+    searching: std::sync::atomic::AtomicBool,
     queue: Mutex<Queue>,
     wake: Condvar,
 }
@@ -125,7 +133,10 @@ impl Engine {
             retry::restore(&tx)?;
             Ok(tx.commit()?)
         })?;
+        let budget = store.optimizer_budget(None)?;
         let engine = Arc::new(Self {
+            budget_ms: std::sync::atomic::AtomicU64::new(budget),
+            searching: Default::default(),
             runners,
             store,
             root,
@@ -253,6 +264,9 @@ impl Engine {
             }
             observed = Some(q.epoch);
             let decision = self.next(&mut q);
+            if matches!(decision, Ok(None)) {
+                self.improve(&mut q);
+            }
             drop(q);
             match decision {
                 Ok(Some((slot, task))) => {
@@ -374,9 +388,11 @@ impl Engine {
         if let Some(task) = self.held_retry(&db, q)? {
             return Ok(Some(task));
         }
-        let hosts = self.runners.list()?;
+        let mut hosts = self.runners.list()?;
+        hosts.retain(|host| !q.delays.contains_key(&host.host));
         let mut candidates = Vec::new();
-        for host in hosts {
+        let mut available = planning::Available::new();
+        for host in &hosts {
             let disk_wait = host.status == "disk_reserve";
             if (!disk_wait && host.status != "ready")
                 || host.occupied >= host.slots
@@ -424,6 +440,7 @@ impl Engine {
                     representatives.entry(class).or_insert(worker);
                 }
             }
+            available.insert(host.host.clone(), used);
             for worker in representatives.into_values() {
                 candidates.push(crate::learning::Candidate {
                     slot: (host.host.clone(), worker),
@@ -438,41 +455,39 @@ impl Engine {
         let Some(mut slot) = candidates.first().map(|s| s.slot.clone()) else {
             return Ok(None);
         };
-        let next= db.query_row("SELECT b.batch_id,b.priority,u.unit_no,u.items,p.program,t.unit_no IS NOT NULL FROM queue_focus q JOIN batches b ON b.batch_id=q.batch_id JOIN prepared_batches p ON p.batch_id=b.batch_id JOIN prepared_units u ON u.batch_id=b.batch_id LEFT JOIN pytest_retries t ON t.batch_id=u.batch_id AND t.unit_no=u.unit_no WHERE u.state='ready' AND NOT EXISTS(SELECT 1 FROM learning_replacements x JOIN runner_parts xp ON xp.attempt=x.attempt WHERE xp.leader=t.previous_leader) AND (t.available_ms IS NULL OR t.available_ms<=unixepoch('subsec')*1000) ORDER BY u.unit_no LIMIT 1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,bool>(5)?))).optional()?;
-        if next.is_none() {
-            let wait: Option<i64> = db.query_row("SELECT min(t.available_ms)-CAST(unixepoch('subsec')*1000 AS INTEGER)
-                FROM queue_focus q JOIN pytest_retries t ON t.batch_id=q.batch_id
-                JOIN prepared_units u ON u.batch_id=t.batch_id AND u.unit_no=t.unit_no WHERE u.state='ready' AND t.available_ms>unixepoch('subsec')*1000",[], |r|r.get(0))?;
-            q.retry_deadline =
-                wait.map(|ms| Instant::now() + Duration::from_millis(ms.clamp(1, 30_000) as u64));
-        }
-        let pending=db.query_row("SELECT sequence,priority FROM collection_queue ORDER BY priority DESC,sequence LIMIT 1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?))).optional()?;
-        let take_run = next.as_ref().is_some_and(|(_, rank, _, _, _, _)| {
-            pending.and_then(|(_, p)| p).is_none_or(|p| *rank >= p)
-        });
-        let task = if take_run {
-            let (id, _, unit, items, raw, is_retry) = next.unwrap();
-            let batch: BatchId = id.clone().try_into()?;
-            if q.units.contains(&(batch.clone(), unit)) {
-                return Ok(None);
+        let pending=db.prepare_cached("SELECT sequence,priority FROM collection_queue ORDER BY priority DESC,sequence LIMIT 1")?.query_row([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?))).optional()?;
+        let next = self.ready_batch(&db, q, pending.and_then(|(_, priority)| priority))?;
+        let task = if let Some(frontier::Ready {
+            batch,
+            first,
+            program,
+        }) = next
+        {
+            let id = batch.as_str().to_owned();
+            if q.agenda
+                .as_ref()
+                .is_none_or(|a| !a.current(&batch, &hosts, first))
+            {
+                q.agenda = Some(planning::Agenda::load(
+                    self, &db, &batch, &program, &hosts, &available,
+                )?);
+                q.plan_version = q.plan_version.wrapping_add(1);
             }
-            let data: Vec<Item> = serde_json::from_str(&items)?;
-            let program: Program = serde_json::from_str(&raw)?;
-            let ids = if is_retry {
-                Vec::new()
-            } else {
-                let source = self.verified_source(&program.snapshot)?;
-                data.iter()
-                    .map(|item| {
-                        item.identity(
-                            &source.snapshot.manifest.source,
-                            &source.identity,
-                            &program.occurrence,
-                        )
-                        .id()
-                    })
-                    .collect::<Result<Vec<_>>>()?
+            let Some(pick) = q
+                .agenda
+                .as_mut()
+                .unwrap()
+                .pick(&available, self.clock.now().nanos)
+            else {
+                return Ok(None);
             };
+            let unit = pick.unit;
+            let ids = pick.ids;
+            let Some((items,is_retry))=db.prepare_cached("SELECT u.items,t.unit_no IS NOT NULL FROM prepared_units u LEFT JOIN pytest_retries t USING(batch_id,unit_no) WHERE u.batch_id=? AND u.unit_no=? AND u.state='ready'")?
+                .query_row(params![id,unit],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?))).optional()? else {
+                    q.agenda=None; q.epoch=q.epoch.wrapping_add(1);return Ok(None)
+                };
+            let data: Vec<Item> = serde_json::from_str(&items)?;
             let env = crate::learning::environment(&program.fingerprint)?;
             let fallback = slot.clone();
             let chosen=self.store.write(move|db|{
@@ -480,7 +495,13 @@ impl Engine {
                 if tx.execute("UPDATE prepared_units SET state='dispatching' WHERE batch_id=? AND unit_no=? AND state='ready'",params![id,unit])?==0 {
                     return Ok(None);
                 }
-                let chosen=if is_retry {fallback} else {crate::learning::choose(&tx,candidates,&ids,&env)?.claim(&tx,&id,unit,&ids,&env)?};
+                let chosen=if is_retry { fallback } else {
+                    let choice=match pick.known {
+                        Some((slot,profile)) => crate::learning::Choice::planned(slot,profile),
+                        None=>crate::learning::choose(&tx,candidates,&ids,&env)?,
+                    };
+                    choice.claim(&tx,&id,unit,&ids,&env)?
+                };
                 tx.commit()?;Ok(Some(chosen))
             })?;
             let Some(chosen) = chosen else {
@@ -488,6 +509,7 @@ impl Engine {
                 return Ok(None);
             };
             slot = chosen;
+            q.plan_version = q.plan_version.wrapping_add(1);
             q.units.insert((batch.clone(), unit));
             Task::Run {
                 batch,
@@ -595,11 +617,17 @@ impl Engine {
                 }) {
                     eprintln!("unit state: {e}")
                 };
-                self.queue.lock().unwrap().units.remove(&(batch, unit));
+                let mut q = self.queue.lock().unwrap();
+                q.observing.retain(|(b, u, _), _| b != &batch || *u != unit);
+                q.units.remove(&(batch, unit));
             }
         }
         let mut q = self.queue.lock().unwrap();
         q.busy.remove(&slot);
+        if let Some(agenda) = &mut q.agenda {
+            agenda.released(&slot, self.clock.now().nanos);
+        }
+        q.plan_version = q.plan_version.wrapping_add(1);
         if retry {
             q.delays
                 .insert(slot.0, Instant::now() + Duration::from_secs(1));
