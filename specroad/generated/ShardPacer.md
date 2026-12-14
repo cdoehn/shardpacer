@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 1ce7a68c7b1b9a6ba99db0799338d2d7e3c96d5f8dd46c5062b09bf5712b70be
+model\_root\_sha256: 1111dc674da1cb71b482ec2ba804322167d6961e220b796dffc3fb0618704cf9
 
 tool\_version: 0\.2\.4
 
@@ -960,7 +960,7 @@ Die CLI startet eine Kalibrierreihe für Host, Snapshot, Umgebung, Testliste und
 
 artifact\_type: requirement
 
-revision: 37
+revision: 38
 
 <a id="artifact-53502d424c4f434b2d3147365830444a463741363957474e58353547304a5046434343"></a>
 
@@ -1420,7 +1420,7 @@ Maßzahl je Workerzahl ist die tatsächlich gemessene Gesamtdauer des abgeschlos
 
 artifact\_type: requirement
 
-revision: 38
+revision: 39
 
 <a id="artifact-53502d424c4f434b2d315a415a314b375338323439455338395952463043574a325743"></a>
 
@@ -1438,7 +1438,7 @@ ShardPacer zeigt die gültigen Laufzeiten und Ergebnisse je Kandidat und speiche
 
 artifact\_type: requirement
 
-revision: 37
+revision: 38
 
 <a id="artifact-53502d424c4f434b2d373445525031344e373346323159474153443854384333504b34"></a>
 

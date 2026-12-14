@@ -326,3 +326,115 @@ fn removal_and_restart_fence_an_unfinished_collection_before_releasing_its_host(
     assert!(report["winner"].is_null());
     assert!(report["candidates"][0]["batch_id"].is_null());
 }
+
+#[test]
+fn second_client_traces_the_persisted_slot_limit_to_its_calibration_after_restart() {
+    let f = Fixture::new(4);
+    f.add();
+    let repo = f.root.join("history");
+    std::fs::create_dir(&repo).unwrap();
+    let module = repo.join("test_x.py");
+    std::fs::write(&module, "def test_x(): pass\n").unwrap();
+    let tests = f.root.join("selected");
+    std::fs::write(&tests, "test_x.py::test_x\n").unwrap();
+    let id = checked(run(&f, &repo, &tests, "2,4")).trim().to_owned();
+    await_value(
+        &f,
+        "SELECT count(*) FROM calibrations WHERE state='completed'",
+        1,
+    );
+    let initial = show(&f, &id);
+    f.stop_controller();
+    f.start_controller();
+    let report = show(&f, &id);
+    assert_eq!(report, initial);
+    let host = || {
+        serde_json::from_str::<serde_json::Value>(&cli(
+            &f,
+            &["--json", "runner", "show", "fixture"],
+        ))
+        .unwrap()
+    };
+    assert_eq!(host()["selected_calibration"], id);
+    assert_eq!(report["winner"], host()["slots"]);
+    assert_eq!(report["selected_calibration"], id);
+    let human = cli(&f, &["calibration", "show", &id]);
+    assert!(human.contains(&id) && human.contains("test_x.py::test_x"));
+    let times: serde_json::Value = serde_json::from_str(&cli(
+        &f,
+        &[
+            "--json",
+            "timing",
+            "list",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--runner",
+            "fixture",
+        ],
+    ))
+    .unwrap();
+    for candidate in report["candidates"].as_array().unwrap() {
+        let batch = candidate["batch_id"].as_str().unwrap();
+        let attempts: serde_json::Value =
+            serde_json::from_str(&cli(&f, &["--json", "batch", "attempts", batch])).unwrap();
+        let last = &candidate["last_result"];
+        assert_eq!(last, &attempts["attempts"][0]);
+        assert!(human.contains(batch));
+        let sample = times["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["attempt"] == last["attempt_id"])
+            .unwrap();
+        assert_eq!(sample["runtime"], last["runtime"]);
+        assert_eq!(
+            last["result_durable"]["nanos"].as_u64().unwrap()
+                - candidate["started"]["nanos"].as_u64().unwrap(),
+            candidate["duration_ns"].as_u64().unwrap()
+        );
+    }
+    run_batch(&f, &repo, &python());
+    assert_eq!(host()["selected_calibration"], id);
+    std::fs::write(&module, "def test_x(): assert False\n").unwrap();
+    let failed = checked(run(&f, &repo, &tests, "3")).trim().to_owned();
+    await_value(&f, "SELECT count(*) FROM calibrations WHERE active=0", 2);
+    assert_eq!(show(&f, &failed)["state"], "invalid");
+    assert_eq!(host()["selected_calibration"], id);
+    let slots = host()["slots"].as_u64().unwrap().to_string();
+    cli(&f, &["runner", "set-slots", "fixture", &slots]);
+    assert!(host().get("selected_calibration").is_none());
+    assert!(show(&f, &id)["selected_calibration"].is_null());
+    assert_eq!(show(&f, &id)["winner"], report["winner"]);
+}
+
+#[test]
+fn same_pytest_node_name_with_changed_parameters_cannot_win_a_calibration() {
+    let f = Fixture::new(4);
+    f.add();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let repo = f.root.join("different-input");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::write(repo.join("conftest.py"),format!("import socket\ndef pytest_generate_tests(metafunc):\n    value=1\n    if metafunc.config.option.collectonly:\n        with socket.create_connection(('127.0.0.1',{}),timeout=30) as c:\n            c.sendall(b'P')\n            value=int(c.recv(1))\n    metafunc.parametrize('payload',[value],ids=['stable'])\n",listener.local_addr().unwrap().port())).unwrap();
+    std::fs::write(
+        repo.join("test_values.py"),
+        "def test_value(payload): assert payload == 1\n",
+    )
+    .unwrap();
+    let tests = f.root.join("selected");
+    std::fs::write(&tests, "test_values.py::test_value[stable]\n").unwrap();
+    let id = checked(run(&f, &repo, &tests, "4,8")).trim().to_owned();
+    step(&listener, b'P').write_all(b"1").unwrap();
+    step(&listener, b'P').write_all(b"2").unwrap();
+    await_value(&f, "SELECT count(*) FROM calibrations WHERE active=0", 1);
+    let result = show(&f, &id);
+    assert_eq!(result["winner"], 4);
+    assert_eq!(result["candidates"][1]["state"], "invalid");
+    assert!(
+        result["candidates"][1]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("conditions changed")
+    );
+    assert!(result["candidates"][1]["batch_id"].is_null());
+}

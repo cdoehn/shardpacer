@@ -280,6 +280,55 @@ fn launch(root: &Path, socket: &Path) -> Result<Reply> {
     }
     service::request(socket, &Request::Status)
 }
+fn print_calibration(run: &shardpacer::calibration::Report) {
+    println!(
+        "{}  {}  {}",
+        run.calibration_id,
+        run.inputs.host.as_str(),
+        run.state
+    );
+    println!(
+        "Snapshot {}  Environment {}",
+        run.snapshot.as_str(),
+        run.inputs.environment
+    );
+    println!(
+        "Permanent slots at start {}  Current permanent slots {}",
+        run.permanent_slots, run.effective_slots
+    );
+    if let Some(id) = &run.selected_calibration {
+        println!("Current limit selected by {id}");
+    }
+    if let Some(workers) = run.winner {
+        println!("Winning worker count {workers}");
+    }
+    println!("Selection ({} tests)", run.inputs.tests.len());
+    for name in &run.inputs.tests {
+        println!("  {name}");
+    }
+    for candidate in &run.candidates {
+        let duration = candidate
+            .duration_ns
+            .map(|n| format!("{n} ns"))
+            .unwrap_or_else(|| "—".into());
+        println!(
+            "{} workers  {}  {}",
+            candidate.workers, candidate.state, duration
+        );
+        if let Some(reason) = &candidate.reason {
+            println!("  {reason}");
+        }
+        if let Some(batch_id) = &candidate.batch_id {
+            println!("  Results and timings — shardpacer batch attempts {batch_id}");
+        }
+        if let Some(attempt) = &candidate.last_result
+            && let Some(id) = &attempt.attempt_id
+        {
+            println!("  Last durable result {id} ({})", attempt.test_id);
+        }
+    }
+}
+
 fn run(cli: Cli) -> Result<i32> {
     let root = state()?;
     let socket = cli.server.unwrap_or_else(|| root.join("controller.sock"));
@@ -531,6 +580,20 @@ fn run(cli: Cli) -> Result<i32> {
                 }
             }
             Reply::Status { running: true } => println!("running"),
+            Reply::Calibration { run } => print_calibration(run),
+            Reply::Calibrations { runs } => {
+                for run in runs {
+                    println!(
+                        "{}  {}  {}  winner {}",
+                        run.calibration_id,
+                        run.inputs.host.as_str(),
+                        run.state,
+                        run.winner
+                            .map(|v| v.to_string())
+                            .unwrap_or_else(|| "—".into())
+                    );
+                }
+            }
             Reply::CalibrationStarted { calibration_id } => println!("{calibration_id}"),
             Reply::Accepted { batch_id } => println!("{}", batch_id.as_str()),
             Reply::Listed { selectors } => {

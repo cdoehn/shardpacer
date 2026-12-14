@@ -47,6 +47,52 @@ impl Store {
         attempts(&tx, batch, Filter::Single(test))
     }
 }
+/// Only winners for the entire accepted selection, confirmed on the starting
+/// monotonic clock, define a comparable batch duration.
+pub(crate) fn confirmed_batch_elapsed(
+    db: &rusqlite::Connection,
+    batch: &str,
+    start: &Stamp,
+) -> Result<Option<u64>> {
+    let (total,comparable,last,expected):(usize,usize,Option<u64>,usize)=db.prepare_cached(
+        "SELECT count(*),count(CASE WHEN json_extract(r.durable,'$.domain')=?2 THEN 1 END),
+                max(json_extract(r.durable,'$.nanos')),(SELECT count(*) FROM batch_members WHERE batch_id=?1)
+         FROM winners w JOIN results r USING(attempt_id) WHERE w.batch_id=?1"
+    )?.query_row(params![batch,start.domain],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+    Ok(last
+        .filter(|_| total == expected && comparable == expected)
+        .and_then(|last| last.checked_sub(start.nanos)))
+}
+
+/// Resolve the receipt which stopped a calibration clock through the same
+/// attempt and timing history used by batch inspection.
+pub(crate) fn closing_attempt(
+    db: &rusqlite::Connection,
+    batch: &str,
+    start: &Stamp,
+    duration_ns: u64,
+) -> Result<Option<AttemptSummary>> {
+    use rusqlite::OptionalExtension;
+    let end = start
+        .nanos
+        .checked_add(duration_ns)
+        .ok_or_else(|| Error::Invalid("invalid calibration interval".into()))?;
+    let witness=db.prepare_cached(
+        "SELECT w.test_id,w.attempt_id FROM winners w JOIN results r USING(attempt_id)
+         WHERE w.batch_id=? AND json_extract(r.durable,'$.domain')=? AND json_extract(r.durable,'$.nanos')=?
+         ORDER BY w.test_id LIMIT 1"
+    )?.query_row(params![batch,start.domain,end],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?;
+    let Some((test, id)) = witness else {
+        return Ok(None);
+    };
+    Ok(attempts(
+        db,
+        &batch.to_owned().try_into()?,
+        Filter::Single(Some(&test)),
+    )?
+    .into_iter()
+    .find(|attempt| attempt.attempt_id.as_deref() == Some(&id)))
+}
 pub(crate) enum Filter<'a> {
     Single(Option<&'a str>),
     Page(&'a str),
@@ -136,4 +182,67 @@ pub(crate) fn attempts(
         });
     }
     Ok(summaries)
+}
+
+#[cfg(test)]
+mod calibration_tests {
+    use super::*;
+    #[test]
+    fn durable_receipts_outvote_process_exit_and_require_the_full_comparable_selection() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE batch_members(batch_id,selector);
+            CREATE TABLE winners(batch_id,test_id,attempt_id);
+            CREATE TABLE results(attempt_id,durable,process_exit_ns);
+            INSERT INTO batch_members VALUES('four','one'),('four','two'),('six','one'),('six','two'),('eight','one'),('eight','two');").unwrap();
+        let start = Stamp {
+            domain: "boot".into(),
+            nanos: 1000,
+        };
+        for (batch, process_seconds, durable_seconds) in
+            [("four", 30, 35), ("six", 20, 40), ("eight", 12, 16)]
+        {
+            for i in 1..=2 {
+                let attempt = format!("{batch}-{i}");
+                let domain = if batch == "eight" && i == 2 {
+                    "rebooted"
+                } else {
+                    "boot"
+                };
+                let receipt = Stamp {
+                    domain: domain.into(),
+                    nanos: start.nanos + durable_seconds * 1_000_000_000 - (2 - i),
+                };
+                db.execute(
+                    "INSERT INTO results VALUES(?,?,?)",
+                    params![
+                        attempt,
+                        serde_json::to_string(&receipt).unwrap(),
+                        start.nanos + process_seconds * 1_000_000_000
+                    ],
+                )
+                .unwrap();
+                db.execute(
+                    "INSERT INTO winners VALUES(?,?,?)",
+                    params![batch, i, attempt],
+                )
+                .unwrap();
+            }
+        }
+        let mut valid: Vec<_> = ["four", "six", "eight"]
+            .iter()
+            .filter_map(|&batch| {
+                confirmed_batch_elapsed(&db, batch, &start)
+                    .unwrap()
+                    .map(|ns| (ns, batch))
+            })
+            .collect();
+        valid.sort();
+        assert_eq!(
+            valid,
+            vec![(35_000_000_000, "four"), (40_000_000_000, "six")]
+        );
+        db.execute("DELETE FROM results WHERE attempt_id='four-2'", [])
+            .unwrap();
+        assert_eq!(confirmed_batch_elapsed(&db, "four", &start).unwrap(), None);
+    }
 }

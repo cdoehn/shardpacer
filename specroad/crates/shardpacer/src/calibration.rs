@@ -17,7 +17,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS calibration_host ON calibrations(host) WHERE a
 CREATE TABLE IF NOT EXISTS calibration_candidates(
     series TEXT NOT NULL REFERENCES calibrations(id), position INTEGER NOT NULL, workers INTEGER NOT NULL,
     state TEXT NOT NULL DEFAULT 'queued', batch_id TEXT UNIQUE REFERENCES batches(batch_id),
-    started TEXT, duration_ns INTEGER, reason TEXT, PRIMARY KEY(series,position), UNIQUE(series,workers));";
+    started TEXT, duration_ns INTEGER, reason TEXT, PRIMARY KEY(series,position), UNIQUE(series,workers));
+CREATE TABLE IF NOT EXISTS runner_calibration_limits(host TEXT PRIMARY KEY,series TEXT NOT NULL REFERENCES calibrations(id));
+CREATE VIEW IF NOT EXISTS calibration_reservations AS
+ SELECT s.host,s.id,s.permanent_slots,c.workers FROM calibrations s LEFT JOIN calibration_candidates c
+ ON c.series=s.id AND (c.state IN ('preparing','interrupted','running') OR
+    (c.state='cancelled' AND s.state='cancelling' AND c.batch_id IS NOT NULL AND EXISTS(
+      SELECT 1 FROM runner_parts p JOIN runner_bookings k ON k.attempt=p.leader WHERE p.batch_id=c.batch_id AND k.active=1)))
+ WHERE s.active=1;
+CREATE VIEW IF NOT EXISTS calibration_work AS SELECT c.batch_id,c.workers,s.host,s.id FROM calibration_candidates c
+ JOIN calibrations s ON s.id=c.series WHERE s.active=1 AND s.state='running' AND c.state='running';";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Inputs {
@@ -62,6 +71,8 @@ pub struct Reservation {
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Measurement {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_result: Option<crate::history::AttemptSummary>,
     pub workers: u32,
     pub state: String,
     pub batch_id: Option<String>,
@@ -71,6 +82,8 @@ pub struct Measurement {
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Report {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_calibration: Option<String>,
     pub effective_slots: u32,
     pub calibration_id: String,
     pub inputs: Inputs,
@@ -118,9 +131,18 @@ impl Binding {
     }
 }
 pub(crate) fn reservation(db: &Connection, host: &str) -> Result<Option<Reservation>> {
-    Ok(db.prepare_cached("SELECT s.id,s.permanent_slots,c.workers FROM calibrations s LEFT JOIN calibration_candidates c
-        ON c.series=s.id AND c.state IN ('preparing','running') WHERE s.host=? AND s.active=1")?
-        .query_row([host],|r|Ok(Reservation{calibration_id:r.get(0)?,permanent_slots:r.get(1)?,candidate_slots:r.get(2)?})).optional()?)
+    Ok(db
+        .prepare_cached(
+            "SELECT id,permanent_slots,workers FROM calibration_reservations WHERE host=?",
+        )?
+        .query_row([host], |r| {
+            Ok(Reservation {
+                calibration_id: r.get(0)?,
+                permanent_slots: r.get(1)?,
+                candidate_slots: r.get(2)?,
+            })
+        })
+        .optional()?)
 }
 pub(crate) fn ensure_free(db: &Connection, host: &str) -> Result<()> {
     if let Some(r) = reservation(db, host)? {
@@ -131,28 +153,25 @@ pub(crate) fn ensure_free(db: &Connection, host: &str) -> Result<()> {
     }
     Ok(())
 }
-pub(crate) fn running_batch(db: &Connection, batch: &str) -> Result<bool> {
-    Ok(db.prepare_cached("SELECT EXISTS(SELECT 1 FROM calibration_candidates c JOIN calibrations s ON s.id=c.series
-        WHERE c.batch_id=? AND c.state='running' AND s.active=1 AND s.state<>'cancelling')")?.query_row([batch],|r|r.get(0))?)
-}
 /// Recheck ownership in the transaction which creates a booking. A direct protocol caller
 /// goes through the same gate as the regular scheduler.
 pub(crate) fn grant_limit(db: &Connection, start: &Start) -> Result<Option<u32>> {
     let host = start.host_id.as_str();
     if start.purpose != Purpose::Calibration {
-        ensure_free(db, host)?;
-        if running_batch(db, start.key.batch_id.as_str())? {
-            return Err(Error::Conflict(
-                "calibration batch requires its reserved host".into(),
-            ));
+        let owner: Option<String> = db
+            .prepare_cached(
+                "SELECT id FROM calibrations WHERE host=?1 AND active=1
+             UNION ALL SELECT id FROM calibration_work WHERE batch_id=?2 LIMIT 1",
+            )?
+            .query_row(params![host, start.key.batch_id.as_str()], |r| r.get(0))
+            .optional()?;
+        if let Some(id) = owner {
+            return Err(Error::Conflict(format!("calibration_reserved {id}")));
         }
         return Ok(None);
     }
     let limit: u32 = db
-        .prepare_cached(
-            "SELECT c.workers FROM calibrations s JOIN calibration_candidates c ON c.series=s.id
-        WHERE s.active=1 AND s.state='running' AND c.state='running' AND s.host=? AND c.batch_id=?",
-        )?
+        .prepare_cached("SELECT workers FROM calibration_work WHERE host=? AND batch_id=?")?
         .query_row(params![host, start.key.batch_id.as_str()], |r| r.get(0))
         .optional()?
         .ok_or_else(|| Error::Conflict("inactive or foreign calibration candidate".into()))?;
@@ -235,6 +254,8 @@ pub(crate) fn finish_series(db: &Connection, series: &str) -> Result<()> {
                     "calibration host changed before completion".into(),
                 ));
             }
+            db.execute("INSERT INTO runner_calibration_limits VALUES(?,?) ON CONFLICT(host) DO UPDATE SET series=excluded.series",
+                params![host,series])?;
             ("completed", winner)
         } else {
             ("invalid", None)
@@ -288,26 +309,39 @@ impl Store {
     }
 }
 fn read_report(db: &Connection, id: &str) -> Result<Report> {
-    let (inputs,snapshot,permanent_slots,state,active,winner,test_ids)=db.query_row(
-        "SELECT inputs,snapshot,permanent_slots,state,active,winner,json_extract(conditions,'$[0]') FROM calibrations WHERE id=?",[id],
-        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get::<_,Option<String>>(6)?)))
+    let (inputs,snapshot,permanent_slots,state,active,winner,test_ids,effective_slots,selected_calibration)=db.query_row(
+        "SELECT s.inputs,s.snapshot,s.permanent_slots,s.state,s.active,s.winner,json_extract(s.conditions,'$[0]'),
+                json_extract(h.registration,'$.slots'),chosen.series
+         FROM calibrations s JOIN runner_hosts h USING(host) LEFT JOIN runner_calibration_limits chosen USING(host)
+         WHERE s.id=?",[id],
+        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get::<_,Option<String>>(6)?,r.get(7)?,r.get(8)?)))
         .optional()?.ok_or_else(||Error::Missing("calibration".into()))?;
     let mut query=db.prepare_cached("SELECT workers,state,batch_id,started,duration_ns,reason FROM calibration_candidates WHERE series=? ORDER BY position")?;
     let mut rows = query.query([id])?;
     let mut candidates = Vec::new();
     while let Some(r) = rows.next()? {
         let started: Option<String> = r.get(3)?;
+        let started: Option<Stamp> = started.as_deref().map(serde_json::from_str).transpose()?;
+        let batch_id: Option<String> = r.get(2)?;
+        let duration_ns: Option<u64> = r.get(4)?;
+        let last_result = match (batch_id.as_deref(), started.as_ref(), duration_ns) {
+            (Some(batch), Some(start), Some(ns)) => {
+                crate::history::closing_attempt(db, batch, start, ns)?
+            }
+            _ => None,
+        };
         candidates.push(Measurement {
+            last_result,
             workers: r.get(0)?,
             state: r.get(1)?,
-            batch_id: r.get(2)?,
-            started: started.as_deref().map(serde_json::from_str).transpose()?,
-            duration_ns: r.get(4)?,
+            batch_id,
+            started,
+            duration_ns,
             reason: r.get(5)?,
         });
     }
-    let effective_slots=db.query_row("SELECT json_extract(registration,'$.slots') FROM runner_hosts WHERE host=(SELECT host FROM calibrations WHERE id=?)",[id],|r|r.get(0))?;
     Ok(Report {
+        selected_calibration,
         effective_slots,
         calibration_id: id.into(),
         inputs: serde_json::from_str(&inputs)?,

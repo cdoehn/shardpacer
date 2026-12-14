@@ -977,11 +977,28 @@ impl Runners {
         temp.persist(&path).map_err(|e| e.error)?;
         let host = reg.host.as_str().to_owned();
         let cfg = serde_json::to_string(&reg)?;
-        self.store.write(move|db|{
-            db.execute("INSERT INTO runner_hosts(host,registration,pins,mode,reason) VALUES(?,?,?,'checking',NULL)
+        let configure=self.store.write(move |db|{
+            let tx=db.transaction()?;
+            let current:Option<(String,String)>=tx.query_row("SELECT registration,mode FROM runner_hosts WHERE host=?",[&host],
+                |r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+            if let Some((stored,mode))=current {
+                if mode=="removed" {
+                    tx.execute("DELETE FROM runner_calibration_limits WHERE host=?",[&host])?;
+                } else {
+                    if serde_json::from_str::<Registration>(&stored)?!=serde_json::from_str::<Registration>(&cfg)? {
+                        return Err(Error::Conflict("runner already registered with different configuration".into()));
+                    }
+                    if crate::calibration::reservation(&tx,&host)?.is_some() {return Ok(false);}
+                }
+            }
+            tx.execute("INSERT INTO runner_hosts(host,registration,pins,mode,reason) VALUES(?,?,?,'checking',NULL)
                 ON CONFLICT(host) DO UPDATE SET registration=excluded.registration,pins=excluded.pins,mode='checking',reason=NULL",
-                params![host,cfg,pins])?;Ok(())
+                params![host,cfg,pins])?;
+            tx.commit()?;Ok(true)
         })?;
+        if !configure {
+            return self.show(&reg.host);
+        }
         let reply = held.call(&reg, &path, &Operation::Check, |r, _| Ok(r));
         match reply {
             Ok(AgentReply::Capacity {
@@ -1028,6 +1045,10 @@ impl Runners {
         if mode == "draining" || mode == "removed" {
             return self.show(id);
         }
+        if crate::calibration::reservation(&self.store.read()?, id.as_str())?.is_some() {
+            self.observe_performance(id)?;
+            return self.show(id);
+        }
         self.add(reg)
     }
     pub fn show(&self, id: &HostId) -> Result<HostStatus> {
@@ -1045,24 +1066,35 @@ impl Runners {
         db: &rusqlite::Connection,
         host: Option<&HostId>,
     ) -> Result<Vec<HostStatus>> {
-        let sql = if host.is_some() {
-            "SELECT host,slots,mode,occupied,reason FROM runner_inventory WHERE host=?"
+        let select="SELECT v.host,v.slots,v.mode,v.occupied,v.reason,s.id,s.permanent_slots,s.workers,chosen.series
+            FROM runner_inventory v LEFT JOIN calibration_reservations s ON s.host=v.host
+            LEFT JOIN runner_calibration_limits chosen ON chosen.host=v.host";
+        let scope = if host.is_some() {
+            " WHERE v.host=?"
         } else {
-            "SELECT host,slots,mode,occupied,reason FROM runner_inventory ORDER BY host"
+            " ORDER BY v.host"
         };
-        let mut query = db.prepare_cached(sql)?;
+        let mut query = db.prepare_cached(&format!("{select}{scope}"))?;
         let mut rows = query.query(rusqlite::params_from_iter(host.map(HostId::as_str)))?;
         let mut hosts = Vec::new();
         while let Some(row) = rows.next()? {
             let mut mode: String = row.get(2)?;
             let host: String = row.get(0)?;
-            let calibration = crate::calibration::reservation(db, &host)?;
+            let calibration = match row.get::<_, Option<String>>(5)? {
+                Some(calibration_id) => Some(crate::calibration::Reservation {
+                    calibration_id,
+                    permanent_slots: row.get(6)?,
+                    candidate_slots: row.get(7)?,
+                }),
+                None => None,
+            };
             if calibration.is_some() && matches!(mode.as_str(), "ready" | "disk_reserve") {
                 mode = "calibrating".into();
             }
             let slots: u32 = row.get(1)?;
             let occupied: u32 = row.get(3)?;
             hosts.push(HostStatus {
+                selected_calibration: row.get(8)?,
                 calibration,
                 host: host.try_into()?,
                 slots,
@@ -1087,9 +1119,11 @@ impl Runners {
         self.config(id)?;
         let host = id.as_str().to_owned();
         self.store.write(move |db| {
-            crate::calibration::ensure_free(db,&host)?;
-            db.execute("UPDATE runner_hosts SET registration=json_set(registration,'$.slots',?) WHERE host=?",params![slots,host])?;
-            Ok(())
+            let tx=db.transaction()?;
+            crate::calibration::ensure_free(&tx,&host)?;
+            tx.execute("UPDATE runner_hosts SET registration=json_set(registration,'$.slots',?) WHERE host=?",params![slots,host])?;
+            tx.execute("DELETE FROM runner_calibration_limits WHERE host=?",[host])?;
+            Ok(tx.commit()?)
         })?;
         self.show(id)
     }

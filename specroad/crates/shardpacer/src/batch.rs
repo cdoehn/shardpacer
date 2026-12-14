@@ -486,31 +486,44 @@ fn dispatch_state(
     let sql =
         "SELECT b.open,q.batch_id,q.generation,b.source,b.snapshot,c.environment,c.single_session,
                     b.priority,(SELECT priority FROM collection_queue WHERE priority IS NOT NULL
-                    ORDER BY priority DESC,sequence LIMIT 1)
+                    ORDER BY priority DESC,sequence LIMIT 1),
+                    EXISTS(SELECT 1 FROM calibration_work w WHERE w.batch_id=b.batch_id)
              FROM batches b JOIN batch_contexts c USING(batch_id) CROSS JOIN queue_focus q
              WHERE b.batch_id=? AND q.singleton=1";
-    let (open, active, current, source, snapshot, environment, single_session, priority, pending) =
-        db.prepare_cached(sql)?
-            .query_row([batch.as_str()], |r| {
-                Ok((
-                    r.get::<_, bool>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, u64>(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                    r.get(7)?,
-                    r.get(8)?,
-                ))
-            })
-            .optional()?
-            .ok_or_else(|| Error::Missing("batch".into()))?;
+    let (
+        open,
+        active,
+        current,
+        source,
+        snapshot,
+        environment,
+        single_session,
+        priority,
+        pending,
+        calibration,
+    ) = db
+        .prepare_cached(sql)?
+        .query_row([batch.as_str()], |r| {
+            Ok((
+                r.get::<_, bool>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, u64>(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
+                r.get::<_, bool>(9)?,
+            ))
+        })
+        .optional()?
+        .ok_or_else(|| Error::Missing("batch".into()))?;
     let reason = if !open {
         Some("batch_finished")
     } else if crate::failfast::stopped(db, batch.as_str())? {
         Some(crate::failfast::REASON)
-    } else if crate::calibration::running_batch(db, batch.as_str())? {
+    } else if calibration {
         None
     } else if generation != Some(current) {
         Some("stale_generation")

@@ -310,6 +310,8 @@ pub struct Registration {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HostStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_calibration: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calibration: Option<crate::calibration::Reservation>,
     pub host: HostId,
     pub slots: u32,

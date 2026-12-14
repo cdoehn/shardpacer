@@ -1,6 +1,6 @@
 //! Candidate batches use the existing snapshot, SSH execution and durable result path.
 //! Only the reserved runner participates. Other runners keep their regular queue.
-use super::{Engine, Prepared, Program, Queue, RunItems, Slot, Task, select};
+use super::{Engine, Prepared, Program, Queue, RunItems, Slot, Task};
 use crate::batch::{Submission, Upload};
 use crate::calibration::{Binding, Candidate, Inputs, ensure_free};
 use crate::clock::Stamp;
@@ -177,7 +177,7 @@ impl Engine {
                 return Err(Error::Conflict(format!("{}: {}", e.origin, e.diagnostic)));
             }
         };
-        let items = select(&col, Some(&inputs.tests))?;
+        let items = fixed_selection(col.items, &inputs.tests)?;
         let identities = test_identities(&source, &items, &occurrence)?;
         let hardware: Option<String> = db
             .query_row(
@@ -283,11 +283,7 @@ impl Engine {
                 params![c.series,c.position],|r|r.get(0)).optional()?;
             let Some(raw)=start else{return Ok(false);};
             let start:Stamp=serde_json::from_str(&raw)?;
-            let (total,comparable,last):(usize,usize,Option<u64>)=tx.query_row(
-                "SELECT count(*),count(CASE WHEN json_extract(r.durable,'$.domain')=?2 THEN 1 END),max(json_extract(r.durable,'$.nanos'))
-                 FROM winners w JOIN results r USING(attempt_id) WHERE w.batch_id=?1",params![id,start.domain],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-            let expected:usize=tx.query_row("SELECT count(*) FROM batch_members WHERE batch_id=?",[&id],|r|r.get(0))?;
-            let duration=last.filter(|_|total==expected && comparable==expected).and_then(|last|last.checked_sub(start.nanos));
+            let duration=crate::history::confirmed_batch_elapsed(&tx,&id,&start)?;
             let reason=blocked.or_else(||exit.filter(|&code|code!=0).map(|code|format!("batch exit {code}")))
                 .or_else(||duration.is_none().then(||"missing or incomparable durable results".to_owned()));
             if exit.is_none() {crate::calibration::close_batch(&tx,&id,"calibration_candidate_blocked")?;}
@@ -296,6 +292,25 @@ impl Engine {
             tx.commit()?;Ok(true)
         })
     }
+}
+/// Keep the submitted order across collections, even when a plugin changes
+/// the order of its output. Each selected node must identify exactly one item.
+fn fixed_selection(items: Vec<Item>, tests: &[String]) -> Result<Vec<Item>> {
+    let mut collected = std::collections::HashMap::with_capacity(items.len());
+    for item in items {
+        let name = item.nodeid.clone();
+        if collected.insert(name, item).is_some() {
+            return Err(Error::Invalid("ambiguous pytest selection".into()));
+        }
+    }
+    tests
+        .iter()
+        .map(|name| {
+            collected
+                .remove(name)
+                .ok_or_else(|| Error::Invalid(format!("missing selected pytest node {name}")))
+        })
+        .collect()
 }
 fn test_identities(
     source: &super::VerifiedSource,
