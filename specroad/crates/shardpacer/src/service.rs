@@ -254,6 +254,10 @@ impl Service {
             Request::RunnerReconcile { attempt_id } => Ok(Reply::RunnerAttempt {
                 response: self.runners.reconcile(&attempt_id)?,
             }),
+            Request::BatchAttempts { batch_id, test } => Ok(Reply::Attempts {
+                attempts: self.store.batch_attempts(&batch_id, test.as_deref())?,
+                batch_id,
+            }),
             Request::BatchTests { batch_id } => Ok(Reply::Tests {
                 tests: self.store.batch_tests(&batch_id)?,
                 batch_id,

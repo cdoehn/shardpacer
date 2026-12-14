@@ -22,7 +22,7 @@ pub struct AssignedPytest<'a> {
     pub clock: &'a Clock,
     pub checkout: PathBuf,
     pub runners: &'a std::sync::Arc<Runners>,
-    pub after_start: &'a dyn Fn(),
+    pub after_start: &'a dyn Fn(&[Start]),
     pub claimed: Option<(String, String)>,
     pub manifest: &'a BTreeMap<String, String>,
 }
@@ -131,7 +131,7 @@ impl TestAdapter for AssignedPytest<'_> {
                 }),
             )),
         )?;
-        (self.after_start)();
+        (self.after_start)(&grants);
         collect_results(
             self.runners,
             &grants,

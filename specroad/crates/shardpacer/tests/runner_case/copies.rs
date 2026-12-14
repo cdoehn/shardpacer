@@ -9,6 +9,16 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+fn attempts(f: &Fixture, batch: &str, test: Option<&str>) -> Vec<serde_json::Value> {
+    let mut args = vec!["--json", "batch", "attempts", batch];
+    if let Some(test) = test {
+        args.extend(["--test", test]);
+    }
+    let report: serde_json::Value = serde_json::from_str(&cli(f, &args)).unwrap();
+    assert_eq!(report["batch_id"], batch);
+    report["attempts"].as_array().unwrap().clone()
+}
+
 /// Stop only a copy's first start frame, before the runner has received it.
 fn intercept_copy(peer: &mut Fixture) -> File {
     let gate = File::create(peer.root.join("copy-gate")).unwrap();
@@ -107,9 +117,34 @@ fn two_four_slot_targets_book_one_copy_each_before_ssh_and_keep_the_first_result
         c.original_remaining_ns>c.copy_ns AND NOT c.revoked AND a.grant_sent IS NULL AND json_extract(a.start,'$.occupancy_id')=k.occupancy",
         [&batch],|r|r.get(0)).unwrap();
     assert_eq!(reservations, 2);
+    let reserved = attempts(&f, &batch, Some(BODY));
+    assert_eq!(reserved.len(), 3);
+    let source = reserved.iter().find(|r| r["purpose"] != "copy").unwrap();
+    assert_eq!(source["started"], true);
+    let copies: Vec<_> = reserved.iter().filter(|r| r["purpose"] == "copy").collect();
+    assert_eq!(copies.len(), 2);
+    for row in copies {
+        assert_eq!(row["origin_attempt_id"], source["attempt_id"]);
+        assert_eq!(row["state"], "reserved");
+        assert!(row["started"].is_null() && row["winning_attempt_id"].is_null());
+        assert!(row["original_remaining_ns"].as_u64().unwrap() > row["copy_ns"].as_u64().unwrap());
+    }
     drop((gate_b, gate_c));
     let mut first = step(&listener, b'T');
     let mut late = step(&listener, b'T');
+    await_value(
+        &f,
+        &format!(
+            "SELECT count(*) FROM execution_starts e JOIN end_copy_orders c ON c.attempt=e.attempt WHERE c.batch_id='{batch}'"
+        ),
+        2,
+    );
+    let running = attempts(&f, &batch, Some(BODY));
+    assert!(
+        running
+            .iter()
+            .all(|r| r["state"] == "started" && r["started"] == true)
+    );
     first.write_all(b"G").unwrap();
     cli(&f, &["batch", "wait", &batch]);
     let winner: String = db
@@ -129,6 +164,28 @@ fn two_four_slot_targets_book_one_copy_each_before_ssh_and_keep_the_first_result
     await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
     let totals:(usize,usize,usize)=db.query_row("SELECT count(*),sum(json_extract(r.delivery,'$.outcome')='failed'),count(DISTINCT json_extract(a.start,'$.host_id')) FROM results r JOIN attempts a USING(attempt_id) WHERE a.batch_id=?", [&batch],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
     assert_eq!(totals, (3, 1, 3));
+    let finished = attempts(&f, &batch, Some(source["test_id"].as_str().unwrap()));
+    assert_eq!(finished.len(), 3);
+    assert_eq!(finished, attempts(&f, &batch, Some(BODY)));
+    assert!(attempts(&f, &batch, Some("not-selected")).is_empty());
+    assert_eq!(
+        finished.iter().filter(|r| r["outcome"] == "failed").count(),
+        1
+    );
+    assert_eq!(
+        finished.iter().filter(|r| r["outcome"] == "passed").count(),
+        2
+    );
+    for row in &finished {
+        assert_eq!(row["winning_attempt_id"], winner);
+        assert_eq!(row["state"], "confirmed");
+        assert_eq!(row["started"], true);
+        assert_eq!(row["slot_released"], true);
+        assert_eq!(row["runtime"]["quality"], "measured");
+        assert!(row["result_durable"].is_object() && row["grant_sent"].is_object());
+        assert!(row["phases"].is_array());
+        assert_eq!(row["acknowledgement_sha256"].as_str().unwrap().len(), 64);
+    }
     assert_eq!(
         db.query_row(
             "SELECT attempt_id FROM winners WHERE batch_id=?",
@@ -341,6 +398,15 @@ fn old_copy_grant_cannot_enter_after_focus_returns_and_accepted_copy_survives_re
         )
         .unwrap();
     assert_eq!(winner, fresh_id);
+    let ledger = attempts(&f, &batch, Some(BODY));
+    let denied = ledger.iter().find(|r| r["attempt_id"] == stale).unwrap();
+    assert_eq!(denied["state"], "withdrawn");
+    assert_eq!(denied["started"], false);
+    assert!(denied["outcome"].is_null());
+    assert_eq!(denied["winning_attempt_id"], fresh_id);
+    let accepted = ledger.iter().find(|r| r["attempt_id"] == fresh_id).unwrap();
+    assert_eq!(accepted["started"], true);
+    assert_eq!(accepted["outcome"], "failed");
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM end_copy_orders WHERE batch_id=? AND revoked=0",
@@ -631,4 +697,67 @@ fn an_accepted_tail_copy_with_a_lost_start_reply_survives_restart_without_a_seco
         .unwrap();
     assert!(String::from_utf8_lossy(&replay.stdout).contains(r#""type":"attempt""#));
     assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+}
+
+#[test]
+fn attempt_history_reads_existing_and_pregrant_rows_without_inventing_a_start() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("history");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("test_tail.py"), "def test_tail(): pass\n").unwrap();
+    let batch = super::learning::run_batch(&f, &repo, &python());
+    await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+    let rows = attempts(&f, &batch, None);
+    assert_eq!(rows.len(), 1);
+    let source = &rows[0];
+    assert_eq!(source["outcome"], "passed");
+    assert!(source["origin_attempt_id"].is_null() && source["copy_ns"].is_null());
+    let origin = source["attempt_id"].as_str().unwrap();
+    let test = source["test_id"].as_str().unwrap();
+
+    // Historical drafts with no recorded forecast have neither an attempt nor a slot.
+    // Seed this persisted representation to cover interrupted preparation before booking.
+    let mut db = database(&f);
+    let tx = db.transaction().unwrap();
+    tx.execute("INSERT INTO prepared_units(batch_id,unit_no,items,state)
+        SELECT batch_id,unit_no+1,items,'not_run' FROM prepared_units WHERE batch_id=? ORDER BY unit_no DESC LIMIT 1",[&batch]).unwrap();
+    tx.execute("INSERT INTO end_copy_orders(batch_id,unit_no,test_id,host,origin)
+        SELECT batch_id,max(unit_no),?2,'historical-target',?3 FROM prepared_units WHERE batch_id=?1",rusqlite::params![batch,test,origin]).unwrap();
+    tx.commit().unwrap();
+    let prepared = attempts(&f, &batch, Some(test));
+    assert_eq!(prepared.len(), 2);
+    let draft = &prepared[1];
+    assert_eq!(draft["state"], "preparing");
+    assert_eq!(draft["started"], false);
+    assert_eq!(draft["origin_attempt_id"], origin);
+    assert_eq!(draft["winning_attempt_id"], origin);
+    assert!(
+        [
+            "attempt_id",
+            "worker_id",
+            "slot_released",
+            "grant_sent",
+            "result_durable",
+            "original_remaining_ns",
+            "copy_ns"
+        ]
+        .iter()
+        .all(|key| draft[key].is_null())
+    );
+    f.stop_controller();
+    f.start_controller();
+    let restored = attempts(&f, &batch, Some(BODY));
+    assert_eq!(restored[0], source.clone());
+    assert_eq!(restored[1]["state"], "withdrawn");
+    assert_eq!(restored[1]["started"], false);
+    assert!(restored[1]["attempt_id"].is_null());
+    let unknown = Command::new(binary())
+        .arg("--server")
+        .arg(&f.socket)
+        .args(["--json", "batch", "attempts", "missing-batch"])
+        .output()
+        .unwrap();
+    assert!(!unknown.status.success());
+    assert!(String::from_utf8_lossy(&unknown.stdout).contains("batch"));
 }

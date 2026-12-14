@@ -74,6 +74,10 @@ pub enum Request {
         origin: String,
         diagnosis: String,
     },
+    BatchAttempts {
+        batch_id: BatchId,
+        test: Option<String>,
+    },
     BatchTests {
         batch_id: BatchId,
     },
@@ -144,6 +148,10 @@ pub enum Reply {
         batch: Box<crate::batch::Batch>,
     },
     Focus(crate::batch::Focus),
+    Attempts {
+        batch_id: BatchId,
+        attempts: Vec<crate::history::AttemptSummary>,
+    },
     Tests {
         batch_id: BatchId,
         tests: Vec<crate::failfast::TestState>,

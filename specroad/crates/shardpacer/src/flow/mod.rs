@@ -642,7 +642,7 @@ impl Engine {
                         .runners
                         .resume_unit(&grants, &self.clock)
                         .and_then(|()| {
-                            self.notify();
+                            self.after_grant(&grants, unit);
                             self.collect_results(
                                 &grants,
                                 crate::learning::needs_boundaries(
@@ -872,7 +872,7 @@ impl Engine {
         result
     }
     fn execute(
-        &self,
+        self: &Arc<Self>,
         slot: &Slot,
         batch: &BatchId,
         unit: i64,
@@ -929,7 +929,7 @@ impl Engine {
             slot,
             clock: &self.clock,
             generation,
-            after_start: &|| self.notify(),
+            after_start: &|grants| self.after_grant(grants, unit),
             claimed,
             checkout: reserved.path.clone(),
             runners: &self.runners,

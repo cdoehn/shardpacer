@@ -126,50 +126,65 @@ impl Engine {
         for entry in rows {
             let (raw, unit, indivisible) = entry?;
             let start: Start = serde_json::from_str(&raw)?;
-            let key = (
-                start.key.batch_id.clone(),
-                unit,
-                start.key.attempt_id.clone(),
-            );
-            if let Some(retry) = q.observing.get(&key) {
-                match retry {
-                    None => continue,
-                    Some(at) if *at > Instant::now() => {
-                        q.retry_deadline = Some(q.retry_deadline.map_or(*at, |d| d.min(*at)));
-                        continue;
-                    }
-                    Some(_) => (),
-                }
-            }
-            q.observing.insert(key.clone(), None);
-            let engine = self.clone();
-            std::thread::spawn(move || {
-                let result = engine
-                    .runners
-                    .observe_unit_start(&start, indivisible)
-                    .and_then(|entered| {
-                        if entered {
-                            engine.store.write(move |c| {
-                                c.execute(
-                                    "INSERT OR IGNORE INTO execution_starts VALUES(?)",
-                                    params![start.key.attempt_id.as_str()],
-                                )?;
-                                Ok(())
-                            })?;
-                        }
-                        Ok(())
-                    });
-                let mut queue = engine.queue.lock().unwrap();
-                if let Err(e) = result
-                    && let Some(retry) = queue.observing.get_mut(&key)
-                {
-                    eprintln!("execution observation: {e}");
-                    *retry = Some(Instant::now() + Duration::from_secs(1));
-                }
-                queue.epoch = queue.epoch.wrapping_add(1);
-                engine.wake.notify_one();
-            });
+            self.watch_start(q, start, unit, indivisible);
         }
         Ok(())
+    }
+
+    pub(super) fn after_grant(self: &Arc<Self>, grants: &[Start], unit: i64) {
+        let mut q = self.queue.lock().unwrap();
+        if let [copy] = grants
+            && copy.purpose == crate::domain::Purpose::Copy
+        {
+            self.watch_start(&mut q, copy.clone(), unit, true);
+        }
+        q.epoch = q.epoch.wrapping_add(1);
+        self.wake.notify_all();
+    }
+
+    fn watch_start(self: &Arc<Self>, q: &mut Queue, start: Start, unit: i64, indivisible: bool) {
+        let key = (
+            start.key.batch_id.clone(),
+            unit,
+            start.key.attempt_id.clone(),
+        );
+        if let Some(retry) = q.observing.get(&key) {
+            match retry {
+                None => return,
+                Some(at) if *at > Instant::now() => {
+                    q.retry_deadline = Some(q.retry_deadline.map_or(*at, |d| d.min(*at)));
+                    return;
+                }
+                Some(_) => (),
+            }
+        }
+        q.observing.insert(key.clone(), None);
+        let engine = self.clone();
+        std::thread::spawn(move || {
+            let result = engine
+                .runners
+                .observe_unit_start(&start, indivisible)
+                .and_then(|entered| {
+                    if entered {
+                        engine.store.write(move |c| {
+                            c.execute(
+                                "INSERT OR IGNORE INTO execution_starts VALUES(?)",
+                                params![start.key.attempt_id.as_str()],
+                            )?;
+                            Ok(())
+                        })?;
+                    }
+                    Ok(())
+                });
+            let mut queue = engine.queue.lock().unwrap();
+            if let Err(e) = result
+                && let Some(retry) = queue.observing.get_mut(&key)
+            {
+                eprintln!("execution observation: {e}");
+                *retry = Some(Instant::now() + Duration::from_secs(1));
+            }
+            queue.epoch = queue.epoch.wrapping_add(1);
+            engine.wake.notify_one();
+        });
     }
 }

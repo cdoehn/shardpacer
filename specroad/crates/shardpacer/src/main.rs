@@ -162,6 +162,13 @@ enum Server {
 }
 #[derive(Subcommand)]
 enum BatchCommand {
+    /// List actual or prepared attempts, the winning result and copy decisions.
+    Attempts {
+        batch: String,
+        /// Match an exact test ID or adapter selection key.
+        #[arg(long)]
+        test: Option<String>,
+    },
     /// Show each selected test, its status and any omission reason.
     Tests {
         batch: String,
@@ -356,6 +363,15 @@ fn run(cli: Cli) -> Result<i32> {
         Action::Batch {
             command: BatchCommand::Submit(submit),
         } => service::request(&socket, &Request::Inquire(submit.query()?))?,
+        Action::Batch {
+            command: BatchCommand::Attempts { batch, test },
+        } => service::request(
+            &socket,
+            &Request::BatchAttempts {
+                batch_id: batch.try_into()?,
+                test,
+            },
+        )?,
         Action::Batch {
             command: BatchCommand::Tests { batch },
         } => service::request(

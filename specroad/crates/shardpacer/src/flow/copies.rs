@@ -208,7 +208,7 @@ impl Engine {
                 best = Some((cost, slot.clone()));
             }
         }
-        let Some((_, slot)) = best else {
+        let Some((cost, slot)) = best else {
             return Ok(None);
         };
         let batch = BatchId::try_from(batch.to_owned())?;
@@ -223,8 +223,8 @@ impl Engine {
         let unit=self.store.write(move|db|{
             let tx=db.transaction()?;
             let n:i64=tx.query_row("SELECT coalesce(max(unit_no),-1)+1 FROM prepared_units WHERE batch_id=?", [&id],|r|r.get(0))?;
-            tx.execute("INSERT INTO end_copy_orders(batch_id,unit_no,test_id,host,origin) VALUES(?,?,?,?,?)",
-                params![id,n,test.as_str(),host.as_str(),original.as_str()])?;
+            tx.execute("INSERT INTO end_copy_orders(batch_id,unit_no,test_id,host,origin,original_remaining_ns,copy_ns) VALUES(?,?,?,?,?,?,?)",
+                params![id,n,test.as_str(),host.as_str(),original.as_str(),remaining,cost])?;
             tx.execute("INSERT INTO prepared_units(batch_id,unit_no,items,state) VALUES(?,?,?,'dispatching')",params![id,n,raw])?;
             tx.commit()?;Ok(n)
         })?;
@@ -251,27 +251,48 @@ fn supports_gate(db: &Connection, host: &crate::domain::HostId) -> Result<bool> 
         .query_row([host.as_str()], |r| r.get(0))?)
 }
 
+struct GrantForecast {
+    origin: crate::domain::AttemptId,
+    remaining: u64,
+    cost: u64,
+}
+
+// Both boundaries use the same test identity, live batch rank, remote capability and
+// durable completion horizon. By this point the target already has the source.
+fn grant_forecast(db: &Connection, start: &Start, now: &Stamp) -> Result<Option<GrantForecast>> {
+    if !crate::batch::current_grant(db, start)? || !supports_gate(db, &start.host_id)? {
+        return Ok(None);
+    }
+    let Some(original) = origin(db, start.key.batch_id.as_str())? else {
+        return Ok(None);
+    };
+    if original.start.key.test_id != start.key.test_id || original.start.selector != start.selector
+    {
+        return Ok(None);
+    }
+    let target = (start.host_id.clone(), start.worker_id.as_str().to_owned());
+    Ok(faster(
+        original.target_cost(db, &target, 0)?,
+        original.remaining(db, now)?,
+    )
+    .map(|(cost, remaining)| GrantForecast {
+        origin: original.start.key.attempt_id,
+        cost,
+        remaining,
+    }))
+}
+
 /// A queued permission and an already accepted runner process are separate from a Pytest body
 /// that actually received permission to enter. The same writer orders all three with the result.
 pub(crate) fn may_enter(db: &Connection, start: &Start, now: &Stamp) -> Result<bool> {
-    let batch = &start.key.batch_id;
-    if !crate::batch::current_grant(db, start)? {
-        return Ok(false);
-    }
-    let Some(original) = origin(db, batch.as_str())? else {
+    let Some(forecast) = grant_forecast(db, start, now)? else {
         return Ok(false);
     };
-    let slot = (start.host_id.clone(), start.worker_id.as_str().to_owned());
     let bound:bool=db.prepare_cached("SELECT EXISTS(SELECT 1 FROM end_copy_orders c JOIN runner_bookings k ON k.attempt=c.attempt
         JOIN runner_inventory h ON h.host=k.host WHERE c.attempt=?1 AND c.origin=?2 AND c.revoked=0 AND k.active
         AND h.mode='ready' AND h.occupied<=h.slots AND CAST(substr(k.slot,8) AS INTEGER) BETWEEN 1 AND h.slots)")?
-        .query_row(params![start.key.attempt_id.as_str(),original.start.key.attempt_id.as_str()],|r|r.get(0))?;
-    if !bound || !supports_gate(db, &slot.0)? {
-        return Ok(false);
-    }
-    let remaining = original.remaining(db, now)?;
-    let cost = original.target_cost(db, &slot, 0)?;
-    Ok(faster(cost, remaining).is_some())
+        .query_row(params![start.key.attempt_id.as_str(),forecast.origin.as_str()],|r|r.get(0))?;
+    Ok(bound)
 }
 
 pub(crate) fn omit(db: &Connection, proof: &crate::failfast::Omission) -> Result<()> {
@@ -301,21 +322,7 @@ pub(crate) fn omit(db: &Connection, proof: &crate::failfast::Omission) -> Result
 pub(crate) fn book(db: &Connection, start: &Start, unit: i64, now: &Stamp) -> Result<()> {
     let batch = start.key.batch_id.as_str();
     let ineligible = || Error::Conflict("end_copy_no_longer_eligible".into());
-    let original = origin(db, batch)?.ok_or_else(ineligible)?;
-    let target = (start.host_id.clone(), start.worker_id.as_str().into());
-    if original.start.key.test_id != start.key.test_id || original.start.selector != start.selector
-    {
-        return Err(ineligible());
-    }
-    // Source transfer has finished by the booking boundary.
-    let (cost, remaining) = faster(
-        original.target_cost(db, &target, 0)?,
-        original.remaining(db, now)?,
-    )
-    .ok_or_else(ineligible)?;
-    if !supports_gate(db, &start.host_id)? {
-        return Err(ineligible());
-    }
+    let forecast = grant_forecast(db, start, now)?.ok_or_else(ineligible)?;
     let updated=db.prepare_cached("UPDATE end_copy_orders SET attempt=?6,original_remaining_ns=?7,copy_ns=?8
         WHERE batch_id=?1 AND unit_no=?2 AND test_id=?3 AND host=?4 AND origin=?5 AND attempt IS NULL AND revoked=0
         AND EXISTS(SELECT 1 FROM runner_inventory WHERE host=?4 AND mode='ready' AND occupied<slots
@@ -325,8 +332,8 @@ pub(crate) fn book(db: &Connection, start: &Start, unit: i64, now: &Stamp) -> Re
         AND NOT EXISTS(SELECT 1 FROM runner_bookings k JOIN runner_parts p ON p.leader=k.attempt
                    JOIN attempts a ON a.attempt_id=p.attempt
                    WHERE k.active AND k.host=?4 AND a.batch_id=?1 AND a.test_id=?3)")?
-        .execute(params![batch,unit,start.key.test_id.as_str(),start.host_id.as_str(),original.start.key.attempt_id.as_str(),
-            start.key.attempt_id.as_str(),remaining,cost,start.worker_id.as_str()])?;
+        .execute(params![batch,unit,start.key.test_id.as_str(),start.host_id.as_str(),forecast.origin.as_str(),
+            start.key.attempt_id.as_str(),forecast.remaining,forecast.cost,start.worker_id.as_str()])?;
     if updated != 1 {
         return Err(ineligible());
     }
