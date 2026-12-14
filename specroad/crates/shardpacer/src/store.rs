@@ -455,7 +455,8 @@ impl Store {
         let entered = std::time::Instant::now();
         let latency = self.receipt_latency.clone();
         let store = self.clone();
-        let ack = self.write(move |db| {
+        let (ack, changed) = self.write(move |db| {
+            let mut changed = None;
             let a = finish.key.attempt_id.as_str();
             let tx = db.transaction()?;
             let prior: Option<String> = tx
@@ -490,7 +491,7 @@ impl Store {
                 }
                 tx.prepare_cached("INSERT INTO timings VALUES(?,?)")?
                     .execute(params![a, json(&finish.runtime)?])?;
-                crate::learning::finished(&tx, &start, &finish)?;
+                changed = crate::learning::finished(&tx, &start, &finish)?;
                 if useful {
                     let newly_completed = tx
                         .prepare_cached("INSERT INTO winners VALUES(?,?,?) ON CONFLICT DO NOTHING")?
@@ -526,13 +527,16 @@ impl Store {
                 #[cfg(test)]
                 crate::crash_test::checkpoint("after_commit");
             }
-            Ok(Ack {
-                key: finish.key,
-                binding_sha256: binding,
-            })
+            Ok((
+                Ack {
+                    key: finish.key,
+                    binding_sha256: binding,
+                },
+                changed,
+            ))
         })?;
         if let Some(engine) = self.scheduler.get().and_then(std::sync::Weak::upgrade) {
-            engine.measurements_changed();
+            engine.measurements_changed(changed.as_ref());
         }
         Ok(ack)
     }

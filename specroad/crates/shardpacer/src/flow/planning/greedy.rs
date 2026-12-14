@@ -18,7 +18,7 @@ pub(super) struct Lane {
 }
 
 pub(super) struct Plan {
-    rows: Arc<[Row]>,
+    rows: Vec<Arc<Row>>,
     owner: Vec<usize>,
     rank: Vec<usize>,
     lanes: Vec<BTreeSet<(usize, usize)>>,
@@ -62,7 +62,7 @@ impl Plan {
             lanes: vec![BTreeSet::new(); lanes.len()],
             queued: vec![0; lanes.len()],
             free_at: lanes.iter().map(|s| s.free_at).collect(),
-            rows: rows.into(),
+            rows: rows.into_iter().map(Arc::new).collect(),
         };
         let mut last_module = vec![None; lanes.len()];
         for (rank, (_, _, _, row)) in order.into_iter().enumerate() {
@@ -157,20 +157,73 @@ impl Plan {
             }
             loads.push(self.finish(slot, now));
             for &(_, row) in queue.iter().take(6) {
-                jobs.push((row, slot));
+                jobs.push((row, slot, Arc::clone(&self.rows[row])));
             }
         }
-        (loads.len() > 1 && !jobs.is_empty()).then(|| Round {
-            rows: self.rows.clone(),
-            loads,
-            jobs,
-        })
+        (loads.len() > 1 && !jobs.is_empty()).then_some(Round { loads, jobs })
     }
 
+    /// Update one waiting unit when a comparable measurement arrives. Running
+    /// work and unrelated entries retain their estimates and queue positions.
+    pub fn reprice(&mut self, row: usize, slots: &[usize], old: u64, new: u64, now: u128) -> bool {
+        let from = self.owner[row];
+        let key = (self.rank[row], row);
+        if old == new || from == usize::MAX || !self.lanes[from].remove(&key) {
+            return false;
+        }
+        let work = Arc::make_mut(&mut self.rows[row]);
+        self.queued[from] -= u128::from(work.cost[from].unwrap());
+        for &slot in slots {
+            if let Some(cost) = &mut work.cost[slot] {
+                *cost = cost.saturating_sub(old).saturating_add(new);
+            }
+        }
+        let target = work
+            .cost
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, cost)| {
+                Some((
+                    self.free_at[slot].max(now) + self.queued[slot] + u128::from((*cost)?),
+                    slot != from,
+                    slot,
+                ))
+            })
+            .min()
+            .expect("waiting unit retains its eligible lanes")
+            .2;
+        self.queued[target] += u128::from(work.cost[target].unwrap());
+        self.lanes[target].insert(key);
+        self.owner[row] = target;
+        true
+    }
+
+    fn relocate(&mut self, row: usize, from: usize, to: usize) {
+        let key = (self.rank[row], row);
+        self.lanes[from].remove(&key);
+        self.lanes[to].insert(key);
+        self.queued[from] -= u128::from(self.rows[row].cost[from].unwrap());
+        self.queued[to] += u128::from(self.rows[row].cost[to].unwrap());
+        self.owner[row] = to;
+    }
+
+    pub fn apply_current(
+        &mut self,
+        change: Change,
+        versions: (u64, u64),
+        now: u128,
+        deadline: Instant,
+    ) -> bool {
+        versions.0 == versions.1 && self.apply(change, now, deadline)
+    }
     pub fn apply(&mut self, change: Change, now: u128, deadline: Instant) -> bool {
+        self.apply_while(change, now, || Instant::now() < deadline)
+    }
+
+    fn apply_while(&mut self, change: Change, now: u128, in_time: impl Fn() -> bool) -> bool {
         let mut loads = Vec::with_capacity(self.lanes.len());
         for slot in 0..self.lanes.len() {
-            if Instant::now() >= deadline {
+            if !in_time() {
                 return false;
             }
             loads.push(self.finish(slot, now));
@@ -186,32 +239,39 @@ impl Plan {
             loads[from] -= u128::from(self.rows[row].cost[from].unwrap());
             loads[to] += u128::from(cost);
         }
-        if loads.iter().all(|&v| v < before) && Instant::now() < deadline {
-            for (row, from, to) in change.moves {
-                let k = (self.rank[row], row);
-                self.lanes[from].remove(&k);
-                self.lanes[to].insert(k);
-                self.queued[from] -= u128::from(self.rows[row].cost[from].unwrap());
-                self.queued[to] += u128::from(self.rows[row].cost[to].unwrap());
-                self.owner[row] = to;
-            }
-            return true;
+        if loads.iter().any(|&v| v >= before) || !in_time() {
+            return false;
         }
-        false
+        for &(row, from, to) in &change.moves {
+            self.relocate(row, from, to);
+        }
+        // The queue is still exclusively held. Nothing can observe even a
+        // partial swap if applying it crossed the budget.
+        if !in_time() {
+            for &(row, from, to) in change.moves.iter().rev() {
+                self.relocate(row, to, from);
+            }
+            return false;
+        }
+        true
     }
 }
 
 pub(super) struct Round {
-    rows: Arc<[Row]>,
     loads: Vec<u128>,
-    jobs: Vec<(usize, usize)>,
+    jobs: Vec<(usize, usize, Arc<Row>)>,
 }
+
 pub(super) struct Change {
     moves: Vec<(usize, usize, usize)>,
 }
 
 impl Round {
     pub fn improve(&self, deadline: Instant) -> Option<Change> {
+        self.improve_while(|| Instant::now() < deadline)
+    }
+
+    fn improve_while(&self, in_time: impl Fn() -> bool) -> Option<Change> {
         let baseline = *self.loads.iter().max()?;
         // The unaffected maximum is the highest of at most the three busiest lanes.
         let mut top = [(0u128, usize::MAX); 3];
@@ -222,7 +282,7 @@ impl Round {
                     std::mem::swap(&mut entry, v);
                 }
             }
-            if Instant::now() >= deadline {
+            if !in_time() {
                 return None;
             }
         }
@@ -233,11 +293,11 @@ impl Round {
                     .map_or(0, |(n, _)| *n),
             ) < baseline
         };
-        for (index, &(row, a)) in self.jobs.iter().enumerate() {
-            let work = &self.rows[row].cost;
+        for (index, &(row, a, ref sampled)) in self.jobs.iter().enumerate() {
+            let work = &sampled.cost;
             let source = self.loads[a] - u128::from(work[a]?);
             for (b, cost) in work.iter().enumerate() {
-                if Instant::now() >= deadline {
+                if !in_time() {
                     return None;
                 }
                 if let Some(cost) = cost
@@ -249,14 +309,14 @@ impl Round {
                     });
                 }
             }
-            for &(other, b) in &self.jobs[index + 1..] {
-                if Instant::now() >= deadline {
+            for &(other, b, ref paired) in &self.jobs[index + 1..] {
+                if !in_time() {
                     return None;
                 }
                 if a == b {
                     continue;
                 }
-                let peer = &self.rows[other].cost;
+                let peer = &paired.cost;
                 if let (Some(ab), Some(ba)) = (work[b], peer[a])
                     && better(
                         a,
@@ -391,5 +451,145 @@ mod tests {
         assert_eq!(plan.owner, [1, 0]);
         plan.release(0, 0);
         assert!(plan.sample(0, Instant::now()).is_none());
+    }
+    #[test]
+    fn published_assignment_respects_generation_budget_and_the_last_clock_read() {
+        let make = || {
+            let plan = Plan::build(
+                [[2, 4], [3, 6], [4, 5]]
+                    .map(|r| row(&[Some(r[0]), Some(r[1])]))
+                    .into(),
+                &lanes(&[0, 0]),
+            );
+            assert_eq!(plan.owner, [1, 0, 0]);
+            assert_eq!(plan.queued, [7, 4]);
+            plan
+        };
+        let proposal = || Change {
+            moves: vec![(0, 1, 0), (2, 0, 1)],
+        };
+        let now = Instant::now();
+        for (budget, age, expected) in [(10, 11, false), (100, 11, true), (10, 9, true)] {
+            let mut plan = make();
+            assert_eq!(plan.apply_while(proposal(), 0, || age < budget), expected);
+            assert_eq!(plan.queued, if expected { [5, 5] } else { [7, 4] });
+        }
+        let mut plan = make();
+        let limit = now + std::time::Duration::from_secs(3);
+        assert!(!plan.apply_current(proposal(), (3, 4), 0, limit));
+        assert!(!plan.apply(
+            Change {
+                moves: vec![(1, 0, 1)]
+            },
+            0,
+            limit
+        ));
+        let checks = std::cell::Cell::new(0);
+        let before = (plan.owner.clone(), plan.lanes.clone(), plan.queued.clone());
+        assert!(!plan.apply_while(proposal(), 0, || {
+            checks.set(checks.get() + 1);
+            checks.get() < 4
+        }));
+        assert_eq!(
+            (plan.owner.clone(), plan.lanes.clone(), plan.queued.clone()),
+            before
+        );
+        assert!(plan.apply_current(proposal(), (4, 4), 0, limit));
+        assert_eq!(plan.queued, [5, 5]);
+    }
+
+    #[test]
+    fn queued_cost_change_is_local_and_preserves_a_running_assignment() {
+        let mut plan = Plan::build(
+            vec![row(&[Some(3), Some(4)]), row(&[None, Some(12)])],
+            &lanes(&[6, 0]),
+        );
+        let snapshot = plan
+            .sample(0, Instant::now() + std::time::Duration::from_secs(1))
+            .unwrap();
+        let (first, host) = plan.next(&[1], 0).unwrap();
+        assert_eq!((first, host), (1, 1));
+        plan.take(first, host, 0);
+        // H1 has six units left. H2 is actually ready early and can finish
+        // the waiting unit in four, reducing the batch from nine to six.
+        plan.release(1, 0);
+        assert_eq!(plan.finish(0, 0), 9);
+        let choice = plan.next(&[1], 0).unwrap();
+        assert_eq!(choice, (0, 1));
+        assert!(plan.reprice(0, &[0], 3, 24, 0));
+        assert_eq!(plan.owner[0], 1);
+        assert!(!plan.reprice(first, &[1], 12, 1, 0));
+        let cold = &snapshot.jobs.iter().find(|j| j.0 == 0).unwrap().2;
+        assert_eq!(cold.cost[0], Some(3));
+        plan.take(choice.0, choice.1, 0);
+        assert_eq!(plan.finish(0, 0).max(plan.finish(1, 0)), 6);
+        assert!(plan.next(&[0, 1], 6).is_none());
+    }
+
+    #[test]
+    fn ready_event_can_consume_the_live_plan_inside_each_background_budget() {
+        use std::{sync::mpsc, time::Duration};
+        for budget in [10, 100] {
+            for available_last in [false, true] {
+                let mut plan = Plan::build(
+                    (0..400).map(|_| row(&[Some(5), Some(5)])).collect(),
+                    &lanes(&[0, 0]),
+                );
+                let round = plan
+                    .sample(0, Instant::now() + Duration::from_secs(1))
+                    .unwrap();
+                let (entered, working) = mpsc::sync_channel(0);
+                let (dispatch, observed) = mpsc::sync_channel(0);
+                std::thread::scope(|scope| {
+                    let bg = scope.spawn(move || {
+                        let count = std::cell::Cell::new(0);
+                        round.improve_while(|| {
+                            count.set(count.get() + 1);
+                            if count.get() == 3 {
+                                entered.send(()).unwrap();
+                                observed.recv().unwrap();
+                            }
+                            // The controlled clock advances only as the actual search evaluates candidates.
+                            count.get() < budget
+                        })
+                    });
+                    working.recv().unwrap();
+                    let free: &[usize] = if available_last { &[1] } else { &[0] };
+                    let (row, slot) = plan.next(free, 0).unwrap();
+                    plan.take(row, slot, 0);
+                    dispatch.send(()).unwrap();
+                    assert!(bg.join().unwrap().is_none());
+                });
+            }
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn dispatch_sequences_preserve_capacity_identity_and_generation(
+            costs in proptest::collection::vec((1u64..100,1u64..100),1..60),
+            events in proptest::collection::vec((0usize..2,proptest::bool::ANY),1..100)
+        ) {
+            let mut plan=Plan::build(costs.iter().map(|(a,b)|row(&[Some(*a),Some(*b)])).collect(),&lanes(&[0,0]));
+            let mut occupied=[None;2];
+            let mut seen=std::collections::BTreeSet::new();
+            let mut version=0u64;
+            for (slot,release) in events {
+                let deadline=Instant::now()+std::time::Duration::from_secs(1);
+                let sampled=version;
+                let proposal=plan.sample(0,deadline).and_then(|r|r.improve(deadline));
+                if release {occupied[slot]=None;plan.release(slot,0);version+=1;}
+                if occupied[slot].is_none() && let Some((id,dest))=plan.next(&[slot],0) {
+                    proptest::prop_assert_eq!(dest,slot);
+                    proptest::prop_assert!(seen.insert(id) && occupied[dest].replace(id).is_none());
+                    plan.take(id,dest,0);version+=1;
+                }
+                if let Some(change)=proposal {
+                    let applied=plan.apply_current(change,(sampled,version),0,deadline);
+                    proptest::prop_assert!(!applied || sampled==version);
+                }
+            }
+            proptest::prop_assert_eq!(plan.lanes.iter().map(|l|l.len()).sum::<usize>()+seen.len(),costs.len());
+        }
     }
 }

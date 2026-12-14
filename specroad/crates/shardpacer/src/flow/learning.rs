@@ -61,12 +61,21 @@ impl Watch {
 }
 
 impl Engine {
-    pub(crate) fn measurements_changed(&self) {
-        if self
-            .learning_updates
-            .load(std::sync::atomic::Ordering::Acquire)
+    pub(crate) fn measurements_changed(&self, changed: Option<&crate::learning::UpdatedMean>) {
+        let mut q = self.queue.lock().unwrap();
+        let updated = changed
+            .zip(q.agenda.as_mut())
+            .is_some_and(|(m, agenda)| agenda.update_mean(m, self.clock.now().nanos));
+        if updated {
+            q.plan_version = q.plan_version.wrapping_add(1);
+        }
+        if updated
+            || self
+                .learning_updates
+                .load(std::sync::atomic::Ordering::Acquire)
         {
-            self.notify();
+            q.epoch = q.epoch.wrapping_add(1);
+            self.wake.notify_one();
         }
     }
     pub(crate) fn learning_started(&self) {
@@ -189,7 +198,10 @@ impl Engine {
                 Task::Run {
                     batch,
                     unit,
-                    data,
+                    data: super::RunItems {
+                        items: data,
+                        estimates: None,
+                    },
                     program,
                     saved: None,
                     purpose: Purpose::Retry,

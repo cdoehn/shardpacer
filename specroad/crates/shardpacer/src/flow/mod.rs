@@ -75,6 +75,7 @@ struct Queue {
     retry_deadline: Option<Instant>,
     learning: learning::Watch,
     agenda: Option<planning::Agenda>,
+    worker_classes: BTreeMap<HostId, BTreeMap<String, String>>,
     plan_version: u64,
     searched_version: Option<u64>,
     observing: BTreeMap<(BatchId, i64, AttemptId), Option<Instant>>,
@@ -96,12 +97,17 @@ pub struct Engine {
     queue: Mutex<Queue>,
     wake: Condvar,
 }
+#[derive(Default)]
+struct RunItems {
+    items: Vec<Item>,
+    estimates: Option<BTreeMap<String, u64>>,
+}
 enum Task {
     Discover(i64, Waiting),
     Run {
         batch: BatchId,
         unit: i64,
-        data: Vec<Item>,
+        data: RunItems,
         program: Program,
         saved: Option<Vec<Start>>,
         purpose: Purpose,
@@ -375,7 +381,7 @@ impl Engine {
                 Task::Run {
                     batch,
                     unit,
-                    data: Vec::new(),
+                    data: RunItems::default(),
                     program,
                     purpose: saved
                         .first()
@@ -417,12 +423,15 @@ impl Engine {
                 continue;
             }
             // One free representative per configured performance class suffices.
-            let mut classes=db.prepare_cached("SELECT worker,class FROM learning_classes WHERE host=? AND worker<>'' ORDER BY worker")?;
-            let configured = classes
-                .query_map([host.host.as_str()], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                })?
-                .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+            let configured = match q.worker_classes.entry(host.host.clone()) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    let classes = db.prepare_cached("SELECT worker,class FROM learning_classes WHERE host=? AND worker<>'' ORDER BY worker")?
+                        .query_map([host.host.as_str()], |r| Ok((r.get(0)?, r.get(1)?)))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    e.insert(classes)
+                }
+            };
             let mut representatives = BTreeMap::new();
             if let Some(worker) = (1..=host.slots)
                 .map(|i| format!("worker-{i}"))
@@ -430,14 +439,16 @@ impl Engine {
             {
                 representatives.insert(String::new(), worker);
             }
-            for (worker, class) in configured {
+            for (worker, class) in configured.iter() {
                 if worker
                     .strip_prefix("worker-")
                     .and_then(|i| i.parse::<u32>().ok())
                     .is_some_and(|i| i > 0 && i <= host.slots)
-                    && !used.contains(&worker)
+                    && !used.contains(worker)
                 {
-                    representatives.entry(class).or_insert(worker);
+                    representatives
+                        .entry(class.clone())
+                        .or_insert_with(|| worker.clone());
                 }
             }
             available.insert(host.host.clone(), used);
@@ -460,19 +471,31 @@ impl Engine {
         let task = if let Some(frontier::Ready {
             batch,
             first,
+            generation,
             program,
         }) = next
         {
             let id = batch.as_str().to_owned();
             if q.agenda
                 .as_ref()
-                .is_none_or(|a| !a.current(&batch, &hosts, first))
+                .is_none_or(|a| !a.current(&batch, generation, &hosts, first))
             {
+                let building = self.store.span();
                 q.agenda = Some(planning::Agenda::load(
-                    self, &db, &batch, &program, &hosts, &available,
+                    self, &db, &batch, generation, &program, &hosts, &available,
                 )?);
+                building.record(
+                    &self.store,
+                    crate::profile::Target {
+                        batch: batch.as_str(),
+                        ..Default::default()
+                    },
+                    "scheduler_plan_build",
+                    Default::default(),
+                );
                 q.plan_version = q.plan_version.wrapping_add(1);
             }
+            let selection = self.store.span();
             let Some(pick) = q
                 .agenda
                 .as_mut()
@@ -481,6 +504,18 @@ impl Engine {
             else {
                 return Ok(None);
             };
+            selection.record(
+                &self.store,
+                crate::profile::Target {
+                    batch: batch.as_str(),
+                    ..Default::default()
+                },
+                "scheduler_queue_take",
+                crate::profile::Detail {
+                    plan: Some(q.plan_version),
+                    ..Default::default()
+                },
+            );
             let unit = pick.unit;
             let ids = pick.ids;
             let Some((items,is_retry))=db.prepare_cached("SELECT u.items,t.unit_no IS NOT NULL FROM prepared_units u LEFT JOIN pytest_retries t USING(batch_id,unit_no) WHERE u.batch_id=? AND u.unit_no=? AND u.state='ready'")?
@@ -514,7 +549,10 @@ impl Engine {
             Task::Run {
                 batch,
                 unit,
-                data,
+                data: RunItems {
+                    items: data,
+                    estimates: pick.estimates,
+                },
                 program,
                 saved: None,
                 purpose: if is_retry {
@@ -537,6 +575,10 @@ impl Engine {
     }
     fn work(self: Arc<Self>, slot: Slot, task: Task) {
         let mut retry = false;
+        let batch_id = match &task {
+            Task::Run { batch, .. } => Some(batch.clone()),
+            _ => None,
+        };
         match task {
             Task::Discover(id, w) => {
                 let response = self.discover(&slot, id, &w);
@@ -574,10 +616,19 @@ impl Engine {
                 purpose,
             } => {
                 let result = match saved {
-                    Some(grants) => self.collect_results(
-                        &grants,
-                        crate::learning::needs_boundaries(&grants, program.fingerprint.maxfail),
-                    ),
+                    Some(grants) => self
+                        .runners
+                        .resume_unit(&grants, &self.clock)
+                        .and_then(|()| {
+                            self.notify();
+                            self.collect_results(
+                                &grants,
+                                crate::learning::needs_boundaries(
+                                    &grants,
+                                    program.fingerprint.maxfail,
+                                ),
+                            )
+                        }),
                     None => self.execute(&slot, &batch, unit, &data, &program, purpose),
                 };
                 let mut status = if result.is_ok() { "done" } else { "blocked" };
@@ -590,6 +641,7 @@ impl Engine {
                         "slot_limit",
                         "disk_reserve",
                         "ssh_retry_pending",
+                        "unused_start_revoked",
                         "runner_draining",
                         "runner_capacity_or_draining",
                     ]
@@ -624,6 +676,19 @@ impl Engine {
         }
         let mut q = self.queue.lock().unwrap();
         q.busy.remove(&slot);
+        if let Some(batch) = &batch_id {
+            self.store.span().mark(
+                &self.store,
+                crate::profile::Target {
+                    batch: batch.as_str(),
+                    host: Some(slot.0.as_str()),
+                    worker: Some(&slot.1),
+                    ..Default::default()
+                },
+                "scheduler_slot_returned",
+                Default::default(),
+            );
+        }
         if let Some(agenda) = &mut q.agenda {
             agenda.released(&slot, self.clock.now().nanos);
         }
@@ -740,6 +805,15 @@ impl Engine {
                     optional_sessions,
                 }),
             )?;
+            self.store.span().mark(
+                &self.store,
+                crate::profile::Target {
+                    batch: batch.as_str(),
+                    ..Default::default()
+                },
+                "scheduler_work_admitted",
+                Default::default(),
+            );
             if collecting.observed(&self.store) {
                 collecting.record_until(
                     &self.store,
@@ -768,11 +842,12 @@ impl Engine {
         slot: &Slot,
         batch: &BatchId,
         unit: i64,
-        data: &[Item],
+        selection: &RunItems,
         program: &Program,
         purpose: Purpose,
     ) -> Result<()> {
         let source = self.verified_source(&program.snapshot)?;
+        let data = &selection.items;
         let info = self.store.batch(batch)?;
         let generation = self.store.focus()?.generation;
         let (binding, _) = crate::runner::transport::preview_binding(
@@ -809,6 +884,7 @@ impl Engine {
         )?;
         let adapter = crate::pytest::execution::AssignedPytest {
             items: data,
+            estimates: selection.estimates.as_ref(),
             batch: info,
             program,
             unit,
@@ -827,12 +903,8 @@ impl Engine {
             .iter()
             .map(|item| item.nodeid.clone())
             .collect::<Vec<_>>();
-        let mut units = adapter.resolve(&selectors)?;
-        let selected = units
-            .pop()
-            .ok_or_else(|| Error::Invalid("empty execution unit".into()))?;
-        self.with_reports(selected.tests.len(), |report| {
-            adapter.execute(&selected, report)
+        self.with_reports(selectors.len(), |report| {
+            adapter.execute_on(&slot.0, &selectors, report)
         })
     }
     fn report(&self, finish: Finish) -> Result<()> {

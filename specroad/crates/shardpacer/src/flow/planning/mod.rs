@@ -28,21 +28,29 @@ pub(super) struct Entry {
 }
 pub(super) struct Agenda {
     batch: BatchId,
+    generation: u64,
     topology: Vec<(HostId, u32, bool)>,
     slots: Vec<(Slot, Option<String>)>,
     entries: Vec<Entry>,
     remaining: BTreeMap<i64, usize>,
     cold: BTreeSet<i64>,
+    environment: String,
+    histories: BTreeMap<(HostId, String), BTreeMap<String, Measured>>,
+    rows_by_test: BTreeMap<TestId, Vec<usize>>,
+    lanes_by_series: BTreeMap<(HostId, String), Vec<usize>>,
+    lane_index: BTreeMap<Slot, usize>,
     schedule: greedy::Plan,
 }
 pub(super) struct Pick {
     pub unit: i64,
     pub ids: Vec<TestId>,
     pub known: Option<(Slot, String)>,
+    pub estimates: Option<BTreeMap<String, u64>>,
 }
 
 struct Measured {
     nanos: u64,
+    samples: u64,
     overhead: u64,
     requested: bool,
 }
@@ -54,7 +62,7 @@ fn history(
     profile: &str,
     env: &str,
 ) -> Result<BTreeMap<String, Measured>> {
-    let mut query=db.prepare_cached("SELECT i.value,m.mean_ns,coalesce(k.requested,0) FROM json_each(?1) i
+    let mut query=db.prepare_cached("SELECT i.value,m.mean_ns,coalesce(k.requested,0),m.samples FROM json_each(?1) i
         JOIN learning_means m ON m.test=i.value AND m.host=?2 AND m.profile=?3 AND m.environment=?4
         LEFT JOIN learning_marks k ON k.test=m.test AND k.host=m.host AND k.profile=m.profile AND k.environment=m.environment")?;
     let mut result = BTreeMap::new();
@@ -63,13 +71,15 @@ fn history(
             r.get::<_, String>(0)?,
             r.get::<_, f64>(1)?,
             r.get::<_, bool>(2)?,
+            r.get::<_, u64>(3)?,
         ))
     })? {
-        let (id, mean, requested) = row?;
+        let (id, mean, requested, samples) = row?;
         result.insert(
             id,
             Measured {
                 nanos: mean.round() as u64,
+                samples,
                 overhead: 0,
                 requested,
             },
@@ -143,11 +153,17 @@ impl Agenda {
         engine: &Engine,
         db: &Connection,
         batch: &BatchId,
+        generation: u64,
         program: &Program,
         hosts: &[HostStatus],
         available: &Available,
     ) -> Result<Self> {
         let source = engine.verified_source(&program.snapshot)?;
+        let prefix = crate::domain::IdentityPrefix::new(
+            &source.snapshot.manifest.source,
+            &source.identity,
+            "pytest/v1",
+        )?;
         let env = learning::environment(&program.fingerprint)?;
         let mut query=db.prepare_cached("SELECT u.unit_no,u.items,t.unit_no IS NOT NULL FROM prepared_units u
             LEFT JOIN pytest_retries t USING(batch_id,unit_no) WHERE u.batch_id=? AND u.state='ready'
@@ -175,14 +191,7 @@ impl Agenda {
                 });
             let ids = items
                 .iter()
-                .map(|i| {
-                    i.identity(
-                        &source.snapshot.manifest.source,
-                        &source.identity,
-                        &program.occurrence,
-                    )
-                    .id()
-                })
+                .map(|i| prefix.id(&i.logical_path, &i.identity_parameters(&program.occurrence)))
                 .collect::<Result<Vec<_>>>()?;
             unique.extend(ids.iter().map(|id| id.as_str().to_owned()));
             members.push((unit, ids, module, retry));
@@ -195,6 +204,7 @@ impl Agenda {
         let mut lanes = Vec::new();
         let mut preparation = Vec::new();
         let mut histories = BTreeMap::new();
+        let mut lanes_by_series = BTreeMap::<_, Vec<_>>::new();
 
         for (host_index, (host, limit, disk)) in topology.iter().enumerate() {
             if *disk && ready {
@@ -235,6 +245,10 @@ impl Agenda {
                 let profile = learning::profile(db, &slot)?;
                 if let Some(key) = &profile {
                     let k = (host.clone(), key.clone());
+                    lanes_by_series
+                        .entry(k.clone())
+                        .or_default()
+                        .push(slots.len());
                     if let std::collections::btree_map::Entry::Vacant(entry) = histories.entry(k) {
                         entry.insert(history(db, &all, host, key, &env)?);
                     }
@@ -255,6 +269,7 @@ impl Agenda {
         }
         let mut cold = BTreeSet::new();
         let mut remaining = BTreeMap::new();
+        let mut rows_by_test = BTreeMap::<_, Vec<_>>::new();
         let mut entries = Vec::with_capacity(members.len());
         let mut rows = Vec::with_capacity(members.len());
         for (unit, ids, module, retry) in members {
@@ -279,6 +294,13 @@ impl Agenda {
             let missing = retry || costs.is_empty() || costs.iter().any(Option::is_none);
             if missing {
                 cold.insert(unit);
+            } else {
+                for id in &ids {
+                    rows_by_test
+                        .entry(id.clone())
+                        .or_default()
+                        .push(entries.len());
+                }
             }
             remaining.insert(unit, entries.len());
             rows.push(greedy::Row {
@@ -297,8 +319,18 @@ impl Agenda {
         }
         Ok(Self {
             batch: batch.clone(),
+            generation,
             topology,
+            lane_index: slots
+                .iter()
+                .enumerate()
+                .map(|(i, (slot, _))| (slot.clone(), i))
+                .collect(),
             slots,
+            histories,
+            environment: env,
+            rows_by_test,
+            lanes_by_series,
             entries,
             remaining,
             cold,
@@ -306,8 +338,15 @@ impl Agenda {
         })
     }
 
-    pub fn current(&self, batch: &BatchId, hosts: &[HostStatus], first: i64) -> bool {
+    pub fn current(
+        &self,
+        batch: &BatchId,
+        generation: u64,
+        hosts: &[HostStatus],
+        first: i64,
+    ) -> bool {
         &self.batch == batch
+            && self.generation == generation
             && self.topology == topology(hosts)
             && self.remaining.contains_key(&first)
     }
@@ -320,6 +359,7 @@ impl Agenda {
                 unit,
                 ids: self.entries[i].ids.clone(),
                 known: None,
+                estimates: None,
             });
         }
         let free: Vec<_> = self
@@ -337,25 +377,84 @@ impl Agenda {
             let unit = self.entries[row].unit;
             self.schedule.take(row, slot, u128::from(now));
             self.remaining.remove(&unit);
+            let (worker, series) = &self.slots[slot];
+            let profile = series.as_ref().expect("comparable series");
+            let estimates = (self.entries[row].ids.len() > 1).then(|| {
+                let history = &self.histories[&(worker.0.clone(), profile.clone())];
+                self.entries[row]
+                    .ids
+                    .iter()
+                    .map(|id| (id.as_str().to_owned(), history[id.as_str()].nanos))
+                    .collect()
+            });
             return Some(Pick {
                 unit,
                 ids: self.entries[row].ids.clone(),
-                known: Some((
-                    self.slots[slot].0.clone(),
-                    self.slots[slot].1.clone().expect("comparable series"),
-                )),
+                known: Some((worker.clone(), profile.clone())),
+                estimates,
             });
         }
         None
     }
 
+    pub fn update_mean(&mut self, changed: &learning::UpdatedMean, now: u64) -> bool {
+        if self.environment != changed.environment {
+            return false;
+        }
+        let Some(rows) = self.rows_by_test.get(&changed.test) else {
+            return false;
+        };
+        let key = (changed.host.clone(), changed.profile.clone());
+        let Some(value) = self
+            .histories
+            .get_mut(&key)
+            .and_then(|h| h.get_mut(changed.test.as_str()))
+        else {
+            return false;
+        };
+        if value.samples >= changed.samples {
+            return false;
+        }
+        let old = std::mem::replace(&mut value.nanos, changed.nanos);
+        value.samples = changed.samples;
+        let mut updated = false;
+        for &row in rows {
+            updated |= self.schedule.reprice(
+                row,
+                &self.lanes_by_series[&key],
+                old,
+                changed.nanos,
+                u128::from(now),
+            );
+        }
+        updated
+    }
     pub fn released(&mut self, slot: &Slot, now: u64) {
-        if let Some(i) = self.slots.iter().position(|(s, _)| s == slot) {
-            self.schedule.release(i, u128::from(now));
+        if let Some(&lane) = self.lane_index.get(slot) {
+            self.schedule.release(lane, u128::from(now));
         }
     }
 }
 
+impl Queue {
+    fn publish(
+        &mut self,
+        change: greedy::Change,
+        version: u64,
+        now: u64,
+        deadline: Instant,
+    ) -> bool {
+        !self.stopped
+            && self.agenda.as_mut().is_some_and(|a| {
+                a.schedule.apply_current(
+                    change,
+                    (version, self.plan_version),
+                    u128::from(now),
+                    deadline,
+                )
+            })
+    }
+}
 impl Engine {
     pub(super) fn improve(self: &Arc<Self>, q: &mut Queue) {
         let budget = self.budget_ms.load(Ordering::Acquire);
@@ -366,6 +465,7 @@ impl Engine {
             return;
         }
         q.searched_version = Some(q.plan_version);
+        let search = self.store.span();
         let Some(deadline) = Instant::now().checked_add(Duration::from_millis(budget)) else {
             self.searching.store(false, Ordering::Release);
             return;
@@ -377,20 +477,29 @@ impl Engine {
             self.searching.store(false, Ordering::Release);
             return;
         };
+        let batch = q.agenda.as_ref().unwrap().batch.clone();
         let version = q.plan_version;
         let engine = Arc::clone(self);
         std::thread::spawn(move || {
             if let Some(change) = round.improve(deadline)
                 && let Ok(mut q) = engine.queue.try_lock()
-                && q.plan_version == version
-                && !q.stopped
-                && let Some(a) = &mut q.agenda
-                && a.schedule
-                    .apply(change, u128::from(engine.clock.now().nanos), deadline)
+                && q.publish(change, version, engine.clock.now().nanos, deadline)
             {
                 q.epoch = q.epoch.wrapping_add(1);
                 engine.wake.notify_one();
             }
+            search.record(
+                &engine.store,
+                crate::profile::Target {
+                    batch: batch.as_str(),
+                    ..Default::default()
+                },
+                "scheduler_search",
+                crate::profile::Detail {
+                    plan: Some(version),
+                    ..Default::default()
+                },
+            );
             engine.searching.store(false, Ordering::Release);
             let mut queue = engine.queue.lock().unwrap();
             if !queue.stopped && queue.searched_version != Some(queue.plan_version) {
@@ -403,6 +512,7 @@ impl Engine {
     pub(crate) fn inventory_changed(&self) {
         let mut q = self.queue.lock().unwrap();
         q.agenda = None;
+        q.worker_classes.clear();
         q.plan_version = q.plan_version.wrapping_add(1);
         q.epoch = q.epoch.wrapping_add(1);
         self.wake.notify_one();

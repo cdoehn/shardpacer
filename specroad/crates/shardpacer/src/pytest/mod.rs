@@ -553,18 +553,28 @@ pub fn collect(
     run
 }
 impl Item {
-    pub fn identity(
+    pub(crate) fn identity_parameters(
         &self,
-        source: &str,
-        manifest: &BTreeMap<String, String>,
         occurrence: &str,
-    ) -> TestIdentity {
+    ) -> std::borrow::Cow<'_, BTreeMap<String, crate::domain::Parameter>> {
+        if !self.parameters.values().any(|p| p.kind == "opaque") {
+            return std::borrow::Cow::Borrowed(&self.parameters);
+        }
         let mut parameters = self.parameters.clone();
         for p in parameters.values_mut() {
             if p.kind == "opaque" {
                 p.value = serde_json::json!([occurrence, self.nodeid]);
             }
         }
+        std::borrow::Cow::Owned(parameters)
+    }
+    pub fn identity(
+        &self,
+        source: &str,
+        manifest: &BTreeMap<String, String>,
+        occurrence: &str,
+    ) -> TestIdentity {
+        let parameters = self.identity_parameters(occurrence).into_owned();
         TestIdentity {
             source: source.into(),
             manifest: manifest.clone(),

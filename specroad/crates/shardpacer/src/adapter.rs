@@ -22,4 +22,27 @@ pub trait TestAdapter {
         unit: &ExecutionUnit,
         report: &mut dyn FnMut(Finish) -> Result<()>,
     ) -> Result<()>;
+    /// Revalidate the exact dispatch binding at the common execution boundary.
+    fn execute_on(
+        &self,
+        host: &HostId,
+        selectors: &[String],
+        report: &mut dyn FnMut(Finish) -> Result<()>,
+    ) -> Result<()> {
+        let units = self.resolve(selectors)?;
+        let [unit] = units.as_slice() else {
+            return Err(crate::Error::Conflict(
+                "bound selection must resolve to one execution unit".into(),
+            ));
+        };
+        if !unit.eligible_hosts.contains(host) {
+            return Err(crate::Error::Conflict("ineligible runner".into()));
+        }
+        if selectors.is_empty() || !unit.tests.iter().map(|t| &t.selector).eq(selectors.iter()) {
+            return Err(crate::Error::Conflict(
+                "bound adapter selection changed".into(),
+            ));
+        }
+        self.execute(unit, report)
+    }
 }

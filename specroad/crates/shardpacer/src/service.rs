@@ -183,11 +183,15 @@ impl Service {
                 }
                 Ok(Reply::Settings { values })
             }
-            Request::BatchSetPriority { batch_id, priority } => Ok(Reply::PrioritySet {
-                focus: self.store.set_priority(batch_id.clone(), priority)?,
-                batch_id,
-                batch_priority: priority,
-            }),
+            Request::BatchSetPriority { batch_id, priority } => {
+                let focus = self.store.set_priority(batch_id.clone(), priority)?;
+                self.engine.inventory_changed();
+                Ok(Reply::PrioritySet {
+                    focus,
+                    batch_id,
+                    batch_priority: priority,
+                })
+            }
             Request::Eligibility {
                 batch_id,
                 generation,

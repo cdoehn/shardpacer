@@ -944,7 +944,9 @@ impl Runners {
         let db = self.store.read()?;
         let occupied = crate::learning::replacement::occupied(&db, id)?;
         let reason = db.query_row(
-            "SELECT coalesce((SELECT w.reason FROM runner_waits w JOIN runner_bookings b USING(attempt) WHERE b.host=h.host AND b.active=1 ORDER BY b.slot LIMIT 1),h.reason) FROM runner_hosts h WHERE host=?",
+            "SELECT coalesce((SELECT w.reason FROM runner_waits w JOIN runner_bookings b USING(attempt) WHERE b.host=h.host AND b.active=1 ORDER BY b.slot LIMIT 1),
+             (SELECT 'start_unconfirmed' FROM runner_bookings b JOIN attempts a ON a.attempt_id=b.attempt
+               WHERE b.host=h.host AND b.active AND a.grant_sent IS NULL LIMIT 1),h.reason) FROM runner_hosts h WHERE host=?",
             [id.as_str()],
             |r| r.get(0),
         )?;
@@ -986,7 +988,7 @@ impl Runners {
         })?;
         self.show(id)
     }
-    fn fence(&self, link: &mut Link, reg: &Registration, grant: &Start) -> Result<()> {
+    fn fence(&self, link: &mut Link, reg: &Registration, grant: &Start) -> Result<bool> {
         let reply = link.call(
             reg,
             &self.key_path(&grant.host_id),
@@ -1005,18 +1007,51 @@ impl Runners {
                 );
                 self.store.write(move |db| {
                     let tx = db.transaction()?;
-                    tx.execute("DELETE FROM reservations WHERE attempt_id=?", [&id])?;
+                    // A unit is accepted atomically by its leader. Revoking the leader
+                    // prevents a late delivery of every block in that session.
+                    tx.execute("DELETE FROM reservations WHERE attempt_id=?1 OR attempt_id IN
+                        (SELECT attempt FROM runner_parts WHERE leader=?1)", [&id])?;
+                    tx.execute("INSERT OR REPLACE INTO runner_waits(attempt,reason) VALUES(?,'unused_start_revoked')", [&id])?;
                     tx.execute(
                         "UPDATE runner_bookings SET active=0 WHERE attempt=? AND occupancy=?",
                         params![id, occ],
                     )?;
                     tx.commit()?;
-                    Ok(())
+                    Ok(true)
                 })
             }
-            AgentReply::Attempt { .. } => Ok(()),
+            AgentReply::Attempt { .. } => Ok(false),
             _ => Err(Error::Conflict("unconfirmed runner fence".into())),
         }
+    }
+    /// Reconcile the original acceptance before waiting for a session whose
+    /// start reply may have been lost. Fence and acceptance serialize on the
+    /// runner, even when the previous SSH stream is still in flight.
+    pub(crate) fn resume_unit(&self, grants: &[Start], clock: &Clock) -> Result<()> {
+        let first = grants
+            .first()
+            .ok_or_else(|| Error::Conflict("missing stored grants".into()))?;
+        let (acknowledged, revoked): (bool, bool) = self.store.read()?.query_row(
+            "SELECT a.grant_sent IS NOT NULL, coalesce(w.reason='unused_start_revoked',0)
+             FROM attempts a LEFT JOIN runner_waits w ON w.attempt=a.attempt_id WHERE a.attempt_id=?",
+            [first.key.attempt_id.as_str()], |row| Ok((row.get(0)?,row.get(1)?)))?;
+        if revoked {
+            return Err(Error::Conflict("unused_start_revoked".into()));
+        }
+        if !acknowledged {
+            let holder = self.link(&first.host_id);
+            let mut link = holder.lock().unwrap();
+            let (reg, _, _) = self.config(&first.host_id)?;
+            if self.fence(&mut link, &reg, first)? {
+                return Err(Error::Conflict("unused_start_revoked".into()));
+            }
+            // Only a positively identified accepted grant reaches this point.
+            for member in grants {
+                self.store
+                    .sent(member.key.attempt_id.clone(), clock.now())?;
+            }
+        }
+        Ok(())
     }
     pub fn remove(&self, id: &HostId) -> Result<HostStatus> {
         let holder = self.link(id);
@@ -1058,6 +1093,7 @@ impl Runners {
         grants: &mut [Start],
         unit: i64,
         environment: &crate::pytest::Environment,
+        planned: Option<&BTreeMap<String, u64>>,
     ) -> Result<()> {
         let Some(first) = grants.first() else {
             return Ok(());
@@ -1084,15 +1120,19 @@ impl Runners {
         let mut elapsed = 0u64;
         let mut size = 0usize;
         let mut number = 0usize;
-        let estimates = if limits.target_ms > 0 {
-            crate::learning::block_means(&db, grants, environment)?
+        let measured;
+        let estimates = if limits.target_ms == 0 || grants.len() <= 1 {
+            None
+        } else if planned.is_some() {
+            planned
         } else {
-            BTreeMap::new()
+            measured = crate::learning::block_means(&db, grants, environment)?;
+            Some(&measured)
         };
         let target = limits.target_ms.saturating_mul(1_000_000);
         for grant in grants {
             let nanos = estimates
-                .get(grant.key.test_id.as_str())
+                .and_then(|values| values.get(grant.key.test_id.as_str()))
                 .copied()
                 .unwrap_or(0);
             if size == windows
@@ -1258,6 +1298,12 @@ impl Runners {
                             );
                             protocol::write(&mut data.input, &manifest)?;
                         }
+                        self.store.span().mark(
+                            &self.store,
+                            (&grant).into(),
+                            "scheduler_grant_sent",
+                            Default::default(),
+                        );
                         let response = protocol::read(&mut data.output)?.ok_or(Error::Closed)?;
                         transfer.record(
                             &self.store,

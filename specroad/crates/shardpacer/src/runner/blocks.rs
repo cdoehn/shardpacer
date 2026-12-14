@@ -34,14 +34,23 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    pub(super) fn from_grants(grants: &[Start], fingerprint: &str) -> Result<Self> {
+    pub fn from_grants(grants: &[Start], fingerprint: &str) -> Result<Self> {
         let first = grants
             .first()
             .ok_or_else(|| Error::Invalid("empty transport block".into()))?;
         let members = grants
             .iter()
             .map(|g| {
-                if g.block_id != first.block_id {
+                if g.block_id != first.block_id
+                    || g.key.batch_id != first.key.batch_id
+                    || g.identity.adapter != first.identity.adapter
+                    || g.identity.source != first.identity.source
+                    || g.snapshot_id != first.snapshot_id
+                    || g.environment != first.environment
+                    || g.occupancy_id != first.occupancy_id
+                    || g.host_id != first.host_id
+                    || g.generation != first.generation
+                {
                     return Err(Error::Conflict("mixed transport block".into()));
                 }
                 Ok(Member {

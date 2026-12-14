@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 pub struct AssignedPytest<'a> {
     pub items: &'a [Item],
+    pub estimates: Option<&'a BTreeMap<String, u64>>,
     pub batch: Batch,
     pub program: &'a Program,
     pub unit: i64,
@@ -90,8 +91,12 @@ impl TestAdapter for AssignedPytest<'_> {
                 required: vec!["stdout".into(), "stderr".into()],
             })
         }
-        self.runners
-            .bind_blocks(&mut grants, self.unit, &self.program.fingerprint)?;
+        self.runners.bind_blocks(
+            &mut grants,
+            self.unit,
+            &self.program.fingerprint,
+            self.estimates,
+        )?;
         let job = Job {
             checkout: self.checkout.clone(),
             python: self.program.python.clone(),
@@ -167,6 +172,18 @@ pub fn collect_results(
             }
             AgentReply::Omitted(ref omission) if omission.key == grant.key => {
                 runners.complete_observation(grant, observation)?;
+            }
+            AgentReply::Attempt {
+                ref state,
+                result: None,
+            } if matches!(
+                state.as_str(),
+                "start_uncertain" | "process_outcome_unknown"
+            ) =>
+            {
+                let reason = state.clone();
+                runners.complete_observation(grant, observation)?;
+                return Err(Error::Conflict(reason));
             }
             other => {
                 return Err(Error::Conflict(format!(

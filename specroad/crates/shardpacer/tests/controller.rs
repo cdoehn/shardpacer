@@ -173,6 +173,21 @@ fn cli_recovers_attempt_result_and_original_artifact() {
 }
 #[test]
 fn identity_follows_code_and_typed_parameters_across_submissions() {
+    let mut legacy = start().identity;
+    legacy.source = "a/\"répo".into();
+    legacy.logical_path = "arbre/straße\nclé".into();
+    legacy.parameters.insert(
+        "été".into(),
+        Parameter {
+            kind: "str".into(),
+            value: json!({"é":[4,"ß"]}),
+        },
+    );
+    assert_eq!(
+        legacy.id().unwrap().as_str(),
+        format!("t1-{}", digest(&serde_json::to_vec(&(1, &legacy)).unwrap()))
+    );
+
     let first = start();
     let mut second = first.clone();
     second.key.batch_id = "another".to_owned().try_into().unwrap();
@@ -644,4 +659,183 @@ fn paired_sqlite_measurement_uses_original_winners_and_counts_invalid_clock_samp
     .unwrap();
     assert!(sample()["batch_ns"].is_null());
     assert_eq!(sample()["batch_reason"], "nonregular_batch");
+}
+
+#[test]
+fn cli_preserves_foreign_selectors_through_the_bound_adapter_and_each_receipt() {
+    use shardpacer::adapter::{ExecutionUnit, SelectedTest, TestAdapter};
+    use shardpacer::runner::blocks::Manifest;
+    use std::os::unix::net::UnixListener;
+    struct Double<'a> {
+        controller: &'a Controller,
+        grants: Vec<Start>,
+        artifact: Artifact,
+    }
+    impl TestAdapter for Double<'_> {
+        fn resolve(&self, _: &[String]) -> shardpacer::Result<Vec<ExecutionUnit>> {
+            Ok(vec![ExecutionUnit {
+                tests: self
+                    .grants
+                    .iter()
+                    .map(|g| SelectedTest {
+                        selector: g.selector.clone().unwrap(),
+                        identity: g.identity.clone(),
+                    })
+                    .collect(),
+                eligible_hosts: vec![self.grants[0].host_id.clone()],
+                repeat_safe: false,
+                parallel_safe: false,
+            }])
+        }
+        fn execute(
+            &self,
+            unit: &ExecutionUnit,
+            report: &mut dyn FnMut(Finish) -> shardpacer::Result<()>,
+        ) -> shardpacer::Result<()> {
+            assert_eq!(unit.tests.len(), 2);
+            let block = serde_json::to_value(Manifest::from_grants(&self.grants, "fixture")?)?;
+            assert_eq!(block["adapter"], "double/v1");
+            for (member, g) in block["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(&self.grants)
+            {
+                assert_eq!(member["selector"].as_str(), g.selector.as_deref());
+                assert!(
+                    matches!(self.controller.call(Request::RequestStart(g.clone())), Reply::Start(s) if *s==*g)
+                );
+                report(result(g, self.artifact.clone()))?;
+            }
+            Ok(())
+        }
+    }
+    let c = Controller::new();
+    let socket = c.dir.path().join("adapter.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    // In the fixture only collection comes from the test double. The CLI,
+    // message parser, durable controller, dispatch guard, manifests and ACKs are production code.
+    let names = ["fall+7".to_owned(), "satz@2".to_owned()];
+    let batch = std::thread::scope(|scope| {
+        let request = scope.spawn(|| {
+            let (mut client, _) = listener.accept().unwrap();
+            let Some(Request::Inquire(q)) = protocol::read(&mut BufReader::new(&client)).unwrap()
+            else {
+                panic!("missing CLI selection")
+            };
+            assert_eq!(q.selection.as_deref(), Some(names.as_slice()));
+            let h = shardpacer::batch::Submission {
+                source: q.repo.to_string_lossy().into(),
+                snapshot: q.revision,
+                environment: q.environment,
+                priority: q.priority.unwrap(),
+                request_id: q.request_id,
+                groups: q.groups,
+                single_session: q.single_session,
+                pytest_retry: q.pytest_retry,
+            };
+            let id = service::submit_collected(
+                &c.socket,
+                h,
+                &names,
+                &names,
+                "snap-1".to_owned().try_into().unwrap(),
+            )
+            .unwrap();
+            protocol::write(
+                &mut client,
+                &Reply::Accepted {
+                    batch_id: id.clone(),
+                },
+            )
+            .unwrap();
+            id
+        });
+        let result = Command::new(env!("CARGO_BIN_EXE_shardpacer"))
+            .arg("--server")
+            .arg(&socket)
+            .args(["batch", "submit", "--repo"])
+            .arg(c.dir.path())
+            .args([
+                "--snapshot",
+                "WORKTREE",
+                "--env",
+                "linux",
+                "--test",
+                &names[0],
+                "--test",
+                &names[1],
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        request.join().unwrap()
+    });
+    let Reply::Focus(focus) = c.call(Request::QueueFocus) else {
+        panic!()
+    };
+    let artifact = Artifact {
+        sha256: digest(b"ok"),
+        length: 2,
+    };
+    let _ = c.upload(&artifact, b"ok");
+    let grants = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let mut g = start();
+            g.key.batch_id = batch.clone();
+            g.identity.source = c.dir.path().to_str().unwrap().into();
+            g.identity.logical_path = name.clone();
+            let pytest = g.identity.id().unwrap();
+            g.identity.adapter = "double/v1".into();
+            g.key.test_id = g.identity.id().unwrap();
+            assert_ne!(g.key.test_id, pytest);
+            g.key.attempt_id = format!("double-{i}").try_into().unwrap();
+            g.selector = Some(name.clone());
+            g.generation = Some(focus.generation);
+            g.environment = "linux".into();
+            g
+        })
+        .collect();
+    let adapter = Double {
+        controller: &c,
+        grants,
+        artifact,
+    };
+    let mut receipts = Vec::new();
+    let mut accept = |finish: Finish| {
+        let key = finish.key.clone();
+        assert!(matches!(c.call(Request::Result(finish)),Reply::Ack(a) if a.key==key));
+        receipts.push(key.test_id);
+        Ok(())
+    };
+    assert!(
+        adapter
+            .execute_on(
+                &"fast-excluded".to_owned().try_into().unwrap(),
+                &names,
+                &mut accept
+            )
+            .is_err()
+    );
+    adapter
+        .execute_on(&adapter.grants[0].host_id, &names, &mut accept)
+        .unwrap();
+    assert_eq!(
+        receipts,
+        adapter
+            .grants
+            .iter()
+            .map(|g| g.key.test_id.clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(matches!(
+        c.call(Request::BatchWait { batch_id: batch }),
+        Reply::BatchFinished { exit_code: 0, .. }
+    ));
 }

@@ -63,19 +63,39 @@ pub struct TestIdentity {
     pub logical_path: String,
     pub parameters: BTreeMap<String, Parameter>,
 }
-impl TestIdentity {
-    pub fn id(&self) -> Result<TestId> {
-        if self.source.is_empty()
-            || self.logical_path.is_empty()
-            || self.adapter.is_empty()
-            || self.manifest.is_empty()
-            || self.manifest.iter().any(|(path, hash)| {
+/// SHA-256 state after the common part of the v1 JSON identity. A large
+/// repository manifest is validated, encoded and hashed once per plan.
+pub(crate) struct IdentityPrefix(Sha256);
+
+impl IdentityPrefix {
+    pub fn new(source: &str, manifest: &BTreeMap<String, String>, adapter: &str) -> Result<Self> {
+        if source.is_empty()
+            || adapter.is_empty()
+            || manifest.is_empty()
+            || manifest.iter().any(|(path, hash)| {
                 path.split('/')
                     .any(|p| p.is_empty() || p == "." || p == "..")
                     || !is_digest(hash)
             })
-            || self
-                .parameters
+        {
+            return Err(Error::Invalid(
+                "incomplete test identity or invalid source manifest".into(),
+            ));
+        }
+        let mut digest = Sha256::new();
+        digest.update(br#"[1,{"source":"#);
+        serde_json::to_writer(&mut digest, source)?;
+        digest.update(br#","manifest":"#);
+        serde_json::to_writer(&mut digest, manifest)?;
+        digest.update(br#","adapter":"#);
+        serde_json::to_writer(&mut digest, adapter)?;
+        digest.update(br#","logical_path":"#);
+        Ok(Self(digest))
+    }
+
+    pub fn id(&self, path: &str, parameters: &BTreeMap<String, Parameter>) -> Result<TestId> {
+        if path.is_empty()
+            || parameters
                 .iter()
                 .any(|(name, p)| name.is_empty() || p.kind.is_empty())
         {
@@ -83,7 +103,18 @@ impl TestIdentity {
                 "incomplete test identity or invalid source manifest".into(),
             ));
         }
-        format!("t1-{}", digest(&serde_json::to_vec(&(1, self))?)).try_into()
+        let mut digest = self.0.clone();
+        serde_json::to_writer(&mut digest, path)?;
+        digest.update(br#","parameters":"#);
+        serde_json::to_writer(&mut digest, parameters)?;
+        digest.update(b"}]");
+        format!("t1-{:x}", digest.finalize()).try_into()
+    }
+}
+impl TestIdentity {
+    pub fn id(&self) -> Result<TestId> {
+        IdentityPrefix::new(&self.source, &self.manifest, &self.adapter)?
+            .id(&self.logical_path, &self.parameters)
     }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

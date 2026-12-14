@@ -258,7 +258,20 @@ pub(crate) fn started(db: &Connection, start: &Start, at: &Stamp) -> Result<bool
     Ok(false)
 }
 
-pub(crate) fn finished(db: &Connection, start: &Start, finish: &Finish) -> Result<()> {
+pub(crate) struct UpdatedMean {
+    pub test: TestId,
+    pub host: HostId,
+    pub profile: String,
+    pub environment: String,
+    pub nanos: u64,
+    pub samples: u64,
+}
+
+pub(crate) fn finished(
+    db: &Connection,
+    start: &Start,
+    finish: &Finish,
+) -> Result<Option<UpdatedMean>> {
     stops::confirm(db, finish)?;
     let attempt = start.key.attempt_id.as_str();
     if start.purpose == Purpose::Learning {
@@ -270,18 +283,31 @@ pub(crate) fn finished(db: &Connection, start: &Start, finish: &Finish) -> Resul
             replacement::discard_unissued(db, attempt)?;
         }
     }
-    if let Some(nanos) = finish.runtime.measured_sample(finish.outcome) {
+    let changed = if let Some(nanos) = finish.runtime.measured_sample(finish.outcome) {
         db.prepare_cached(
             "INSERT INTO learning_means(test,host,profile,environment,mean_ns,samples)
             SELECT test,host,profile,environment,?2,1 FROM learning_context WHERE attempt=?1
             ON CONFLICT(test,host,profile,environment) DO UPDATE SET
-                mean_ns=mean_ns+(excluded.mean_ns-mean_ns)/(samples+1),samples=samples+1",
+                mean_ns=mean_ns+(excluded.mean_ns-mean_ns)/(samples+1),samples=samples+1
+                RETURNING profile,environment,mean_ns,samples",
         )?
-        .execute(params![attempt, nanos as f64])?;
-    }
+        .query_row(params![attempt, nanos as f64], |r| {
+            Ok(UpdatedMean {
+                test: start.key.test_id.clone(),
+                host: start.host_id.clone(),
+                profile: r.get(0)?,
+                environment: r.get(1)?,
+                nanos: r.get::<_, f64>(2)?.round() as u64,
+                samples: r.get(3)?,
+            })
+        })
+        .optional()?
+    } else {
+        None
+    };
     db.prepare_cached("DELETE FROM learning_claims WHERE batch=? AND test=? AND unit=(SELECT unit_no FROM runner_parts WHERE attempt=?)")?
         .execute(params![start.key.batch_id.as_str(),start.key.test_id.as_str(),attempt])?;
-    Ok(())
+    Ok(changed)
 }
 
 /// The test-level grant proves that a planned learning run actually started.

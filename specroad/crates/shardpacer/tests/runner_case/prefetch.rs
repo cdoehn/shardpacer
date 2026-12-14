@@ -243,6 +243,44 @@ def test_followup(): assert True
         if let Some(mut other) = competing {
             f.prioritize(&mut other, -1);
         }
+        if mode == "focus" {
+            let returned = database(&f)
+                .query_row("SELECT generation FROM queue_focus", [], |row| {
+                    row.get::<_, u64>(0)
+                })
+                .unwrap();
+            assert!(returned > buffered.binding.focus_generation);
+            let stale = admin.call(&Operation::ClaimPrefetch {
+                binding: buffered.binding.clone(),
+                token: buffered.token.clone(),
+                reserve: 0,
+            });
+            // The original payload stream was discarded. Replaying its claim on
+            // a new stream cannot hand off that buffer or create an execution.
+            assert!(
+                matches!(stale, AgentReply::Failure {ref message} if message.contains("requires a stream")),
+                "{stale:?}"
+            );
+            let runner = rusqlite::Connection::open(
+                f.registration
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .join("runner.sqlite3"),
+            )
+            .unwrap();
+            assert_eq!(
+                runner
+                    .query_row(
+                        "SELECT count(*) FROM claimed_blocks WHERE token=?",
+                        [&buffered.token],
+                        |r| r.get::<_, usize>(0)
+                    )
+                    .unwrap(),
+                0
+            );
+            assert_eq!(database(&f).query_row("SELECT count(*) FROM attempts WHERE batch_id=? AND json_extract(start,'$.selector') LIKE '%test_followup'",[&id],|row|row.get::<_,usize>(0)).unwrap(),0);
+        }
         let db = database(&f);
         assert_eq!(
             db.query_row(
