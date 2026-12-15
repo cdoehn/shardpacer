@@ -66,6 +66,28 @@ jobs:
           import github_release as gh
           target = Path(os.environ["RUNNER_TEMP"]) / "shardpacer-release"
           files = {f.name: f.read_bytes() for f in target.iterdir()}
-          gh.upload(gh.GitHub(os.environ["PIN"]), files)
+          import http.client, urllib.parse
+          class DraftUpload(gh.GitHub):
+              def put(self, release, name, data):
+                  current = self.find()
+                  gh.pkg.require(current["id"] == release["id"] == 482675894 and current["draft"], "draft changed")
+                  path = f"/{gh.BASE}/releases/{release['id']}/assets?" + urllib.parse.urlencode({"name": name})
+                  headers = {
+                      "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                      "Content-Length": str(len(data)),
+                      "Content-Type": "application/octet-stream",
+                      "Accept": "application/vnd.github+json",
+                      "User-Agent": "ShardPacer-v1-release"
+                  }
+                  connection = http.client.HTTPSConnection("uploads.github.com", timeout=120)
+                  try:
+                      connection.request("POST", path, body=data, headers=headers)
+                      response = connection.getresponse()
+                      response.read()
+                      gh.pkg.require(response.status == 201, f"Upload failed for {name} with HTTP {response.status}")
+                  finally:
+                      connection.close()
+                  print("Uploaded", name, len(data))
+          gh.upload(DraftUpload(os.environ["PIN"]), files)
           print(gh.pkg.hashes(files))
           PY
