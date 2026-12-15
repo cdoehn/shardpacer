@@ -542,6 +542,7 @@ fn clock_domains_and_measurement_qualities_survive_reopen() {
     }
 }
 
+#[path = "controller/batches.rs"]
 mod batches;
 
 fn observed_batch(
@@ -1314,5 +1315,5 @@ fn stalled_monitor_keeps_one_page_while_start_and_durable_ack_proceed() {
     );
 }
 
-#[path = "batches/maintenance.rs"]
+#[path = "controller/maintenance.rs"]
 mod maintenance;

@@ -9,7 +9,11 @@ cargo build --locked --workspace
 cargo test --locked -p shardpacer --test runners installed_shardpacer_tests_an_unmodified_repo_without_specroad
 ```
 
-The test starts an installed copy in a separate directory and checks file access with `strace`. For module changes also run the affected tests locally and follow [the development procedure](../../AGENTS.md) for the full workspace checks.
+The [installation test](../../tests/integration/install.rs) starts an installed copy in a separate directory and checks file access with `strace`. For module changes also run the affected tests locally and follow [the development procedure](../../AGENTS.md) for the full workspace checks.
+
+Cargo exposes two integration test targets. Use `cargo test --locked --test controller` for [controller tests](../../tests/controller/) and `cargo test --locked --test runners` for the SSH suites. Append a module filter such as `-- recovery::` to the latter to select one area. The [shared harness](../../tests/common/) and [fixtures](../../tests/fixtures/) set up the test environment.
+
+Run `cargo bench --locked --bench planning` to measure [initial scheduling](../../benches/scheduling.rs) and [assignments on slot events](../../benches/throughput.rs) separately.
 
 | Task | Location |
 | --- | --- |

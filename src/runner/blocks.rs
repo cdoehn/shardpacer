@@ -83,7 +83,7 @@ impl Manifest {
         })
     }
 
-    pub(super) fn omit_selectors(&mut self) {
+    pub(crate) fn omit_selectors(&mut self) {
         for m in &mut self.members {
             m.selector = None;
         }

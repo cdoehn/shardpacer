@@ -168,8 +168,8 @@ class NativeComparison(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         source = Path("src")
-        self.store = self.root / source / "store.rs"
-        self.delivery = self.root / source / "store/delivery.rs"
+        self.store = self.root / source / "storage/mod.rs"
+        self.delivery = self.root / source / "storage/delivery.rs"
         self.delivery.parent.mkdir(parents=True)
         for file in (self.store, self.delivery):
             shutil.copyfile(pkg.ROOT / file.relative_to(self.root), file)

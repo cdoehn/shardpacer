@@ -3,6 +3,7 @@ name = "shardpacer"
 version.workspace = true
 edition = "2024"
 publish = false
+autobenches = false
 
 [dependencies]
 shardpacer-cache-format = { path = "crates/cache-format" }

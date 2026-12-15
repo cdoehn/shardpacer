@@ -1,24 +1,25 @@
 //! Runner control travels over an authenticated OpenSSH connection.
 pub mod agent;
 pub mod blocks;
-pub mod boundary;
+pub mod execution;
+pub use execution as boundary;
 pub(crate) mod bytecode;
-mod cache_space;
+pub(crate) use crate::cache::space as cache_space;
 mod clean;
 mod control;
 mod discovery;
-mod packets;
 pub mod prefetch;
 mod profiling;
 pub use crate::profile::Policy as TracePolicy;
 pub use profiling::BufferSample;
+pub mod isolation;
 pub mod recovery;
 pub mod resources;
-pub mod sandbox;
+pub use isolation as sandbox;
 mod session;
 mod sidecar;
-mod source_cache;
-pub mod transport;
+pub(crate) use crate::cache::source_cache;
+pub use crate::transport;
 
 use crate::domain::{Ack, Artifact, AttemptKey, Finish, HostId, OccupancyId, Start};
 use serde::{Deserialize, Serialize};

@@ -13,7 +13,7 @@ A **batch** is one request to run a selection against one snapshot. If you send 
 
 **Using the published package?** [v1.0.1](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.1) runs pytest. **Using `dev`?** The [Cargo preview](#cargo-preview) can discover and run individual Rust tests. The full V2 acceptance suite is still pending. Both the controller and the native pytest adapter are written in Rust.
 
-**Source** · [Rust entry point](src/main.rs) · [Library](src/lib.rs) · [Helper crates](crates/) · [Integration tests](tests/) · [Benchmarks](benches/)
+**Source** · [Rust entry point](src/main.rs) · [Library](src/lib.rs) · [Scheduler](src/scheduler/) · [Runner](src/runner/) · [Adapters](src/adapters/) · [Helper crates](crates/) · [Integration tests](tests/) · [Benchmarks](benches/)
 
 **Guides** · [Architecture](docs/architecture/) · [Installation](docs/installation/) · [Configuration](docs/configuration/) · [Development](docs/development/) · [Troubleshooting](docs/troubleshooting/)
 
@@ -1125,7 +1125,7 @@ The [V1 release workflow](.github/workflows/release.yml) builds the Linux packag
 For the optional 1,500-test measurement, set `SHARDPACER_BENCH_V1=1`, set `SHARDPACER_TEST_BINARY` to the absolute path of an unpacked executable, and select a local output file with `SHARDPACER_BENCH_REPORT`. The fixture uses three local SSH endpoints with independent disk workspaces. One sample checks the setup. Use the [measurement guide](tools/measurements/README.md) for paired runs and tolerances.
 
 ```sh
-cargo test --locked -p shardpacer --test runners -- runner_case::public_cli_measure:: --test-threads=1
+cargo test --locked -p shardpacer --test runners -- integration::public_cli_measure:: --test-threads=1
 ```
 
 <a id="troubleshooting"></a>

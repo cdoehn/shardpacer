@@ -1,30 +1,34 @@
-pub mod adapter;
-pub mod artifacts;
-pub mod batch;
+//! ShardPacer controller, scheduling engine and runner.
+pub mod adapters;
+pub mod cache;
 pub mod calibration;
-pub mod cargo;
-pub mod clean;
-pub mod clock;
-#[cfg(test)]
-mod crash_test;
+pub mod cleanup;
+pub mod controller;
 pub mod domain;
-pub mod failfast;
-pub mod flow;
-pub mod history;
-pub mod inspection;
 pub mod learning;
-pub mod monitor;
-mod optional;
-mod payload;
-mod profile;
-pub mod progress;
+pub mod monitoring;
 pub mod protocol;
-pub mod pytest;
 pub mod runner;
-pub mod service;
-pub mod snapshot;
-pub mod store;
-mod transfer;
+pub mod scheduler;
+pub mod storage;
+pub mod transport;
+
+// Keep the library paths used by existing clients and integration tests.
+pub use adapters as adapter;
+pub use adapters::{cargo, pytest};
+pub use cache as snapshot;
+pub use cleanup as clean;
+pub use controller as service;
+pub use controller::{batch, failfast, inspection};
+pub use domain::clock;
+pub use monitoring as monitor;
+pub(crate) use monitoring::profile;
+pub use monitoring::progress;
+pub use scheduler as flow;
+pub use storage as store;
+pub(crate) use storage::optional;
+pub use storage::{artifacts, history};
+pub(crate) use transport::{payload, transfer};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

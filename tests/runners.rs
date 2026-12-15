@@ -1,5 +1,43 @@
-mod runner_case;
-use runner_case::Fixture;
+mod common;
+mod fixtures {
+    pub(crate) mod ssh;
+}
+mod adapters {
+    mod cargo;
+    pub(crate) mod collection;
+    mod group_workspace;
+}
+mod integration {
+    mod install;
+    mod monitor;
+    mod public_cli;
+    mod public_cli_measure;
+    mod timeline;
+}
+mod recovery {
+    mod delivery;
+    pub(crate) mod failfast;
+    mod optional;
+    mod retry;
+    mod teardown;
+}
+mod runner {
+    mod bytecode;
+    mod cache;
+    mod calibration;
+    mod prefetch;
+    mod profiles;
+}
+mod scheduler {
+    mod copies;
+    pub(crate) mod learning;
+    mod learning_deadline;
+    pub(crate) mod planning;
+}
+use adapters::collection;
+use common::{Fixture, binary};
+use recovery::failfast;
+use scheduler::{learning, planning};
 use shardpacer::protocol::{Reply, Request};
 use shardpacer::runner::AgentReply;
 

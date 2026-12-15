@@ -12,8 +12,8 @@ from produktlauf import require, save, sha
 def native_build(src):
     """AK-110. Change only the SQL adapter in the disposable writer and delivery module."""
     source = src / "src"
-    store = source / "store.rs"
-    delivery = source / "store/delivery.rs"
+    store = source / "storage/mod.rs"
+    delivery = source / "storage/delivery.rs"
     writer = store.read_text()
     original = delivery.read_text()
     anchor = "let mut deferred = None;"
@@ -59,13 +59,13 @@ def native_build(src):
         require(original.count(marker) == native.count(marker) == 1, "transaction boundary changed")
     store.write_text(writer)
     delivery.write_text(native.replace("use super::{", "use super::native;\nuse super::{", 1))
-    shutil.copyfile(Path(__file__).with_name("sqlite_native.rs"), source / "store/native.rs")
+    shutil.copyfile(Path(__file__).with_name("sqlite_native.rs"), source / "storage/native.rs")
 
 
 def protocol_control(src, kind):
     """AK-115. Keep the traced executable separate from the timed variants."""
     root = src / "src"
-    protocol = root / "protocol.rs"
+    protocol = root / "protocol/mod.rs"
     send = r"""    let mut line = serde_json::to_vec(&Frame { version: 1, body })?;
     line.push(b'\n');
     writer.write_all(&line)?;"""
@@ -94,7 +94,7 @@ def protocol_control(src, kind):
         }
     }"""
         replacement = send.replace("    line.push", trace + "\n    line.push")
-        help_source = root / "help.rs"
+        help_source = root / "cli/help.rs"
         start = "pub(super) fn parse(args: Vec<std::ffi::OsString>) -> Cli {"
         require(help_source.read_text().count(start) == 1, "unexpected CLI entry")
         parser = r"""

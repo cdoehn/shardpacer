@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-pub(super) fn database(root: &Path) -> Result<Connection> {
+pub(crate) fn database(root: &Path) -> Result<Connection> {
     crate::service::create_state(root)?;
     let mut db = Connection::open(root.join("runner.sqlite3"))?;
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
@@ -34,7 +34,7 @@ pub(super) fn area(root: &Path, key: &AttemptKey) -> PathBuf {
     ))
 }
 
-pub(super) fn file_artifact(path: &Path) -> Result<Artifact> {
+pub(crate) fn file_artifact(path: &Path) -> Result<Artifact> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let length = std::io::copy(&mut file, &mut hasher)?;
