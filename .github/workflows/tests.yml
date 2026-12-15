@@ -38,7 +38,7 @@ jobs:
           echo "$PRETTY_NAME on $(uname -r)"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bubblewrap build-essential git openssh-client openssh-server \
+            apparmor bubblewrap build-essential git openssh-client openssh-server \
             python3-dev python3-venv rsync strace util-linux
           sudo install -d -m 0755 /run/sshd
           if ! bwrap --help | grep -q -- '--overlay-src'; then
@@ -55,8 +55,25 @@ jobs:
             meson compile -C "$src/build" bwrap
             sudo install -m 0755 "$src/build/bwrap" /usr/bin/bwrap
           fi
-          bwrap --version
-          bwrap --unshare-user --unshare-pid --ro-bind / / /usr/bin/true
+          /usr/bin/bwrap --version
+          probe_bwrap() {
+            /usr/bin/bwrap --unshare-user --unshare-pid --ro-bind / / /usr/bin/true
+          }
+          if ! reason=$(probe_bwrap 2>&1); then
+            printf '%s\n' "$reason" >&2
+            [[ "$EXPECTED_UBUNTU" == 24.04 && "$reason" == *"setting up uid map: Permission denied"* ]] || exit 1
+            grep -qx 1 /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+            echo "Retrying with a temporary AppArmor profile for /usr/bin/bwrap on Ubuntu 24.04"
+            sudo apparmor_parser -a <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile shardpacer-ci-bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+            probe_bwrap
+          fi
+          echo "Bubblewrap isolation check passed"
           df -h "$HOME"
 
       - name: Install pytest for the system interpreter and both compatibility environments

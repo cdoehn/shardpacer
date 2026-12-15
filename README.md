@@ -1088,7 +1088,9 @@ These hidden entry points implement the controller and runner protocol. ShardPac
 gh workflow run tests.yml --repo cdoehn/shardpacer --ref dev
 ```
 
-The [workflow](.github/workflows/tests.yml) accepts manual dispatches only. Independent jobs check Ubuntu 24.04 LTS and 26.04 LTS on x86-64. Each verifies the OS, sets up Bubblewrap, local SSH and the pytest compatibility environments, then runs formatting, Clippy, the README check and the complete locked Rust workspace tests. Older images without overlay support build a pinned Bubblewrap version on the disposable VM. A failed job leaves the other job running so both results remain visible.
+The [workflow](.github/workflows/tests.yml) accepts manual dispatches only. Independent jobs check Ubuntu 24.04 LTS and 26.04 LTS on x86-64. Each verifies the OS, sets up Bubblewrap, local SSH and the pytest compatibility environments, then runs formatting, Clippy, the README check and the complete locked Rust workspace tests. A failed job leaves the other job running so both results remain visible.
+
+Older images without overlay support build a pinned Bubblewrap version on the disposable VM. If AppArmor blocks the UID mapping on Ubuntu 24.04, the job loads a temporary profile for `/usr/bin/bwrap` and repeats the isolation check. System-wide restrictions stay enabled.
 
 The test badge at the top follows the workflow result for manual runs on `dev`. Open the badge to see the revision and the two job logs. A missing first run or a private repository without an authenticated viewer can leave a badge without a status. Release verification has separate acceptance and licensing checks.
 
