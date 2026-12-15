@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# SpecRoad 1.0 resolves code-ref paths from the model directory. Mount a private
+# view with the real model and read-only sources. Keep model edits and receipts.
+set -euo pipefail
+root=$(dirname "$(dirname "$(dirname "$(realpath -- "$0")")")")
+project="$root/specroad"
+cli=$(command -v specroad)
+case "${1:-}" in
+  check|capture|refresh) ;;
+  *) echo "Usage: tools/validation/code-ref {check|capture|refresh} ..." >&2; exit 2 ;;
+esac
+mkdir -p "$project/.specroad"
+mounts=(--ro-bind / / --dev /dev --proc /proc --tmpfs "$project")
+for name in specroad.json profiles spec rules mappings attachments archive sources reviews .specroad; do
+  path="$project/$name"
+  if [[ -L "$path" ]]; then
+    echo "Expected a local project entry at $path" >&2
+    exit 2
+  fi
+  [[ -e "$path" ]] || continue
+  mode=--ro-bind
+  case "$name" in
+    spec|.specroad) mode=--bind ;;
+  esac
+  mounts+=("$mode" "$path" "$path")
+done
+for name in src crates tests benches tools Cargo.toml Cargo.lock rust-toolchain.toml; do
+  mounts+=(--ro-bind "$root/$name" "$project/$name")
+done
+exec bwrap --die-with-parent "${mounts[@]}" --chdir "$project" \
+  "$cli" code-ref "$@" --project "$project"

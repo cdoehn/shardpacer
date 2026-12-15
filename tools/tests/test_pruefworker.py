@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-WORKER = Path(__file__).resolve().parents[1] / "pruefworker.py"
+WORKER = Path(__file__).resolve().parents[1] / "development" / "pruefworker.py"
 
 
 def git(folder, *args):

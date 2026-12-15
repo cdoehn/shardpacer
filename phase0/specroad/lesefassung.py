@@ -12,7 +12,7 @@ def main():
     if receipt["status"] != "success":
         raise SystemExit(receipt["diagnostics"])
     html = receipt["result"]["rendered"]["utf8"]
-    source = (project / "quellen/SPECIFICATION.md").read_text()
+    source = (project / "sources/SPECIFICATION.md").read_text()
     evidence = source.split("## Ergebnisse und Belege\n", 1)[1]
     for name, path in re.findall(r"^- \[([^\]]+)\]\((\.\./\.\./[\w./-]+)\)$", evidence, re.M):
         label = escape(name)
@@ -21,12 +21,20 @@ def main():
         if html.count(original) != 1:
             raise ValueError(f"Beleg fehlt im SpecRoad-Export: {name}")
         html = html.replace(original, f'<p><a href="{url}">{label}</a></p>')
+    evaluation = json.loads((project / "messauswertung.json").read_bytes())
+    state = evaluation["evaluated_subject"]["state_sha256"]
+    seen = set()
     for path in sorted((project / "spec/evidence").glob("*.json")):
         record = json.loads(path.read_bytes())
         context = record.get("run_context") or {}
+        if context.get("subject_state_sha256") != state:
+            continue
         case_id = context.get("check_id", "")
         if not re.fullmatch(r"MS-AK-[0-9]{2}", case_id):
             continue
+        if case_id in seen:
+            raise ValueError(f"Doppelter Messnachweis für {case_id}")
+        seen.add(case_id)
         contract, = [b["artifact_id"] for b in record["subjects"] if b["artifact_id"].startswith("MS-VER-")]
         marker = "<p><strong>" + case_id + " · "
         if html.count(marker) != 1:
@@ -43,6 +51,8 @@ def main():
             anchors.append((name, "../../" + name))
         links = " · ".join(f'<a href="{escape(href, quote=True)}">{escape(label)}</a>' for label, href in anchors)
         html = html[:end] + "<p>" + links + "</p>" + html[end:]
+    if seen != {run["check_id"] for run in evaluation["required_runs"]}:
+        raise ValueError("Unvollständige Messnachweise für die aktuelle Auswertung")
     html = html.replace(
         "</head>",
         '<meta name="viewport" content="width=device-width, initial-scale=1">'

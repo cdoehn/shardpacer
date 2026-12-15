@@ -1,0 +1,208 @@
+"""Bind product receipts to original bytes in a private SpecRoad release projection."""
+
+import shutil
+import tempfile
+from contextlib import redirect_stdout
+from copy import deepcopy
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import abnahme as check
+import paket as pkg
+from paket import require
+
+GATES = {"scope", "approval", "implementation", "verification", "coverage", "risks", "issues", "relations"}
+ACTOR = {"actor_type": "tool", "actor_id": "shardpacer-release"}
+
+
+def evaluation(folder, manifest, cases, runs, cfg, now):
+    from specroad.model.identity_tokens import encode128
+    from specroad.verification.evaluation import (
+        assess_evaluation_binding,
+        prepare_verification_evaluation,
+    )
+
+    source = check.read(folder / "eingaben.json")
+    root = folder / "kandidat"
+    roles = dict.fromkeys(manifest["inputs"], "input")
+    require(
+        source == {"format_version": "verification-files-v1", "root": str(root.resolve()), "roles": roles},
+        "Candidate directory or roles changed",
+    )
+    inputs = {path: (root / pkg.safe(path)).read_bytes() for path in roles}
+    require(
+        pkg.hashes(inputs) == manifest["inputs"] and cfg.sha256 == manifest["configuration"],
+        "Candidate inputs or configuration changed",
+    )
+    choices = [
+        {
+            "subject_artifact_id": subject,
+            "contract_id": item["test"],
+            "test_id": item["test"],
+            "check_id": "overall",
+            "run_ids": [runs[case]["run_id"]],
+        }
+        for case, item in sorted(cases.items())
+        for subject in item["subjects"]
+    ]
+    result = prepare_verification_evaluation(
+        evaluation_id="EVAL-" + encode128(uuid4().bytes),
+        subject_id="shardpacer-linux:" + manifest["commit"],
+        inputs=inputs,
+        configuration=cfg,
+        required_runs=choices,
+        created_at=now,
+        created_by=ACTOR,
+    )
+    binding = assess_evaluation_binding(result, inputs=inputs, input_roles=roles)
+    require(binding.data["input_bytes_verified"] is True, "Unverified product inputs")
+    return result
+
+
+def project_runs(project, records, cases, runs, selection, now):
+    """Never change maturity or implementation of any existing spec artifact."""
+    from specroad.model.canonical import canonical_json_bytes
+    from specroad.model.identity_tokens import encode128
+    from specroad.verification._subject_binding import subject_binding
+
+    def write(kind, record):
+        target = project / "spec" / kind / (record["id"] + ".json")
+        target.write_bytes(canonical_json_bytes(record))
+
+    def revision(record):
+        return dict(deepcopy(record), revision=record["revision"] + 1, updated_at=now, updated_by=ACTOR)
+
+    release = revision(records[check.RELEASE])
+    release["readiness_policy"]["verification_evaluation"] = selection.data
+    write("releases", release)
+    subject = selection.data["evaluated_subject"]
+    audit = {"created_by": ACTOR, "created_at": now, "extensions": {}, "id_scheme": "random128-v1"}
+    for case, item in cases.items():
+        run = runs[case]
+        test = revision(records[item["test"]])
+        eid = "SP-EVD-" + encode128(uuid4().bytes)
+        test["relations"].append(
+            dict(
+                audit,
+                external_identities=[],
+                type="produces",
+                target=eid,
+                relation_id="REL-" + encode128(uuid4().bytes),
+            )
+        )
+        write("tests", test)
+        context = {
+            "subject_id": subject["subject_id"],
+            "subject_state_sha256": selection.state_sha256,
+            "run_id": run["run_id"],
+            "test_id": test["id"],
+            "check_id": "overall",
+        }
+        write(
+            "evidence",
+            dict(
+                audit,
+                id=eid,
+                schema_version=test["schema_version"],
+                artifact_type="evidence",
+                revision=1,
+                title=f"Linux {pkg.TAG} · {case} · {run['run_id']}",
+                updated_by=ACTOR,
+                updated_at=now,
+                produced_at=run["produced_at"],
+                relations=[],
+                origin="generated_internal",
+                maturity="approved",
+                evidence_state="recorded",
+                configuration_policy="bound",
+                configuration_hash=selection.data["configuration_hash"],
+                environment={"report_sha256": run["sha256"], "case": case},
+                producer={"producer_id": ACTOR["actor_id"], "producer_type": "tool"},
+                tool={"name": "ShardPacer", "version": pkg.VERSION},
+                result=run["result"],
+                run_context=context,
+                subjects=[subject_binding(test), *[subject_binding(records[i]) for i in item["subjects"]]],
+            ),
+        )
+
+
+def validate_report(code, report, cases, configuration_hash, evaluation_hash):
+    from specroad.model.canonical import canonical_json_sha256
+
+    require(
+        code == 0 and report["status"] == "success" and not report["diagnostics"], "SpecRoad readiness failed"
+    )
+    result = report["result"]
+    require(
+        result["format_version"] == "release-readiness-v1"
+        and result["ready"] is True
+        and result["status"] == "ready"
+        and result["provisional"] is False
+        and result["release_id"] == check.RELEASE,
+        "Blocked or provisional V1 report",
+    )
+    binding = result["binding"]
+    require(
+        result["input_sha256"] == canonical_json_sha256(binding)
+        and binding["release_id"] == check.RELEASE
+        and binding["scope_descriptor"]["configuration_id"] == check.CONFIG
+        and binding["configuration_sha256"] == configuration_hash
+        and binding["evaluation_sha256"] == evaluation_hash
+        and binding["verification_input_sha256"],
+        "Wrong product or evaluation",
+    )
+    gates = {row["gate_id"]: row for row in result["gates"]}
+    require(len(result["gates"]) == len(GATES) and gates.keys() == GATES, "Incomplete gate list")
+    for row in gates.values():
+        require(
+            row["status"] == ("passed" if row["subject_ids"] else "not_applicable") and not row["findings"],
+            f"Blocked gate {row['gate_id']}",
+        )
+    scope = set(binding["release_scope"]["artifact_ids"])
+    subjects = {s for item in cases.values() for s in item["subjects"]}
+    tests = {item["test"] for item in cases.values()}
+    require(
+        {s for s in scope if s.startswith(("SP-REQ-", "SP-CAP-"))} == subjects
+        and {s for s in scope if s.startswith("SP-TEST-")} == tests,
+        "Native V1 scope",
+    )
+    for key in ("approval", "implementation", "coverage", "verification"):
+        require(subjects <= set(gates[key]["subject_ids"]), f"Incomplete {key} coverage")
+
+
+def readiness(folder, records, cases, cfg, manifest):
+    from specroad.authoring.code_qualification import project_code_services
+    from specroad.cli import main
+    from specroad.cli.invocation_context import InvocationContextBuilder
+
+    runs = check.receipts(folder, manifest, cases)
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    selection = evaluation(folder, manifest, cases, runs, cfg, now)
+    (folder / "laufwahl.json").write_bytes(selection.source_bytes)
+    report = folder / "freigabe.json"
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        project = Path(temp) / "specroad"
+        shutil.copytree(check.PROJECT, project, ignore=shutil.ignore_patterns(".specroad", "__pycache__"))
+        project_runs(project, records, cases, runs, selection, now)
+        context = InvocationContextBuilder(restore_services=project_code_services(pkg.ROOT, None))
+        with report.open("w") as log, redirect_stdout(log):
+            code = main(
+                [
+                    "release",
+                    "readiness",
+                    check.RELEASE,
+                    "--project",
+                    str(project),
+                    "--configuration",
+                    check.CONFIG,
+                    "--evaluation-inputs",
+                    str(folder / "eingaben.json"),
+                    "--format",
+                    "json",
+                ],
+                context_builder=context,
+            )
+    validate_report(code, check.read(report), cases, cfg.sha256, selection.sha256)
+    require(check.receipts(folder, manifest, cases) == runs, "Proof changed during evaluation")
+    return pkg.digest(report.read_bytes())

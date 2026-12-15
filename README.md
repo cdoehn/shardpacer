@@ -13,6 +13,10 @@ A **batch** is one request to run a selection against one snapshot. If you send 
 
 **Using the published package?** [v1.0.1](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.1) runs pytest. **Using `dev`?** The [Cargo preview](#cargo-preview) can discover and run individual Rust tests. The full V2 acceptance suite is still pending. Both the controller and the native pytest adapter are written in Rust.
 
+**Source** · [Rust entry point](src/main.rs) · [Library](src/lib.rs) · [Helper crates](crates/) · [Integration tests](tests/) · [Benchmarks](benches/)
+
+**Guides** · [Architecture](docs/architecture/) · [Installation](docs/installation/) · [Configuration](docs/configuration/) · [Development](docs/development/) · [Troubleshooting](docs/troubleshooting/)
+
 <a id="contents"></a>
 ## Contents
 
@@ -1104,21 +1108,21 @@ export SHARDPACER_TEST_PYTEST_REF=/path/to/pytest-9.2.0/bin/python
 cargo fmt --all --check
 CARGO_BUILD_WARNINGS=deny cargo clippy --locked --workspace --all-targets
 cargo build --locked --workspace
-python3 -B tools/check_readme.py target/debug/shardpacer
+python3 -B tools/validation/check_readme.py target/debug/shardpacer
 cargo test --locked --workspace
 ```
 
-The installed-layout test exercises a controller, SSH runner and ordinary Git checkout without the development repository or SpecRoad on the execution path. It traces file access with `strace`. The [README check](tools/check_readme.py) walks public help pages and checks command headings, usage, switches, examples and local links.
+The installed-layout test exercises a controller, SSH runner and ordinary Git checkout without the development repository or SpecRoad on the execution path. It traces file access with `strace`. The [README check](tools/validation/check_readme.py) walks public help pages and checks command headings, usage, switches, examples and local links.
 
 ### Release and measurement checks
 
-The [V1 release workflow](.github/workflows/release.yml) builds the Linux package and its licensing attachments. The [acceptance guide](specroad/auslieferung/README.md) describes the separate 116 product checks, their host requirements and resumption. To test the release tooling with the Python environment of an installed SpecRoad CLI, run the following from the repository root.
+The [V1 release workflow](.github/workflows/release.yml) builds the Linux package and its licensing attachments. The [acceptance guide](tools/release/README.md) describes the separate 116 product checks, their host requirements and resumption. To test the release tooling with the Python environment of an installed SpecRoad CLI, run the following from the repository root.
 
 ```sh
-"$(dirname "$(realpath "$(command -v specroad)")")/python3" -B -m unittest discover -s specroad/auslieferung/tests -v
+"$(dirname "$(realpath "$(command -v specroad)")")/python3" -B -m unittest discover -s tools/release/tests -v
 ```
 
-For the optional 1,500-test measurement, set `SHARDPACER_BENCH_V1=1`, set `SHARDPACER_TEST_BINARY` to the absolute path of an unpacked executable, and select a local output file with `SHARDPACER_BENCH_REPORT`. The fixture uses three local SSH endpoints with independent disk workspaces. One sample checks the setup. Use the [measurement guide](specroad/messungen/README.md) for paired runs and tolerances.
+For the optional 1,500-test measurement, set `SHARDPACER_BENCH_V1=1`, set `SHARDPACER_TEST_BINARY` to the absolute path of an unpacked executable, and select a local output file with `SHARDPACER_BENCH_REPORT`. The fixture uses three local SSH endpoints with independent disk workspaces. One sample checks the setup. Use the [measurement guide](tools/measurements/README.md) for paired runs and tolerances.
 
 ```sh
 cargo test --locked -p shardpacer --test runners -- runner_case::public_cli_measure:: --test-threads=1

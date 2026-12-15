@@ -104,6 +104,6 @@ jobs:
       - name: Check the documented CLI against the executable
         run: |
           cargo build --locked --workspace
-          /usr/bin/python3 -B tools/check_readme.py target/debug/shardpacer
+          /usr/bin/python3 -B tools/validation/check_readme.py target/debug/shardpacer
       - name: Run the complete Rust workspace test suite
         run: cargo test --locked --workspace

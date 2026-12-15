@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      WORKER: specroad/auslieferung/github_release.py
+      WORKER: tools/release/github_release.py
     steps:
       - uses: actions/checkout@v4
         with:

@@ -9,20 +9,4 @@ if [ ! -x "$python" ]; then
 fi
 project=$(dirname "$(realpath -- "$0")")
 
-exec "$python" -E -B -P - "$project" "$@" <<'PY'
-import argparse
-from pathlib import Path
-import sys
-
-from specroad.authoring.code_qualification import project_code_services
-from specroad.cli import main
-from specroad.cli.invocation_context import InvocationContextBuilder
-
-project = Path(sys.argv[1])
-parser = argparse.ArgumentParser(description="ShardPacer mit SpecRoad vollständig und strikt prüfen.")
-parser.add_argument("--format", choices=("pretty", "json", "sarif"), default="pretty")
-options = parser.parse_args(sys.argv[2:])
-context = InvocationContextBuilder(restore_services=project_code_services(project, None))
-raise SystemExit(main(["validate", "--project", str(project), "--strict", "--format", options.format],
-                      context_builder=context))
-PY
+exec "$python" -I -B "$project/../tools/validation/validate.py" "$@"

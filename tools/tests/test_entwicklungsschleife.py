@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 from uuid import uuid4
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "development"))
 import entwicklungsschleife as dev
 
 

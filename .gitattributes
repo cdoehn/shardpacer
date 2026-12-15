@@ -1,0 +1,6 @@
+# Keep readable exports in Git without counting their generated markup.
+specroad/generated/*.html linguist-generated=true
+phase0/**/*.html linguist-generated=true
+
+# The feasibility study is a separate project. Preserve readable diffs for its sources.
+phase0/** linguist-detectable=false

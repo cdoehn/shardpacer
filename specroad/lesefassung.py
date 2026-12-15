@@ -244,7 +244,7 @@ def show_review(parent, record, reviews):
                  'ShardPacer-Implementierungsplan.html#phase-' + short_anchor(gate['planschritt']))
         if probe := info.get('referenzprobe'):
             path = Path(probe['pfad'])
-            if path.parent == Path('fachreviews') and path.suffix == '.json':
+            if path.parent == Path('reviews') and path.suffix == '.json':
                 link(paragraph, ' Technische Referenzprobe', '../' + path.as_posix())
         for source in info.get('werkzeugdokumentation', []):
             link(paragraph, ' · ' + source['titel'], source['url'])
@@ -551,7 +551,7 @@ def plan_view(records, data, reviews):
         if stem in maps:return maps[stem]
         if stem in byid:return '#'+phase_id(byid[stem])
         if path.startswith('../issues/') or path.startswith('../decisions/'):return '../spec/'+path[3:]
-        if 'quellen/SPECIFICATION' in path:return 'ShardPacer.html'
+        if 'sources/SPECIFICATION' in path:return 'ShardPacer.html'
         if path.startswith('../../../'):return path[3:]
         raise ValueError(f'Unbekannter Planverweis {path}')
     def inline(el,s):
