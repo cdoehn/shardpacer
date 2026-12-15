@@ -105,7 +105,7 @@ fn error_after_insert_rolls_back_only_the_rejected_member() {
     store
         .write(|db| {
             db.execute_batch(
-                "CREATE TRIGGER reject BEFORE INSERT ON timings WHEN NEW.attempt_id='bad'
+                "CREATE TRIGGER reject BEFORE INSERT ON timing_values WHEN NEW.attempt_id='bad'
         BEGIN SELECT RAISE(ABORT,'timing rejected'); END;",
             )?;
             Ok(())

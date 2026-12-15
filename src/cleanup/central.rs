@@ -124,7 +124,7 @@ pub(super) fn apply(
             counts.removed = items.attempts.len() + items.marks.len();
         } else {
             counts.removed = db.execute(
-                "DELETE FROM timings WHERE attempt_id IN (SELECT value FROM json_each(?))",
+                "DELETE FROM timing_values WHERE attempt_id IN (SELECT value FROM json_each(?))",
                 [&ids],
             )?;
             rebuild_means(db, &ids)?;

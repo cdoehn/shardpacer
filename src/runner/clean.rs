@@ -95,6 +95,18 @@ pub(super) fn apply(
         OR EXISTS(SELECT 1 FROM optional_offers) OR EXISTS(SELECT 1 FROM cache_reservations)",[],|r|r.get::<_,bool>(0))? {
         return Err(Error::Conflict("runner still has active obligations".into()));
     }
+    let tx = if kind == Kind::Database {
+        if items != Items::default() {
+            return Err(Error::Invalid(
+                "unexpected database cleanup selection".into(),
+            ));
+        }
+        tx.commit()?;
+        crate::storage::maintenance::compact(db, true)?;
+        db.transaction()?
+    } else {
+        tx
+    };
     let mut counts = cache_space::clean_frozen(root, &tx, &items)?;
     let blocked: BTreeSet<_> = blocked.into_iter().chain(items.blocked).collect();
     for id in &items.attempts {
@@ -132,6 +144,9 @@ pub(super) fn apply(
             DELETE FROM cache_cancelled_offers; DELETE FROM source_cache_counts; DELETE FROM source_cache_bytes;
             DROP TABLE IF EXISTS snapshot_bytecode_stats; DELETE FROM trace_buffer_receipts; DELETE FROM trace_policy; DELETE FROM trace_windows; DELETE FROM trace_sessions;
             DELETE FROM fenced_collections; DELETE FROM cleanup_order; DELETE FROM revoked; DELETE FROM clean_receipts;")?;
+    }
+    if matches!(kind, Kind::Tests | Kind::Reset) {
+        crate::storage::maintenance::sweep(&tx, true)?;
     }
     tx.execute(
         "INSERT INTO clean_receipts VALUES(?,?,?)",

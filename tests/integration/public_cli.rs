@@ -726,3 +726,52 @@ fn scoped_timing_cleanup_rebuilds_the_remaining_mean_and_keeps_history_separate(
         id
     );
 }
+
+#[test]
+fn database_maintenance_reclaims_only_the_selected_idle_databases() {
+    use rusqlite::Connection;
+    let f = Fixture::new(1);
+    register(&f);
+    let (a, job) = f.grant("def test_case(): pass", "keep", "slot");
+    f.start_attempt(&a, &job);
+    f.until_released(&a);
+    f.verify_pass(&a);
+    let db = Connection::open(f.root.join("controller/shardpacer.sqlite3")).unwrap();
+    let runner = Connection::open(f.root.join("runner/runner.sqlite3")).unwrap();
+    let unused = |db: &Connection| {
+        db.query_row("PRAGMA freelist_count", [], |row| row.get::<_, usize>(0))
+            .unwrap()
+    };
+    for target in [&db, &runner] {
+        target.execute_batch("CREATE TABLE scratch(x); INSERT INTO scratch VALUES(zeroblob(4194304)); DROP TABLE scratch;").unwrap();
+        assert!(unused(target) > 500);
+    }
+    let preview = query(&f, &["clean", "database", "--runner", "fixture"]);
+    assert_eq!(preview["state"], "preview");
+    assert_eq!(preview["sites"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["sites"][0]["location"], "runner:fixture");
+    assert_eq!(preview["sites"][0]["matched"], 1);
+    assert!(unused(&runner) > 500);
+    let args = [
+        "clean",
+        "database",
+        "--runner",
+        "fixture",
+        "--apply",
+        "--request-id",
+        "db-work",
+    ];
+    let job = order(&f, &args);
+    assert_eq!(job["id"], order(&f, &args)["id"]);
+    assert!(unused(&runner) < 50 && unused(&db) > 500);
+    let job = order(&f, &["clean", "database", "--all", "--apply"]);
+    assert_eq!(job["sites"].as_array().unwrap().len(), 2);
+    assert!(unused(&db) < 50);
+    f.verify_pass(&a);
+    f.until_released(&a);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM timings", [], |r| r.get::<_, usize>(0))
+            .unwrap(),
+        1
+    );
+}

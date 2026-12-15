@@ -53,8 +53,8 @@ impl Runners {
     }
     fn next_optional(&self) -> Result<Option<Delivery>> {
         let db = self.store.read()?;
-        let row=db.query_row("SELECT a.start,d.name,r.sha256,r.length,d.retry_ms-CAST(unixepoch('subsec')*1000 AS INTEGER)
-            FROM optional_deliveries d JOIN attempts a USING(attempt_id)
+        let row=db.query_row("SELECT a.original,d.name,r.sha256,r.length,d.retry_ms-CAST(unixepoch('subsec')*1000 AS INTEGER)
+            FROM optional_deliveries d JOIN full_attempts a USING(attempt_id)
             LEFT JOIN runner_parts p ON p.attempt=a.attempt_id JOIN runner_bookings k ON k.attempt=coalesce(p.leader,a.attempt_id)
             LEFT JOIN artifact_refs r USING(attempt_id,name)
             WHERE d.remote_done=0 AND (d.ready OR NOT k.active) ORDER BY d.retry_ms,d.attempt_id,d.name LIMIT 1",[],|row|{

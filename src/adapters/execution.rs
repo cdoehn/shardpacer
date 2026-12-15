@@ -187,6 +187,25 @@ pub fn collect_results(
                     report(*result)?;
                 }
             }
+            AgentReply::MemberReceipt { ref ack, .. } => {
+                if early
+                    .remove(&grant.key.attempt_id)
+                    .is_some_and(|expected| expected != ack.binding_sha256)
+                {
+                    return Err(Error::Conflict(
+                        "completed member changed at session end".into(),
+                    ));
+                }
+                runners.complete_observation(grant, observation)?;
+            }
+            AgentReply::Attempt {
+                ref state,
+                result: None,
+            } if state == "released" => {
+                // A restart can lose the last confirmation after cleanup. The
+                // controller replays only the matching committed ACK.
+                runners.complete_observation(grant, observation)?;
+            }
             AgentReply::Omitted(ref omission) if omission.key == grant.key => {
                 runners.complete_observation(grant, observation)?;
             }

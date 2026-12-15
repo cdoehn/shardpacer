@@ -1,7 +1,7 @@
 # ShardPacer
 
 [![Tests on Ubuntu 24.04 and 26.04](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml/badge.svg?branch=dev&event=workflow_dispatch)](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml?query=branch%3Adev)
-[![Release v1.0.1](https://img.shields.io/badge/release-v1.0.1-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.1)
+[![Release v1.0.2](https://img.shields.io/badge/release-v1.0.2-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.2)
 [![Linux x86-64](https://img.shields.io/badge/Linux-x86__64-444444?logo=linux&logoColor=white)](#requirements)
 [![Ubuntu CI targets](https://img.shields.io/badge/Ubuntu_CI-24.04_%7C_26.04-E95420?logo=ubuntu&logoColor=white)](#ci)
 [![Rust toolchain](https://img.shields.io/badge/Rust-1.97.1-95522b?logo=rust&logoColor=white)](rust-toolchain.toml)
@@ -11,7 +11,7 @@ ShardPacer distributes a batch of tests across Linux machines over SSH. One cont
 
 A **batch** is one request to run a selection against one snapshot. If you send the same 500 tests again as a new request, the two runs have independent IDs and priorities. Raise the priority of an urgent batch while the others are running. Already started tests keep their slots until they finish.
 
-**Using the published package?** [v1.0.1](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.1) runs pytest. **Using `dev`?** The [Cargo preview](#cargo-preview) can discover and run individual Rust tests. The full V2 acceptance suite is still pending. Both the controller and the native pytest adapter are written in Rust.
+ShardPacer v1.0.2 supports pytest. The [Cargo preview](#cargo-preview) can discover and run individual Rust tests. The full V2 acceptance suite is still pending. Both the controller and the native pytest adapter are written in Rust.
 
 **Source** · [Rust entry point](src/main.rs) · [Library](src/lib.rs) · [Scheduler](src/scheduler/) · [Runner](src/runner/) · [Adapters](src/adapters/) · [Helper crates](crates/) · [Integration tests](tests/) · [Benchmarks](benches/)
 
@@ -55,11 +55,11 @@ bwrap --unshare-user --unshare-pid --ro-bind / / /usr/bin/true
 Sign in with `gh` using an account that can read the repository. Run these commands in a new directory on each machine, or copy the verified installation tree to each runner. The checksum file covers the complete set of downloads.
 
 ```sh
-gh release download v1.0.1 --repo cdoehn/shardpacer --dir downloads
+gh release download v1.0.2 --repo cdoehn/shardpacer --dir downloads
 (cd downloads && sha256sum -c SHA256SUMS)
-prefix="$HOME/.local/opt/shardpacer-1.0.1"
+prefix="$HOME/.local/opt/shardpacer-1.0.2"
 mkdir -p "$prefix"
-tar -xzf downloads/shardpacer-1.0.1-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
+tar -xzf downloads/shardpacer-1.0.2-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
 export PATH="$prefix/bin:$PATH"
 shardpacer --version
 ```
@@ -91,7 +91,7 @@ Start in a pytest repository. Replace the example SSH destination, executable an
 shardpacer server start
 shardpacer server status
 shardpacer runner add worker-a --ssh ci@worker-a.example.org --slots 2 \
-  --binary /home/ci/.local/opt/shardpacer-1.0.1/bin/shardpacer \
+  --binary /home/ci/.local/opt/shardpacer-1.0.2/bin/shardpacer \
   --known-hosts "$HOME/.ssh/known_hosts"
 shardpacer runner check worker-a
 
@@ -136,6 +136,7 @@ A retry replaces an interrupted attempt. A parallel copy is an explicit opt-in f
 - **Focus.** Higher priorities win. At equal priority the current batch keeps focus, then arrival order breaks ties. Priority also applies to collecting a submission. A standalone `test list` uses spare capacity. Once the final work of a batch has started, free slots can serve the next batch before the last result arrives.
 - **Learning.** ShardPacer learns from regular runs of the same test across batches. A changed snapshot gives the test a new identity. A worker slot is shared across batches and includes learning attempts and copies. Use `calibration run` to compare worker counts with a fixed pytest selection.
 - **Results.** A logical test can have several attempts. Use `batch results` for the confirmed result and `batch attempts` for the history. The controller checks artifact lengths and SHA-256 hashes, then commits the outcome, references and timing in SQLite before confirming delivery. A repeated identical delivery can recover its acknowledgement.
+- **Database health.** The status stream shows SQLite and WAL bytes, free disk space, queue depth, average and maximum write time, lock waits and retries. A runner with a prolonged lock pauses new work until writes resume. Results are staged on disk before the runner commits them. Keep the controller and all runners on the same release. Stop work and back up the databases before upgrading from v1.0.1. The first open upgrades each database. Restore the backup before downgrading.
 - **Maintenance.** Preview any cleanup first. Read the protected and unreachable entries. Add `--apply` to submit the operation and use `clean status` with its ID to follow work on each host. Reset requires an idle installation.
 
 <a id="cargo-preview"></a>
@@ -214,7 +215,7 @@ Every command below includes an example. Use the exact IDs returned by your cont
 | [`timing`](#cmd-timing) | [`timing list`](#cmd-timing-list) · [`timing remeasure`](#cmd-timing-remeasure) |
 | [`calibration`](#cmd-calibration) | [`calibration cancel`](#cmd-calibration-cancel) · [`calibration list`](#cmd-calibration-list) · [`calibration run`](#cmd-calibration-run) · [`calibration show`](#cmd-calibration-show) |
 | [`config`](#cmd-config) | [`config get`](#cmd-config-get) · [`config list`](#cmd-config-list) · [`config set`](#cmd-config-set) |
-| [`clean`](#cmd-clean) | [`clean cache`](#cmd-clean-cache) · [`clean reset`](#cmd-clean-reset) · [`clean status`](#cmd-clean-status) · [`clean tests`](#cmd-clean-tests) · [`clean timings`](#cmd-clean-timings) |
+| [`clean`](#cmd-clean) | [`clean cache`](#cmd-clean-cache) · [`clean database`](#cmd-clean-database) · [`clean reset`](#cmd-clean-reset) · [`clean status`](#cmd-clean-status) · [`clean tests`](#cmd-clean-tests) · [`clean timings`](#cmd-clean-timings) |
 
 <a id="cmd-root"></a>
 <a id="global-options"></a>
@@ -959,7 +960,7 @@ Preview a cleanup, apply a reviewed selection and track its progress across mach
 
 **Usage** `shardpacer clean [OPTIONS] <COMMAND>`
 
-**Commands** · [`clean cache`](#cmd-clean-cache) · [`clean reset`](#cmd-clean-reset) · [`clean status`](#cmd-clean-status) · [`clean tests`](#cmd-clean-tests) · [`clean timings`](#cmd-clean-timings)
+**Commands** · [`clean cache`](#cmd-clean-cache) · [`clean database`](#cmd-clean-database) · [`clean reset`](#cmd-clean-reset) · [`clean status`](#cmd-clean-status) · [`clean tests`](#cmd-clean-tests) · [`clean timings`](#cmd-clean-timings)
 
 ```sh
 shardpacer clean --help
@@ -988,6 +989,27 @@ shardpacer clean cache --runner worker-a --before 2026-01-01T00:00:00Z
 | `--before <BEFORE>` | Match observations strictly earlier than this UTC RFC 3339 timestamp, for example `2026-01-01T00:00:00Z`. |
 | `--apply` | Submit a durable cleanup order. Omitting this flag produces a read-only preview. |
 | `--request-id <REQUEST_ID>` | Identify an applied cleanup so the same request can be retried safely. Requires `--apply`. |
+
+<a id="cmd-clean-database"></a>
+#### `shardpacer clean database`
+
+SQLite reuses freed pages automatically. Run this command during an idle period to return unused space to the filesystem. It preserves results, timing history and acknowledgement records. VACUUM can temporarily block writes and needs up to twice the database size in free space in addition to the 10 GB reserve.
+
+**Usage** `shardpacer clean database [OPTIONS]`
+
+```sh
+shardpacer clean database --runner worker-a
+shardpacer clean database --all --apply --request-id maintenance-01
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--all` | Include the controller and every registered runner. Choose this or one runner. |
+| `--runner <RUNNER>` | Select only the named runner. |
+| `--apply` | Submit a durable maintenance order. Omit for a preview. Follow progress with `clean status`. |
+| `--request-id <REQUEST_ID>` | Make retries of the applied order idempotent. Requires `--apply`. |
 
 <a id="cmd-clean-reset"></a>
 #### `shardpacer clean reset`
@@ -1147,4 +1169,4 @@ cargo test --locked -p shardpacer --test runners -- integration::public_cli_meas
 - [SpecRoad project, acceptance cases and decisions](specroad/README.md) · [Development instructions](AGENTS.md)
 - [Feasibility study](phase0/specroad/generated/Machbarkeitsstudie.html) · [Measurement report](phase0/ShardPacer_Machbarkeitsstudie_Ergebnisse.md)
 
-The project documents are maintained in German. Download the HTML files to view them locally. The [v1.0.1 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.1) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.
+The project documents are maintained in German. Download the HTML files to view them locally. The [v1.0.2 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.2) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.

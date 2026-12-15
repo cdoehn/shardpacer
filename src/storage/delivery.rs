@@ -86,8 +86,14 @@ impl CheckedDelivery {
             tx.prepare_cached("INSERT INTO artifact_refs VALUES(?,?,?,?)")?
                 .execute(params![a, name, object.sha256, object.length])?;
         }
-        tx.prepare_cached("INSERT INTO timings VALUES(?,?)")?
-            .execute(params![a, json(&finish.runtime)?])?;
+        let runtime = match finish.runtime {
+            crate::domain::Runtime::Measured { nanos } if nanos <= i64::MAX as u64 => {
+                rusqlite::types::Value::Integer(nanos as i64)
+            }
+            _ => rusqlite::types::Value::Text(json(&finish.runtime)?),
+        };
+        tx.prepare_cached("INSERT INTO timing_values VALUES(?,?)")?
+            .execute(params![a, runtime])?;
         let changed = crate::learning::finished(tx, start, finish)?;
         if finish.outcome.is_test_result() {
             let newly_completed = tx
@@ -136,6 +142,7 @@ impl Store {
                 .send(Ok((checked.receipt(), Stored::Replay)))
                 .map_err(|_| Error::Closed)?;
         } else {
+            self.metrics.enqueue();
             self.writer
                 .send(Job::Ready(Box::new(Delivery {
                     checked,
@@ -160,7 +167,10 @@ pub(super) fn drain(
     let mut deferred = None;
     while group.len() < MAX_GROUP {
         match jobs.try_recv() {
-            Ok(Job::Ready(item)) => group.push(*item),
+            Ok(Job::Ready(item)) => {
+                item.store.metrics.start();
+                group.push(*item)
+            }
             Ok(other) => {
                 deferred = Some(other);
                 break;

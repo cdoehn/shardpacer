@@ -186,7 +186,7 @@ impl<'a> BufferObservation<'a> {
         // running schema upgrades on the release path of an ordinary preview.
         let db = Connection::open_with_flags(
             self.root.join("runner.sqlite3"),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )?;
         let bytes = self.received.get();
         let samples: Vec<_> = clip(&db, controller, clock.domain(), &spans)?
@@ -208,8 +208,14 @@ impl<'a> BufferObservation<'a> {
             })
             .collect();
         if !samples.is_empty() {
-            db.execute("INSERT INTO trace_buffer_receipts VALUES(?,?,?) ON CONFLICT(controller,token) DO NOTHING",
-                       params![controller,self.token,serde_json::to_string(&samples)?])?;
+            super::writer::change(
+                &db,
+                super::writer::Change::Trace(
+                    controller.to_owned(),
+                    self.token.to_owned(),
+                    serde_json::to_string(&samples)?,
+                ),
+            )?;
         }
         Ok(())
     }

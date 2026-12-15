@@ -65,11 +65,6 @@ impl<'a> Cache<'a> {
             return Ok(());
         }
         let db = agent::database(self.root)?;
-        db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS snapshot_bytecode_stats (
-            id INTEGER PRIMARY KEY CHECK(id=1), hits INTEGER NOT NULL,
-            misses INTEGER NOT NULL, recompilations INTEGER NOT NULL)",
-        )?;
         let mut groups = BTreeMap::<(&str, u8), BTreeMap<&Path, &Path>>::new();
         let mut rewrites = BTreeMap::<(&str, u8, bool), BTreeMap<&Path, &str>>::new();
         let mut hits = 0i64;
@@ -125,12 +120,7 @@ impl<'a> Cache<'a> {
                 .or_default()
                 .insert(source, pyc);
         }
-        db.execute(
-            "INSERT INTO snapshot_bytecode_stats VALUES(1,?1,?2,?3)
-            ON CONFLICT(id) DO UPDATE SET hits=hits+excluded.hits,
-            misses=misses+excluded.misses,recompilations=recompilations+excluded.recompilations",
-            [hits, misses, compiled],
-        )?;
+        super::writer::change(&db, super::writer::Change::Bytecode(hits, misses, compiled))?;
         for ((profile, optimize), files) in groups {
             self.publish(area, python, profile, optimize, &files)?;
         }

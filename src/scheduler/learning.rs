@@ -265,7 +265,7 @@ impl Engine {
                 }
             }
             let stored: String = db.query_row(
-                "SELECT start FROM attempts WHERE attempt_id=?",
+                "SELECT original FROM full_attempts WHERE attempt_id=?",
                 [id.as_str()],
                 |r| r.get(0),
             )?;

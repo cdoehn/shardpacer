@@ -1,4 +1,5 @@
 //! Durable facts distinguish an unused grant, a live attempt and an acknowledged cleanup.
+use super::writer::{self, Change};
 use super::{AgentReply, agent, sandbox};
 use crate::domain::{Ack, AttemptKey, Finish, OccupancyId, Outcome, Runtime, Start, digest};
 use crate::{Error, Result};
@@ -44,11 +45,15 @@ pub fn fence(db: &mut Connection, grant: &Start) -> Result<AgentReply> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let id = grant.key.attempt_id.as_str();
     let started: Option<String> = tx
-        .query_row("SELECT grant FROM jobs WHERE attempt=?", [id], |r| r.get(0))
+        .query_row(
+            "SELECT original FROM full_jobs WHERE attempt=?",
+            [id],
+            |r| r.get(0),
+        )
         .optional()?;
     let raw = serde_json::to_string(grant)?;
     if let Some(old) = started {
-        if old != raw {
+        if serde_json::from_str::<Start>(&old)? != *grant {
             return Err(Error::Conflict(
                 "different content for accepted grant".into(),
             ));
@@ -130,8 +135,26 @@ pub fn observe(root: &Path, db: &Connection, key: &AttemptKey, wait: bool) -> Re
                 phase: Some("runner_recovery".into()),
                 reason: Some("execution ended without a durable pytest outcome".into()),
             };
-            db.execute("UPDATE jobs SET phase='finished',result=? WHERE attempt=? AND phase='running' AND result IS NULL",
-                params![serde_json::to_string(&finish)?,key.attempt_id.as_str()])?;
+            let pending = agent::area(root, key).join("sealed-result.json");
+            let raw = match fs::read_to_string(pending) {
+                Ok(text) => {
+                    let stored: Finish = serde_json::from_str(&text)?;
+                    if stored.key != *key {
+                        return Err(Error::Conflict("pending result identity".into()));
+                    }
+                    text
+                }
+                Err(e) if e.kind() == ErrorKind::NotFound => serde_json::to_string(&finish)?,
+                Err(e) => return Err(e.into()),
+            };
+            writer::change(
+                db,
+                Change::Finish {
+                    attempt: key.attempt_id.as_str().into(),
+                    raw,
+                    only_running: true,
+                },
+            )?;
             return agent::inspect(db, key);
         }
         // A legacy lease covered only the supervising process.
@@ -218,10 +241,7 @@ fn clean_member(root: &Path, key: &AttemptKey, keep_session: bool) -> Result<()>
 
 fn record_cleanup(db: &Connection, key: &AttemptKey, cleanup: Result<()>) -> Result<()> {
     if let Err(e) = cleanup {
-        db.execute(
-            "UPDATE jobs SET phase='cleanup_failed' WHERE attempt=? AND phase='cleanup'",
-            [key.attempt_id.as_str()],
-        )?;
+        writer::change(db, Change::CleanupFailed(key.attempt_id.as_str().into()))?;
         return Err(Error::Conflict(format!("cleanup_failed: {e}")));
     }
     Ok(())
@@ -257,6 +277,19 @@ pub(super) fn release(
     if own != occupancy.as_str() {
         return Err(Error::Conflict("stale occupancy".into()));
     }
+    if phase == "released" {
+        let valid = db.query_row(
+            "SELECT ack=? FROM jobs WHERE attempt=?",
+            params![ack.binding_sha256, ack.key.attempt_id.as_str()],
+            |r| r.get::<_, bool>(0),
+        )?;
+        if !valid {
+            return Err(Error::Conflict("unconfirmed result binding".into()));
+        }
+        return Ok(AgentReply::Released {
+            occupancy: occupancy.clone(),
+        });
+    }
     let binding = if let Some(finish) = &result {
         digest(&serde_json::to_vec(finish)?)
     } else {
@@ -272,6 +305,51 @@ pub(super) fn release(
         && !finish.optional_artifacts.is_empty()
     {
         super::sidecar::preserve(root, finish)?;
+    }
+    let (leader, outstanding) = if writer::remote(db) {
+        writer::call(db, Change::Ack(ack.clone(), occupancy.clone()))?
+    } else {
+        acknowledge(db, ack, occupancy)?
+    };
+    if outstanding {
+        record_cleanup(
+            db,
+            &ack.key,
+            clean_member(root, &ack.key, ack.key == leader),
+        )?;
+        return Ok(AgentReply::Confirmed {
+            occupancy: occupancy.clone(),
+        });
+    }
+    let members = super::session::grants(db, leader.attempt_id.as_str())?;
+    for member in &members {
+        record_cleanup(db, &member.key, synced_removal(root, &member.key))?;
+    }
+    if let Some(first) = members.first() {
+        super::bytecode::cleanup(root, &first.snapshot_id)?;
+    }
+    writer::change(db, Change::Released(occupancy.clone()))?;
+    Ok(AgentReply::Released {
+        occupancy: occupancy.clone(),
+    })
+}
+
+pub(super) fn acknowledge(
+    db: &mut Connection,
+    ack: &Ack,
+    occupancy: &OccupancyId,
+) -> Result<(AttemptKey, bool)> {
+    let (phase, _) = agent::record(db, &ack.key)?;
+    if !db.query_row(
+        "SELECT occupancy=? AND (ack IS NULL OR ack=?) FROM jobs WHERE attempt=?",
+        params![
+            occupancy.as_str(),
+            ack.binding_sha256,
+            ack.key.attempt_id.as_str()
+        ],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Err(Error::Conflict("stale occupancy or ACK".into()));
     }
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let leader = super::session::leader_key(&tx, &ack.key)?;
@@ -291,28 +369,30 @@ pub(super) fn release(
         |r| r.get(0),
     )?;
     tx.commit()?;
-    if outstanding {
-        record_cleanup(
-            db,
-            &ack.key,
-            clean_member(root, &ack.key, ack.key == leader),
-        )?;
-        return Ok(AgentReply::Confirmed {
-            occupancy: occupancy.clone(),
-        });
+    Ok((leader, outstanding))
+}
+pub(super) fn retire(db: &Connection, occupancy: &OccupancyId) -> Result<usize> {
+    let tx = db.unchecked_transaction()?;
+    let id = [occupancy.as_str()];
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM jobs WHERE occupancy=? AND ack IS NULL)",
+        id,
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(Error::Conflict("outstanding member".into()));
     }
-    let members = super::session::grants(db, leader.attempt_id.as_str())?;
-    for member in &members {
-        record_cleanup(db, &member.key, synced_removal(root, &member.key))?;
+    super::session::release_job(&tx, occupancy.as_str())?;
+    for statement in [
+        "DELETE FROM session_env WHERE leader IN (SELECT attempt FROM jobs WHERE occupancy=?)",
+        "DELETE FROM cleanup_order WHERE attempt IN (SELECT attempt FROM jobs WHERE occupancy=?)",
+        "DELETE FROM abort_requests WHERE attempt IN (SELECT attempt FROM jobs WHERE occupancy=?)",
+        "DELETE FROM claimed_blocks WHERE occupancy=?",
+    ] {
+        tx.execute(statement, id)?;
     }
-    if let Some(first) = members.first() {
-        super::bytecode::cleanup(root, &first.snapshot_id)?;
-    }
-    db.execute(
-        "UPDATE jobs SET phase='released' WHERE occupancy=? AND ack IS NOT NULL",
-        [occupancy.as_str()],
-    )?;
-    Ok(AgentReply::Released {
-        occupancy: occupancy.clone(),
-    })
+    // The receipt and identity fence make a duplicate ACK safe. Preserve the
+    // optional-artifact declaration until the spool has been collected.
+    let n=tx.execute("UPDATE jobs SET phase='released',result=CASE WHEN json_array_length(result,'$.optional_artifacts')>0 THEN result ELSE NULL END WHERE occupancy=? AND ack IS NOT NULL",id)?;
+    tx.commit()?;
+    Ok(n)
 }

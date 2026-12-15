@@ -140,7 +140,8 @@
       "blocked_cleanup_and_late_ack_do_not_release_the_next_occupancy",
       "restarted_controller_uses_the_same_release_for_success_failure_and_abort",
       "runner::cache::controller_reconciles_unclaimed_source_offers_after_restart",
-      "recovery::failfast::restart_replays_the_same_failure_and_preserves_a_running_teardown"
+      "recovery::failfast::restart_replays_the_same_failure_and_preserves_a_running_teardown",
+      "runner::database::sealed_result_survives_writer_and_controller_loss"
     ],
     "lib": [
       "cache::space::cleanup_recovery::replay_removes_partly_erased_trees_and_keeps_a_replacement_with_the_same_id"
@@ -200,7 +201,8 @@
       "adapters::collection::cli_collects_parameters_subtests_and_preserves_a_shared_fixture",
       "runner::profiles::registered_interpreters_preserve_reference_semantics_and_distinct_runtime_profiles",
       "runner::profiles::unsupported_pytest_versions_and_required_xdist_are_diagnosed_before_admission",
-      "integration::timeline::two_independent_ssh_runners_share_a_local_slot_name_and_overlap_on_one_batch"
+      "integration::timeline::two_independent_ssh_runners_share_a_local_slot_name_and_overlap_on_one_batch",
+      "runner::profiles::lone_surrogates_keep_a_lossless_distinct_identity_across_batches"
     ]
   },
   "AK-22": {
@@ -362,7 +364,8 @@
       "runner::resources::tests::separate_workspace_bytecode_buffer_pending_upload_and_optional_disk_usage"
     ],
     "runners": [
-      "integration::monitor::monitor_accounts_for_cold_warm_and_changed_source_on_the_owning_ssh_host"
+      "integration::monitor::monitor_accounts_for_cold_warm_and_changed_source_on_the_owning_ssh_host",
+      "runner::database::external_database_lock_defers_only_the_commit"
     ],
     "controller": [
       "status_shows_durable_focus_history_and_monitor_changes_selected_batch_over_a_pty"
@@ -453,7 +456,8 @@
       "paired_sqlite_measurement_uses_original_winners_and_counts_invalid_clock_samples"
     ],
     "lib": [
-      "storage::crash_test::recovers_at_both_sides_of_commit_without_duplicate_results"
+      "storage::crash_test::recovers_at_both_sides_of_commit_without_duplicate_results",
+      "storage::compact::tests::bounded_evidence_and_lossless_legacy_conversion"
     ],
     "runners": [
       "scheduler::copies::later_learning_ack_and_slot_return_keep_the_completed_batch_endpoint",
@@ -750,7 +754,11 @@
     ],
     "lib": [
       "storage::crash_test::recovers_at_both_sides_of_commit_without_duplicate_results",
-      "storage::crash_test::write_failure_rolls_back_and_replay_still_works"
+      "storage::crash_test::write_failure_rolls_back_and_replay_still_works",
+      "storage::compact::tests::bounded_evidence_and_lossless_legacy_conversion"
+    ],
+    "runners": [
+      "runner::database::sealed_result_survives_writer_and_controller_loss"
     ]
   },
   "AK-77": {
@@ -1011,7 +1019,9 @@
     "runners": [
       "recovery::delivery::blocked_confirmation_does_not_hold_another_slot_on_the_same_runner",
       "recovery::delivery::restarted_server_checks_the_original_binding_before_requesting_runner_files",
-      "recovery::delivery::second_client_recovers_durable_binary_artifact_and_detects_same_length_corruption"
+      "recovery::delivery::second_client_recovers_durable_binary_artifact_and_detects_same_length_corruption",
+      "runner::database::sealed_result_survives_writer_and_controller_loss",
+      "runner::database::external_database_lock_defers_only_the_commit"
     ]
   },
   "AK-111": {
@@ -1071,7 +1081,8 @@
       "cache::source_cache::tests::equal_bytes_from_different_sources_keep_distinct_bindings_and_one_object",
       "cache::source_cache::tests::partial_handoff_exposes_only_verified_objects_until_direct_delivery_completes_the_tree",
       "cache::source_cache::tests::sha256_inline_counts_and_helper_only_revision",
-      "cache::tests::selected_source_objects_are_hashed_as_they_are_sent"
+      "cache::tests::selected_source_objects_are_hashed_as_they_are_sent",
+      "storage::compact::tests::bounded_evidence_and_lossless_legacy_conversion"
     ],
     "runners": [
       "integration::monitor::monitor_accounts_for_cold_warm_and_changed_source_on_the_owning_ssh_host",
@@ -1160,7 +1171,8 @@
     ],
     "runners": [
       "integration::public_cli::offline_cleanup_resumes_on_the_pinned_runner_without_touching_a_later_batch",
-      "integration::public_cli::scoped_timing_cleanup_rebuilds_the_remaining_mean_and_keeps_history_separate"
+      "integration::public_cli::scoped_timing_cleanup_rebuilds_the_remaining_mean_and_keeps_history_separate",
+      "integration::public_cli::database_maintenance_reclaims_only_the_selected_idle_databases"
     ]
   },
   "AK-124": {

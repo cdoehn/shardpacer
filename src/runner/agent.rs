@@ -1,3 +1,4 @@
+use super::writer::{self, Change};
 use super::{AgentReply, Job, Operation, sandbox};
 use crate::domain::*;
 use crate::{Error, Result, protocol};
@@ -11,9 +12,28 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 pub(crate) fn database(root: &Path) -> Result<Connection> {
+    if !writer::is_client() {
+        return open_writer(root);
+    }
+    let path = root.join("runner.sqlite3");
+    let read = || Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY);
+    if let Ok(db) = read()
+        && db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? == 102
+    {
+        return Ok(db);
+    }
+    crate::service::create_state(root)?;
+    writer::ensure(root)?;
+    Ok(read()?)
+}
+pub(super) fn open_writer(root: &Path) -> Result<Connection> {
     crate::service::create_state(root)?;
     let mut db = Connection::open(root.join("runner.sqlite3"))?;
-    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+    crate::storage::health::configure(&mut db)?;
+    if db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 102 {
+        return Ok(db);
+    }
+    db.execute_batch("
         CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1), draining INTEGER NOT NULL);
         INSERT OR IGNORE INTO settings VALUES(1,0);")?;
     super::session::upgrade(&mut db)?;
@@ -24,6 +44,9 @@ pub(crate) fn database(root: &Path) -> Result<Connection> {
     db.execute_batch(super::discovery::SCHEMA)?;
     db.execute_batch(super::cache_space::SCHEMA)?;
     db.execute_batch(super::clean::SCHEMA)?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS snapshot_bytecode_stats (id INTEGER PRIMARY KEY CHECK(id=1), hits INTEGER NOT NULL, misses INTEGER NOT NULL,recompilations INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS released_jobs ON jobs(phase);
+    PRAGMA user_version=102;")?;
     Ok(db)
 }
 
@@ -93,16 +116,28 @@ fn prepare_source(checkout: &Path, destination: &Path, identity: &TestIdentity) 
 
 pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Result<()> {
     let mut db = database(root)?;
+    if writer::remote(&db) && writer::routed(&operation) {
+        let response: AgentReply = writer::call(&db, Change::Op(Box::new(operation)))?;
+        return protocol::write(out, &response);
+    }
+    dispatch_db(root, &mut db, operation, out)
+}
+pub(super) fn dispatch_db(
+    root: &Path,
+    db: &mut Connection,
+    operation: Operation,
+    out: &mut impl Write,
+) -> Result<()> {
     let response = match operation {
         Operation::CleanInventory { scope, candidates } => {
-            super::clean::inspect(root, &db, &scope, candidates)?
+            super::clean::inspect(root, db, &scope, candidates)?
         }
         Operation::CleanLocation {
             order,
             kind,
             items,
             blocked,
-        } => super::clean::apply(root, &mut db, order, kind, items, blocked)?,
+        } => super::clean::apply(root, db, order, kind, items, blocked)?,
         Operation::ProfilePolicy { policy } => {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             super::profiling::apply(&tx, &policy)?;
@@ -110,7 +145,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             AgentReply::ProfilePolicySet
         }
         Operation::PrefetchReceipt { controller, token } => AgentReply::PrefetchReceipt {
-            samples: super::profiling::receipt(root, &db, &controller, &token)?,
+            samples: super::profiling::receipt(root, db, &controller, &token)?,
         },
         Operation::PrefetchState => AgentReply::PrefetchStatus {
             reservation: super::prefetch::status(root)?,
@@ -128,7 +163,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             return Err(Error::Invalid("binary snapshot requires a stream".into()));
         }
         Operation::FenceCollection { collection_id } => {
-            super::discovery::fence(&mut db, &collection_id)?;
+            super::discovery::fence(db, &collection_id)?;
             AgentReply::CollectionDrained { collection_id }
         }
         Operation::Collect {
@@ -146,7 +181,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
                     "collection source differs from bound snapshot".into(),
                 ));
             }
-            let _slot = super::discovery::acquire(root, &mut db, &collection_id, slots, reserve)?;
+            let _slot = super::discovery::acquire(root, db, &collection_id, slots, reserve)?;
             if job.adapter == crate::adapter::Kind::Cargo {
                 return protocol::write(
                     out,
@@ -189,7 +224,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             ));
         }
         Operation::Check => {
-            super::discovery::reap(&db)?;
+            super::discovery::reap(db)?;
             let occupied = db.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
             let isolation = sandbox::probe(root);
             AgentReply::Capacity {
@@ -235,7 +270,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             reserve,
         } => accept(
             root,
-            &mut db,
+            db,
             std::slice::from_ref(&grant),
             &job,
             slots,
@@ -254,7 +289,7 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             }
             accept(
                 root,
-                &mut db,
+                db,
                 &grants,
                 &job,
                 slots,
@@ -263,49 +298,49 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             )?
         }
         Operation::UnitResults { leader } => {
-            return super::session::write_results(root, &db, &leader, out);
+            return super::session::write_results(root, db, &leader, out);
         }
         Operation::MemberExecuting { key } => AgentReply::MemberExecution {
-            executing: super::session::executing(root, &db, &key)?,
+            executing: super::session::executing(root, db, &key)?,
             key,
         },
         Operation::ObserveUnitStart {
             leader,
             indivisible,
         } => AgentReply::UnitStart {
-            entered: super::session::observe_start(root, &db, &leader, indivisible)?,
+            entered: super::session::observe_start(root, db, &leader, indivisible)?,
             leader,
         },
-        Operation::Inspect { key, wait } => super::recovery::observe(root, &db, &key, wait)?,
+        Operation::Inspect { key, wait } => super::recovery::observe(root, db, &key, wait)?,
         Operation::Abort {
             key,
             occupancy,
             reason,
-        } => super::control::request(root, &mut db, &key, &occupancy, &reason)?,
-        Operation::Fence { grant } => super::recovery::fence(&mut db, &grant)?,
+        } => super::control::request(root, db, &key, &occupancy, &reason)?,
+        Operation::Fence { grant } => super::recovery::fence(db, &grant)?,
         Operation::ReleaseSource { token } => {
-            super::cache_space::release(&mut db, std::slice::from_ref(&token))?;
+            super::cache_space::release(db, std::slice::from_ref(&token))?;
             AgentReply::SourceReleased { token }
         }
         Operation::Disk { reserve, release } => {
-            super::cache_space::release(&mut db, &release)?;
+            super::cache_space::release(db, &release)?;
             AgentReply::Disk {
-                free_bytes: super::recovery::clean_acknowledged(root, &mut db, reserve)?,
+                free_bytes: super::recovery::clean_acknowledged(root, db, reserve)?,
             }
         }
         Operation::Fetch { key, name } => {
-            let (file, object) = match open_artifact(root, &db, &key, &name) {
+            let (file, object) = match open_artifact(root, db, &key, &name) {
                 Ok(pair) => pair,
                 Err(e) => return failure(out, &e),
             };
             return stream_artifact(file, object, out);
         }
         Operation::ConfirmOptional { key, name, object } => {
-            super::sidecar::confirm(root, &db, &key, &name, &object)?;
+            super::sidecar::confirm(root, db, &key, &name, &object)?;
             AgentReply::OptionalStored { key, name, object }
         }
         Operation::Confirm { ack, occupancy } => {
-            super::recovery::release(root, &mut db, &ack, &occupancy)?
+            super::recovery::release(root, db, &ack, &occupancy)?
         }
     };
     protocol::write(out, &response)
@@ -392,6 +427,15 @@ pub(super) fn inspect(db: &Connection, key: &AttemptKey) -> Result<AgentReply> {
     })
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Admission {
+    grants: Vec<Start>,
+    job: Job,
+    slots: u32,
+    reserve: u64,
+    environment: Option<crate::adapter::Environment>,
+    policy: Option<crate::profile::Policy>,
+}
 fn accept(
     root: &Path,
     db: &mut Connection,
@@ -420,69 +464,40 @@ fn accept(
         .first()
         .ok_or_else(|| Error::Invalid("empty session".into()))?;
     let _pin = super::source_cache::pin_checkout(root, &job.checkout, &grant.snapshot_id)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    super::discovery::reap(&tx)?;
-    for item in grants {
-        super::recovery::ensure_allowed(&tx, item)?;
-        if item.key.test_id != item.identity.id()?
-            || item.selector.is_none()
-            || item.occupancy_id != grant.occupancy_id
-            || item.identity.source != grant.identity.source
-            || item.identity.manifest != grant.identity.manifest
-            || item.snapshot_id != grant.snapshot_id
-            || item.worker_id != grant.worker_id
-            || item.key.batch_id != grant.key.batch_id
-        {
-            return Err(Error::Conflict("invalid session member".into()));
-        }
-    }
     let key = &grant.key;
-    let raw = serde_json::to_string(grant)?;
-    let job_json = serde_json::to_string(job)?;
-    let previous: Option<(String, String)> = tx
-        .query_row(
-            "SELECT grant,job FROM jobs WHERE attempt=?",
-            [key.attempt_id.as_str()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    if let Some((old, old_job)) = previous {
-        if old != raw
-            || old_job != job_json
-            || super::session::grants(&tx, grant.key.attempt_id.as_str())? != grants
-            || super::session::environment(&tx, grant.key.attempt_id.as_str())?.as_ref()
-                != environment
-        {
-            return Err(Error::Conflict("different content for runner start".into()));
-        }
-        return inspect(&tx, key);
+    if grants
+        .iter()
+        .any(|g| g.identity.manifest != grant.identity.manifest)
+    {
+        return Err(Error::Conflict("mixed source manifests".into()));
     }
-    if key.test_id != grant.identity.id()? || grant.selector.is_none() {
-        return Err(Error::Invalid("invalid runner start".into()));
+    // Send a single manifest even for a long shared session.
+    let admission = Admission {
+        grants: grants
+            .iter()
+            .enumerate()
+            .map(|(index, g)| {
+                if index == 0 {
+                    g.clone()
+                } else {
+                    crate::storage::compact::projection(g)
+                }
+            })
+            .collect(),
+        job: job.clone(),
+        slots,
+        reserve,
+        environment: environment.cloned(),
+        policy: policy.cloned(),
+    };
+    let previous = if writer::remote(db) {
+        writer::call(db, Change::Admit(Box::new(admission)))?
+    } else {
+        admit(root, db, admission)?
+    };
+    if let Some(reply) = previous {
+        return Ok(reply);
     }
-    let draining: bool =
-        tx.query_row("SELECT draining FROM settings WHERE id=1", [], |r| r.get(0))?;
-    let occupied: u32 = tx.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
-    if draining || occupied >= slots {
-        return Err(Error::Conflict("runner_capacity_or_draining".into()));
-    }
-    if sandbox::free_bytes(root)? < reserve {
-        return Err(Error::Conflict("disk_reserve".into()));
-    }
-    for (number, item) in grants.iter().enumerate() {
-        tx.execute("INSERT INTO jobs(attempt,occupancy,slot,grant,job,phase,leader,ordinal) VALUES(?,?,?,?,?,'accepted',?,?)",
-        params![item.key.attempt_id.as_str(),item.occupancy_id.as_str(),item.worker_id.as_str(),serde_json::to_string(item)?,job_json,(number>0).then_some(key.attempt_id.as_str()),number as i64])?;
-    }
-    if let Some(policy) = policy {
-        super::profiling::apply(&tx, policy)?;
-        tx.execute("INSERT INTO trace_sessions(leader,controller,domain) SELECT ?,controller,domain FROM trace_policy WHERE controller=?",
-                   params![key.attempt_id.as_str(),policy.controller])?;
-    }
-    if let Some(environment) = environment {
-        super::session::put_expected(&tx, key.attempt_id.as_str(), environment)?;
-    }
-    crate::service::create_state(&root.join("slot-locks"))?;
-    tx.commit()?;
     let child = Command::new(std::env::current_exe()?)
         .arg("runner-supervise")
         .arg(root)
@@ -530,17 +545,23 @@ fn store_failure(db: &Connection, grant: &Start, phase: &str, reason: &str) -> R
         phase: Some(phase.into()),
         reason: Some(reason.into()),
     };
-    db.execute(
-        "UPDATE jobs SET phase='finished',result=? WHERE attempt=? AND result IS NULL",
-        params![
-            serde_json::to_string(&finish)?,
-            grant.key.attempt_id.as_str()
-        ],
+    writer::change(
+        db,
+        Change::Finish {
+            attempt: grant.key.attempt_id.as_str().into(),
+            raw: serde_json::to_string(&finish)?,
+            only_running: false,
+        },
     )?;
     Ok(())
 }
 
 fn record_error(db: &Connection, grant: &Start, phase: &str, error: &Error) -> Result<()> {
+    if let Some(root) = db.path().and_then(|p| Path::new(p).parent())
+        && area(root, &grant.key).join("sealed-result.json").exists()
+    {
+        return Ok(());
+    }
     let reason = match error {
         Error::Io(io) if io.kind() == std::io::ErrorKind::StorageFull => format!("ENOSPC: {io}"),
         _ => error.to_string(),
@@ -761,14 +782,30 @@ fn seal(db: &Connection, member: &Start, private: &Path, result: MemberResult) -
         phase: reason.as_ref().map(|_| "execution".into()),
         reason,
     };
-    db.execute(
-                    "UPDATE jobs SET phase='finished',result=? WHERE attempt=? AND phase='running' AND result IS NULL",
-                    params![
-                        serde_json::to_string(&finish)?,
-                        member.key.attempt_id.as_str()
-                    ],
-                )?;
-    Ok(())
+    let raw = serde_json::to_string(&finish)?;
+    let durable = private.join("sealed-result.json");
+    // A kill between seal and COMMIT must not turn a completed test into a retry.
+    let mut pending = tempfile::NamedTempFile::new_in(private)?;
+    pending.write_all(raw.as_bytes())?;
+    pending.as_file().sync_data()?;
+    pending.persist(&durable).map_err(|e| e.error)?;
+    File::open(private)?.sync_all()?;
+    let saved = writer::change(
+        db,
+        Change::Finish {
+            attempt: member.key.attempt_id.as_str().into(),
+            raw,
+            only_running: true,
+        },
+    );
+    if matches!(&saved,Err(Error::Conflict(message)) if message.starts_with("result rejected by constraint:"))
+    {
+        // An explicitly invalid row is different from a lost writer reply.
+        // Leave the actual process outcome available for diagnosis.
+        fs::rename(&durable, private.join("rejected-result.json"))?;
+        File::open(private)?.sync_all()?;
+    }
+    saved.map(|_| ())
 }
 
 fn run_child(
@@ -846,15 +883,16 @@ fn cargo_result(
 }
 
 pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
+    writer::client();
     rustix::process::setsid().map_err(std::io::Error::from)?;
     let db = database(root)?;
     let (raw, job, profile): (String, String, bool) = db.query_row(
-        "SELECT grant,job,p.controller IS NOT NULL FROM jobs j LEFT JOIN trace_sessions p ON p.leader=j.attempt WHERE j.attempt=? AND phase='accepted'",
+        "SELECT original,job,p.controller IS NOT NULL FROM full_jobs j LEFT JOIN trace_sessions p ON p.leader=j.attempt WHERE j.attempt=? AND phase='accepted'",
         [attempt],
         |r| Ok((r.get(0)?, r.get(1)?,r.get(2)?)),
     )?;
     let grant: Start = serde_json::from_str(&raw)?;
-    let job: Job = serde_json::from_str(&job)?;
+    let job: Job = serde_json::from_str(&crate::storage::compact::text(&db, job)?)?;
     let grants = std::sync::Arc::new(super::session::grants(&db, attempt)?);
     let expected = super::session::environment(&db, attempt)?;
     let dir = area(root, &grant.key);
@@ -880,13 +918,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         }
     };
     let outcome = (|| -> Result<()> {
-        let n = db.execute(
-            "UPDATE jobs SET phase='running' WHERE (attempt=?1 OR leader=?1) AND phase='accepted'",
-            [attempt],
-        )?;
-        if n != grants.len() {
-            return Err(Error::Conflict("grant is no longer available".into()));
-        }
+        writer::change(&db, Change::Running(attempt.to_owned(), grants.len()))?;
         let gate = expected
             .as_ref()
             .filter(|env| crate::learning::needs_boundaries(&grants, env.maxfail()))
@@ -1014,19 +1046,13 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
                     }
                     .into(),
                 };
-                let tx = db.unchecked_transaction()?;
-                tx.execute(
-                    "INSERT INTO session_omissions VALUES(?,?)",
-                    params![
-                        member.key.attempt_id.as_str(),
-                        serde_json::to_string(&proof)?
-                    ],
+                writer::change(
+                    &db,
+                    Change::Omit(
+                        member.key.attempt_id.as_str().into(),
+                        serde_json::to_string(&proof)?,
+                    ),
                 )?;
-                tx.execute(
-                    "UPDATE jobs SET phase='finished' WHERE attempt=?",
-                    [member.key.attempt_id.as_str()],
-                )?;
-                tx.commit()?;
                 continue;
             }
             let end = match aborted.as_deref() {
@@ -1103,6 +1129,7 @@ fn receive_source(
 }
 
 pub fn serve(root: &Path) -> Result<()> {
+    writer::client();
     let mut input = BufReader::new(std::io::stdin().lock());
     let mut out = std::io::stdout().lock();
     let mut _source_pin = None;
@@ -1282,6 +1309,117 @@ pub fn serve(root: &Path) -> Result<()> {
             failure(&mut out, &e)?;
         }
     }
+}
+
+pub(super) fn admit(
+    root: &Path,
+    db: &mut Connection,
+    request: Admission,
+) -> Result<Option<AgentReply>> {
+    let Admission {
+        grants,
+        job,
+        slots,
+        reserve,
+        environment,
+        policy,
+    } = request;
+    let policy = policy.as_ref();
+    let environment = environment.as_ref();
+    let job = &job;
+    let grants = &grants;
+    let grant = grants
+        .first()
+        .ok_or_else(|| Error::Invalid("empty grant".into()))?;
+
+    let prefix = IdentityPrefix::new(
+        &grant.identity.source,
+        &grant.identity.manifest,
+        &grant.identity.adapter,
+    )?;
+    for item in grants {
+        if item.key.test_id != prefix.id(&item.identity.logical_path, &item.identity.parameters)?
+            || item.identity.adapter != grant.identity.adapter
+            || item.selector.is_none()
+            || item.occupancy_id != grant.occupancy_id
+            || item.identity.source != grant.identity.source
+            || (!item.identity.manifest.is_empty()
+                && item.identity.manifest != grant.identity.manifest)
+            || item.snapshot_id != grant.snapshot_id
+            || item.worker_id != grant.worker_id
+            || item.key.batch_id != grant.key.batch_id
+        {
+            return Err(Error::Conflict("invalid session member".into()));
+        }
+    }
+    let key = &grant.key;
+    let manifest = crate::storage::compact::Manifest::new(grant)?;
+    let raw = crate::storage::compact::prepare(grant, 0)?.1;
+    let job_json = serde_json::to_string(job)?;
+    crate::service::create_state(&root.join("slot-locks"))?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    super::discovery::reap(&tx)?;
+    for item in grants {
+        super::recovery::ensure_allowed(&tx, item)?;
+    }
+    let previous: Option<(String, String)> = tx
+        .query_row(
+            "SELECT grant,job FROM jobs WHERE attempt=?",
+            [key.attempt_id.as_str()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((old, old_job)) = previous {
+        let same_job = if old_job.starts_with('@') {
+            super::session::job_receipt(&job_json, environment)? == old_job
+        } else {
+            crate::storage::compact::text(&tx, old_job)? == job_json
+                && super::session::environment(&tx, grant.key.attempt_id.as_str())?.as_ref()
+                    == environment
+        };
+        if old != raw
+            || !same_job
+            || super::session::grants(&tx, grant.key.attempt_id.as_str())?
+                .iter()
+                .enumerate()
+                .map(|(n, g)| {
+                    if n == 0 {
+                        g.clone()
+                    } else {
+                        crate::storage::compact::projection(g)
+                    }
+                })
+                .ne(grants.iter().cloned())
+        {
+            return Err(Error::Conflict("different content for runner start".into()));
+        }
+        return inspect(&tx, key).map(Some);
+    }
+    let draining: bool =
+        tx.query_row("SELECT draining FROM settings WHERE id=1", [], |r| r.get(0))?;
+    let occupied: u32 = tx.query_row(super::discovery::OCCUPIED, [], |r| r.get(0))?;
+    if draining || occupied >= slots {
+        return Err(Error::Conflict("runner_capacity_or_draining".into()));
+    }
+    if sandbox::free_bytes(root)? < reserve {
+        return Err(Error::Conflict("disk_reserve".into()));
+    }
+    let manifest = manifest.store(&tx)?;
+    let job_json = crate::storage::compact::put_text(&tx, &job_json)?;
+    for (number, item) in grants.iter().enumerate() {
+        tx.execute("INSERT INTO jobs(attempt,occupancy,slot,grant,job,phase,leader,ordinal) VALUES(?,?,?,?,?,'accepted',?,?)",
+        params![item.key.attempt_id.as_str(),item.occupancy_id.as_str(),item.worker_id.as_str(),crate::storage::compact::store(&tx,item,manifest)?,job_json,(number>0).then_some(key.attempt_id.as_str()),number as i64])?;
+    }
+    if let Some(policy) = policy {
+        super::profiling::apply(&tx, policy)?;
+        tx.execute("INSERT INTO trace_sessions(leader,controller,domain) SELECT ?,controller,domain FROM trace_policy WHERE controller=?",
+                   params![key.attempt_id.as_str(),policy.controller])?;
+    }
+    if let Some(environment) = environment {
+        super::session::put_expected(&tx, key.attempt_id.as_str(), environment)?;
+    }
+    tx.commit()?;
+    Ok(None)
 }
 
 #[cfg(test)]

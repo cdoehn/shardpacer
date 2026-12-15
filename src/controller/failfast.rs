@@ -215,7 +215,7 @@ impl Store {
         let session_ended = matches!(event.notice, Notice::SessionExit { .. });
         let mut origin_executing = true;
         if matches!(event.notice, Notice::Start { .. }) {
-            let origin:Option<String>=self.read()?.prepare_cached("SELECT a.start FROM end_copy_orders c JOIN attempts a ON a.attempt_id=c.origin WHERE c.attempt=?1 AND
+            let origin:Option<String>=self.read()?.prepare_cached("SELECT a.original FROM end_copy_orders c JOIN full_attempts a ON a.attempt_id=c.origin WHERE c.attempt=?1 AND
                 NOT EXISTS(SELECT 1 FROM boundary_decisions WHERE leader=?1 AND number=?2)")?
                 .query_row(params![event.key.attempt_id.as_str(),event.number],|r|r.get(0)).optional()?;
             if let Some(raw) = origin {
@@ -243,7 +243,7 @@ impl Store {
             }
             let expected:u64=tx.query_row("SELECT coalesce(max(number),0)+1 FROM boundary_decisions WHERE leader=?",[leader.as_str()],|r|r.get(0))?;
             if event.number!=expected{return Err(Error::Conflict("missing preceding pytest boundary".into()));}
-            let binding:String=tx.prepare_cached("SELECT a.start FROM runner_parts p JOIN attempts a ON a.attempt_id=p.attempt WHERE p.leader=? AND p.attempt=?")?.query_row(params![leader.as_str(),event.key.attempt_id.as_str()],|r|r.get(0))?;
+            let binding:String=tx.prepare_cached("SELECT a.original FROM runner_parts p JOIN full_attempts a ON a.attempt_id=p.attempt WHERE p.leader=? AND p.attempt=?")?.query_row(params![leader.as_str(),event.key.attempt_id.as_str()],|r|r.get(0))?;
             let start:Start=serde_json::from_str(&binding)?;
             if start.key!=event.key || start.selector.as_deref()!=Some(event.notice.selector()){
                 return Err(Error::Conflict("boundary belongs to a different attempt".into()));

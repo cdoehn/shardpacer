@@ -28,11 +28,11 @@ struct Origin {
 }
 
 fn origin(db: &Connection, batch: &str) -> Result<Option<Origin>> {
-    let candidate = db.prepare_cached("SELECT a.start, i.value, pb.program, c.environment, c.profile, a.ready
+    let candidate = db.prepare_cached("SELECT a.original, i.value, pb.program, c.environment, c.profile, a.ready
         FROM batch_work w JOIN batches b USING(batch_id) JOIN prepared_batches pb USING(batch_id)
         JOIN end_copy_members m USING(batch_id) JOIN reservations r USING(batch_id,selector)
         JOIN runner_parts p ON p.attempt=r.attempt_id JOIN runner_bookings k ON k.attempt=p.leader AND k.active
-        JOIN execution_starts e ON e.attempt=p.leader JOIN attempts a ON a.attempt_id=p.attempt
+        JOIN execution_starts e ON e.attempt=p.leader JOIN full_attempts a ON a.attempt_id=p.attempt
         JOIN learning_context c ON c.attempt=p.attempt JOIN prepared_units u USING(batch_id,unit_no)
         JOIN json_each(u.items) i ON json_extract(i.value,'$.nodeid')=m.selector
         WHERE w.batch_id=? AND w.remaining=1 AND b.open AND a.grant_sent IS NOT NULL
@@ -100,7 +100,7 @@ impl Origin {
 
 impl Engine {
     pub(super) fn confirm_copy_origin(&self, batch: &BatchId, unit: i64) -> Result<()> {
-        let raw: String=self.store.read()?.query_row("SELECT a.start FROM end_copy_orders c JOIN attempts a ON a.attempt_id=c.origin WHERE c.batch_id=? AND c.unit_no=?",params![batch.as_str(),unit],|r|r.get(0))?;
+        let raw: String=self.store.read()?.query_row("SELECT a.original FROM end_copy_orders c JOIN full_attempts a ON a.attempt_id=c.origin WHERE c.batch_id=? AND c.unit_no=?",params![batch.as_str(),unit],|r|r.get(0))?;
         let original: Start = serde_json::from_str(&raw)?;
         if self
             .runners

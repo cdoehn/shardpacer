@@ -8,6 +8,8 @@ use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub(super) enum Clean {
+    /// Reclaim unused SQLite pages on idle hosts. Keep all test results and timings.
+    Database(Database),
     /// Forget timing samples and learning requests, then rebuild affected predictions.
     Timings(Selection),
     /// Remove confirmed test details and unshared artifacts, retaining receipts and timing samples.
@@ -27,6 +29,17 @@ struct Apply {
     /// Reuse this request ID when retrying the same operation.
     #[arg(long, requires = "apply")]
     request_id: Option<String>,
+}
+#[derive(Args)]
+pub(super) struct Database {
+    /// Compact the controller and every registered runner.
+    #[arg(long, conflicts_with = "runner")]
+    all: bool,
+    /// Compact only this runner's database.
+    #[arg(long)]
+    runner: Option<String>,
+    #[command(flatten)]
+    action: Apply,
 }
 #[derive(Args)]
 pub(super) struct Cache {
@@ -77,6 +90,20 @@ fn utc_bound(s: &str) -> Result<(i64, u32)> {
 impl Clean {
     pub fn request(self) -> Result<Request> {
         let (kind, selection) = match self {
+            Self::Database(d) => (
+                Kind::Database,
+                Selection {
+                    filter: Cache {
+                        all: d.all,
+                        runner: d.runner,
+                        repo: None,
+                        before: None,
+                        action: d.action,
+                    },
+                    batch: None,
+                    test_id: None,
+                },
+            ),
             Self::Timings(s) => (Kind::Timings, s),
             Self::Tests(s) => (Kind::Tests, s),
             Self::Cache(filter) => (

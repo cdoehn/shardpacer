@@ -16,6 +16,7 @@ pub fn upgrade(db: &mut Connection) -> Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS jobs(attempt TEXT PRIMARY KEY, occupancy TEXT NOT NULL,slot TEXT NOT NULL,grant TEXT NOT NULL,job TEXT NOT NULL,phase TEXT NOT NULL,result TEXT,ack TEXT,leader TEXT,ordinal INTEGER NOT NULL DEFAULT 0);
     CREATE UNIQUE INDEX IF NOT EXISTS active_slot ON jobs(slot) WHERE phase!='released' AND leader IS NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS session_occupancy ON jobs(occupancy) WHERE leader IS NULL;
+    CREATE INDEX IF NOT EXISTS occupancy_members ON jobs(occupancy,ack);
     CREATE INDEX IF NOT EXISTS members_of_session ON jobs(leader,ordinal);
     CREATE TABLE IF NOT EXISTS session_omissions(attempt TEXT PRIMARY KEY,payload TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS claimed_blocks(token TEXT PRIMARY KEY, binding TEXT NOT NULL, selectors TEXT NOT NULL, bytes INTEGER NOT NULL, occupancy TEXT);
@@ -23,12 +24,28 @@ pub fn upgrade(db: &mut Connection) -> Result<()> {
     if legacy {
         tx.execute_batch("INSERT INTO jobs(attempt,occupancy,slot,grant,job,phase,result,ack) SELECT attempt,occupancy,slot,grant,job,phase,result,ack FROM single_jobs; DROP TABLE single_jobs;")?;
     }
+    crate::storage::compact::install(&tx, true)?;
+    // Retire old confirmed rows once, keeping the binding and active obligations.
+    let mut receipts = tx.prepare(
+        "SELECT occupancy FROM jobs WHERE phase='released' AND leader IS NULL AND ack IS NOT NULL",
+    )?;
+    let old = receipts
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(receipts);
+    for id in old {
+        release_job(&tx, &id)?;
+    }
+    tx.execute_batch("UPDATE jobs SET result=CASE WHEN json_array_length(result,'$.optional_artifacts')>0 THEN result ELSE NULL END WHERE phase='released' AND ack IS NOT NULL;
+    DELETE FROM session_env WHERE leader IN (SELECT attempt FROM jobs WHERE phase='released' AND ack IS NOT NULL);
+    DELETE FROM claimed_blocks WHERE occupancy IN (SELECT occupancy FROM jobs WHERE phase='released' AND ack IS NOT NULL);
+    ")?;
     tx.commit()?;
     Ok(())
 }
 pub fn grants(db: &Connection, leader: &str) -> Result<Vec<Start>> {
-    let mut stmt =
-        db.prepare("SELECT grant FROM jobs WHERE attempt=?1 OR leader=?1 ORDER BY ordinal")?;
+    let mut stmt = db
+        .prepare("SELECT original FROM full_jobs WHERE attempt=?1 OR leader=?1 ORDER BY ordinal")?;
     let rows = stmt.query_map([leader], |r| r.get::<_, String>(0))?;
     rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
 }
@@ -56,6 +73,23 @@ pub(super) fn write_results(
             attempt_id: attempt.clone().try_into()?,
         };
         let observed = super::recovery::observe(root, db, &key, true)?;
+        let observed = if matches!(&observed,super::AgentReply::Attempt{state,result:None} if state=="released")
+        {
+            let (binding_sha256, occupancy): (String, String) = db.query_row(
+                "SELECT ack,occupancy FROM jobs WHERE attempt=? AND phase='released'",
+                [attempt],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            super::AgentReply::MemberReceipt {
+                ack: crate::domain::Ack {
+                    key,
+                    binding_sha256,
+                },
+                occupancy: occupancy.try_into()?,
+            }
+        } else {
+            observed
+        };
         crate::protocol::write(out, &observed)?;
     }
     crate::protocol::write(out, &super::AgentReply::UnitResultsEnd { count: ids.len() })
@@ -99,7 +133,12 @@ pub fn environment(db: &Connection, leader: &str) -> Result<Option<crate::adapte
             |r| r.get(0),
         )
         .optional()?;
-    Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
+    raw.map(|s| {
+        Ok(serde_json::from_str(&crate::storage::compact::text(
+            db, s,
+        )?)?)
+    })
+    .transpose()
 }
 pub fn resolve_python(root: &Path, env: &Path) -> Result<PathBuf> {
     let path = if env.is_absolute() {
@@ -155,7 +194,10 @@ pub fn put_expected(
 ) -> Result<()> {
     db.execute(
         "INSERT INTO session_env VALUES (?,?)",
-        params![leader, serde_json::to_string(env)?],
+        params![
+            leader,
+            crate::storage::compact::put_text(db, &serde_json::to_string(env)?)?
+        ],
     )?;
     Ok(())
 }
@@ -168,7 +210,12 @@ pub fn omission(db: &Connection, key: &AttemptKey) -> Result<Option<crate::failf
             |r| r.get(0),
         )
         .optional()?;
-    Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
+    raw.map(|s| {
+        Ok(serde_json::from_str(&crate::storage::compact::text(
+            db, s,
+        )?)?)
+    })
+    .transpose()
 }
 
 /// Only complete journal records for this exact member count. A finished body
@@ -277,4 +324,31 @@ pub(super) fn observe_start(
         let live:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE (attempt=?1 OR leader=?1) AND phase IN ('accepted','running') AND result IS NULL)",[leader.attempt_id.as_str()],|r|r.get(0))?;
         Ok((!live).then_some(false))
     })
+}
+
+pub(super) fn job_receipt(job: &str, env: Option<&crate::adapter::Environment>) -> Result<String> {
+    Ok(format!(
+        "@{}",
+        crate::domain::digest(&serde_json::to_vec(&(job, env))?)
+    ))
+}
+pub(super) fn release_job(db: &Connection, occupancy: &str) -> Result<()> {
+    let leader: Option<(String, String)> = db
+        .query_row(
+            "SELECT attempt,job FROM jobs WHERE occupancy=? AND leader IS NULL",
+            [occupancy],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((id, raw)) = leader
+        && !raw.starts_with('@')
+    {
+        let job = crate::storage::compact::text(db, raw)?;
+        let receipt = job_receipt(&job, environment(db, &id)?.as_ref())?;
+        db.execute(
+            "UPDATE jobs SET job=CASE WHEN leader IS NULL THEN ?1 ELSE '{}' END WHERE occupancy=?2",
+            params![receipt, occupancy],
+        )?;
+    }
+    Ok(())
 }

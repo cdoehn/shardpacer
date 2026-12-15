@@ -64,7 +64,7 @@ fn complete(f: &Fixture, repo: &Path, env: &str, extra: &[&str]) -> String {
 }
 fn rows(f: &Fixture, id: &str) -> Vec<(String, String, Value, Value)> {
     let db = database(f);
-    let mut query=db.prepare("SELECT a.test_id,a.start,r.delivery FROM attempts a JOIN results r USING(attempt_id) WHERE a.batch_id=? ORDER BY json_extract(a.start,'$.selector')").unwrap();
+    let mut query=db.prepare("SELECT a.test_id,a.original,r.delivery FROM full_attempts a JOIN results r USING(attempt_id) WHERE a.batch_id=? ORDER BY json_extract(a.start,'$.selector')").unwrap();
     query
         .query_map([id], |row| {
             Ok((
@@ -936,5 +936,39 @@ def test_item(i, sequence):
         }
         previous = Some(occupancy);
         fs::write(&log, b"").unwrap();
+    }
+}
+
+#[test]
+fn lone_surrogates_keep_a_lossless_distinct_identity_across_batches() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    registered_python(&f, "ref", "9.2.0");
+    fs::write(repo.join("test_values.py"), r#"import pytest
+@pytest.mark.parametrize("v", [pytest.param("\ud800",id="first"),pytest.param("\ufffd",id="second"),pytest.param(b"\xed\xa0\x80",id="third")])
+def test_values(v):
+    assert isinstance(v, (str, bytes))
+"#).unwrap();
+    let batch = || rows(&f, &complete(&f, &repo, "ref", &["--single-session"]));
+    let first = batch();
+    let second = batch();
+    assert_eq!(first.len(), 3);
+    assert_eq!(first[0].2["v"]["kind"], "str_surrogatepass");
+    assert_eq!(first[0].2["v"]["value"], "eda080");
+    assert_eq!(first[1].2["v"]["kind"], "str");
+    assert_eq!(first[2].2["v"]["kind"], "bytes");
+    assert_eq!(
+        first
+            .iter()
+            .map(|r| &r.1)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        3
+    );
+    for (a, b) in first.iter().zip(second) {
+        assert_eq!(a.1, b.1);
+        assert_eq!(a.2, b.2);
     }
 }

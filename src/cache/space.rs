@@ -1,5 +1,6 @@
 //! References across SSH requests and disk-pressure reclamation on a single runner.
 use crate::domain::{SnapshotId, is_digest};
+use crate::runner::writer::{self, Change};
 use crate::runner::{agent, sandbox, source_cache};
 use crate::{Error, Result};
 use rusqlite::Connection;
@@ -35,6 +36,9 @@ fn release_in(db: &Connection, tokens: &[String]) -> Result<()> {
 
 pub(crate) fn release(db: &mut Connection, tokens: &[String]) -> Result<()> {
     if !tokens.is_empty() {
+        if writer::remote(db) {
+            return writer::call(db, Change::Release(tokens.to_vec()));
+        }
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         release_in(&tx, tokens)?;
         tx.commit()?;
@@ -47,6 +51,9 @@ pub(crate) fn reserve(
     id: &SnapshotId,
     offer: &crate::runner::SourceReservation,
 ) -> Result<()> {
+    if writer::remote(db) {
+        return writer::call(db, Change::Reserve(id.clone(), offer.clone()));
+    }
     if offer.token.len() != 32
         || !offer.token.bytes().all(|b| b.is_ascii_hexdigit())
         || offer.release.contains(&offer.token)
@@ -231,7 +238,7 @@ fn unlink_unshared(path: &Path) -> Result<bool> {
 }
 
 fn record_eviction(db: &Connection) -> Result<()> {
-    db.execute("INSERT INTO source_cache_counts(id,evictions) VALUES(1,1) ON CONFLICT(id) DO UPDATE SET evictions=evictions+1",[])?;
+    writer::change(db, Change::Evict)?;
     Ok(())
 }
 pub(crate) fn reclaim(root: &Path, db: &Connection, needed: u64) -> Result<u64> {

@@ -95,9 +95,13 @@ pub(super) fn open(
         Some(object) => object,
         None => {
             let object = agent::file_artifact(&path)?;
-            let inserted = db.execute(
-                "INSERT INTO optional_offers VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
-                params![key.attempt_id.as_str(), name, object.sha256, object.length],
+            let inserted = super::writer::change(
+                db,
+                super::writer::Change::Offer(
+                    key.attempt_id.as_str().into(),
+                    name.to_owned(),
+                    object.clone(),
+                ),
             )?;
             if inserted == 1 {
                 object

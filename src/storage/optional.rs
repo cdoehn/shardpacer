@@ -88,7 +88,7 @@ impl Store {
         let tx = db.transaction()?;
         let start = tx
             .query_row(
-                "SELECT start FROM attempts WHERE attempt_id=?",
+                "SELECT original FROM full_attempts WHERE attempt_id=?",
                 [id.as_str()],
                 |r| r.get::<_, String>(0),
             )

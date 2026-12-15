@@ -506,16 +506,7 @@ pub(crate) fn receive_wire(
     } else {
         materialize(root, id, &dst, metadata_length, length, wire, out)?
     };
-    let tx = db.unchecked_transaction()?;
-    tx.execute("INSERT INTO source_cache_bytes(id,transferred,reused) VALUES(1,?,?)
-        ON CONFLICT(id) DO UPDATE SET transferred=transferred+excluded.transferred,reused=reused+excluded.reused",
-        rusqlite::params![bytes.transferred,bytes.reused])?;
-    tx.execute(
-        "INSERT INTO source_cache_counts(id,hits,misses) VALUES(1,?,?)
-        ON CONFLICT(id) DO UPDATE SET hits=hits+excluded.hits,misses=misses+excluded.misses",
-        rusqlite::params![bytes.hits, bytes.misses],
-    )?;
-    tx.commit()?;
+    crate::runner::writer::change(&db, crate::runner::writer::Change::Source(bytes))?;
     protocol::write(
         out,
         &AgentReply::Source {

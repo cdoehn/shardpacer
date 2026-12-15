@@ -1,3 +1,6 @@
+pub(crate) mod compact;
+pub mod health;
+pub(crate) mod maintenance;
 use crate::artifacts::Objects;
 use crate::clock::{Clock, Stamp};
 use crate::domain::*;
@@ -22,7 +25,8 @@ pub struct Store {
     pub(crate) batch_changes: std::sync::Arc<(std::sync::Mutex<(u64, bool)>, std::sync::Condvar)>,
     pub(crate) status_changed: std::sync::Arc<std::sync::OnceLock<mpsc::SyncSender<()>>>,
     db: PathBuf,
-    writer: mpsc::Sender<Job>,
+    writer: mpsc::SyncSender<Job>,
+    metrics: std::sync::Arc<health::Metrics>,
     objects: Objects,
     pub(crate) clock: Clock,
     pub(crate) profile: std::sync::Arc<crate::profile::Recording>,
@@ -90,13 +94,16 @@ impl Store {
     pub fn open(root: &Path) -> Result<Self> {
         let db = root.join("shardpacer.sqlite3");
         let mut conn = Connection::open(&db)?;
-        conn.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
-        )?;
+        health::configure(&mut conn)?;
+        conn.execute_batch("PRAGMA foreign_keys=ON;")?;
         // The previous controller can still be finishing a SQLite commit when the
         // new process takes the service lock. Acquire the writer before reading schema.
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute_batch(SCHEMA)?;
+        compact::install(&tx, false)?;
+        if !tx.table_exists(None, "timing_values")? {
+            tx.execute_batch(include_str!("timing_values.sql"))?;
+        }
         let has_observation_time: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('results') WHERE name='observed_at_ms')",
             [],
@@ -137,15 +144,19 @@ impl Store {
         let last_sequence = crate::batch::upgrade(&tx)?;
         tx.commit()?;
         let objects = Objects::open(root)?;
-        let (writer, jobs) = mpsc::channel::<Job>();
+        let (writer, jobs) = mpsc::sync_channel::<Job>(4096);
+        let metrics = std::sync::Arc::new(health::Metrics::default());
+        let observer = metrics.clone();
         let status_changed: std::sync::Arc<std::sync::OnceLock<mpsc::SyncSender<()>>> =
             Default::default();
         let changes = status_changed.clone();
         thread::Builder::new()
             .name("sqlite-writer".into())
             .spawn(move || {
+                health::activate(&observer);
                 let mut deferred = None;
                 while let Some(job) = deferred.take().or_else(|| jobs.recv().ok()) {
+                    let now = observer.start();
                     let before = conn.total_changes();
                     match job {
                         Job::Write(write) => write(&mut conn),
@@ -153,6 +164,7 @@ impl Store {
                             deferred = delivery::drain(&mut conn, *first, &jobs);
                         }
                     }
+                    observer.completed(now);
                     if conn.total_changes() != before
                         && let Some(sender) = changes.get()
                     {
@@ -166,6 +178,7 @@ impl Store {
             scheduler: Default::default(),
             db,
             writer,
+            metrics,
             objects,
             clock,
             profile,
@@ -178,6 +191,9 @@ impl Store {
         self.ingress
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             + 1
+    }
+    pub fn database_stats(&self) -> health::DatabaseStats {
+        self.metrics.snapshot(&self.db)
     }
     pub fn objects(&self) -> &Objects {
         &self.objects
@@ -192,6 +208,7 @@ impl Store {
         &self,
         op: impl FnOnce(&mut Connection) -> Result<()> + Send + 'static,
     ) {
+        self.metrics.enqueue();
         if self
             .writer
             .send(Job::Write(Box::new(move |db| {
@@ -209,6 +226,7 @@ impl Store {
         f: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let (reply, rx) = mpsc::sync_channel(1);
+        self.metrics.enqueue();
         self.writer
             .send(Job::Write(Box::new(move |db| {
                 let _ = reply.send(f(db));
@@ -255,6 +273,13 @@ impl Store {
                     "empty or duplicate required artifact name".into(),
                 ));
             }
+        }
+        let manifest = compact::Manifest::new(first)?;
+        if grants
+            .iter()
+            .any(|g| g.identity.manifest != first.identity.manifest)
+        {
+            return Err(Error::Conflict("session snapshot differs".into()));
         }
         let clock = self.clock.clone();
         let scheduler = self.scheduler.get().and_then(std::sync::Weak::upgrade);
@@ -303,9 +328,10 @@ impl Store {
                 let program:String = tx.query_row("SELECT program FROM prepared_batches WHERE batch_id=?", [first.key.batch_id.as_str()], |r|r.get(0))?;
                 Some(crate::learning::environment(&serde_json::from_str::<crate::flow::Program>(&program)?.fingerprint)?)
             } else {None};
+            let manifest=manifest.store(&tx)?;
             for start in &grants {
                 crate::batch::reserve(&tx,start,unit.is_some())?;
-                Self::record_attempt(&tx,start,&received,&ready)?;
+                Self::record_bound(&tx,start,&received,&ready,manifest)?;
                 if let Some(unit)=unit{
                     crate::learning::bind(&tx,start,unit,environment.as_deref().expect("prepared batch"))?;
                     tx.execute("INSERT INTO runner_parts(attempt,leader,batch_id,unit_no) VALUES(?,?,?,?)",params![start.key.attempt_id.as_str(),first.key.attempt_id.as_str(),first.key.batch_id.as_str(),unit])?;
@@ -314,23 +340,30 @@ impl Store {
             tx.commit()?;Ok(())
         })
     }
+    #[cfg(test)]
     fn record_attempt(
         tx: &Connection,
         start: &Start,
         received: &Stamp,
         ready: &Stamp,
     ) -> Result<()> {
-        let proof = json(&start.identity)?;
+        Self::record_bound(
+            tx,
+            start,
+            received,
+            ready,
+            compact::Manifest::new(start)?.store(tx)?,
+        )
+    }
+    fn record_bound(
+        tx: &Connection,
+        start: &Start,
+        received: &Stamp,
+        ready: &Stamp,
+        manifest: i64,
+    ) -> Result<()> {
         let id = start.key.test_id.as_str();
-        tx.prepare_cached("INSERT INTO test_proofs VALUES(?,?) ON CONFLICT DO NOTHING")?
-            .execute(params![id, proof])?;
-        let existing: String = tx
-            .prepare_cached("SELECT identity FROM test_proofs WHERE test_id=?")?
-            .query_row([id], |r| r.get(0))?;
-        if existing != proof {
-            return Err(Error::Conflict("test identity evidence".into()));
-        }
-        let raw = json(start)?;
+        let raw = compact::store(tx, start, manifest)?;
         let attempt = start.key.attempt_id.as_str();
         let insert = "INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready)
                           VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING";
@@ -373,11 +406,23 @@ impl Store {
         })
     }
     pub fn attempt(&self, id: &AttemptId) -> Result<AttemptRecord> {
+        self.attempt_view(id, true)
+    }
+    fn attempt_view(&self, id: &AttemptId, full: bool) -> Result<AttemptRecord> {
         let conn = self.read()?;
         let select =
-            "SELECT a.start, a.received, a.ready, a.grant_sent, r.delivery, r.binding, r.durable, p.delivery, EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=a.attempt_id)
-             FROM attempts a LEFT JOIN results r USING(attempt_id)
+            "SELECT a.original, a.received, a.ready, a.grant_sent, r.delivery, r.binding, r.durable, p.delivery, EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=a.attempt_id)
+             FROM full_attempts a LEFT JOIN results r USING(attempt_id)
              LEFT JOIN pending_deliveries p USING(attempt_id) WHERE a.attempt_id=?";
+        let sql;
+        let select = if full {
+            select
+        } else {
+            sql = select
+                .replace("a.original", "a.start")
+                .replace("full_attempts", "attempts");
+            &sql
+        };
         let row = conn
             .query_row(select, [id.as_str()], |row| {
                 Ok((
@@ -456,7 +501,7 @@ impl Store {
     }
 
     fn check_delivery(&self, finish: Finish) -> Result<CheckedDelivery> {
-        let record = self.attempt(&finish.key.attempt_id)?;
+        let record = self.attempt_view(&finish.key.attempt_id, false)?;
         let raw = json(&finish)?;
         let binding = digest(raw.as_bytes());
         if let Some(ack) = &record.ack

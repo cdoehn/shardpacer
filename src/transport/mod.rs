@@ -929,6 +929,8 @@ impl Runners {
                             ..
                         } if finish.key == grant.key => (),
                         AgentReply::Omitted(omitted) if omitted.key == grant.key => (),
+                        AgentReply::MemberReceipt { ack, occupancy }
+                            if ack.key == grant.key && *occupancy == grant.occupancy_id => {}
                         _ => {
                             return Err(Error::Conflict(
                                 "incomplete or out-of-order result stream".into(),
@@ -1300,7 +1302,7 @@ impl Runners {
             let reply = link.call(&reg, &self.key_path(id), &Operation::Drain, |r, _| Ok(r))?;
             let pending = {
                 let db = self.store.read()?;
-                let mut stmt=db.prepare("SELECT attempts.start FROM runner_bookings JOIN attempts ON attempt_id=attempt WHERE host=? AND active=1")?;
+                let mut stmt=db.prepare("SELECT full_attempts.original FROM runner_bookings JOIN full_attempts ON attempt_id=attempt WHERE host=? AND active=1")?;
                 stmt.query_map([id.as_str()], |r| r.get::<_, String>(0))?
                     .collect::<rusqlite::Result<Vec<_>>>()?
             };
@@ -1721,6 +1723,28 @@ impl Runners {
         let ack = match observed {
             AgentReply::Omitted(ref omission) if omission.key == grant.key => {
                 self.store.confirm_omission(omission.clone())?
+            }
+            AgentReply::MemberReceipt { ack, occupancy }
+                if ack.key == grant.key && occupancy == grant.occupancy_id =>
+            {
+                self.store
+                    .attempt(id)?
+                    .ack
+                    .filter(|a| *a == ack)
+                    .ok_or_else(|| Error::Conflict("receipt differs from durable binding".into()))?
+            }
+            // The runner may have removed the payload after our ACK while the
+            // reply was lost. Re-send the durable binding, never infer an ACK
+            // from a phase name or free another occupancy.
+            AgentReply::Attempt {
+                ref state,
+                result: None,
+            } if state == "released" => {
+                let record = self.store.attempt(id)?;
+                record
+                    .ack
+                    .filter(|a| a.key == grant.key)
+                    .ok_or_else(|| Error::Conflict("released without durable binding".into()))?
             }
             AgentReply::Attempt {
                 ref state,

@@ -25,6 +25,7 @@ mod runner {
     mod bytecode;
     mod cache;
     mod calibration;
+    mod database;
     mod prefetch;
     mod profiles;
 }

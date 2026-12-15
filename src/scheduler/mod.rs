@@ -406,7 +406,7 @@ impl Engine {
             {
                 continue;
             }
-            let mut query=db.prepare("SELECT a.start FROM runner_parts m JOIN attempts a ON a.attempt_id=m.attempt WHERE m.leader=? ORDER BY a.rowid")?;
+            let mut query=db.prepare("SELECT a.original FROM runner_parts m JOIN full_attempts a ON a.attempt_id=m.attempt WHERE m.leader=? ORDER BY a.rowid")?;
             let saved = query
                 .query_map([leader], |r| r.get::<_, String>(0))?
                 .map(|s| Ok(serde_json::from_str(&s?)?))

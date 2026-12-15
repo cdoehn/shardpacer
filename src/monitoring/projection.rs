@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Status {
+    #[serde(default)]
+    pub database: crate::storage::health::DatabaseStats,
     pub version: u64,
     pub instance: String,
     pub server_pid: u32,
@@ -237,6 +239,7 @@ impl Status {
             events,
             detail: None,
             transfers: store.transfers.status(),
+            database: store.database_stats(),
         })
     }
 }

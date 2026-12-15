@@ -275,7 +275,7 @@ fn write_failure_rolls_back_and_replay_still_works() {
     let (start, finish, bytes) = fixture(&socket);
     setup(&socket, &start, &finish, &bytes);
     let db = Connection::open(root.join("shardpacer.sqlite3")).unwrap();
-    db.execute_batch("CREATE TRIGGER reject_timing BEFORE INSERT ON timings BEGIN SELECT RAISE(ABORT,'write failure'); END;").unwrap();
+    db.execute_batch("CREATE TRIGGER reject_timing BEFORE INSERT ON timing_values BEGIN SELECT RAISE(ABORT,'write failure'); END;").unwrap();
     assert!(matches!(
         request(&socket, &Request::Result(finish.clone())).unwrap(),
         Reply::Error { .. }
@@ -302,7 +302,7 @@ pub(crate) fn observed(db: &Connection, attempt: &str) {
     }
     let counts = [
         "SELECT binding FROM results WHERE attempt_id=?",
-        "INSERT INTO timings VALUES(?,?)",
+        "INSERT INTO timing_values VALUES(?,?)",
         "INSERT INTO artifact_refs VALUES(?,?,?,?)",
         "UPDATE results SET durable=? WHERE attempt_id=?",
     ]

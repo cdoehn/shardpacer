@@ -42,6 +42,7 @@ INSERT OR IGNORE INTO clean_mark_version SELECT test,host,profile,environment,lo
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    Database,
     Timings,
     Tests,
     Cache,
@@ -74,6 +75,11 @@ impl Scope {
         if self.before_roundup_ns >= 1_000_000
             || (self.before_roundup_ns != 0 && self.before_ms.is_none())
             || self.all == filtered
+            || (self.kind == Kind::Database
+                && (self.batch.is_some()
+                    || self.test_id.is_some()
+                    || self.source.is_some()
+                    || self.before_ms.is_some()))
             || (self.kind == Kind::Reset && !self.all)
             || (self.kind == Kind::Cache && (self.batch.is_some() || self.test_id.is_some()))
         {

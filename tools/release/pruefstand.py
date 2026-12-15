@@ -70,6 +70,8 @@ def invoke(path, args, env):
 def environment(folder):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SHARDPACER_")}
     env.update(CARGO_TERM_COLOR="never", PYTHONDONTWRITEBYTECODE="1")
+    env["SHARDPACER_GROWTH_ATTEMPTS"] = "100000"
+    env["SHARDPACER_LOCK_TEST_SECONDS"] = "5,15,60"
     env["SHARDPACER_TEST_BINARY"] = str(folder / "kandidat" / pkg.BINARY)
     for profile, version in (("MIN", "9.0.0"), ("REF", "9.2.0")):
         name = "SHARDPACER_TEST_PYTEST_" + profile

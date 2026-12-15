@@ -307,6 +307,11 @@ pub enum AgentReply {
         key: AttemptKey,
         occupancy: OccupancyId,
     },
+    /// Durable ACK retained after releasing all payloads in a group.
+    MemberReceipt {
+        ack: Ack,
+        occupancy: OccupancyId,
+    },
     Confirmed {
         occupancy: OccupancyId,
     },
@@ -342,3 +347,5 @@ pub struct HostStatus {
     pub status: String,
     pub reason: Option<String>,
 }
+
+pub mod writer;

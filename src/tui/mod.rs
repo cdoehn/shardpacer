@@ -160,8 +160,9 @@ impl Screen {
         let focus = v.focus.batch_id.as_ref().map_or("—", |x| x.as_str());
         frame.render_widget(
             Paragraph::new(format!(
-                "ShardPacer   ·   Fokus {focus}   ·   Stand {}",
-                v.version
+                "ShardPacer   ·   Fokus {focus}   ·   Stand {}\n{}",
+                v.version,
+                details::database_line(&v.database)
             )),
             title,
         );

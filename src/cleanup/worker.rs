@@ -176,6 +176,10 @@ impl Worker {
                 });
             }
         }
+        let database = scope.kind == Kind::Database;
+        if database && scope.runner.is_some() {
+            locations.retain(|l| l.name != "controller");
+        }
         if !apply {
             return Ok(Report {
                 id: None,
@@ -191,7 +195,7 @@ impl Worker {
                             "unreachable"
                         }
                         .into(),
-                        matched: l.items.len(),
+                        matched: l.items.len() + usize::from(database),
                         removed: 0,
                         protected: l.protected,
                         detail: l.detail,
@@ -207,7 +211,7 @@ impl Worker {
             tx.execute("INSERT INTO clean_jobs(id,request,scope,cut) VALUES(?,?,?,?)",params![id,request,serde_json::to_string(&scope)?,cut])?;
             for l in locations{
                 tx.execute("INSERT INTO clean_sites(job,location,items,discovered,matched,state,protected,detail) VALUES(?,?,?,?,?,'pending',?,?)",
-                    params![id,l.name,serde_json::to_string(&l.items)?,l.discovered,l.items.len(),l.protected,l.detail])?;
+                    params![id,l.name,serde_json::to_string(&l.items)?,l.discovered,l.items.len()+usize::from(database),l.protected,l.detail])?;
             }
             tx.commit()?;Ok(id)
         })?;
@@ -235,7 +239,7 @@ impl Worker {
                 }
             }
             // An inquiry can wait for a new runner. Never queue a writer ahead of its registration.
-            let _gate = if matches!(scope.kind, Kind::Cache | Kind::Reset) {
+            let _gate = if matches!(scope.kind, Kind::Cache | Kind::Reset | Kind::Database) {
                 match self.gate.try_write() {
                     Ok(guard) => Some(guard),
                     Err(std::sync::TryLockError::WouldBlock) => {
@@ -251,6 +255,10 @@ impl Worker {
             let root = self.root.clone();
             let id = job.to_owned();
             let kind = scope.kind;
+            if kind == Kind::Database && scope.all {
+                self.store
+                    .write(move |db| crate::storage::maintenance::compact(db, false))?;
+            }
             let n=self.store.write(move |db| {
                 let tx = db.transaction()?;
                 if let Some(previous)=tx.query_row("SELECT removed,protected FROM clean_sites WHERE job=? AND location='controller' AND state='files_pending'",[&id],|r|Ok(Counts{removed:r.get(0)?,protected:r.get(1)?})).optional()? {
@@ -267,7 +275,9 @@ impl Worker {
                     params![n.removed,n.protected,id])?;
                 tx.commit()?;Ok(n)
             })?;
-            central::sweep_objects(&self.store)?;
+            if kind != Kind::Database {
+                central::sweep_objects(&self.store)?;
+            }
             let id = job.to_owned();
             self.store.write(move |db| {
                 let tx = db.transaction()?;

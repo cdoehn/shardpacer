@@ -49,6 +49,7 @@ pub(super) fn host_lines(h: &RunnerView) -> Vec<String> {
                 )
             },
         );
+        lines.push(database_line(&r.database));
         lines.push(format!("SSH-Vorpuffer {buffer}"));
         lines.push(format!(
             "Ohne Pflicht-ACK {} Ergebnisse · {} B · optionale Ablage {} B",
@@ -130,6 +131,27 @@ pub(super) fn plain_page(page: &DetailPage) {
     if page.more_attempts {
         println!("Weitere Versuche über batch attempts abrufbar");
     }
+}
+
+pub(super) fn database_line(db: &shardpacer::storage::health::DatabaseStats) -> String {
+    format!(
+        "DB {} B + WAL {} B · {} · {} wartend · Ø {} / max {} µs · {} Sperren / {} Wiederholungen · {} ms",
+        db.bytes,
+        db.wal_bytes,
+        if db.paused {
+            "pausiert"
+        } else if db.connected {
+            "aktiv"
+        } else {
+            "inaktiv"
+        },
+        db.queued,
+        db.average_us,
+        db.max_us,
+        db.contentions,
+        db.retries,
+        db.waiting_ms
+    )
 }
 
 #[cfg(test)]

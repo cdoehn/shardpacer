@@ -219,7 +219,19 @@ fn typed(o: &Bound<'_, PyAny>, depth: usize) -> PyResult<Value> {
         match name.as_str() {
             "NoneType" => return Ok(json!({"kind":"none","value":null})),
             "bool" => json!(o.extract::<bool>()?),
-            "int" | "str" => json!(text(o)?),
+            "int" => json!(text(o)?),
+            "str" => match text(o) {
+                Ok(s) => json!(s),
+                Err(e) if e.is_instance_of::<pyo3::exceptions::PyUnicodeEncodeError>(o.py()) => {
+                    // Python strings can contain unpaired UTF-16 surrogates.
+                    // Give their reversible byte encoding a separate type so
+                    // neither replacement characters nor bytes can alias it.
+                    let encoded = o.call_method1("encode", ("utf-8", "surrogatepass"))?;
+                    let hex = encoded.call_method0("hex")?.extract::<String>()?;
+                    return Ok(json!({"kind":"str_surrogatepass","value":hex}));
+                }
+                Err(e) => return Err(e),
+            },
             "float" => json!(o.call_method0("hex")?.extract::<String>()?),
             "bytes" => json!(o.call_method0("hex")?.extract::<String>()?),
             "tuple" | "list" => {

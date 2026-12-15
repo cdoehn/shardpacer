@@ -113,8 +113,8 @@ impl Engine {
     }
 
     fn observe_frontier(self: &Arc<Self>, db: &Connection, q: &mut Queue, id: &str) -> Result<()> {
-        let mut query=db.prepare_cached("SELECT a.start,p.unit_no,o.unit_no IS NULL FROM runner_parts p
-            JOIN runner_bookings b ON b.attempt=p.leader AND b.active JOIN attempts a ON a.attempt_id=p.leader
+        let mut query=db.prepare_cached("SELECT a.original,p.unit_no,o.unit_no IS NULL FROM runner_parts p
+            JOIN runner_bookings b ON b.attempt=p.leader AND b.active JOIN full_attempts a ON a.attempt_id=p.leader
             LEFT JOIN optional_sessions o USING(batch_id,unit_no) WHERE p.batch_id=? AND p.attempt=p.leader AND a.grant_sent IS NOT NULL
             AND NOT EXISTS(SELECT 1 FROM execution_starts e WHERE e.attempt=p.leader)")?;
         let rows = query.query_map([id], |r| {

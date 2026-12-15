@@ -30,6 +30,8 @@ pub struct BytecodeUsage {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Resources {
+    #[serde(default)]
+    pub database: crate::storage::health::DatabaseStats,
     pub free_disk_bytes: u64,
     pub available_ram_bytes: Option<u64>,
     pub code_cache: CacheUsage,
@@ -166,6 +168,7 @@ impl Inventory {
     }
     pub(super) fn observe(&mut self, root: &Path, db: &Connection) -> Result<Resources> {
         let mut v = Resources {
+            database: super::writer::stats(root),
             free_disk_bytes: sandbox::free_bytes(root)?,
             ..Default::default()
         };

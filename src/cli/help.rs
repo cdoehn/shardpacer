@@ -146,6 +146,9 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
         "shardpacer clean status" => {
             "Read the accepted order ID and each location's durable progress. An unreachable runner can resume later."
         }
+        "shardpacer clean database" => {
+            "Preview with --all or --runner NAME. --apply queues maintenance for idle databases. VACUUM needs temporary free space and blocks new writes. Results, timings and receipts remain intact. Track with clean status ID."
+        }
         "shardpacer clean reset" => {
             "The controller and registered runners must be idle. Preview examines managed state. With --all --apply the controller creates a fresh generation after the runners confirm completion."
         }

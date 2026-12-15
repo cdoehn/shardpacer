@@ -107,7 +107,10 @@ impl Manifest {
                 "claimed selection differs from current delivery".into(),
             ));
         }
-        let count=db.execute("UPDATE claimed_blocks SET occupancy=? WHERE token=? AND (occupancy IS NULL OR occupancy=?1)",rusqlite::params![self.occupancy_id.as_str(),token])?;
+        let count = super::writer::change(
+            db,
+            super::writer::Change::Bind(self.occupancy_id.as_str().into(), token.to_owned()),
+        )?;
         if count != 1 {
             return Err(Error::Conflict(
                 "prefetch already bound to another occupancy".into(),
