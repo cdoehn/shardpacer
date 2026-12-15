@@ -1,6 +1,7 @@
 mod bytecode;
 mod cache;
 mod calibration;
+mod cargo;
 mod collection;
 mod copies;
 mod delivery;
@@ -321,6 +322,7 @@ impl Fixture {
         let batch = service::submit_collected(
             &self.socket,
             batch::Submission {
+                adapter: Default::default(),
                 source: "repo".into(),
                 snapshot: "work".into(),
                 environment: "linux".into(),
@@ -360,6 +362,7 @@ impl Fixture {
         (
             grant,
             shardpacer::runner::Job {
+                adapter: Default::default(),
                 checkout: path,
                 python: PathBuf::from("/usr/bin/python3"),
             },

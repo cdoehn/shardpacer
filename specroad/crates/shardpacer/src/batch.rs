@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS grouped_members(batch_id TEXT NOT NULL,selector TEXT 
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Submission {
+    #[serde(default, skip_serializing_if = "crate::adapter::Kind::is_pytest")]
+    pub adapter: crate::adapter::Kind,
     pub source: String,
     pub snapshot: String,
     pub environment: String,
@@ -314,7 +316,7 @@ impl Store {
                 }
                 tx.execute(
                     "INSERT INTO batch_failfast(batch_id,maximum) VALUES(?,?)",
-                    params![id, program.fingerprint.maxfail],
+                    params![id, program.fingerprint.maxfail()],
                 )?;
                 tx.execute(
                     "INSERT INTO prepared_batches VALUES(?,?)",
@@ -438,7 +440,7 @@ pub(crate) fn upgrade_identities(db: &Connection, snapshots: &std::path::Path) -
         let prefix = crate::domain::IdentityPrefix::new(
             &source,
             &snapshot.identity_manifest(),
-            "pytest/v1",
+            program.fingerprint.adapter().id(),
         )?;
         for raw in units.query_map([&batch], |r| r.get::<_, String>(0))? {
             for item in serde_json::from_str::<Vec<crate::pytest::Item>>(&raw?)? {

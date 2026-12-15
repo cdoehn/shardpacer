@@ -26,7 +26,7 @@ pub(crate) struct Choice {
     learners: BTreeSet<TestId>,
 }
 
-pub(crate) fn environment(env: &crate::pytest::Environment) -> Result<String> {
+pub(crate) fn environment(env: &crate::adapter::Environment) -> Result<String> {
     Ok(digest(&serde_json::to_vec(env)?))
 }
 
@@ -170,7 +170,7 @@ impl Choice {
 pub(crate) fn block_means(
     db: &Connection,
     grants: &[Start],
-    env: &crate::pytest::Environment,
+    env: &crate::adapter::Environment,
 ) -> Result<std::collections::BTreeMap<String, u64>> {
     let Some(first) = grants.first() else {
         return Ok(Default::default());
@@ -312,6 +312,12 @@ pub(crate) fn finished(
 
 /// The test-level grant proves that a planned learning run actually started.
 pub(crate) fn needs_boundaries(grants: &[Start], maxfail: u64) -> bool {
+    if grants
+        .first()
+        .is_some_and(|g| g.identity.adapter == crate::adapter::Kind::Cargo.id())
+    {
+        return false;
+    }
     grants.len() > 1
         || maxfail > 0
         || grants

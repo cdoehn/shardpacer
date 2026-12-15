@@ -99,6 +99,7 @@ fn delivery_fixture(socket: &Path, pair: bool) -> (Start, Finish, Vec<u8>) {
     let mut start:Start=serde_json::from_value(json!({"batch_id":"b","test_id":identity.id().unwrap(),"attempt_id":"a","identity":identity,"snapshot_id":"s","environment":"env","host_id":"h","worker_id":"w","block_id":"q","occupancy_id":"o","purpose":"regular","required":["report"]})).unwrap();
     let node = start.identity.logical_path.clone();
     let h = crate::batch::Submission {
+        adapter: Default::default(),
         source: start.identity.source.clone(),
         snapshot: "main".into(),
         environment: start.environment.clone(),

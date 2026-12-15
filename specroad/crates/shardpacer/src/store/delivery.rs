@@ -107,7 +107,7 @@ impl CheckedDelivery {
             crate::failfast::record_pytest_exit(tx, &finish.key, &exit)?;
         }
         if finish.outcome == crate::domain::Outcome::InfrastructureError
-            && start.identity.adapter == "pytest/v1"
+            && matches!(start.identity.adapter.as_str(), "pytest/v1" | "cargo/v1")
         {
             crate::flow::retry::assess_infrastructure(tx, a)?;
         }

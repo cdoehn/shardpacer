@@ -1,0 +1,217 @@
+//! Cargo and each libtest harness run inside the same disposable runner namespace.
+//! Never trust an executable path reported by the build on the host side.
+mod harness;
+
+use crate::adapter::{Collected, Collection, CollectionError, Environment, Item};
+use crate::domain::{Outcome, SnapshotId, digest};
+use crate::runner::{Job, sandbox};
+use crate::{Error, Result};
+use serde::{Deserialize, Serialize};
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Build {
+    cargo: String,
+    rustc: String,
+    target: String,
+    profile: String,
+    lock_sha256: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+struct Target {
+    package: String,
+    kind: Vec<String>,
+    target: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Selector {
+    #[serde(flatten)]
+    target: Target,
+    test: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Report {
+    pub selector: String,
+    pub outcome: Outcome,
+    pub nanos: u64,
+    pub build: Build,
+}
+
+const RESULT: &str = "/run/shardpacer-cargo.json";
+const EVENTS: &str = "/run/shardpacer-events";
+const CARGO: &str = "/toolchain/bin/cargo";
+const RUSTC: &str = "/toolchain/bin/rustc";
+
+/// Only resolve the runner's installed toolchain here. No project commands, hooks or
+/// toolchain downloads are allowed outside the namespace.
+fn toolchain(env: &Path) -> Result<PathBuf> {
+    let invalid = || Error::Invalid(format!("unavailable Cargo toolchain {}", env.display()));
+    let name = env.to_str().ok_or_else(invalid)?;
+    let shim = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cargo/bin");
+    let path = if env.is_absolute() && env != shim.join("cargo") {
+        env.to_owned()
+    } else {
+        let rustup = shim.join("rustup");
+        if !rustup.is_file() && name == "cargo" {
+            PathBuf::from("/usr/bin/cargo")
+        } else {
+            let mut cmd = Command::new(rustup);
+            cmd.current_dir("/").arg("which");
+            if name != "cargo" && env != shim.join("cargo") {
+                if name.is_empty()
+                    || !name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+                {
+                    return Err(invalid());
+                }
+                cmd.args(["--toolchain", name]);
+            }
+            let out = cmd.arg("cargo").output()?;
+            if !out.status.success() {
+                return Err(invalid());
+            }
+            PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
+        }
+    };
+    let path = path.canonicalize()?;
+    let prefix = path.parent().and_then(Path::parent).ok_or_else(invalid)?;
+    if path != prefix.join("bin/cargo")
+        || !prefix.join("bin/rustc").is_file()
+        || !prefix.join("lib/rustlib").is_dir()
+    {
+        return Err(invalid());
+    }
+    Ok(prefix.to_owned())
+}
+
+pub(crate) fn mount(
+    cmd: &mut Command,
+    area: &Path,
+    job: &Job,
+    test: Option<(&Build, &str)>,
+) -> Result<()> {
+    let prefix = toolchain(&job.python)?;
+    for path in ["bin/cargo", "bin/rustc", "lib"] {
+        cmd.arg("--ro-bind")
+            .arg(prefix.join(path))
+            .arg(Path::new("/toolchain").join(path));
+    }
+    for (name, key) in [
+        ("PATH", "/toolchain/bin:/usr/bin:/bin"),
+        ("CARGO_HOME", "/cache/cargo"),
+        ("CARGO_TARGET_DIR", "/cache/target"),
+        ("RUSTC", RUSTC),
+    ] {
+        cmd.args(["--setenv", name, key]);
+    }
+    for (file, mount) in [("cargo.json", RESULT), ("pytest-events.jsonl", EVENTS)] {
+        let path = area.join(file);
+        File::create(&path)?;
+        cmd.arg("--bind").arg(path).arg(mount);
+    }
+    cmd.arg("--ro-bind").arg(std::env::current_exe()?).args([
+        "/shardpacer",
+        "--remount-ro",
+        "/",
+        "--",
+        "/shardpacer",
+        "runner-cargo",
+    ]);
+    if let Some((build, selector)) = test {
+        cmd.arg(serde_json::to_string(build)?).arg(selector);
+    }
+    Ok(())
+}
+
+pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -> Collected {
+    let run = || -> Result<Collection> {
+        sandbox::free_bytes(root)?;
+        let temp = tempfile::Builder::new()
+            .prefix("collect-")
+            .tempdir_in(root)?;
+        let area = temp.path().join("attempt");
+        sandbox::create(&area)?;
+        let mut cmd = sandbox::command(&area, &job.checkout)?;
+        mount(&mut cmd, &area, job, None)?;
+        let out = cmd.stdin(Stdio::null()).output()?;
+        if !out.status.success() {
+            return Err(Error::Invalid(format!(
+                "Cargo discovery {}: {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            )));
+        }
+        let (build, selectors): (Build, Vec<String>) =
+            serde_json::from_reader(File::open(area.join("cargo.json"))?)?;
+        Ok(Collection {
+            environment: Environment::Cargo(build),
+            items: selectors
+                .into_iter()
+                .map(|nodeid| Item {
+                    compatible_module: None,
+                    logical_path: nodeid.clone(),
+                    nodeid,
+                    parameters: Default::default(),
+                })
+                .collect(),
+        })
+    };
+    match run() {
+        Ok(c) => Collected::Ready(c),
+        Err(e) => Collected::Failed(CollectionError {
+            collection_id: id.into(),
+            snapshot_id: snapshot.clone(),
+            origin: "cargo".into(),
+            diagnostic: e.to_string(),
+        }),
+    }
+}
+
+/// Internal namespace entry point. The caller collects diagnostics separately.
+pub fn inside(build: Option<String>, selector: Option<String>) -> Result<()> {
+    if !Path::new(RESULT).is_file() || std::env::current_dir()? != Path::new("/work") {
+        return Err(Error::Invalid("missing Cargo runner namespace".into()));
+    }
+    let expected = build
+        .as_deref()
+        .map(serde_json::from_str::<Build>)
+        .transpose()?;
+    let (build, targets) = harness::compile(expected.as_ref())?;
+    if let Some(selector) = selector {
+        if expected.as_ref() != Some(&build) {
+            return Err(Error::Conflict("Cargo build fingerprint changed".into()));
+        }
+        let selected: Selector = serde_json::from_str(&selector)?;
+        let executable = targets
+            .get(&selected.target)
+            .ok_or_else(|| Error::Conflict("Cargo test target disappeared".into()))?;
+        let (outcome, nanos) = executable.run(&selected.test, &selector)?;
+        serde_json::to_writer(
+            File::create(RESULT)?,
+            &Report {
+                selector,
+                outcome,
+                nanos,
+                build,
+            },
+        )?;
+    } else {
+        let mut names = Vec::new();
+        for (target, exe) in targets {
+            for test in exe.tests()? {
+                names.push(serde_json::to_string(&Selector {
+                    target: target.clone(),
+                    test,
+                })?);
+            }
+        }
+        serde_json::to_writer(File::create(RESULT)?, &(build, names))?;
+    }
+    Ok(())
+}

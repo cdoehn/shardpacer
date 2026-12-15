@@ -183,7 +183,7 @@ impl Agenda {
         let prefix = crate::domain::IdentityPrefix::new(
             &source.snapshot.manifest.source,
             &source.identity,
-            "pytest/v1",
+            program.fingerprint.adapter().id(),
         )?;
         let env = learning::environment(&program.fingerprint)?;
         let mut query=db.prepare_cached("SELECT u.unit_no,u.items,t.unit_no IS NOT NULL FROM prepared_units u
@@ -615,7 +615,8 @@ mod tests {
                 executable: "python".into(),
                 profile_sha256: None,
                 maxfail: 0,
-            },
+            }
+            .into(),
         };
         let batch: BatchId = "a".to_owned().try_into().unwrap();
         let host: HostId = "h".to_owned().try_into().unwrap();

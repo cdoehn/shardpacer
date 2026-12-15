@@ -28,6 +28,8 @@ pub const DEFAULT_RESERVE: u64 = 10_000_000_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Job {
+    #[serde(default, skip_serializing_if = "crate::adapter::Kind::is_pytest")]
+    pub adapter: crate::adapter::Kind,
     pub checkout: PathBuf,
     pub python: PathBuf,
 }
@@ -154,14 +156,14 @@ pub enum Operation {
         job: Job,
         slots: u32,
         reserve: u64,
-        expected: crate::pytest::Environment,
+        expected: crate::adapter::Environment,
     },
     Unit {
         grants: Vec<Start>,
         job: Job,
         slots: u32,
         reserve: u64,
-        expected: crate::pytest::Environment,
+        expected: crate::adapter::Environment,
     },
     Abort {
         key: AttemptKey,

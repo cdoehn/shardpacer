@@ -412,7 +412,7 @@ pub(crate) fn expected(
         host: host.clone(),
         block: selector.0.clone(),
         snapshot: program.snapshot.clone(),
-        adapter: "pytest/v1".into(),
+        adapter: program.fingerprint.adapter().id().into(),
         repository: source.into(),
         environment: digest(&serde_json::to_vec(&program.fingerprint)?),
         focus_generation: generation,

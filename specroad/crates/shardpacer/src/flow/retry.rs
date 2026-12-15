@@ -22,14 +22,15 @@ pub(crate) fn assess_infrastructure(db: &Connection, attempt: &str) -> Result<bo
                 EXISTS(SELECT 1 FROM runner_parts m JOIN attempts g ON g.attempt_id=m.attempt
                        JOIN winners w ON w.batch_id=g.batch_id AND w.test_id=g.test_id
                        WHERE m.batch_id=p.batch_id AND m.unit_no=p.unit_no),
-                EXISTS(SELECT 1 FROM batch_failfast f WHERE f.batch_id=a.batch_id AND f.stopped)
+                EXISTS(SELECT 1 FROM batch_failfast f WHERE f.batch_id=a.batch_id AND f.stopped),
+                json_extract(a.start,'$.identity.adapter')='cargo/v1'
          FROM results s JOIN attempts a USING(attempt_id) JOIN batches b ON b.batch_id=a.batch_id AND b.open
          JOIN reservations r ON r.attempt_id=a.attempt_id
          LEFT JOIN runner_parts p ON p.attempt=a.attempt_id
          LEFT JOIN prepared_units u ON u.batch_id=p.batch_id AND u.unit_no=p.unit_no
          LEFT JOIN optional_sessions o ON o.batch_id=p.batch_id AND o.unit_no=p.unit_no
          WHERE s.attempt_id=?1 AND json_extract(s.delivery,'$.outcome')='infrastructure_error'
-           AND json_extract(a.start,'$.identity.adapter')='pytest/v1'
+           AND json_extract(a.start,'$.identity.adapter') IN ('pytest/v1','cargo/v1')
            AND NOT EXISTS(SELECT 1 FROM winners w WHERE w.batch_id=a.batch_id AND w.test_id=a.test_id)
            AND NOT EXISTS(SELECT 1 FROM batch_omissions m WHERE m.batch_id=a.batch_id AND m.selector=r.selector)
            AND NOT EXISTS(SELECT 1 FROM attempts other LEFT JOIN runner_parts part ON part.attempt=other.attempt_id
@@ -47,15 +48,19 @@ pub(crate) fn assess_infrastructure(db: &Connection, attempt: &str) -> Result<bo
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, bool>(4)?,
                 row.get::<_, bool>(5)?,
+                row.get::<_, bool>(6)?,
             ))
         })
         .optional()?;
-    let Some((batch, selector, policy, group, completed_member, failure_limit)) = candidate else {
+    let Some((batch, selector, policy, group, completed_member, failure_limit, cargo)) = candidate
+    else {
         return Ok(false);
     };
     let policy = retry_policy(policy.as_deref())?;
     let group: Option<Vec<Item>> = group.as_deref().map(serde_json::from_str).transpose()?;
-    let reason = if group.is_some_and(|members| {
+    let reason = if cargo {
+        "cargo_infrastructure_error"
+    } else if group.is_some_and(|members| {
         completed_member || members.iter().any(|m| !policy.allows(&m.nodeid))
     }) {
         GROUP_BLOCKED

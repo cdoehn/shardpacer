@@ -2,6 +2,7 @@ pub mod adapter;
 pub mod artifacts;
 pub mod batch;
 pub mod calibration;
+pub mod cargo;
 pub mod clean;
 pub mod clock;
 #[cfg(test)]

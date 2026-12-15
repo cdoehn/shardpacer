@@ -46,3 +46,142 @@ pub trait TestAdapter {
         self.execute(unit, report)
     }
 }
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+pub(crate) mod execution;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Pytest,
+    Cargo,
+}
+impl Kind {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Pytest => "pytest/v1",
+            Self::Cargo => "cargo/v1",
+        }
+    }
+    pub fn is_pytest(&self) -> bool {
+        *self == Self::Pytest
+    }
+}
+
+// Preserve existing Pytest fingerprints and their persisted learning keys byte for byte.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum Environment {
+    Pytest(crate::pytest::Environment),
+    Cargo(crate::cargo::Build),
+}
+impl From<crate::pytest::Environment> for Environment {
+    fn from(env: crate::pytest::Environment) -> Self {
+        Self::Pytest(env)
+    }
+}
+impl Environment {
+    pub fn adapter(&self) -> Kind {
+        match self {
+            Self::Pytest(_) => Kind::Pytest,
+            Self::Cargo(_) => Kind::Cargo,
+        }
+    }
+    pub fn maxfail(&self) -> u64 {
+        match self {
+            Self::Pytest(py) => py.maxfail,
+            Self::Cargo(_) => 0,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Item {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatible_module: Option<String>,
+    pub nodeid: String,
+    pub logical_path: String,
+    pub parameters: BTreeMap<String, crate::domain::Parameter>,
+}
+impl Item {
+    pub(crate) fn identity_parameters(
+        &self,
+        occurrence: &str,
+    ) -> std::borrow::Cow<'_, BTreeMap<String, crate::domain::Parameter>> {
+        if !self.parameters.values().any(|p| p.kind == "opaque") {
+            return std::borrow::Cow::Borrowed(&self.parameters);
+        }
+        let mut parameters = self.parameters.clone();
+        for p in parameters.values_mut() {
+            if p.kind == "opaque" {
+                p.value = serde_json::json!([occurrence, self.nodeid]);
+            }
+        }
+        std::borrow::Cow::Owned(parameters)
+    }
+    pub fn identity(
+        &self,
+        source: &str,
+        manifest: &BTreeMap<String, String>,
+        occurrence: &str,
+    ) -> TestIdentity {
+        self.identity_for(Kind::Pytest, source, manifest, occurrence)
+    }
+    pub fn identity_for(
+        &self,
+        adapter: Kind,
+        source: &str,
+        manifest: &BTreeMap<String, String>,
+        occurrence: &str,
+    ) -> TestIdentity {
+        let parameters = self.identity_parameters(occurrence).into_owned();
+        TestIdentity {
+            source: source.into(),
+            manifest: manifest.clone(),
+            adapter: adapter.id().into(),
+            logical_path: self.logical_path.clone(),
+            parameters,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Collection {
+    pub items: Vec<Item>,
+    pub environment: Environment,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CollectionError {
+    pub collection_id: String,
+    pub snapshot_id: crate::domain::SnapshotId,
+    pub origin: String,
+    pub diagnostic: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Collected {
+    Ready(Collection),
+    Failed(CollectionError),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn legacy_pytest_fingerprint_and_submission_keep_their_serialized_keys() {
+        let fingerprint = r#"{"python":[3,12,1],"pytest":"9.0.0","abi":"cp312","platform":"linux","executable":"python","maxfail":1}"#;
+        let env: Environment = serde_json::from_str(fingerprint).unwrap();
+        assert_eq!(env.adapter(), Kind::Pytest);
+        assert_eq!(env.maxfail(), 1);
+        assert_eq!(serde_json::to_string(&env).unwrap(), fingerprint);
+        let header = r#"{"source":"repo","snapshot":"WORKTREE","environment":"python","priority":0,"request_id":"r","groups":[],"single_session":false}"#;
+        let mut submission: crate::batch::Submission = serde_json::from_str(header).unwrap();
+        assert_eq!(submission.adapter, Kind::Pytest);
+        assert_eq!(serde_json::to_string(&submission).unwrap(), header);
+        submission.adapter = Kind::Cargo;
+        assert_eq!(
+            serde_json::to_value(submission).unwrap()["adapter"],
+            "cargo"
+        );
+    }
+}

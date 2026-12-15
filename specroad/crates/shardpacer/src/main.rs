@@ -76,6 +76,11 @@ enum Action {
     #[command(hide = true)]
     RunnerProbe,
     #[command(hide = true)]
+    RunnerCargo {
+        build: Option<String>,
+        selector: Option<String>,
+    },
+    #[command(hide = true)]
     RunnerExec {
         python: PathBuf,
         #[arg(required=true,num_args=1..)]
@@ -406,6 +411,10 @@ fn run(cli: Cli) -> Result<i32> {
         }
         Action::RunnerExec { python, selectors } => {
             shardpacer::runner::agent::exec_pytest(&python, &selectors)?;
+            return Ok(0);
+        }
+        Action::RunnerCargo { build, selector } => {
+            shardpacer::cargo::inside(build, selector)?;
             return Ok(0);
         }
         Action::RunnerProbe => {

@@ -147,6 +147,17 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
                 ));
             }
             let _slot = super::discovery::acquire(root, &mut db, &collection_id, slots, reserve)?;
+            if job.adapter == crate::adapter::Kind::Cargo {
+                return protocol::write(
+                    out,
+                    &AgentReply::Collected(Box::new(crate::cargo::collect(
+                        root,
+                        &job,
+                        &collection_id,
+                        &snapshot,
+                    ))),
+                );
+            }
             match super::session::resolve_python(root, &job.python) {
                 Ok(python) => job.python = python,
                 Err(e) => {
@@ -238,7 +249,9 @@ pub fn dispatch(root: &Path, operation: Operation, out: &mut impl Write) -> Resu
             reserve,
             expected,
         } => {
-            job.python = super::session::resolve_python(root, &job.python)?;
+            if job.adapter.is_pytest() {
+                job.python = super::session::resolve_python(root, &job.python)?;
+            }
             accept(
                 root,
                 &mut db,
@@ -387,11 +400,22 @@ fn accept(
     slots: u32,
     reserve: u64,
     options: (
-        Option<&crate::pytest::Environment>,
+        Option<&crate::adapter::Environment>,
         Option<&crate::profile::Policy>,
     ),
 ) -> Result<AgentReply> {
     let (environment, policy) = options;
+    if environment.is_some_and(|env| {
+        env.adapter() != job.adapter
+            || grants
+                .iter()
+                .any(|g| g.identity.adapter != job.adapter.id())
+    }) || (!job.adapter.is_pytest() && (environment.is_none() || grants.len() != 1))
+    {
+        return Err(Error::Conflict(
+            "adapter or unit differs from collection".into(),
+        ));
+    }
     let grant = grants
         .first()
         .ok_or_else(|| Error::Invalid("empty session".into()))?;
@@ -679,6 +703,36 @@ pub(super) fn save_member(
             _ => {}
         }
     }
+    seal(
+        db,
+        member,
+        &private,
+        MemberResult {
+            outcome,
+            reason,
+            runtime,
+            phases,
+            adapter_report,
+        },
+    )
+}
+
+struct MemberResult {
+    outcome: Outcome,
+    reason: Option<String>,
+    runtime: Runtime,
+    phases: Vec<crate::clock::Interval>,
+    adapter_report: Option<serde_json::Value>,
+}
+
+fn seal(db: &Connection, member: &Start, private: &Path, result: MemberResult) -> Result<()> {
+    let MemberResult {
+        outcome,
+        reason,
+        runtime,
+        phases,
+        adapter_report,
+    } = result;
     let mut files = std::collections::BTreeMap::new();
     for name in member
         .required
@@ -687,7 +741,7 @@ pub(super) fn save_member(
         .map(String::as_str)
         .chain(["stdout", "stderr"])
     {
-        let path = artifact_path(&private, name)?;
+        let path = artifact_path(private, name)?;
         if !path.exists() && matches!(name, "stdout" | "stderr") {
             File::create(&path)?;
         }
@@ -696,7 +750,7 @@ pub(super) fn save_member(
     let finish = Finish {
         key: member.key.clone(),
         outcome,
-        optional_artifacts: super::sidecar::discover(&private).unwrap_or_else(|error| {
+        optional_artifacts: super::sidecar::discover(private).unwrap_or_else(|error| {
             eprintln!("optional artifact discovery: {error}");
             Default::default()
         }),
@@ -715,6 +769,80 @@ pub(super) fn save_member(
                     ],
                 )?;
     Ok(())
+}
+
+fn run_child(
+    mut cmd: Command,
+    namespace_lease: File,
+    dir: &Path,
+    db: &Connection,
+    grant: &Start,
+    shared: bool,
+) -> Result<(std::process::ExitStatus, Option<String>, u64)> {
+    let listener = super::control::AbortListener::bind(dir)?;
+    let start = Instant::now();
+    rustix::io::fcntl_setfd(&namespace_lease, rustix::io::FdFlags::empty())
+        .map_err(std::io::Error::from)?;
+    let output = |name: &str| {
+        if shared {
+            dir.join(format!("session-{name}"))
+        } else {
+            dir.join(name)
+        }
+    };
+    let child = cmd
+        .stdin(Stdio::null())
+        .stdout(File::create(output("stdout"))?)
+        .stderr(File::create(output("stderr"))?)
+        .spawn()?;
+    drop(namespace_lease);
+    let status = listener.wait(child, super::control::reason(db, &grant.key)?.is_some())?;
+    let aborted = super::control::reason(db, &grant.key)?;
+    let nanos = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    Ok((status, aborted, nanos))
+}
+
+fn cargo_result(
+    dir: &Path,
+    grant: &Start,
+    build: &crate::cargo::Build,
+    child: (std::process::ExitStatus, Option<String>, u64),
+) -> Result<MemberResult> {
+    let (status, aborted, nanos) = child;
+    if aborted.is_some() || !status.success() {
+        let outcome = if aborted.is_some() {
+            Outcome::Aborted
+        } else {
+            Outcome::InfrastructureError
+        };
+        return Ok(MemberResult {
+            outcome,
+            reason: Some(aborted.unwrap_or_else(|| format!("Cargo execution {status}"))),
+            runtime: Runtime::Incomplete {
+                lower_bound_nanos: 0,
+            },
+            phases: Vec::new(),
+            adapter_report: None,
+        });
+    }
+    let report: crate::cargo::Report =
+        serde_json::from_reader(File::open(dir.join("cargo.json"))?)?;
+    if grant.selector.as_ref() != Some(&report.selector)
+        || &report.build != build
+        || !report.outcome.is_test_result()
+        || report.nanos > nanos
+    {
+        return Err(Error::Conflict("invalid Cargo harness result".into()));
+    }
+    Ok(MemberResult {
+        outcome: report.outcome,
+        reason: None,
+        runtime: Runtime::Measured {
+            nanos: report.nanos,
+        },
+        phases: Vec::new(),
+        adapter_report: Some(serde_json::to_value(report)?),
+    })
 }
 
 pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
@@ -761,7 +889,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         }
         let gate = expected
             .as_ref()
-            .filter(|env| crate::learning::needs_boundaries(&grants, env.maxfail))
+            .filter(|env| crate::learning::needs_boundaries(&grants, env.maxfail()))
             .map(|_| super::boundary::Gate::open(root, &dir, grants.clone()))
             .transpose()?;
         println!("READY");
@@ -787,6 +915,15 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         let namespace_lease = lease.try_clone()?;
         cmd.arg("--sync-fd")
             .arg(namespace_lease.as_raw_fd().to_string());
+        if let Some(crate::adapter::Environment::Cargo(build)) = &expected {
+            let selector = grant
+                .selector
+                .as_deref()
+                .ok_or_else(|| Error::Conflict("missing Cargo selector".into()))?;
+            crate::cargo::mount(&mut cmd, &dir, &job, Some((build, selector)))?;
+            let child = run_child(cmd, namespace_lease, &dir, &db, &grant, false)?;
+            return seal(&db, &grant, &dir, cargo_result(&dir, &grant, build, child)?);
+        }
         crate::pytest::mount_environment(&mut cmd, &dir, &job.python)?;
         if let Some(start) = materializing {
             crate::pytest::profile_marker(&dir.join("pytest-events.jsonl"), "materialize", start)?;
@@ -841,31 +978,14 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             ])
             .arg(&job.python)
             .args(arguments.iter());
-        let listener = super::control::AbortListener::bind(&dir)?;
-        let start = Instant::now();
-        rustix::io::fcntl_setfd(&namespace_lease, rustix::io::FdFlags::empty())
-            .map_err(std::io::Error::from)?;
-        let output = |name: &str| {
-            if grants.len() > 1 {
-                dir.join(format!("session-{name}"))
-            } else {
-                dir.join(name)
-            }
-        };
-        let child = cmd
-            .stdin(Stdio::null())
-            .stdout(File::create(output("stdout"))?)
-            .stderr(File::create(output("stderr"))?)
-            .spawn()?;
-        drop(namespace_lease);
-        let status = listener.wait(child, super::control::reason(&db, &grant.key)?.is_some())?;
-        let aborted = super::control::reason(&db, &grant.key)?;
+        let (status, aborted, nanos) =
+            run_child(cmd, namespace_lease, &dir, &db, &grant, grants.len() > 1)?;
         if aborted.is_none() && fs::read(&marker)? != b"entered" {
             return Err(Error::Conflict(format!(
                 "namespace or interpreter launch failed: {status}"
             )));
         }
-        let nanos = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+
         let session = crate::pytest::read_events(&dir.join("pytest-events.jsonl"))?;
         if let Some(cache) = cache
             && let Err(error) = cache.finish(&dir, &job.python, &session.imports)
@@ -1087,7 +1207,9 @@ pub fn serve(root: &Path) -> Result<()> {
                 if grants.first() != Some(&template) {
                     return Err(Error::Conflict("different block session owner".into()));
                 }
-                job.python = super::session::resolve_python(root, &job.python)?;
+                if job.adapter.is_pytest() {
+                    job.python = super::session::resolve_python(root, &job.python)?;
+                }
                 let response = accept(
                     root,
                     &mut db,

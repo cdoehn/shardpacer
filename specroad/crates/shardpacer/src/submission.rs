@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub enum Test {
-    /// Print one exact pytest node ID per line.
-    List(Source),
+    /// Print one exact test selector per line.
+    List(Discovery),
 }
 #[derive(Args)]
 pub struct Source {
@@ -27,6 +27,7 @@ impl Source {
             .canonicalize()
             .map_err(|e| Error::Invalid(format!("repository {}: {e}", self.repo.display())))?;
         Ok(Inquiry {
+            adapter: Default::default(),
             repo,
             revision: self.snapshot,
             environment: self.env,
@@ -41,17 +42,32 @@ impl Source {
     }
 }
 #[derive(Args)]
+pub struct Discovery {
+    #[command(flatten)]
+    source: Source,
+    /// Use pytest (default) or cargo. For cargo, --env selects cargo, an installed rustup toolchain or an absolute Cargo binary.
+    #[arg(long, value_enum, default_value = "pytest")]
+    adapter: shardpacer::adapter::Kind,
+}
+impl Discovery {
+    pub fn query(self) -> Result<Inquiry> {
+        let mut query = self.source.query()?;
+        query.adapter = self.adapter;
+        Ok(query)
+    }
+}
+#[derive(Args)]
 #[command(group(ArgGroup::new("selection").required(true).args(["all","test","tests_from"])))]
 pub struct Submit {
     #[command(flatten)]
-    source: Source,
+    source: Discovery,
     /// Select all collected tests.
     #[arg(long)]
     all: bool,
-    /// Select an exact node ID. Repeat to select more tests.
+    /// Select an exact test selector. Repeat to select more tests.
     #[arg(long)]
     test: Vec<String>,
-    /// Read one exact node ID per line, or use - for standard input.
+    /// Read one exact selector per line, or use - for standard input.
     #[arg(long)]
     tests_from: Option<PathBuf>,
     /// Higher priority gets the next eligible slot.

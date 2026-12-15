@@ -1,7 +1,8 @@
 //! Pytest owns discovery, parameter assignment, fixture ordering and reports on the runner.
 pub mod execution;
+pub use crate::adapter::{Collected, Collection, CollectionError, Item};
 use crate::clock::{Clock, Interval};
-use crate::domain::{Outcome, Start, TestIdentity};
+use crate::domain::{Outcome, Start};
 use crate::runner::{Job, sandbox};
 use crate::{Error, Result, protocol};
 use serde::{Deserialize, Serialize};
@@ -49,14 +50,6 @@ impl RetryPolicy {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Item {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compatible_module: Option<String>,
-    pub nodeid: String,
-    pub logical_path: String,
-    pub parameters: BTreeMap<String, crate::domain::Parameter>,
-}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Environment {
     pub python: (u8, u8, u8),
@@ -520,25 +513,6 @@ pub fn invocation(python: &Path, mode: Mode, selectors: &[String]) -> Command {
     command.arg("--").args(selectors);
     command
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Collection {
-    pub items: Vec<Item>,
-    pub environment: Environment,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CollectionError {
-    pub collection_id: String,
-    pub snapshot_id: crate::domain::SnapshotId,
-    pub origin: String,
-    pub diagnostic: String,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum Collected {
-    Ready(Collection),
-    Failed(CollectionError),
-}
-
 pub fn collect(
     root: &Path,
     job: &Job,
@@ -591,7 +565,7 @@ pub(crate) fn collect_with_cache(
         {
             return Ok(Collected::Ready(Collection {
                 items: session.items,
-                environment,
+                environment: environment.into(),
             }));
         }
         let (origin, diagnostic) =
@@ -617,38 +591,6 @@ pub(crate) fn collect_with_cache(
     })();
     sandbox::remove_tree(temp.path())?;
     run
-}
-impl Item {
-    pub(crate) fn identity_parameters(
-        &self,
-        occurrence: &str,
-    ) -> std::borrow::Cow<'_, BTreeMap<String, crate::domain::Parameter>> {
-        if !self.parameters.values().any(|p| p.kind == "opaque") {
-            return std::borrow::Cow::Borrowed(&self.parameters);
-        }
-        let mut parameters = self.parameters.clone();
-        for p in parameters.values_mut() {
-            if p.kind == "opaque" {
-                p.value = serde_json::json!([occurrence, self.nodeid]);
-            }
-        }
-        std::borrow::Cow::Owned(parameters)
-    }
-    pub fn identity(
-        &self,
-        source: &str,
-        manifest: &BTreeMap<String, String>,
-        occurrence: &str,
-    ) -> TestIdentity {
-        let parameters = self.identity_parameters(occurrence).into_owned();
-        TestIdentity {
-            source: source.into(),
-            manifest: manifest.clone(),
-            adapter: "pytest/v1".into(),
-            logical_path: self.logical_path.clone(),
-            parameters,
-        }
-    }
 }
 impl Session {
     pub fn for_grant(&self, grant: &Start) -> Result<(TestReport, Outcome, Vec<Interval>, u64)> {

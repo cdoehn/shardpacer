@@ -38,6 +38,8 @@ CREATE INDEX IF NOT EXISTS collection_order ON collection_queue(priority DESC, s
 CREATE TABLE IF NOT EXISTS collection_slots(id TEXT PRIMARY KEY,host TEXT NOT NULL,slot TEXT NOT NULL,UNIQUE(host,slot));";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Inquiry {
+    #[serde(default, skip_serializing_if = "crate::adapter::Kind::is_pytest")]
+    pub adapter: crate::adapter::Kind,
     pub repo: PathBuf,
     pub revision: String,
     pub environment: String,
@@ -61,7 +63,7 @@ pub struct Inquiry {
 pub struct Program {
     pub snapshot: SnapshotId,
     pub python: PathBuf,
-    pub fingerprint: crate::pytest::Environment,
+    pub fingerprint: crate::adapter::Environment,
     pub occurrence: String,
 }
 pub struct Prepared {
@@ -228,6 +230,14 @@ impl Engine {
         self.wake.notify_all()
     }
     pub fn inquire(&self, query: Inquiry, received: Stamp) -> Result<Reply> {
+        if query.adapter == crate::adapter::Kind::Cargo
+            && (query.single_session
+                || !query.groups.is_empty()
+                || !query.pytest_parallel.is_default()
+                || !query.pytest_retry.excluded.is_empty())
+        {
+            return Err(Error::Invalid("Cargo runs individual tests. Groups, copy and per-test retry settings require pytest".into()));
+        }
         if query.priority.is_some() && query.request_id.is_some() {
             let mut original = header(&query);
             original.source = snapshot::source(&query.repo)?;
@@ -721,7 +731,7 @@ impl Engine {
                                 &grants,
                                 crate::learning::needs_boundaries(
                                     &grants,
-                                    program.fingerprint.maxfail,
+                                    program.fingerprint.maxfail(),
                                 ),
                             )
                         }),
@@ -854,6 +864,7 @@ impl Engine {
             )?;
             let python = PathBuf::from(&q.environment);
             let job = Job {
+                adapter: q.adapter,
                 checkout: reserved.path.clone(),
                 python: python.clone(),
             };
@@ -879,6 +890,9 @@ impl Engine {
                 }
                 Collected::Ready(c) => c,
             };
+            if col.environment.adapter() != q.adapter {
+                return Err(Error::Conflict("runner returned another adapter".into()));
+            }
             let Some(_) = q.priority else {
                 return Ok(Reply::Listed {
                     selectors: col.items.into_iter().map(|i| i.nodeid).collect(),
@@ -902,7 +916,7 @@ impl Engine {
             };
             let (units, optional_sessions) = crate::pytest::compatible_sessions(
                 separate,
-                single_slot && !q.single_session && q.groups.is_empty(),
+                q.adapter.is_pytest() && single_slot && !q.single_session && q.groups.is_empty(),
                 maximum,
             );
             let resolved = selected.iter().map(|i| i.nodeid.clone()).collect();
@@ -922,7 +936,7 @@ impl Engine {
             let prefix = crate::domain::IdentityPrefix::new(
                 &snapshot.manifest.source,
                 &source.identity,
-                "pytest/v1",
+                program.fingerprint.adapter().id(),
             )?;
             let identities = selected
                 .iter()
@@ -1033,7 +1047,7 @@ impl Engine {
         if purpose == Purpose::Copy {
             self.confirm_copy_origin(batch, unit)?;
         }
-        let adapter = crate::pytest::execution::AssignedPytest {
+        let adapter = crate::adapter::execution::AssignedUnit {
             ready: selection.ready.clone().unwrap_or_else(|| self.clock.now()),
             items: data,
             estimates: selection.estimates.as_ref(),
@@ -1081,12 +1095,13 @@ impl Engine {
     }
     fn collect_results(&self, grants: &[Start], boundaries: bool) -> Result<()> {
         self.with_reports(grants.len(), |report| {
-            crate::pytest::execution::collect_results(&self.runners, grants, boundaries, report)
+            crate::adapter::execution::collect_results(&self.runners, grants, boundaries, report)
         })
     }
 }
 fn header(q: &Inquiry) -> Submission {
     Submission {
+        adapter: q.adapter,
         source: q.repo.to_string_lossy().to_string(),
         snapshot: q.revision.clone(),
         environment: q.environment.clone(),
@@ -1113,7 +1128,7 @@ fn select(col: &Collection, selected: Option<&[String]>) -> Result<Vec<Item>> {
         .cloned()
         .collect();
     if items.is_empty() || items.len() != names.len() {
-        return Err(Error::Invalid("empty or unknown pytest selection".into()));
+        return Err(Error::Invalid("empty or unknown test selection".into()));
     }
     Ok(items)
 }

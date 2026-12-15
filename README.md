@@ -1,55 +1,1144 @@
 # ShardPacer
 
-ShardPacers Produktcode einschließlich aller Testadapter wird in Rust entwickelt. In Version 1 verteilt es die eingereichten Python-Testaufträge mit Pytest auf registrierte Linux-Runner. Auch der Steuerungsserver läuft auf Linux. Der Scheduler verwendet eine gemeinsame Adapterschnittstelle für lokale Linux-Testwerkzeuge. Version 2 ergänzt Rust-Tests mit Cargo. Version 3 sieht Skriptaufträge mit Gigabyte-Ein- und Ausgaben über den vorhandenen Disk-Code-Cache, CTest für C/C++, Flutter-Unit- und Widget-Tests sowie lokale Kotlin- und Java-Tests für Android auf der Linux-JVM vor. Die Produktspezifikation und der Implementierungsplan werden mit SpecRoad direkt in diesem Repository gepflegt. Der Entwicklungsbranch heißt `dev`.
+[![Tests on Ubuntu 24.04 and 26.04](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml/badge.svg?branch=dev&event=workflow_dispatch)](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml?query=branch%3Adev)
+[![Release v1.0.1](https://img.shields.io/badge/release-v1.0.1-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.1)
+[![Linux x86-64](https://img.shields.io/badge/Linux-x86__64-444444?logo=linux&logoColor=white)](#requirements)
+[![Ubuntu CI targets](https://img.shields.io/badge/Ubuntu_CI-24.04_%7C_26.04-E95420?logo=ubuntu&logoColor=white)](#ci)
+[![Rust toolchain](https://img.shields.io/badge/Rust-1.97.1-95522b?logo=rust&logoColor=white)](rust-toolchain.toml)
+[![pytest 9.x](https://img.shields.io/badge/pytest-9.x-3776AB?logo=pytest&logoColor=white)](#requirements)
 
-- [Produktspezifikation als HTML](specroad/generated/ShardPacer.html)
-- [Implementierungsplan als HTML](specroad/generated/ShardPacer-Implementierungsplan.html)
-- [SpecRoad-Projekt mit Anforderungen, Abnahmefällen und Entscheidungen](specroad/README.md)
-- [Anforderungen der Machbarkeitsstudie](phase0/specroad/generated/Machbarkeitsstudie.html) · [Ergebnisbericht](phase0/ShardPacer_Machbarkeitsstudie_Ergebnisse.md)
+ShardPacer distributes a batch of tests across Linux machines over SSH. One controller tracks available workers, learns how long each test takes on each runner, and schedules work to finish the batch as early as possible. Submit a normal pytest repository without adding ShardPacer files to it.
 
-## Lokalen Dienst starten
+A **batch** is one request to run a selection against one snapshot. If you send the same 500 tests again as a new request, the two runs have independent IDs and priorities. Raise the priority of an urgent batch while the others are running. Already started tests keep their slots until they finish.
 
-Mit `cargo build --locked` entsteht `target/debug/shardpacer`. Auf Linux startet `shardpacer server start` unter dem eigenen Benutzerkonto eine eigene Sitzung. `server status` prüft die Erreichbarkeit, `server stop` beendet den Dienst. `SHARDPACER_STATE_DIR` wählt das Zustandsverzeichnis. Standard ist `$XDG_STATE_HOME/shardpacer` beziehungsweise `~/.local/state/shardpacer`.
+**Using the published package?** [v1.0.1](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.1) runs pytest. **Using `dev`?** The [Cargo preview](#cargo-preview) can discover and run individual Rust tests. The full V2 acceptance suite is still pending. Both the controller and the native pytest adapter are written in Rust.
 
-In einer Installation liegen das Programm unter `bin/shardpacer` und der native Pytest-Adapter unter `lib/shardpacer/_shardpacer_pytest.so` desselben Installationspräfixes. Der Installationstest im Rust-Workspace startet damit einen Dienst und einen SSH-Runner, führt einen Test in einem gewöhnlichen Git-Repository aus und prüft dessen unveränderten Inhalt. Für diesen Entwicklungstest zeichnet `strace` die Dateizugriffe aller beteiligten Prozesse auf.
+<a id="contents"></a>
+## Contents
 
-Der lokale Dienst nimmt versionierte JSON-Lines-Nachrichten an. Eine Startfreigabe bindet Batch, Test, Versuch, Host und Belegung. Die Binärbytes eines Artefakts werden über eine getrennte Verbindung übertragen, auf Länge und SHA-256 geprüft und dauerhaft abgelegt. Der SQLite-Schreibthread übernimmt Ergebnis, Artefaktverweise, Laufzeit und gegebenenfalls den logischen Abschluss in einer Transaktion. Erst danach sendet er das ACK. Bei einem Verbindungsverlust kann der Absender denselben Abschluss erneut liefern. Der Dienst bestätigt den ursprünglichen Inhalt. Eine abweichende Wiederholung erzeugt einen Konflikt.
+1. [Quickstart](#quickstart) · [Requirements](#requirements) · [Installation](#install) · [First batch](#first-batch)
+2. [Operator’s guide](#operations) · [Groups and retries](#groups) · [Scheduling and data](#scheduling) · [Cargo preview](#cargo-preview)
+3. [Automation](#automation) · [Exit codes](#exit-codes) · [Settings](#settings)
+4. [Command reference](#commands) · [Global options](#global-options) · [Internal processes](#internal)
+5. [Testing and CI](#ci) · [Troubleshooting](#troubleshooting) · [Project documents and licenses](#documents)
 
-Nach einem Neustart zeigt `shardpacer --json attempt show VERSUCH` den gespeicherten Stand. `shardpacer artifact get SHA256 --output DATEI` liest die Originalbytes. Die Rust-Abnahme beendet einen echten Dienstprozess auf beiden Seiten der Commitgrenze und prüft das Verhalten nach Wiederzustellung.
+<a id="quickstart"></a>
+## 1. Quickstart
 
-## Linux-Build für V1
+<a id="requirements"></a>
+### Requirements
 
-Das Standardpaket für Linux x86-64 mit glibc enthält das Programm und den nativen Pytest-Adapter. Das Ziel `x86_64-unknown-linux-gnu` behält die CPU-Basis x86-64. Der Build benötigt die in `rust-toolchain.toml` festgelegte Rust-Version, einen C-Compiler für SQLite und eine passende Python-Installation für PyO3.
+| Where | What to prepare |
+| --- | --- |
+| Controller | Linux x86-64 with glibc, ShardPacer, Git, an OpenSSH client, and a writable local state directory. Start one controller under your own account. |
+| Each runner | Linux, the same ShardPacer build, an SSH server accepting your key without a password prompt, and a trusted SSH host key on the controller. A controller can also register its own machine over SSH. |
+| Isolation and disk | Bubblewrap with `--overlay-src` and `--overlay`, working unprivileged user and PID namespaces, and a disk-backed state directory. The default free-space reserve is 10,000,000,000 bytes per runner. Leave extra space for the snapshot, build files and outputs. |
+| pytest runner | CPython 3.10 or later with `pytest >=9.0.0,<10`, project dependencies and required plugins already available. Use a matching environment on each eligible runner. The compatibility checks use pytest 9.0.0 and 9.2.0. |
+| Cargo runner on `dev` | An installed Linux Rust toolchain with Cargo, rustc, a linker and the dependencies needed by the submitted project. See [Cargo preview](#cargo-preview). |
 
-```bash
-cargo build --locked --release
-target/release/shardpacer --version
+The [manual CI workflow](#ci) targets Ubuntu 24.04 LTS and 26.04 LTS on x86-64. Check Bubblewrap capabilities on each machine. The package shipped by an older distribution may need an upgrade. Test the actual runner with `runner check` before sending a batch.
+
+```sh
+bwrap --version
+bwrap --help | grep -- --overlay-src
+bwrap --unshare-user --unshare-pid --ro-bind / / /usr/bin/true
+/usr/bin/python3 -m pytest --version
 ```
 
-Der Standard verwendet Optimierungsstufe 3, ThinLTO, 16 Codegen-Einheiten und keine inkrementelle Kompilierung. Für eine Installation außerhalb des Workspace gehören `target/release/shardpacer` nach `bin/shardpacer` und `target/release/libshardpacer_pytest.so` nach `lib/shardpacer/_shardpacer_pytest.so` unter demselben Präfix. Das Releasearchiv hat diese Struktur bereits. ShardPacer benötigt zum Betrieb weder SpecRoad noch das Entwicklungs-Repository.
+<a id="install"></a>
+### Install the release
 
-Optionaler Eigenbau mit FatLTO und einer Codegen-Einheit
+Sign in with `gh` using an account that can read the repository. Run these commands in a new directory on each machine, or copy the verified installation tree to each runner. The checksum file covers the complete set of downloads.
 
-```bash
-cargo build --locked --profile release-max
+```sh
+gh release download v1.0.1 --repo cdoehn/shardpacer --dir downloads
+(cd downloads && sha256sum -c SHA256SUMS)
+prefix="$HOME/.local/opt/shardpacer-1.0.1"
+mkdir -p "$prefix"
+tar -xzf downloads/shardpacer-1.0.1-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
+export PATH="$prefix/bin:$PATH"
+shardpacer --version
 ```
 
-Das Wahlprofil `release-max` ist **ungetestet**. Für dieses Profil liegt kein Geschwindigkeitsnachweis vor. Beide Profile behalten die portable Zielbasis bei. Die Buildoptionen betreffen ausschließlich ShardPacer.
+Keep `bin/shardpacer` and `lib/shardpacer/_shardpacer_pytest.so` under the same prefix. The installed pair runs independently of the source checkout and SpecRoad. For a remote account whose non-interactive SSH shell has a different `PATH`, supply the absolute runner path using `runner add --binary`.
 
-## Veröffentlichung und Abnahme
+<a id="build"></a>
+### Build from source
 
-Der [GitHub-Actions-Job](.github/workflows/release.yml) erstellt im privaten Repository den Entwurf für `v1.0.1`. Der [Paketbau](specroad/auslieferung/paket.py) prüft beide Compileraufrufe und ordnet die direkten, transitiven und eingebetteten Bestandteile des Linux-Builds den Lizenzunterlagen zu. Die Volltexte und Hinweise stehen im Paket und als eigener Anhang bereit. Für die gewählten Komponenten gibt es derzeit keinen zusätzlich angeforderten Quellanhang. Unbekannte Zuordnungen oder fehlende Pflichtdateien sperren die Veröffentlichung.
+Use the Rust toolchain in [rust-toolchain.toml](rust-toolchain.toml), a C compiler for bundled SQLite and a Python development installation for PyO3. Build the whole workspace so the native extension is present.
 
-Die [Entwicklungsschleife](tools/entwicklungsschleife.py) ruft die [Übergabe](specroad/auslieferung/uebergabe.py) nach dem geprüften und gepushten Schritt 15.C mit dem Prüfgrund `release` auf. Sie prüft den bestehenden Tag vor jeder Wiederaufnahme. Die Originalanhänge bleiben bis zur [Produktabnahme](specroad/README.md) im Entwurf. Die Zuordnung in `release/auswahl.json` bindet jeden der 116 V1-Fälle an seinen R-Schritt, die Linux-Konfiguration sowie den Hash jeder Eingabedatei. Laufprotokolle und Ergebnisse bleiben im privaten Serienverzeichnis. Eine fehlende oder unvollständige Abnahme sperrt die Veröffentlichung. Die [Anleitung zur Paketabnahme](specroad/auslieferung/README.md) beschreibt die Voraussetzungen und die Wiederaufnahme.
+```sh
+cargo build --locked --workspace --release
+prefix="$HOME/.local/opt/shardpacer-dev"
+install -Dm755 target/release/shardpacer "$prefix/bin/shardpacer"
+install -Dm755 target/release/libshardpacer_pytest.so "$prefix/lib/shardpacer/_shardpacer_pytest.so"
+export PATH="$prefix/bin:$PATH"
+shardpacer --version
+```
 
-Die Tests für den Übergabeweg verwenden lokale Test-Tags und isolierte Prüfdaten. Für die Integrationstests der Freigabe wird derselbe Python-Interpreter wie für SpecRoad verwendet.
+The standard release uses optimization level 3, ThinLTO, 16 code generation units and no incremental compilation. `cargo build --locked --workspace --profile release-max` selects an optional local build with FatLTO and one code generation unit. Its output lives in `target/release-max`. This profile has no release performance guarantee. These settings apply to ShardPacer itself.
 
-```bash
+<a id="first-batch"></a>
+### Run your first batch
+
+Start in a pytest repository. Replace the example SSH destination, executable and interpreter with real paths on the runner. Verify its host key independently and record it in your SSH known-hosts file first. The interpreter or virtual environment must be available to the remote account.
+
+```sh
+shardpacer server start
+shardpacer server status
+shardpacer runner add worker-a --ssh ci@worker-a.example.org --slots 2 \
+  --binary /home/ci/.local/opt/shardpacer-1.0.1/bin/shardpacer \
+  --known-hosts "$HOME/.ssh/known_hosts"
+shardpacer runner check worker-a
+
+python_env=/home/ci/venvs/app/bin/python
+shardpacer test list --repo . --snapshot HEAD --env "$python_env"
+batch=$(shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all --priority 5)
+shardpacer status --batch "$batch"
+shardpacer batch wait "$batch"
+shardpacer batch results "$batch"
+```
+
+`batch submit` returns as soon as the controller accepts the selection. `batch wait` returns its [terminal exit code](#exit-codes). You can leave the controller running for the next submission. Use `shardpacer server stop` when you want to stop the service.
+
+<a id="operations"></a>
+## 2. Operator’s guide
+
+<a id="groups"></a>
+### Select tests, keep fixtures together and control retries
+
+Copy selectors exactly from `test list`. Quote parameterized pytest names to protect shell metacharacters. A tests file contains one selector per line. Keep it outside the submitted repository so writing the file leaves the snapshot alone.
+
+```sh
+tests=$(mktemp)
+shardpacer test list --repo . --snapshot WORKTREE --env "$python_env" > "$tests"
+shardpacer batch submit --repo . --snapshot WORKTREE --env "$python_env" \
+  --tests-from "$tests" --request-id nightly-42
+```
+
+For tests that share a fixture, give `--group` the selected node IDs that must run in one pytest process. Repeat it for each additional group. The shared working directory survives through the last group member. `--single-session` runs the whole selection together. A group file is a JSON array of arrays, for example `[["test_api.py::test_create","test_api.py::test_read"]]`.
+
+```sh
+shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all \
+  --group test_api.py::test_create test_api.py::test_read \
+  --no-retry-test test_api.py::test_create
+```
+
+A retry replaces an interrupted attempt. A parallel copy is an explicit opt-in for independent pytest tests that are safe to run concurrently. Leave copies disabled for tests that share external state. If the submission reply is lost, resend **the same request** with its original `--request-id`. Reusing the ID with a different selection or adapter causes a conflict.
+
+<a id="scheduling"></a>
+### Scheduling, measurements and stored results
+
+- **Focus.** Higher priorities win. At equal priority the current batch keeps focus, then arrival order breaks ties. Priority also applies to collecting a submission. A standalone `test list` uses spare capacity. Once the final work of a batch has started, free slots can serve the next batch before the last result arrives.
+- **Learning.** ShardPacer learns from regular runs of the same test across batches. A changed snapshot gives the test a new identity. A worker slot is shared across batches and includes learning attempts and copies. Use `calibration run` to compare worker counts with a fixed pytest selection.
+- **Results.** A logical test can have several attempts. Use `batch results` for the confirmed result and `batch attempts` for the history. The controller checks artifact lengths and SHA-256 hashes, then commits the outcome, references and timing in SQLite before confirming delivery. A repeated identical delivery can recover its acknowledgement.
+- **Maintenance.** Preview any cleanup first. Read the protected and unreachable entries. Add `--apply` to submit the operation and use `clean status` with its ID to follow work on each host. Reset requires an idle installation.
+
+<a id="cargo-preview"></a>
+### Run a Rust test on the development branch
+
+Install the [development build](#build) on the controller and runner. From an ordinary Cargo project with at least one standard Rust test, run the following in a shell. The first selector is passed back as a single quoted argument.
+
+```sh
+selectors=$(shardpacer test list --adapter cargo --repo . --snapshot WORKTREE --env cargo)
+first=$(printf '%s\n' "$selectors" | head -n 1)
+test -n "$first" || exit 2
+batch=$(shardpacer batch submit --adapter cargo --repo . --snapshot WORKTREE \
+  --env cargo --test "$first")
+shardpacer batch wait "$batch"
+shardpacer --json batch results "$batch"
+```
+
+Each JSON selector includes the Cargo package, target kind, target name and full libtest name. A test with the same name in another target remains distinct. The runner builds in a private workspace using the submitted project's test profile, checks the toolchain, Linux target and lockfile, then selects the exact harness test. Ignored tests are left out. This first implementation builds again for each attempt. The recorded test duration covers harness execution. Build time still affects batch completion.
+
+This preview supports individually selected unit and integration tests using the standard harness. Pytest groups, per-test retry overrides and parallel copies are unavailable for Cargo. Omit `--adapter` to use pytest, including in repositories containing both Python and Rust.
+
+<a id="automation"></a>
+## 3. Automation
+
+The controller runs under the invoking account. `SHARDPACER_STATE_DIR` overrides the default `$XDG_STATE_HOME/shardpacer` or `$HOME/.local/state/shardpacer`. The default socket is `controller.sock` under that directory. An explicit `--server` takes precedence over `SHARDPACER_SERVER`. Use the same socket for all commands addressing one controller.
+
+Use `--json` for structured output. For example, `shardpacer --json status` reports the controller instance, observation time, focus, batches and hosts. Use the plain output of `batch submit` to capture its single ID. An attempt ID identifies one execution. A test ID identifies the same logical test on the same code. A selector is the exact string from discovery.
+
+<a id="exit-codes"></a>
+### Exit codes
+
+| Code | Meaning | Suggested action |
+| --- | --- | --- |
+| 0 | Command succeeded or the batch passed | Read the result or continue. |
+| 1 | A test failed | Inspect `batch results` and `attempt logs`. |
+| 2 | Invalid input, rejected submission or discovery failure | Correct the input or build error before resubmitting. |
+| 3 | Infrastructure or connection failure | Check the controller and runner. Recover an uncertain submission with the original request ID. |
+| 4 | Confirmed cancellation | Inspect the stored terminal decision before starting a new batch. |
+
+<a id="settings"></a>
+### Live settings
+
+Read `config list` on the running controller to see its current values. A fresh controller reports the following defaults. The values for runner-specific settings come from registration.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `optimizer_time_budget` | 10 | Milliseconds available for local plan improvement. |
+| `learning_excess_timeout` | 30 | Extra minutes allowed for a slow learning attempt. |
+| `prefetch_enabled` | 1 | Enable staging data ahead of dispatch. |
+| `prefetch_host_ram_budget` | 33554432 | Bytes available per host for staged data. A smaller budget discards oversize pending buffers. |
+| `test_block_max_tests` | 32 | Upper bound on tests in a transfer block. |
+| `test_block_max_bytes` | 8388608 | Maximum block size in bytes. |
+| `test_block_target_duration` | 0 | Target block duration in milliseconds. Zero disables the time target. |
+| `test_block_shared_pytest_session` | 1 | Allow compatible pytest tests to share a session. |
+| `transfer_concurrency_limit` | 4 | Concurrent transfers permitted by the controller. |
+| `profiling_enabled` | 0 | Enable or disable profiling. |
+| `profiling_run_id` | 0 | Read-only recording ID assigned when profiling starts. |
+| `slots` | From `--slots` | Runner concurrency limit. Select a host with `--runner`. |
+| `min_free_bytes` | 10000000000 | Disk reserve for the selected runner, in bytes. |
+
+<a id="commands"></a>
+## 4. Command reference
+
+Every command below includes an example. Use the exact IDs returned by your controller in place of shell variables. Angle brackets denote values to supply, square brackets indicate optional arguments, and a vertical bar separates alternatives.
+
+| Task | Commands |
+| --- | --- |
+| [`server`](#cmd-server) | [`server start`](#cmd-server-start) · [`server status`](#cmd-server-status) · [`server stop`](#cmd-server-stop) |
+| [`runner`](#cmd-runner) | [`runner add`](#cmd-runner-add) · [`runner check`](#cmd-runner-check) · [`runner list`](#cmd-runner-list) · [`runner remove`](#cmd-runner-remove) · [`runner set-performance`](#cmd-runner-set-performance) · [`runner set-slots`](#cmd-runner-set-slots) · [`runner show`](#cmd-runner-show) |
+| [`test`](#cmd-test) | [`test list`](#cmd-test-list) |
+| [`batch`](#cmd-batch) | [`batch attempts`](#cmd-batch-attempts) · [`batch cancel`](#cmd-batch-cancel) · [`batch list`](#cmd-batch-list) · [`batch results`](#cmd-batch-results) · [`batch set-priority`](#cmd-batch-set-priority) · [`batch show`](#cmd-batch-show) · [`batch submit`](#cmd-batch-submit) · [`batch tests`](#cmd-batch-tests) · [`batch wait`](#cmd-batch-wait) |
+| [`status`](#cmd-status) | Read a snapshot of focus, running batches, estimated completion and occupied slots. |
+| [`monitor`](#cmd-monitor) | Open the live terminal. |
+| [`attempt`](#cmd-attempt) | [`attempt artifacts`](#cmd-attempt-artifacts) · [`attempt logs`](#cmd-attempt-logs) · [`attempt show`](#cmd-attempt-show) |
+| [`artifact`](#cmd-artifact) | [`artifact get`](#cmd-artifact-get) |
+| [`timing`](#cmd-timing) | [`timing list`](#cmd-timing-list) · [`timing remeasure`](#cmd-timing-remeasure) |
+| [`calibration`](#cmd-calibration) | [`calibration cancel`](#cmd-calibration-cancel) · [`calibration list`](#cmd-calibration-list) · [`calibration run`](#cmd-calibration-run) · [`calibration show`](#cmd-calibration-show) |
+| [`config`](#cmd-config) | [`config get`](#cmd-config-get) · [`config list`](#cmd-config-list) · [`config set`](#cmd-config-set) |
+| [`clean`](#cmd-clean) | [`clean cache`](#cmd-clean-cache) · [`clean reset`](#cmd-clean-reset) · [`clean status`](#cmd-clean-status) · [`clean tests`](#cmd-clean-tests) · [`clean timings`](#cmd-clean-timings) |
+
+<a id="cmd-root"></a>
+<a id="global-options"></a>
+#### `shardpacer`
+
+Run `shardpacer help COMMAND [SUBCOMMAND]` or add `--help` at any level to read the matching offline page. The examples below use shell variables for IDs returned by earlier commands.
+
+**Usage** `shardpacer [OPTIONS] <COMMAND>`
+
+**Commands** · [`artifact`](#cmd-artifact) · [`attempt`](#cmd-attempt) · [`batch`](#cmd-batch) · [`calibration`](#cmd-calibration) · [`clean`](#cmd-clean) · [`config`](#cmd-config) · [`monitor`](#cmd-monitor) · [`runner`](#cmd-runner) · [`server`](#cmd-server) · [`status`](#cmd-status) · [`test`](#cmd-test) · [`timing`](#cmd-timing)
+
+```sh
+shardpacer --help
+```
+
+| Switch | Meaning |
+| --- | --- |
+| `--no-color` | Disable terminal colors in output and help. |
+| `--server <SERVER>` | Use the given path to the local Unix socket instead of the configured default. |
+| `--json` | Request machine-readable output. For attempt logs, return hashes instead of writing the streams. |
+| `-h, --help` | Print help at the selected level and exit without contacting the controller. |
+| `-V, --version` | Print the program version and exit. Use this at the top level. |
+
+### Server
+
+<a id="cmd-server"></a>
+#### `shardpacer server`
+
+Start and stop the background process that owns the queue and SQLite database.
+
+**Usage** `shardpacer server [OPTIONS] <COMMAND>`
+
+**Commands** · [`server start`](#cmd-server-start) · [`server status`](#cmd-server-status) · [`server stop`](#cmd-server-stop)
+
+```sh
+shardpacer server --help
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-server-start"></a>
+#### `shardpacer server start`
+
+Create the local state directory if needed. The command returns after the background controller is ready to accept requests.
+
+**Usage** `shardpacer server start [OPTIONS]`
+
+```sh
+shardpacer server start
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-server-status"></a>
+#### `shardpacer server status`
+
+Check the selected socket. Use `status` to inspect batches and slots.
+
+**Usage** `shardpacer server status [OPTIONS]`
+
+```sh
+shardpacer server status
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-server-stop"></a>
+#### `shardpacer server stop`
+
+Request a clean shutdown and wait for the service to exit. Stored results remain in the state directory.
+
+**Usage** `shardpacer server stop [OPTIONS]`
+
+```sh
+shardpacer server stop
+```
+
+[Global options](#global-options) apply here.
+
+### Runner
+
+<a id="cmd-runner"></a>
+#### `shardpacer runner`
+
+Manage Linux hosts and their concurrency limits while the controller is running.
+
+**Usage** `shardpacer runner [OPTIONS] <COMMAND>`
+
+**Commands** · [`runner add`](#cmd-runner-add) · [`runner check`](#cmd-runner-check) · [`runner list`](#cmd-runner-list) · [`runner remove`](#cmd-runner-remove) · [`runner set-performance`](#cmd-runner-set-performance) · [`runner set-slots`](#cmd-runner-set-slots) · [`runner show`](#cmd-runner-show)
+
+```sh
+shardpacer runner --help
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-runner-add"></a>
+#### `shardpacer runner add`
+
+Register `HOST` as a stable runner name. The controller initiates SSH connections and verifies the host key. Registering a new runner does not require a controller restart.
+
+**Usage** `shardpacer runner add [OPTIONS] --ssh <SSH> --slots <SLOTS> <HOST>`
+
+```sh
+shardpacer runner add worker-a --ssh ci@worker-a.example.org --slots 2 --binary /opt/shardpacer/bin/shardpacer
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--ssh <SSH>` | SSH destination the controller can reach, for example `ci@worker-a.example.org`. |
+| `--slots <SLOTS>` | Positive maximum number of concurrent workers on this host. |
+| `--known-hosts <KNOWN_HOSTS>` | Use a previously trusted OpenSSH known-hosts file. Defaults to the files in the SSH configuration. |
+| `--binary <BINARY>` | Executable on the runner. Defaults to `shardpacer` in its SSH command search path. |
+| `--state-dir <STATE_DIR>` | Store runner state at this remote directory instead of the default `runner` directory under the remote state root. |
+| `--min-free-bytes <MIN_FREE_BYTES>` | Keep this many bytes available on the runner disk. Defaults to 10000000000. |
+
+<a id="cmd-runner-check"></a>
+#### `shardpacer runner check`
+
+Use the configured SSH endpoint for `HOST` and check the remote executable and runner capabilities.
+
+**Usage** `shardpacer runner check [OPTIONS] <HOST>`
+
+```sh
+shardpacer runner check worker-a
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-runner-list"></a>
+#### `shardpacer runner list`
+
+List registered hosts, including those still draining. Check available slots before submitting a large batch.
+
+**Usage** `shardpacer runner list [OPTIONS]`
+
+```sh
+shardpacer runner list
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-runner-remove"></a>
+#### `shardpacer runner remove`
+
+Drain `HOST`. ShardPacer stops assigning new work there and releases the registration after pending work finishes.
+
+**Usage** `shardpacer runner remove [OPTIONS] <HOST>`
+
+```sh
+shardpacer runner remove worker-a
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-runner-set-performance"></a>
+#### `shardpacer runner set-performance`
+
+Set a performance class on `HOST` or on one worker. Omit the profile to clear that override.
+
+**Usage** `shardpacer runner set-performance [OPTIONS] <HOST>`
+
+```sh
+shardpacer runner set-performance worker-a --profile desktop
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--worker <WORKER>` | Narrow the operation to one worker ID on the selected runner. |
+| `--profile <PROFILE>` | Assign this performance class. Omitting the flag clears the selected override. |
+
+<a id="cmd-runner-set-slots"></a>
+#### `shardpacer runner set-slots`
+
+Set the positive integer limit `SLOTS` on `HOST`. Lowering it lets running attempts finish and delays new starts until capacity is available.
+
+**Usage** `shardpacer runner set-slots [OPTIONS] <HOST> <SLOTS>`
+
+```sh
+shardpacer runner set-slots worker-a 4
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-runner-show"></a>
+#### `shardpacer runner show`
+
+Look up `HOST` by its registered name and inspect slot usage, state and calibration information.
+
+**Usage** `shardpacer runner show [OPTIONS] <HOST>`
+
+```sh
+shardpacer runner show worker-a
+```
+
+[Global options](#global-options) apply here.
+
+### Test
+
+<a id="cmd-test"></a>
+#### `shardpacer test`
+
+Discover the exact selectors accepted by the selected adapter before submitting a batch.
+
+**Usage** `shardpacer test [OPTIONS] <COMMAND>`
+
+**Commands** · [`test list`](#cmd-test-list)
+
+```sh
+shardpacer test --help
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-test-list"></a>
+#### `shardpacer test list`
+
+Collect tests for one snapshot and print one selector per line. Use the same repository, environment, adapter and snapshot when submitting the list. A discovery error identifies the snapshot.
+
+**Usage** `shardpacer test list [OPTIONS] --repo <REPO> --snapshot <SNAPSHOT> --env <ENV>`
+
+```sh
+shardpacer test list --repo . --snapshot HEAD --env "$python_env"
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--repo <REPO>` | Path to the repository on the submitting computer. A dot means the current directory. |
+| `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
+| `--env <ENV>` | Select an absolute remote Python interpreter, virtual environment directory or runner-registered environment name. |
+| `--adapter <ADAPTER>` | Select `pytest` (default) or `cargo` (development build). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
+
+### Batch
+
+<a id="cmd-batch"></a>
+#### `shardpacer batch`
+
+Submit work, change its priority, track its tests and retrieve the final outcome.
+
+**Usage** `shardpacer batch [OPTIONS] <COMMAND>`
+
+**Commands** · [`batch attempts`](#cmd-batch-attempts) · [`batch cancel`](#cmd-batch-cancel) · [`batch list`](#cmd-batch-list) · [`batch results`](#cmd-batch-results) · [`batch set-priority`](#cmd-batch-set-priority) · [`batch show`](#cmd-batch-show) · [`batch submit`](#cmd-batch-submit) · [`batch tests`](#cmd-batch-tests) · [`batch wait`](#cmd-batch-wait)
+
+```sh
+shardpacer batch --help
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-batch-attempts"></a>
+#### `shardpacer batch attempts`
+
+Show prepared and actual attempts in `BATCH`. Inspect the selected winner and any decisions about parallel copies.
+
+**Usage** `shardpacer batch attempts [OPTIONS] <BATCH>`
+
+```sh
+shardpacer batch attempts "$batch" --test "$test_id"
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--test <TEST>` | Match one exact test ID or adapter selector. |
+
+<a id="cmd-batch-cancel"></a>
+#### `shardpacer batch cancel`
+
+Request cancellation of `BATCH` and read its first durable terminal decision. A batch that finished before cancellation keeps its recorded result.
+
+**Usage** `shardpacer batch cancel [OPTIONS] <BATCH>`
+
+```sh
+shardpacer batch cancel "$batch"
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-batch-list"></a>
+#### `shardpacer batch list`
+
+List submissions in acceptance order. Use the repository filter to narrow the output to one code source.
+
+**Usage** `shardpacer batch list [OPTIONS]`
+
+```sh
+shardpacer batch list --repo .
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--repo <REPO>` | Identify the code source using the repository path on the client. |
+
+<a id="cmd-batch-results"></a>
+#### `shardpacer batch results`
+
+Read the confirmed logical outcomes of `BATCH` and their artifact hashes. Use `attempt logs` for the output itself.
+
+**Usage** `shardpacer batch results [OPTIONS] <BATCH>`
+
+```sh
+shardpacer batch results "$batch" --test "$selector"
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--test <TEST>` | Match one exact test ID or adapter selector. |
+
+<a id="cmd-batch-set-priority"></a>
+#### `shardpacer batch set-priority`
+
+Apply the signed integer `PRIORITY` to future grants of `BATCH`. Running attempts retain their original assignments.
+
+**Usage** `shardpacer batch set-priority [OPTIONS] <BATCH> <PRIORITY>`
+
+```sh
+shardpacer batch set-priority "$batch" 12
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-batch-show"></a>
+#### `shardpacer batch show`
+
+Read the selection, priority and completion state for `BATCH`, the ID returned by submission.
+
+**Usage** `shardpacer batch show [OPTIONS] <BATCH>`
+
+```sh
+shardpacer batch show "$batch"
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-batch-submit"></a>
+#### `shardpacer batch submit`
+
+Select exactly one input method. Use `--all`, repeat `--test`, or supply `--tests-from`. Successful admission prints the batch ID. Save it before waiting.
+
+**Usage** `shardpacer batch submit [OPTIONS] --repo <REPO> --snapshot <SNAPSHOT> --env <ENV> <--all|--test <TEST>|--tests-from <TESTS_FROM>>`
+
+```sh
+shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all --priority 5
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--repo <REPO>` | Path to the repository on the submitting computer. A dot means the current directory. |
+| `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
+| `--env <ENV>` | Select an absolute remote Python interpreter, virtual environment directory or runner-registered environment name. |
+| `--adapter <ADAPTER>` | Select `pytest` (default) or `cargo` (development build). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
+| `--all` | Select every test discovered for the submitted snapshot. |
+| `--test <TEST>` | Supply one exact selector from `test list`. Repeat the option to select several tests. |
+| `--tests-from <TESTS_FROM>` | Read one exact selector per line from a file on the client. A single dash reads standard input. |
+| `--priority <PRIORITY>` | Supply a signed integer. Higher values take precedence. The default is 0. |
+| `--group <GROUP>...` | Run the listed selected pytest node IDs together. Repeat the flag for another group. |
+| `--groups-from <GROUPS_FROM>` | Read a JSON array of pytest groups from an external file. Each group is an array of selected node IDs. |
+| `--single-session` | Run the whole selection in one pytest process. Use this for an indivisible suite. |
+| `--no-retry` | Disable automatic replacement attempts for this batch. Use this or individual exclusions. |
+| `--no-retry-test <NO_RETRY_TEST>` | Exclude one exact pytest node ID from replacement. Repeat to exclude several tests. |
+| `--allow-copies` | Permit an end-of-batch parallel copy for each eligible independent pytest test. Mutually exclusive with per-test opt-in. |
+| `--allow-copy-test <ALLOW_COPY_TEST>` | Allow a parallel copy for this exact pytest node ID. Repeat to opt in additional independent tests. |
+| `--request-id <REQUEST_ID>` | Use a client-chosen ID for idempotent submission. Replay it with the original inputs to recover the same batch ID. |
+
+<a id="cmd-batch-tests"></a>
+#### `shardpacer batch tests`
+
+Show every selected test in `BATCH`, including pending tests and the reasons for any omissions.
+
+**Usage** `shardpacer batch tests [OPTIONS] <BATCH>`
+
+```sh
+shardpacer batch tests "$batch"
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-batch-wait"></a>
+#### `shardpacer batch wait`
+
+Wait for the durable terminal decision of `BATCH`. In a script, preserve its exit code before collecting diagnostic output.
+
+**Usage** `shardpacer batch wait [OPTIONS] <BATCH>`
+
+```sh
+shardpacer batch wait "$batch"
+```
+
+[Global options](#global-options) apply here.
+
+### Status
+
+<a id="cmd-status"></a>
+#### `shardpacer status`
+
+Read a snapshot of focus, running batches, estimated completion and occupied slots. Use pagination to inspect a large selection.
+
+**Usage** `shardpacer status [OPTIONS]`
+
+```sh
+shardpacer status --batch "$batch" --offset 0 --limit 16
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--batch <BATCH>` | Select one exact batch ID. |
+| `--offset <OFFSET>` | Skip this many tests of the selected batch. Requires `--batch`. Defaults to 0. |
+| `--limit <LIMIT>` | Return 1 to 64 tests for the selected batch. Requires `--batch`. Defaults to 16. |
+
+### Monitor
+
+<a id="cmd-monitor"></a>
+#### `shardpacer monitor`
+
+Open the live terminal. Use `b` for batches, `t` for tests and `r` for runners. Navigate with arrow keys or Page Up and Page Down. Press `p` to edit an open batch priority, Enter to apply or Escape to cancel editing. Press `q` to exit the monitor.
+
+**Usage** `shardpacer monitor [OPTIONS]`
+
+```sh
+shardpacer monitor
+```
+
+[Global options](#global-options) apply here.
+
+### Attempt
+
+<a id="cmd-attempt"></a>
+#### `shardpacer attempt`
+
+Inspect one actual execution using an attempt ID from `batch attempts`.
+
+**Usage** `shardpacer attempt [OPTIONS] <COMMAND>`
+
+**Commands** · [`attempt artifacts`](#cmd-attempt-artifacts) · [`attempt logs`](#cmd-attempt-logs) · [`attempt show`](#cmd-attempt-show)
+
+```sh
+shardpacer attempt --help
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-attempt-artifacts"></a>
+#### `shardpacer attempt artifacts`
+
+List the files and hashes stored durably for `ATTEMPT`. Pass the desired SHA-256 hash to `artifact get`.
+
+**Usage** `shardpacer attempt artifacts [OPTIONS] <ATTEMPT>`
+
+```sh
+shardpacer attempt artifacts "$attempt"
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-attempt-logs"></a>
+#### `shardpacer attempt logs`
+
+Fetch confirmed stdout and stderr for `ATTEMPT`. With `--json` the response lists the content hashes.
+
+**Usage** `shardpacer attempt logs [OPTIONS] <ATTEMPT>`
+
+```sh
+shardpacer attempt logs "$attempt"
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-attempt-show"></a>
+#### `shardpacer attempt show`
+
+Read the start grant, outcome and acknowledgement for `ATTEMPT`. A logical test may have several attempts.
+
+**Usage** `shardpacer attempt show [OPTIONS] <ATTEMPT>`
+
+```sh
+shardpacer attempt show "$attempt"
+```
+
+[Global options](#global-options) apply here.
+
+### Artifact
+
+<a id="cmd-artifact"></a>
+#### `shardpacer artifact`
+
+Download an output file by its content hash from the controller.
+
+**Usage** `shardpacer artifact [OPTIONS] <COMMAND>`
+
+**Commands** · [`artifact get`](#cmd-artifact-get)
+
+```sh
+shardpacer artifact --help
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-artifact-get"></a>
+#### `shardpacer artifact get`
+
+Use a stored SHA-256 digest as `ARTIFACT` and write the verified bytes to the chosen local path.
+
+**Usage** `shardpacer artifact get [OPTIONS] --output <OUTPUT> <ARTIFACT>`
+
+```sh
+shardpacer artifact get "$sha256" --output ./test.log
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--output <OUTPUT>` | Write the artifact to this local destination file. |
+
+### Timing
+
+<a id="cmd-timing"></a>
+#### `shardpacer timing`
+
+Inspect runtime history and influence the next measurement for a specific test.
+
+**Usage** `shardpacer timing [OPTIONS] <COMMAND>`
+
+**Commands** · [`timing list`](#cmd-timing-list) · [`timing remeasure`](#cmd-timing-remeasure)
+
+```sh
+shardpacer timing --help
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-timing-list"></a>
+#### `shardpacer timing list`
+
+Inspect measured durations, estimates and incomplete observations. A censored observation gives a lower bound on the time the test needed.
+
+**Usage** `shardpacer timing list [OPTIONS] --repo <REPO>`
+
+```sh
+shardpacer timing list --repo . --runner worker-a
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--repo <REPO>` | Identify the code source using the repository path on the client. |
+| `--test <TEST>` | Match one exact test ID or adapter selector. |
+| `--runner <RUNNER>` | Select one registered runner by name. |
+
+<a id="cmd-timing-remeasure"></a>
+#### `shardpacer timing remeasure`
+
+Request a measurement for an exact test on a specific performance series the next time it runs. This command does not submit a new batch.
+
+**Usage** `shardpacer timing remeasure [OPTIONS] --repo <REPO> --test-id <TEST_ID> --runner <RUNNER> --env <ENV>`
+
+```sh
+shardpacer timing remeasure --repo . --test-id "$test_id" --runner worker-a --env "$python_env"
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--repo <REPO>` | Identify the code source using the repository path on the client. |
+| `--test-id <TEST_ID>` | Use the exact logical test ID, including its code identity. Copy the ID from the batch records. |
+| `--runner <RUNNER>` | Select one registered runner by name. |
+| `--worker <WORKER>` | Narrow the operation to one worker ID on the selected runner. |
+| `--env <ENV>` | Select an absolute remote Python interpreter, virtual environment directory or runner-registered environment name. |
+
+### Calibration
+
+<a id="cmd-calibration"></a>
+#### `shardpacer calibration`
+
+Compare worker limits on a reserved runner using a fixed set of pytest tests.
+
+**Usage** `shardpacer calibration [OPTIONS] <COMMAND>`
+
+**Commands** · [`calibration cancel`](#cmd-calibration-cancel) · [`calibration list`](#cmd-calibration-list) · [`calibration run`](#cmd-calibration-run) · [`calibration show`](#cmd-calibration-show)
+
+```sh
+shardpacer calibration --help
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-calibration-cancel"></a>
+#### `shardpacer calibration cancel`
+
+End the reservation for calibration `ID` once already started work has drained.
+
+**Usage** `shardpacer calibration cancel [OPTIONS] <ID>`
+
+```sh
+shardpacer calibration cancel "$calibration"
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-calibration-list"></a>
+#### `shardpacer calibration list`
+
+List calibration runs in submission order, including their IDs.
+
+**Usage** `shardpacer calibration list [OPTIONS]`
+
+```sh
+shardpacer calibration list
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-calibration-run"></a>
+#### `shardpacer calibration run`
+
+Reserve `HOST` and run the fixed pytest selection at several concurrency levels. Use the returned calibration ID to inspect the measurements.
+
+**Usage** `shardpacer calibration run [OPTIONS] --repo <REPO> --snapshot <SNAPSHOT> --env <ENV> --tests-from <TESTS_FROM> --workers <WORKERS> <HOST>`
+
+```sh
+shardpacer calibration run worker-a --repo . --snapshot HEAD --env "$python_env" --tests-from "$tests" --workers 1,2,4
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--repo <REPO>` | Path to the repository on the submitting computer. A dot means the current directory. |
+| `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
+| `--env <ENV>` | Select an absolute remote Python interpreter, virtual environment directory or runner-registered environment name. |
+| `--tests-from <TESTS_FROM>` | Read one exact selector per line from a file on the client. A single dash reads standard input. |
+| `--workers <WORKERS>` | Comma-separated positive worker counts to measure, in the intended order. |
+
+<a id="cmd-calibration-show"></a>
+#### `shardpacer calibration show`
+
+Use the calibration `ID` to inspect candidate worker counts, measurements and the host reservation.
+
+**Usage** `shardpacer calibration show [OPTIONS] <ID>`
+
+```sh
+shardpacer calibration show "$calibration"
+```
+
+[Global options](#global-options) apply here.
+
+### Config
+
+<a id="cmd-config"></a>
+#### `shardpacer config`
+
+Inspect or change settings without restarting the controller.
+
+**Usage** `shardpacer config [OPTIONS] <COMMAND>`
+
+**Commands** · [`config get`](#cmd-config-get) · [`config list`](#cmd-config-list) · [`config set`](#cmd-config-set)
+
+```sh
+shardpacer config --help
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--runner <RUNNER>` | Select the named runner for host settings. Omit it for controller settings. |
+
+<a id="cmd-config-get"></a>
+#### `shardpacer config get`
+
+Read a single `KEY` from the [settings table](#settings). Select a runner for a host-specific key.
+
+**Usage** `shardpacer config get [OPTIONS] <KEY>`
+
+```sh
+shardpacer config get slots --runner worker-a
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--runner <RUNNER>` | Select the named runner for host settings. Omit it for controller settings. |
+
+<a id="cmd-config-list"></a>
+#### `shardpacer config list`
+
+Print effective setting names and values. With a runner selected, inspect its slot limit and free-space reserve.
+
+**Usage** `shardpacer config list [OPTIONS]`
+
+```sh
+shardpacer config list
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--runner <RUNNER>` | Select the named runner for host settings. Omit it for controller settings. |
+
+<a id="cmd-config-set"></a>
+#### `shardpacer config set`
+
+Apply `VALUE` to `KEY` while the service is running. Use the units shown in the [settings table](#settings) and verify the resulting value with `config get`.
+
+**Usage** `shardpacer config set [OPTIONS] <KEY> <VALUE>`
+
+```sh
+shardpacer config set optimizer_time_budget 10
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--runner <RUNNER>` | Select the named runner for host settings. Omit it for controller settings. |
+
+### Clean
+
+<a id="cmd-clean"></a>
+#### `shardpacer clean`
+
+Preview a cleanup, apply a reviewed selection and track its progress across machines.
+
+**Usage** `shardpacer clean [OPTIONS] <COMMAND>`
+
+**Commands** · [`clean cache`](#cmd-clean-cache) · [`clean reset`](#cmd-clean-reset) · [`clean status`](#cmd-clean-status) · [`clean tests`](#cmd-clean-tests) · [`clean timings`](#cmd-clean-timings)
+
+```sh
+shardpacer clean --help
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-clean-cache"></a>
+#### `shardpacer clean cache`
+
+Free managed caches and retired workspaces on matching hosts. Review protected and unreachable locations in the preview.
+
+**Usage** `shardpacer clean cache [OPTIONS]`
+
+```sh
+shardpacer clean cache --runner worker-a --before 2026-01-01T00:00:00Z
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--all` | Select all eligible entries of this kind. Omit individual filters when using this switch. |
+| `--repo <REPO>` | Identify the code source using the repository path on the client. |
+| `--runner <RUNNER>` | Select one registered runner by name. |
+| `--before <BEFORE>` | Match observations strictly earlier than this UTC RFC 3339 timestamp, for example `2026-01-01T00:00:00Z`. |
+| `--apply` | Submit a durable cleanup order. Omitting this flag produces a read-only preview. |
+| `--request-id <REQUEST_ID>` | Identify an applied cleanup so the same request can be retried safely. Requires `--apply`. |
+
+<a id="cmd-clean-reset"></a>
+#### `shardpacer clean reset`
+
+Start a fresh generation for an idle controller and its runners. The example only previews the reset. Applying it affects the entire managed installation.
+
+**Usage** `shardpacer clean reset [OPTIONS] --all`
+
+```sh
+shardpacer clean reset --all
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--all` | Select all managed state. Required for reset. |
+| `--apply` | Submit a durable cleanup order. Omitting this flag produces a read-only preview. |
+| `--request-id <REQUEST_ID>` | Identify an applied cleanup so the same request can be retried safely. Requires `--apply`. |
+
+<a id="cmd-clean-status"></a>
+#### `shardpacer clean status`
+
+Read the saved progress of cleanup order `ID` for each location. An unreachable runner can resume later.
+
+**Usage** `shardpacer clean status [OPTIONS] <ID>`
+
+```sh
+shardpacer clean status "$cleanup"
+```
+
+[Global options](#global-options) apply here.
+
+<a id="cmd-clean-tests"></a>
+#### `shardpacer clean tests`
+
+Remove confirmed test details and unshared artifacts while retaining receipts and timing samples. Choose one or more filters or request all eligible data.
+
+**Usage** `shardpacer clean tests [OPTIONS]`
+
+```sh
+shardpacer clean tests --batch "$batch"
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--all` | Select all eligible entries of this kind. Omit individual filters when using this switch. |
+| `--repo <REPO>` | Identify the code source using the repository path on the client. |
+| `--runner <RUNNER>` | Select one registered runner by name. |
+| `--before <BEFORE>` | Match observations strictly earlier than this UTC RFC 3339 timestamp, for example `2026-01-01T00:00:00Z`. |
+| `--apply` | Submit a durable cleanup order. Omitting this flag produces a read-only preview. |
+| `--request-id <REQUEST_ID>` | Identify an applied cleanup so the same request can be retried safely. Requires `--apply`. |
+| `--batch <BATCH>` | Select one exact batch ID. |
+| `--test-id <TEST_ID>` | Use the exact logical test ID, including its code identity. Copy the ID from the batch records. |
+
+<a id="cmd-clean-timings"></a>
+#### `shardpacer clean timings`
+
+Forget selected timing samples and learning requests, then rebuild the affected predictions. Choose one or more filters or request all eligible data.
+
+**Usage** `shardpacer clean timings [OPTIONS]`
+
+```sh
+shardpacer clean timings --test-id "$test_id" --runner worker-a
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--all` | Select all eligible entries of this kind. Omit individual filters when using this switch. |
+| `--repo <REPO>` | Identify the code source using the repository path on the client. |
+| `--runner <RUNNER>` | Select one registered runner by name. |
+| `--before <BEFORE>` | Match observations strictly earlier than this UTC RFC 3339 timestamp, for example `2026-01-01T00:00:00Z`. |
+| `--apply` | Submit a durable cleanup order. Omitting this flag produces a read-only preview. |
+| `--request-id <REQUEST_ID>` | Identify an applied cleanup so the same request can be retried safely. Requires `--apply`. |
+| `--batch <BATCH>` | Select one exact batch ID. |
+| `--test-id <TEST_ID>` | Use the exact logical test ID, including its code identity. Copy the ID from the batch records. |
+
+<a id="internal"></a>
+### Internal processes
+
+These hidden entry points implement the controller and runner protocol. ShardPacer starts them with a bound state directory, file descriptors or an isolated namespace. Use the public commands above for everyday work.
+
+| Entry point | Purpose and arguments |
+| --- | --- |
+| `shardpacer server serve` | Serve the selected controller socket in the foreground as the child of `server start`. |
+| `shardpacer runner-agent [--state STATE]` | Serve the SSH protocol. `--state` selects the runner's state directory. |
+| `shardpacer runner-supervise STATE ATTEMPT` | Supervise a granted attempt in the indicated state directory and record its outcome. |
+| `shardpacer runner-probe` | Check capabilities from inside the runner's isolation environment. |
+| `shardpacer runner-exec -- PYTHON SELECTORS...` | Start the configured interpreter with the bound pytest arguments. The separator `--` ends option parsing. |
+| `shardpacer runner-cargo [BUILD] [SELECTOR]` | In the development build, collect Rust tests without arguments or run the exact selector for the supplied build fingerprint. |
+
+<a id="ci"></a>
+## 5. Testing and CI
+
+[Run the Ubuntu test workflow](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml) by choosing **Run workflow** and selecting `dev`. From a shell with GitHub CLI access, use the following command.
+
+```sh
+gh workflow run tests.yml --repo cdoehn/shardpacer --ref dev
+```
+
+The [workflow](.github/workflows/tests.yml) accepts manual dispatches only. Independent jobs check Ubuntu 24.04 LTS and 26.04 LTS on x86-64. Each verifies the OS, sets up Bubblewrap, local SSH and the pytest compatibility environments, then runs formatting, Clippy, the README check and the complete locked Rust workspace tests. Older images without overlay support build a pinned Bubblewrap version on the disposable VM. A failed job leaves the other job running so both results remain visible.
+
+The test badge at the top follows the workflow result for manual runs on `dev`. Open the badge to see the revision and the two job logs. A missing first run or a private repository without an authenticated viewer can leave a badge without a status. Release verification has separate acceptance and licensing checks.
+
+### Test locally
+
+The integration tests launch disposable SSH endpoints on the loopback interface. Prepare an OpenSSH server and client, Bubblewrap, Git, rsync, strace and a working `/usr/bin/python3` with pytest 9.x. The tests need a real disk with space above the runner reserve. Set the two interpreter paths below to existing environments, or let the test fixtures use `uv` to create them.
+
+```sh
+export SHARDPACER_TEST_PYTEST_MIN=/path/to/pytest-9.0.0/bin/python
+export SHARDPACER_TEST_PYTEST_REF=/path/to/pytest-9.2.0/bin/python
+cargo fmt --all --check
+CARGO_BUILD_WARNINGS=deny cargo clippy --locked --workspace --all-targets
+cargo build --locked --workspace
+python3 -B tools/check_readme.py target/debug/shardpacer
+cargo test --locked --workspace
+```
+
+The installed-layout test exercises a controller, SSH runner and ordinary Git checkout without the development repository or SpecRoad on the execution path. It traces file access with `strace`. The [README check](tools/check_readme.py) walks public help pages and checks command headings, usage, switches, examples and local links.
+
+### Release and measurement checks
+
+The [V1 release workflow](.github/workflows/release.yml) builds the Linux package and its licensing attachments. The [acceptance guide](specroad/auslieferung/README.md) describes the separate 116 product checks, their host requirements and resumption. To test the release tooling with the Python environment of an installed SpecRoad CLI, run the following from the repository root.
+
+```sh
 "$(dirname "$(realpath "$(command -v specroad)")")/python3" -B -m unittest discover -s specroad/auslieferung/tests -v
 ```
 
-Für den separaten Kurztest mit 1.500 Fällen wird `SHARDPACER_BENCH_V1=1` gesetzt. `SHARDPACER_TEST_BINARY` benennt den absoluten Programmpfad im entpackten Paket und `SHARDPACER_BENCH_REPORT` die lokale Ausgabedatei. Die drei lokalen SSH-Endpunkte verwenden je einen Slot und eigene Arbeitsverzeichnisse auf Disk. Der [Messablauf](specroad/messungen/README.md) beschreibt die Zeitreihen für Monitor, SQLite, Compilerprofil und den separaten Protokollvergleich. Ein einzelner Kurztest prüft den Aufbau und liefert noch keine Toleranzen.
+For the optional 1,500-test measurement, set `SHARDPACER_BENCH_V1=1`, set `SHARDPACER_TEST_BINARY` to the absolute path of an unpacked executable, and select a local output file with `SHARDPACER_BENCH_REPORT`. The fixture uses three local SSH endpoints with independent disk workspaces. One sample checks the setup. Use the [measurement guide](specroad/messungen/README.md) for paired runs and tolerances.
 
-```bash
+```sh
 cargo test --locked -p shardpacer --test runners -- runner_case::public_cli_measure:: --test-threads=1
 ```
+
+<a id="troubleshooting"></a>
+### Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| The controller is unreachable | Compare `--server`, `SHARDPACER_SERVER` and the state directory in both shells. Run `server status` under the account that started it. |
+| A runner will not become ready | Check non-interactive SSH authentication, the trusted host key, the remote binary path, disk reserve and the Bubblewrap probe. Run `runner check HOST` again after fixing the reported problem. |
+| Collection fails before a batch ID appears | Inspect the collection ID, snapshot and diagnostic. Check the interpreter and plugins on the runner or reproduce the Cargo build for that snapshot. |
+| Tests need a shared session | Submit a group or the entire pytest selection with `--single-session`. |
+| A batch appears to wait after a test exits | Check `batch attempts` and `attempt show` for the outstanding result and required artifacts. The controller confirms completion after durable storage. |
+| An installation cannot import the pytest adapter | Check that the executable and native extension share a prefix and that the extension filename starts with an underscore. |
+
+<a id="documents"></a>
+### Project documents and licenses
+
+- [Product specification](specroad/generated/ShardPacer.md) · [HTML specification](specroad/generated/ShardPacer.html) · [HTML implementation plan](specroad/generated/ShardPacer-Implementierungsplan.html)
+- [SpecRoad project, acceptance cases and decisions](specroad/README.md) · [Development instructions](AGENTS.md)
+- [Feasibility study](phase0/specroad/generated/Machbarkeitsstudie.html) · [Measurement report](phase0/ShardPacer_Machbarkeitsstudie_Ergebnisse.md)
+
+The project documents are maintained in German. Download the HTML files to view them locally. The [v1.0.1 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.1) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.

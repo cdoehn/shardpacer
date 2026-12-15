@@ -91,7 +91,7 @@ pub fn leader_key(db: &Connection, key: &AttemptKey) -> Result<AttemptKey> {
     let grant:String=db.query_row("SELECT g.grant FROM jobs j JOIN jobs g ON g.attempt=coalesce(j.leader,j.attempt) WHERE j.attempt=?",[key.attempt_id.as_str()],|r|r.get(0))?;
     Ok(serde_json::from_str::<Start>(&grant)?.key)
 }
-pub fn environment(db: &Connection, leader: &str) -> Result<Option<crate::pytest::Environment>> {
+pub fn environment(db: &Connection, leader: &str) -> Result<Option<crate::adapter::Environment>> {
     let raw: Option<String> = db
         .query_row(
             "SELECT expected FROM session_env WHERE leader=?",
@@ -148,7 +148,11 @@ pub fn resolve_python(root: &Path, env: &Path) -> Result<PathBuf> {
         .ok_or_else(|| Error::Invalid("missing interpreter name".into()))?;
     Ok(directory.canonicalize()?.join(executable))
 }
-pub fn put_expected(db: &Connection, leader: &str, env: &crate::pytest::Environment) -> Result<()> {
+pub fn put_expected(
+    db: &Connection,
+    leader: &str,
+    env: &crate::adapter::Environment,
+) -> Result<()> {
     db.execute(
         "INSERT INTO session_env VALUES (?,?)",
         params![leader, serde_json::to_string(env)?],

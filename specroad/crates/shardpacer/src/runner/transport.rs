@@ -1327,7 +1327,7 @@ impl Runners {
         &self,
         grants: &mut [Start],
         unit: i64,
-        environment: &crate::pytest::Environment,
+        environment: &crate::adapter::Environment,
         planned: Option<&BTreeMap<String, u64>>,
     ) -> Result<()> {
         let Some(first) = grants.first() else {
@@ -1392,7 +1392,7 @@ impl Runners {
         job: Job,
         received: Stamp,
         clock: &Clock,
-        unit: Option<(i64, crate::pytest::Environment)>,
+        unit: Option<(i64, crate::adapter::Environment)>,
     ) -> Result<AgentReply> {
         self.start_deliveries(
             grants,
@@ -1408,7 +1408,7 @@ impl Runners {
         job: Job,
         received: Stamp,
         clock: &Clock,
-        unit: Option<(i64, crate::pytest::Environment, Option<String>)>,
+        unit: Option<(i64, crate::adapter::Environment, Option<String>)>,
     ) -> Result<AgentReply> {
         let grant = grants
             .first()

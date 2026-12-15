@@ -165,6 +165,7 @@ impl Engine {
         let col = match self.runners.collect_on(
             &c.host,
             Job {
+                adapter: Default::default(),
                 checkout: reserved.path.clone(),
                 python: python.clone(),
             },
@@ -207,6 +208,7 @@ impl Engine {
             requested: inputs.tests,
             resolved,
             header: Submission {
+                adapter: Default::default(),
                 source: source.snapshot.manifest.source.clone(),
                 snapshot: inputs.revision,
                 environment: inputs.environment,
