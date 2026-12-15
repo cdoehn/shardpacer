@@ -1198,6 +1198,18 @@ fn stalled_monitor_keeps_one_page_while_start_and_durable_ack_proceed() {
         time::{Duration, Instant},
     };
     let c = Controller::new();
+    {
+        // Even without a connected client a cached frame must not pin the WAL.
+        let writer = rusqlite::Connection::open(c.dir.path().join("shardpacer.sqlite3")).unwrap();
+        writer.busy_timeout(Duration::from_secs(2)).unwrap();
+        writer
+            .execute_batch("CREATE TABLE idle_wal_probe(n INTEGER)")
+            .unwrap();
+        let busy: u32 = writer
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(busy, 0, "idle publisher pinned the WAL");
+    }
     let mut names: Vec<_> = (0..64)
         .map(|i| format!("long_{i:03}_{}", "x".repeat(9000)))
         .collect();
@@ -1273,6 +1285,15 @@ fn stalled_monitor_keeps_one_page_while_start_and_durable_ack_proceed() {
     );
     let db = rusqlite::Connection::open(c.dir.path().join("shardpacer.sqlite3")).unwrap();
     assert_eq!(db.query_row("SELECT count(*) FROM winners JOIN results USING(attempt_id) WHERE winners.attempt_id=?", [grant.key.attempt_id.as_str()],|r|r.get::<_,usize>(0)).unwrap(),1);
+    // A cached overview and a blocked page must not keep an SQLite reader
+    // open between updates. Leave an explicit interval for a concurrent tick.
+    db.busy_timeout(Duration::from_secs(2)).unwrap();
+    let checkpoint: (u32, i64, i64) = db
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .unwrap();
+    assert_eq!(checkpoint, (0, 0, 0), "status reader pinned the WAL");
     let cmd = c.cli(&["batch", "set-priority", other.as_str(), "12"]);
     assert!(!cmd.is_empty());
     while current.focus.batch_id.as_ref() != Some(&other) {

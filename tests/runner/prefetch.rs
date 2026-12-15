@@ -178,11 +178,12 @@ fn config_cancels_the_next_ssh_delivery_while_the_running_test_finishes() {
             repo.join("test_ram.py"),
             format!(
                 r#"import socket
-def test_running():
+def barrier(marker):
     with socket.create_connection(('127.0.0.1',{}),timeout=30) as c:
-        c.sendall(b'S')
+        c.sendall(marker)
         assert c.recv(1)==b'G'
-def test_followup(): assert True
+def test_running(): barrier(b'S')
+def test_followup(): barrier(b'F')
 "#,
                 server.local_addr().unwrap().port()
             ),
@@ -308,6 +309,40 @@ def test_followup(): assert True
             1
         );
         live.write_all(b"G").unwrap();
+        // Inspect the binding while its owner is alive. The runner retires it
+        // after ACK, which can happen before the client returns from batch wait.
+        let cutoff = Instant::now() + Duration::from_secs(25);
+        let mut next = loop {
+            if let Ok((c, _)) = server.accept() {
+                break c;
+            }
+            assert!(
+                Instant::now() < cutoff,
+                "follow-up did not start for {mode}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        next.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        next.read_exact(&mut byte).unwrap();
+        assert_eq!(&byte, b"F");
+        let runner = rusqlite::Connection::open(
+            f.registration
+                .state
+                .as_ref()
+                .unwrap()
+                .join("runner.sqlite3"),
+        )
+        .unwrap();
+        let used: usize = runner
+            .query_row(
+                "SELECT count(*) FROM claimed_blocks WHERE token=? AND occupancy IS NOT NULL",
+                [&buffered.token],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(used, usize::from(mode == "fits"), "claim during {mode}");
+        next.write_all(b"G").unwrap();
         checked(
             Command::new(binary())
                 .arg("--server")
@@ -369,22 +404,21 @@ def test_followup(): assert True
                 );
             }
         }
-        let runner = rusqlite::Connection::open(
-            f.registration
-                .state
-                .as_ref()
-                .unwrap()
-                .join("runner.sqlite3"),
-        )
-        .unwrap();
-        let used: usize = runner
+        let cutoff = Instant::now() + Duration::from_secs(10);
+        while runner
             .query_row(
-                "SELECT count(*) FROM claimed_blocks WHERE token=? AND occupancy IS NOT NULL",
-                [buffered.token],
-                |r| r.get(0),
+                "SELECT EXISTS(SELECT 1 FROM claimed_blocks WHERE token=?)",
+                [&buffered.token],
+                |r| r.get::<_, bool>(0),
             )
-            .unwrap();
-        assert_eq!(used, usize::from(mode == "fits"));
+            .unwrap()
+        {
+            assert!(
+                Instant::now() < cutoff,
+                "claim still present after ACK for {mode}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 

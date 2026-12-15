@@ -6,7 +6,7 @@ use crate::{Error, Result, flow::Engine, store::Store};
 pub use details::{DetailPage, PageRequest, TestDetail};
 pub(crate) use projection::batch_completion;
 pub use projection::{BatchView, FocusChange, Status};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
@@ -54,7 +54,7 @@ fn socket_call<T>(path: &Path, op: impl FnOnce(&Path) -> Result<T>) -> Result<T>
 struct Frame {
     version: u64,
     bytes: Arc<[u8]>,
-    snapshot: Mutex<rusqlite::Connection>,
+    pages: BTreeMap<PageRequest, Option<DetailPage>>,
     status: Status,
     ticking: bool,
 }
@@ -65,10 +65,24 @@ impl Frame {
         version: u64,
         poll: bool,
         instance: &str,
+        requests: BTreeSet<PageRequest>,
     ) -> Result<Self> {
         let snapshot = store.read()?;
         snapshot.execute_batch("BEGIN DEFERRED")?;
         let status = Status::observe(&snapshot, store, engine, version, poll, instance)?;
+        // A live read transaction in the last published frame would prevent
+        // WAL reuse even with no subscribers. Materialize only pending pages,
+        // once per distinct request and from the same snapshot as the overview.
+        let mut pages = BTreeMap::new();
+        for request in requests {
+            let page = details::page(&snapshot, &request)
+                .map_err(|e| {
+                    eprintln!("status detail: {e}");
+                })
+                .ok();
+            pages.insert(request, page);
+        }
+        drop(snapshot);
         let ticking = status.batches.iter().any(|b| {
             b.open
                 && (b.wait_reason.as_deref() == Some("required_artifacts")
@@ -81,7 +95,7 @@ impl Frame {
         Ok(Self {
             version,
             bytes: bytes.into(),
-            snapshot: Mutex::new(snapshot),
+            pages,
             status,
             ticking,
         })
@@ -90,12 +104,16 @@ impl Frame {
         let Some(request) = selection else {
             return Ok(self.bytes.clone());
         };
-        let detail = details::page(&self.snapshot.lock().unwrap(), request)?;
+        let detail = self
+            .pages
+            .get(request)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| Error::Missing("status detail".into()))?;
         #[derive(serde::Serialize)]
         struct Visible<'a> {
             #[serde(flatten)]
             status: &'a Status,
-            detail: DetailPage,
+            detail: &'a DetailPage,
         }
         let mut bytes = serde_json::to_vec(&Visible {
             status: &self.status,
@@ -111,19 +129,26 @@ struct Shared {
     changed: Condvar,
     clients: Mutex<BTreeMap<u64, UnixStream>>,
     interest: Mutex<Option<Instant>>,
+    requested: Mutex<BTreeMap<u64, PageRequest>>,
     dirty: mpsc::SyncSender<()>,
 }
 impl Shared {
-    fn send(&self, stream: UnixStream) -> Result<()> {
+    fn send(&self, id: u64, stream: UnixStream) -> Result<()> {
         let mut stream = BufReader::new(stream);
         let mut seen = 0;
-        let mut selection = None;
+        let mut selection: Option<PageRequest> = None;
         loop {
+            if let Some(request) = &selection {
+                self.requested.lock().unwrap().insert(id, request.clone());
+            }
             let frame = {
                 let latest = self
                     .changed
                     .wait_while(self.latest.lock().unwrap(), |v| {
-                        v.as_ref().is_some_and(|f| f.version == seen)
+                        v.as_ref().is_some_and(|f| {
+                            f.version == seen
+                                || selection.as_ref().is_some_and(|q| !f.pages.contains_key(q))
+                        })
                     })
                     .unwrap();
                 let Some(f) = latest.as_ref() else {
@@ -131,6 +156,9 @@ impl Shared {
                 };
                 f.clone()
             };
+            if selection.is_some() {
+                self.requested.lock().unwrap().remove(&id);
+            }
             seen = frame.version;
             let bytes = frame.render(selection.as_ref())?;
             // A stalled kernel write can retain one wire frame, never a WAL read transaction.
@@ -170,7 +198,7 @@ impl Shared {
                 *self.interest.lock().unwrap() = Some(Instant::now() + INTERVAL * 3);
                 let _ = self.dirty.try_send(());
                 scope.spawn(move || {
-                    let _ = self.send(stream);
+                    let _ = self.send(id as u64, stream);
                     self.clients.lock().unwrap().remove(&(id as u64));
                 });
             }
@@ -183,6 +211,9 @@ impl Shared {
                 .lock()
                 .unwrap()
                 .is_some_and(|until| Instant::now() < until)
+    }
+    fn pending_pages(&self) -> BTreeSet<PageRequest> {
+        self.requested.lock().unwrap().values().cloned().collect()
     }
     fn publish(&self, store: Store, engine: Arc<Engine>, dirty: mpsc::Receiver<()>) {
         let mut last = Instant::now();
@@ -226,6 +257,7 @@ impl Shared {
                 version + 1,
                 self.watching(),
                 &self.instance,
+                self.pending_pages(),
             ) {
                 Ok(frame) => {
                     let mut current = self.latest.lock().unwrap();
@@ -261,7 +293,7 @@ impl Server {
             std::process::id(),
             started.nanos
         );
-        let initial = Frame::build(&store, &engine, 1, false, &instance)?;
+        let initial = Frame::build(&store, &engine, 1, false, &instance, BTreeSet::new())?;
         let path = socket_path(control);
         let listener = socket_call(&path, crate::service::bind)?;
         let shared = Arc::new(Shared {
@@ -270,6 +302,7 @@ impl Server {
             changed: Condvar::new(),
             clients: Mutex::new(BTreeMap::new()),
             interest: Mutex::new(None),
+            requested: Mutex::new(BTreeMap::new()),
             dirty: dirty.clone(),
         });
         let mut server = Self {

@@ -45,6 +45,16 @@ def test_private(value):
     assert not Path('/var/tmp/private-name').exists()
     Path('/var/tmp/private-name').write_text(value)
     assert Path('/tmp/private-name').read_text() == 'tmp'
+    ipc = Path('/dev/shm/private-name')
+    device = ipc.parent.stat().st_dev
+    assert device != Path('/tmp').stat().st_dev
+    assert any(line.split()[2] == f'{os.major(device)}:{os.minor(device)}'
+               and ' - tmpfs ' in line for line in Path('/proc/self/mountinfo').read_text().splitlines())
+    runtime = Path('/run/systemd/private-name')
+    assert not Path('/run/systemd/private').exists()
+    assert not ipc.exists() and not runtime.exists()
+    ipc.write_text(value)
+    runtime.write_text(value)
     shared.write_text(value)
     Path('private-large').write_bytes(b'p' * (2**17))
     (out / 'ready').write_text(value)
@@ -53,6 +63,7 @@ def test_private(value):
         assert time.monotonic() < end
         time.sleep(0.01)
     assert shared.read_text() == value
+    assert ipc.read_text() == runtime.read_text() == value
 "#,
     )
     .unwrap();

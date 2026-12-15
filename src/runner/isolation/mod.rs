@@ -1,4 +1,4 @@
-//! Linux mount and PID namespaces. Only the attempt's disk directories are writable.
+//! Linux mount and PID namespaces. Private disk paths and namespace-local POSIX shared memory.
 use crate::{Error, Result};
 use rustix::fs::{statfs, statvfs};
 use std::fs;
@@ -12,7 +12,7 @@ const WRITABLE: &[(&str, &str)] = &[
     ("cache", "/cache"),
     ("artifacts", "/artifacts"),
     ("config", "/config"),
-    ("shm", "/dev/shm"),
+    ("systemd", "/run/systemd"),
 ];
 
 pub fn free_bytes(path: &Path) -> Result<u64> {
@@ -35,7 +35,7 @@ pub fn create(area: &Path) -> Result<()> {
         "cache",
         "artifacts",
         "config",
-        "shm",
+        "systemd",
     ] {
         fs::create_dir(area.join(directory))?;
     }
@@ -69,7 +69,11 @@ pub fn command_with_artifacts(area: &Path, snapshot: &Path, artifacts: &Path) ->
             cmd.arg("--ro-bind").arg(path).arg(path);
         }
     }
-    cmd.args(["--dev", "/dev", "--proc", "/proc", "--dir", "/var"]);
+    // Keep host IPC and service sockets outside the namespace. Only the POSIX
+    // shared memory API needs RAM backing. All workspace paths stay on disk.
+    cmd.args([
+        "--dev", "/dev", "--tmpfs", "/dev/shm", "--proc", "/proc", "--dir", "/var",
+    ]);
     cmd.arg("--overlay-src")
         .arg(snapshot)
         .arg("--overlay")
@@ -224,7 +228,7 @@ fn probe_paths(path: &Path) -> Result<()> {
         "cache",
         "artifacts",
         "config",
-        "shm",
+        "systemd",
     ] {
         if fs::read(area.join(dir).join("probe"))? != b"private" {
             return Err(Error::Conflict(
@@ -249,6 +253,11 @@ pub fn inside_probe() -> Result<()> {
             "child could modify read-only control".into(),
         ));
     }
+    if statfs("/dev/shm").map_err(std::io::Error::from)?.f_type as u64 != 0x0102_1994 {
+        return Err(Error::Conflict(
+            "private POSIX shared memory unavailable".into(),
+        ));
+    }
     for path in [
         "/work",
         "/home/test",
@@ -258,6 +267,7 @@ pub fn inside_probe() -> Result<()> {
         "/artifacts",
         "/config",
         "/dev/shm",
+        "/run/systemd",
     ] {
         fs::write(PathBuf::from(path).join("probe"), b"private")?;
     }
