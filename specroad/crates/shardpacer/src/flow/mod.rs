@@ -73,8 +73,11 @@ struct Waiting {
     submitted: Stamp,
     reply: mpsc::SyncSender<Result<Reply>>,
 }
+mod availability;
+
 #[derive(Default)]
 struct Queue {
+    availability: availability::Availability,
     epoch: u64,
     stopped: bool,
     waiting: BTreeMap<i64, Waiting>,
@@ -295,7 +298,7 @@ impl Engine {
             match decision {
                 Ok(Some((slot, mut task))) => {
                     if let Task::Run { data, .. } = &mut task {
-                        data.ready = Some(self.clock.now());
+                        data.ready.get_or_insert_with(|| self.clock.now());
                     }
                     let engine = self.clone();
                     std::thread::spawn(move || engine.work(slot, task));
@@ -488,6 +491,8 @@ impl Engine {
         }
         candidates.sort_by_key(|s| s.disk_wait);
         let Some(mut slot) = candidates.first().map(|s| s.slot.clone()) else {
+            // No free representative. The next return starts a new interval.
+            q.availability.no_slot();
             return Ok(None);
         };
         let pending=db.prepare_cached("SELECT sequence,priority FROM collection_queue ORDER BY priority DESC,sequence LIMIT 1")?.query_row([],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Option<i64>>(1)?))).optional()?;
@@ -498,6 +503,7 @@ impl Engine {
             &candidates,
         )? {
             Some(frontier::Work::Copy(slot, task)) => {
+                q.availability = Default::default();
                 q.busy.insert(slot.clone());
                 if let Task::Run { batch, unit, .. } = task.as_ref() {
                     q.units.insert((batch.clone(), *unit));
@@ -505,7 +511,10 @@ impl Engine {
                 return Ok(Some((slot, *task)));
             }
             Some(frontier::Work::Ready(ready)) => Some(ready),
-            None => None,
+            None => {
+                q.availability = Default::default();
+                None
+            }
         };
         let task = if let Some(frontier::Ready {
             batch,
@@ -514,6 +523,9 @@ impl Engine {
             program,
         }) = next
         {
+            let known = crate::clock::monotonic_nanos();
+            q.availability
+                .observe(&batch, generation, &candidates, known);
             let id = batch.as_str().to_owned();
             if q.agenda
                 .as_ref()
@@ -583,13 +595,14 @@ impl Engine {
                 return Ok(None);
             };
             slot = chosen;
+            let eligible = q.availability.take(&slot, known);
             q.plan_version = q.plan_version.wrapping_add(1);
             q.units.insert((batch.clone(), unit));
             Task::Run {
                 batch,
                 unit,
                 data: RunItems {
-                    ready: None,
+                    ready: Some(self.clock.at(if is_retry { known } else { eligible })),
                     items: data,
                     estimates: pick.estimates,
                 },
@@ -615,6 +628,7 @@ impl Engine {
     }
     fn work(self: Arc<Self>, slot: Slot, task: Task) {
         let mut retry = false;
+        let mut discovered = None;
         let batch_id = match &task {
             Task::Run { batch, .. } => Some(batch.clone()),
             _ => None,
@@ -667,6 +681,9 @@ impl Engine {
                         }
                     }
                 } else {
+                    if let Ok(Reply::Accepted { batch_id }) = &response {
+                        discovered = Some(batch_id.clone());
+                    }
                     let _ = w.reply.send(response);
                 }
             }
@@ -757,8 +774,12 @@ impl Engine {
         }
         let mut q = self.queue.lock().unwrap();
         q.busy.remove(&slot);
-        if let Some(batch) = &batch_id {
-            self.store.span().mark(
+        let returned = self.store.span();
+        if !retry {
+            q.availability.released(&slot, returned.start_nanos());
+        }
+        if let Some(batch) = batch_id.as_ref().or(discovered.as_ref()) {
+            returned.mark(
                 &self.store,
                 crate::profile::Target {
                     batch: batch.as_str(),
@@ -766,7 +787,11 @@ impl Engine {
                     worker: Some(&slot.1),
                     ..Default::default()
                 },
-                "scheduler_slot_returned",
+                if discovered.is_some() {
+                    "scheduler_collection_slot_returned"
+                } else {
+                    "scheduler_slot_returned"
+                },
                 Default::default(),
             );
         }
@@ -906,7 +931,13 @@ impl Engine {
                     optional_sessions,
                 }),
             )?;
-            self.store.span().mark(
+            let admitted = self.store.span();
+            self.queue
+                .lock()
+                .unwrap()
+                .availability
+                .admitted(&batch, admitted.start_nanos());
+            admitted.mark(
                 &self.store,
                 crate::profile::Target {
                     batch: batch.as_str(),

@@ -12,7 +12,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 pub(crate) fn checkpoint(stage: &str) {
-    if std::env::var("SHARDPACER_TEST_STAGE").as_deref() == Ok(stage) {
+    let selected = std::env::var("SHARDPACER_TEST_STAGE").unwrap_or_default();
+    if selected == stage || (selected == "pair" && matches!(stage, "before_commit" | "reserved")) {
         let path = std::env::var_os("SHARDPACER_TEST_GATE").unwrap();
         let mut gate = UnixStream::connect(path).unwrap();
         writeln!(gate, "{stage}").unwrap();
@@ -91,6 +92,9 @@ fn phase(name: &str, a: u64, b: u64) -> Interval {
     }
 }
 fn fixture(socket: &Path) -> (Start, Finish, Vec<u8>) {
+    delivery_fixture(socket, false)
+}
+fn delivery_fixture(socket: &Path, pair: bool) -> (Start, Finish, Vec<u8>) {
     let identity:TestIdentity=serde_json::from_value(json!({"source":"src","manifest":{"mod.py":digest(b"fixture")},"adapter":"pytest","logical_path":"mod.py::case","parameters":{}})).unwrap();
     let mut start:Start=serde_json::from_value(json!({"batch_id":"b","test_id":identity.id().unwrap(),"attempt_id":"a","identity":identity,"snapshot_id":"s","environment":"env","host_id":"h","worker_id":"w","block_id":"q","occupancy_id":"o","purpose":"regular","required":["report"]})).unwrap();
     let node = start.identity.logical_path.clone();
@@ -105,14 +109,13 @@ fn fixture(socket: &Path) -> (Start, Finish, Vec<u8>) {
         pytest_retry: Default::default(),
         pytest_parallel: Default::default(),
     };
-    start.key.batch_id = crate::service::submit_collected(
-        socket,
-        h,
-        std::slice::from_ref(&node),
-        std::slice::from_ref(&node),
-        start.snapshot_id.clone(),
-    )
-    .unwrap();
+    let mut nodes = vec![node.clone()];
+    if pair {
+        nodes.push("mod.py::other".into());
+    }
+    start.key.batch_id =
+        crate::service::submit_collected(socket, h, &nodes, &nodes, start.snapshot_id.clone())
+            .unwrap();
     let Reply::Focus(f) = request(socket, &Request::QueueFocus).unwrap() else {
         panic!("no focus")
     };
@@ -283,6 +286,207 @@ fn write_failure_rolls_back_and_replay_still_works() {
         Reply::Ack(_)
     ));
     assert_eq!(counts(&db), vec![1; 4]);
+    assert!(matches!(
+        request(&socket, &Request::Stop).unwrap(),
+        Reply::Stopped
+    ));
+}
+
+// Inspect the cached statements after they have been returned to the single writer connection.
+// SQLITE_STMTSTATUS_RUN is cumulative across resets of one prepared statement.
+pub(crate) fn observed(db: &Connection, attempt: &str) {
+    checkpoint("after_commit");
+    if std::env::var("SHARDPACER_TEST_STAGE").as_deref() != Ok("pair") {
+        return;
+    }
+    let counts = [
+        "SELECT binding FROM results WHERE attempt_id=?",
+        "INSERT INTO timings VALUES(?,?)",
+        "INSERT INTO artifact_refs VALUES(?,?,?,?)",
+        "UPDATE results SET durable=? WHERE attempt_id=?",
+    ]
+    .map(|sql| {
+        db.prepare_cached(sql)
+            .unwrap()
+            .get_status(rusqlite::StatementStatus::Run)
+    });
+    let thread = std::thread::current();
+    assert_eq!(thread.name(), Some("sqlite-writer"));
+    let durable: String = db
+        .query_row(
+            "SELECT durable FROM results WHERE attempt_id=?",
+            [attempt],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let observation = json!({
+        "attempt":attempt,"thread":format!("{:?}",thread.id()),
+        "connection":format!("{db:p}"),"runs":counts,
+        "durable":serde_json::from_str::<Stamp>(&durable).unwrap()
+    });
+    let path = PathBuf::from(std::env::var_os("SHARDPACER_TEST_STATE").unwrap());
+    std::fs::write(path.join(attempt), observation.to_string()).unwrap();
+}
+
+#[test]
+fn booked_start_crosses_held_result_transaction_and_writer_reuses_statements() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let socket = root.join("socket");
+    let gate = UnixListener::bind(root.join("gate")).unwrap();
+    let _child = spawn(root, "pair");
+    signal(&gate, "ready");
+    let (a, first, bytes) = delivery_fixture(&socket, true);
+    setup(&socket, &a, &first, &bytes);
+
+    let mut b = a.clone();
+    b.identity.logical_path = "mod.py::other".into();
+    b.selector = Some(b.identity.logical_path.clone());
+    b.key.test_id = b.identity.id().unwrap();
+    b.key.attempt_id = "second".to_string().try_into().unwrap();
+    b.worker_id = "w2".to_string().try_into().unwrap();
+    b.occupancy_id = "o2".to_string().try_into().unwrap();
+    b.block_id = "q2".to_string().try_into().unwrap();
+
+    let send = |r: Request| {
+        let mut s = UnixStream::connect(&socket).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+        protocol::write(&mut s, &r).unwrap();
+        BufReader::new(s)
+    };
+    let mut independent = send(Request::RequestStart(b.clone()));
+    let mut reserved = signal(&gate, "reserved");
+    let db = Connection::open(root.join("shardpacer.sqlite3")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM attempts", [], |row| row
+            .get::<_, usize>(0))
+            .unwrap(),
+        2
+    );
+    let mut awaiting_ack = send(Request::Result(first.clone()));
+    let mut transaction = signal(&gate, "before_commit");
+    assert_eq!(counts(&db), vec![0; 4]);
+    reserved.write_all(&[1]).unwrap();
+    let Some(Reply::Start(grant)) = protocol::read(&mut independent).unwrap() else {
+        panic!("grant blocked")
+    };
+    assert_eq!(*grant, b);
+    assert_eq!(counts(&db), vec![0; 4]);
+    // The independent grant is on the wire, while result A remains uncommitted.
+    awaiting_ack.get_ref().set_nonblocking(true).unwrap();
+    assert_eq!(
+        awaiting_ack.read(&mut [0]).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    awaiting_ack.get_ref().set_nonblocking(false).unwrap();
+    transaction.write_all(&[1]).unwrap();
+    let take_ack = |input: &mut BufReader<UnixStream>, start: &Start| {
+        let Some(Reply::Ack(ack)) = protocol::read(input).unwrap() else {
+            panic!("missing receipt")
+        };
+        assert_eq!(ack.key, start.key);
+        let info: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(root.join(start.key.attempt_id.as_str())).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(info["attempt"], start.key.attempt_id.as_str());
+        eprintln!("writer {info} ack={}", ack.binding_sha256);
+        info
+    };
+    let left = take_ack(&mut awaiting_ack, &a);
+    let mut second = first;
+    second.key = b.key.clone();
+    let mut other = send(Request::Result(second));
+    let mut held = signal(&gate, "before_commit");
+    assert_eq!(counts(&db), vec![1; 4]);
+    held.write_all(&[1]).unwrap();
+    let right = take_ack(&mut other, &b);
+    assert_eq!(counts(&db), vec![2; 4]);
+    for name in ["thread", "connection"] {
+        assert_eq!(left[name], right[name]);
+    }
+    assert_eq!(left["runs"], json!(vec![1; 4]));
+    assert_eq!(right["runs"], json!(vec![2; 4]));
+    assert_eq!(left["durable"]["domain"], right["durable"]["domain"]);
+    assert!(
+        left["durable"]["nanos"].as_u64().unwrap() < right["durable"]["nanos"].as_u64().unwrap()
+    );
+    assert!(matches!(
+        request(&socket, &Request::Stop).unwrap(),
+        Reply::Stopped
+    ));
+}
+
+#[test]
+fn process_loss_mid_upload_cannot_publish_or_ack_partial_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let socket = root.join("socket");
+    let gate = UnixListener::bind(root.join("gate")).unwrap();
+    let mut child = spawn(root, "no_hold");
+    signal(&gate, "ready");
+    let (a, mut finish, _) = fixture(&socket);
+    let bytes = vec![0x4a; 1024 * 1024];
+    let object = Artifact {
+        length: bytes.len() as u64,
+        sha256: digest(&bytes),
+    };
+    finish.artifacts.insert("report".into(), object.clone());
+    assert!(matches!(
+        request(&socket, &Request::RequestStart(a.clone())).unwrap(),
+        Reply::Start(_)
+    ));
+    assert!(matches!(
+        request(&socket, &Request::Result(finish.clone())).unwrap(),
+        Reply::Error { .. }
+    ));
+    let objects = root.join("objects");
+    let path = objects.join(&object.sha256);
+    let mut writer = UnixStream::connect(&socket).unwrap();
+    protocol::write(&mut writer, &Request::ArtifactUpload(object.clone())).unwrap();
+    writer.write_all(&bytes[..bytes.len() / 2]).unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(8);
+    while !std::fs::read_dir(&objects).unwrap().flatten().any(|entry| {
+        entry
+            .metadata()
+            .is_ok_and(|m| m.len() > 0 && m.len() < object.length)
+    }) {
+        assert!(std::time::Instant::now() < until, "upload has not started");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    child.0.kill().unwrap();
+    child.0.wait().unwrap();
+    match writer.read(&mut [0]) {
+        Ok(0) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+        other => panic!("unexpected upload response: {other:?}"),
+    }
+    assert!(!path.exists());
+    let _next = spawn(root, "no_hold");
+    signal(&gate, "ready");
+    let db = Connection::open(root.join("shardpacer.sqlite3")).unwrap();
+    assert_eq!(counts(&db), vec![0; 4]);
+    assert!(matches!(
+        request(&socket, &Request::Result(finish.clone())).unwrap(),
+        Reply::Error { .. }
+    ));
+    let mut resend = UnixStream::connect(&socket).unwrap();
+    protocol::write(&mut resend, &Request::ArtifactUpload(object)).unwrap();
+    resend.write_all(&bytes).unwrap();
+    assert!(matches!(
+        protocol::read(&mut BufReader::new(resend)).unwrap(),
+        Some(Reply::ArtifactStored(_))
+    ));
+    assert!(matches!(
+        request(&socket, &Request::Result(finish.clone())).unwrap(),
+        Reply::Ack(_)
+    ));
+    assert!(matches!(
+        request(&socket, &Request::Result(finish)).unwrap(),
+        Reply::Ack(_)
+    ));
+    assert_eq!(counts(&db), vec![1; 4]);
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
     assert!(matches!(
         request(&socket, &Request::Stop).unwrap(),
         Reply::Stopped

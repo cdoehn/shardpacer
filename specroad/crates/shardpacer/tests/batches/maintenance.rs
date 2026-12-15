@@ -410,3 +410,80 @@ fn documented_public_commands_offer_offline_help_and_examples() {
     assert_eq!(actual, documented.into_keys().collect());
     assert!(empty.path().read_dir().unwrap().next().is_none());
 }
+
+#[test]
+fn selective_cleanup_during_partial_upload_keeps_other_commits_and_live_delivery() {
+    let c = Controller::new();
+    let mut previous = Vec::new();
+    for suffix in ["keep", "retire"] {
+        let mut grant = register(&c, 1);
+        grant.key.attempt_id = suffix.to_string().try_into().unwrap();
+        let data = suffix.as_bytes();
+        let meta = Artifact {
+            sha256: digest(data),
+            length: data.len() as u64,
+        };
+        assert!(matches!(
+            c.call(Request::RequestStart(grant.clone())),
+            Reply::Start(_)
+        ));
+        assert!(matches!(c.upload(&meta, data), Reply::ArtifactStored(_)));
+        assert!(matches!(
+            c.call(Request::Result(result(&grant, meta.clone()))),
+            Reply::Ack(_)
+        ));
+        previous.push((grant, meta));
+    }
+    let live = register(&c, 1);
+    let bytes = vec![42; 1024 * 1024];
+    let meta = Artifact {
+        sha256: digest(&bytes),
+        length: bytes.len() as u64,
+    };
+    let delivery = result(&live, meta.clone());
+    assert!(matches!(
+        c.call(Request::RequestStart(live.clone())),
+        Reply::Start(_)
+    ));
+    assert!(matches!(
+        c.call(Request::Result(delivery.clone())),
+        Reply::Error { .. }
+    ));
+    let mut socket = UnixStream::connect(&c.socket).unwrap();
+    protocol::write(&mut socket, &Request::ArtifactUpload(meta.clone())).unwrap();
+    socket.write_all(&bytes[..bytes.len() / 2]).unwrap();
+    let job = output(
+        &c,
+        &[
+            "clean",
+            "tests",
+            "--batch",
+            previous[1].0.key.batch_id.as_str(),
+            "--apply",
+        ],
+    );
+    complete(&c, job["id"].as_str().unwrap());
+    assert_eq!(
+        output(&c, &["attempt", "logs", "retire"])["type"],
+        "cleaned_details"
+    );
+    let objects = c.dir.path().join("objects");
+    assert_eq!(
+        std::fs::read(objects.join(&previous[0].1.sha256)).unwrap(),
+        b"keep"
+    );
+    assert!(!objects.join(&meta.sha256).exists());
+    socket.write_all(&bytes[bytes.len() / 2..]).unwrap();
+    assert!(matches!(
+        protocol::read(&mut BufReader::new(socket)).unwrap(),
+        Some(Reply::ArtifactStored(_))
+    ));
+    assert!(matches!(c.call(Request::Result(delivery)), Reply::Ack(_)));
+    c.cli(&["server", "stop"]);
+    c.cli(&["server", "start"]);
+    assert_eq!(std::fs::read(objects.join(&meta.sha256)).unwrap(), bytes);
+    assert_eq!(
+        std::fs::read(objects.join(&previous[0].1.sha256)).unwrap(),
+        b"keep"
+    );
+}

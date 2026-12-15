@@ -99,6 +99,10 @@ pub(crate) struct Span {
 }
 
 impl Span {
+    pub(crate) fn start_nanos(&self) -> u64 {
+        self.start
+    }
+
     pub(crate) fn observed(&self, store: &Store) -> bool {
         self.epoch % 2 == 1 || *store.profile.epoch.read().unwrap() != self.epoch
     }

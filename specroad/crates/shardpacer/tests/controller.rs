@@ -7,6 +7,10 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+fn test_binary() -> String {
+    std::env::var("SHARDPACER_TEST_BINARY")
+        .unwrap_or_else(|_| env!("CARGO_BIN_EXE_shardpacer").to_owned())
+}
 struct Controller {
     dir: tempfile::TempDir,
     socket: PathBuf,
@@ -20,7 +24,7 @@ impl Controller {
         s
     }
     fn cmd(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_shardpacer"))
+        Command::new(test_binary())
             .env("SHARDPACER_STATE_DIR", self.dir.path())
             .arg("--json")
             .args(args)
@@ -123,6 +127,35 @@ fn cli_recovers_attempt_result_and_original_artifact() {
         c.call(Request::Result(delivery.clone())),
         Reply::Error { .. }
     ));
+    let no_result = || {
+        let Reply::Attempt { record } = c.call(Request::AttemptShow {
+            attempt_id: grant.key.attempt_id.clone(),
+        }) else {
+            panic!("missing attempt")
+        };
+        assert!(record.ack.is_none() && record.result.is_none());
+    };
+    let mut unknown = delivery.clone();
+    unknown.key.attempt_id = "unknown".to_owned().try_into().unwrap();
+    assert!(matches!(
+        c.call(Request::Result(unknown)),
+        Reply::Error { .. }
+    ));
+    no_result();
+    let mut invalid = serde_json::to_value(Request::Result(delivery.clone())).unwrap();
+    invalid["outcome"] = json!("not_a_status");
+    let mut client = UnixStream::connect(&c.socket).unwrap();
+    protocol::write(&mut client, &invalid).unwrap();
+    client.shutdown(std::net::Shutdown::Write).unwrap();
+    assert!(matches!(
+        protocol::read(&mut BufReader::new(client)).unwrap(),
+        None | Some(Reply::Error { .. })
+    ));
+    no_result();
+    let mut wrong = bytes.to_vec();
+    wrong[0] ^= 1;
+    assert!(matches!(c.upload(&meta, &wrong), Reply::Error { .. }));
+    no_result();
     assert!(matches!(c.upload(&meta, b"wrong"), Reply::Error { .. }));
     for restart in [false, true] {
         if restart {
@@ -143,6 +176,7 @@ fn cli_recovers_attempt_result_and_original_artifact() {
         panic!("missing ack")
     };
     assert_eq!(ack.key, grant.key);
+    assert!(matches!(c.upload(&meta, &wrong), Reply::Error { .. }));
     c.cli(&["server", "stop"]);
     c.cli(&["server", "start"]);
     let record: Value =
@@ -387,7 +421,7 @@ fn runner_reports_an_unknown_version_before_changing_state() {
     use std::process::Stdio;
     let state = tempfile::tempdir().unwrap();
     let exchange = |bytes: &[u8]| {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_shardpacer"))
+        let mut child = Command::new(test_binary())
             .arg("runner-agent")
             .arg("--state")
             .arg(state.path())
@@ -680,7 +714,7 @@ fn paired_sqlite_measurement_uses_original_winners_and_counts_invalid_clock_samp
     for n in 1..=100 {
         db.execute(
             "INSERT INTO attempts VALUES('paired',?,?,?)",
-            params![format!("a-{n}"), stamp(30), stamp(30 + n)],
+            params![format!("a-{n}"), stamp(30), stamp(30 + n * 1000)],
         )
         .unwrap();
     }
@@ -699,9 +733,9 @@ fn paired_sqlite_measurement_uses_original_winners_and_counts_invalid_clock_samp
     let observed = sample();
     assert_eq!(observed["batch_ns"], 340);
     assert_eq!(observed["valid_starts"], 100);
-    assert_eq!(observed["median_start_ns"], 50.5);
-    assert_eq!(observed["p95_start_ns"], 95);
-    assert_eq!(observed["p99_start_ns"], 99);
+    assert_eq!(observed["median_start_ns"], 50500.0);
+    assert_eq!(observed["p95_start_ns"], 95_000);
+    assert_eq!(observed["p99_start_ns"], 99_000);
     for (attempt, reason) in [
         ("unsent", "missing_endpoint"),
         ("reboot", "clock_domain_changed"),
@@ -716,12 +750,32 @@ fn paired_sqlite_measurement_uses_original_winners_and_counts_invalid_clock_samp
         assert_eq!(row["reason"], reason);
         assert!(row["latency_ns"].is_null());
     }
-    db.execute_batch(
-        "PRAGMA query_only=OFF; UPDATE batch_terminal SET exit_code=4; PRAGMA query_only=ON;",
-    )
-    .unwrap();
-    assert!(sample()["batch_ns"].is_null());
-    assert_eq!(sample()["batch_reason"], "nonregular_batch");
+    let change = |sql: &str| {
+        db.execute_batch(&format!(
+            "PRAGMA query_only=OFF; {sql}; PRAGMA query_only=ON;"
+        ))
+        .unwrap();
+        sample()
+    };
+    for (code, reason) in [(4, "cancelled"), (3, "infrastructure")] {
+        let row = change(&format!("UPDATE batch_terminal SET exit_code={code}"));
+        assert_eq!(row["batch_exit_code"], code);
+        assert!(row["batch_ns"].is_null());
+        assert_eq!(row["batch_reason"], "nonregular_batch");
+        eprintln!("excluded batch {reason} exit={code}");
+    }
+    for (sql, reason) in [
+        (
+            "UPDATE batch_terminal SET exit_code=0; UPDATE results SET durable=json_set(durable,'$.domain','boot-b')",
+            "clock_domain_changed",
+        ),
+        ("UPDATE results SET durable=NULL", "missing_endpoint"),
+    ] {
+        let row = change(sql);
+        assert_eq!(row["batch_reason"], reason);
+        assert!(row["batch_ns"].is_null());
+        eprintln!("excluded batch {reason}");
+    }
 }
 
 #[test]
@@ -815,7 +869,7 @@ fn cli_preserves_foreign_selectors_through_the_bound_adapter_and_each_receipt() 
             .unwrap();
             id
         });
-        let result = Command::new(env!("CARGO_BIN_EXE_shardpacer"))
+        let result = Command::new(test_binary())
             .arg("--server")
             .arg(&socket)
             .args(["batch", "submit", "--repo"])
@@ -1087,7 +1141,7 @@ finally:
     os.close(master)
 "#;
     let out = Command::new("python3")
-        .args(["-c", run, env!("CARGO_BIN_EXE_shardpacer")])
+        .args(["-c", run, &test_binary()])
         .arg(&c.socket)
         .args([first.as_str(), second.as_str()])
         .output()

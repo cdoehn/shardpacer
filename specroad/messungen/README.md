@@ -1,0 +1,50 @@
+# Linux-Abnahme für 15.R
+
+Die Messprogramme laufen außerhalb des eingereichten Testverzeichnisses. Sie benötigen ein privates Arbeitsverzeichnis auf der Platte, drei nutzbare lokale SSH-Endpunkte, einen vorhandenen Pytest-Interpreter, OpenSSH mit sshd, Bubblewrap, einen C-Compiler und Make. Die CPU-Probe verwendet zusätzlich qemu-x86_64. Für den isolierten Veröffentlichungstest wird der Python-Interpreter der installierten SpecRoad-Version verwendet.
+
+## Vergleich vorbereiten
+
+Die Befehle laufen vom sauberen Git-Kandidaten aus. M bezeichnet ein neues privates Verzeichnis außerhalb des Checkouts, PY den absoluten Pfad zum Interpreter der Pytest-Umgebung. Der Standardbuild verwendet den Linux-Paketbauer. Die Cargo-Kontrolle entfernt in einer Kopie die beiden Profile. Die SQLite-Kontrolle tauscht in einer anderen Kopie die Aufrufe der vorbereiteten Anweisungen zur Ergebnisübernahme gegen direkte SQLite-Aufrufe aus. Bibliotheksversion, Schreibthread, WAL, FULL und Transaktionsgrenzen bleiben erhalten. Die Testkopie bricht bei unerwarteten SQL-Fehlern ab. Sie dient ausschließlich dem Vergleich gültiger Lieferungen.
+
+```
+umask 077
+mkdir "$M"
+P=specroad/messungen
+for profile in linux cargo native; do
+    python3 -B "$P/vergleich.py" "$profile" "$M/$profile" || exit 1
+done
+APP="$M/linux/bin/shardpacer"
+python3 -B "$P/kontrollen.py" "$M/zeit" --binary "$APP" --python "$PY"
+python3 -B "$P/kontrollen.py" "$M/cpu" --binary "$APP" --python "$PY" --emulator "$QEMU"
+"$SPECROAD_PYTHON" -B specroad/auslieferung/tests/releaseprobe.py "$M/linux" "$M/cargo"
+```
+
+Der Test für AK-118 und AK-119 legt je Variante ein temporäres lokales Bare-Repository mit eigenem Tag an und bedient eine kontrollierte Release-API. Die 116 künstlichen Laufbelege sind ausschließlich Positiv- und Negativkontrollen der Kandidatenbindung. Der echte Freigabeprozess braucht die Produktnachweise für den konkreten Releasekandidaten.
+
+## Zeitreihen erheben
+
+Jede Reihe hat einen eigenen Rechner oder ein eigenes Zeitfenster. Vor jedem Lauf entstehen ein frischer Dienstzustand und drei lokale Runner mit je einem Slot. Die ersten drei Gruppen wärmen die Runner auf. Die gemessenen 1.500 Fälle nutzen 30 ausdrücklich zusammengehörende Gruppen mit je 50 Fällen. Pro Fall gibt es ein eigenes bestätigtes Ergebnis. Für die Startquantile zählen 30 unabhängige Freigaben. Die Auswertung prüft die Ränge anhand der nach Freigabe zusammengefassten Werte. Der Einzeltestlauf ohne Gruppenvorgabe läuft separat mit SHARDPACER_BENCH_V1 und dem Rust-Test public_cli_measure.
+
+```
+for mode in monitor slow; do
+    python3 -B "$P/paarlauf.py" "$M/vergleich-$mode" --variant "$mode" \
+        --reference "$APP" --python "$PY" || exit 1
+done
+python3 -B "$P/paarlauf.py" "$M/vergleich-cargo" --variant cargo \
+    --reference "$M/cargo/bin/shardpacer" --candidate "$APP" --python "$PY"
+python3 -B "$P/paarlauf.py" "$M/vergleich-sqlite" --variant sqlite \
+    --reference "$M/native/bin/shardpacer" --candidate "$APP" --python "$PY"
+```
+
+Jede Reihe beginnt mit fünf Referenzpaaren für eigene Toleranzen von Batchdauer und p99. Danach folgen fünf Paare mit wechselnder Reihenfolge. Die Einzelwerte stehen in run-*.json. Negative Differenzen bedeuten kürzere Zeiten beim Kandidaten. Der Median der Differenzen darf je Kennzahl höchstens die zugehörige Toleranz erreichen.
+
+## Transport und Auswertung
+
+Für die SSH-Reihe müssen das Linux-Paket und die Pytest-Umgebung auf drei unterschiedlichen registrierbaren Rechnern unter denselben absoluten Pfaden bereitstehen. Die Rechnernamen bezeichnen bekannte SSH-Ziele. Der Dienst legt unter dem gewählten privaten Laufpfad auf jedem Ziel eigene Runner-Daten an. Nach der Prüfung können diese versuchsspezifischen Verzeichnisse entfernt werden.
+
+```
+python3 -B "$P/transport.py" "$M/ssh" --binary "$APP" --python "$PY" --hosts "$H1" "$H2" "$H3"
+python3 -B "$P/auswertung.py" "$M" --builds "$M"
+```
+
+Die Auswertung bindet alle Programme und den Adapter an ihre SHA-256-Werte und prüft die Rohzeiten, Ergebnisgleichheit, Monitorbeobachtung und Grenzwerte erneut. Sie schreibt auswertung.json und meldet verfehlte Paarvergleiche mit einem Fehlerstatus. Das lokale Vergleichsziel p99 unter einer Millisekunde wird separat ausgewiesen. Für reale SSH-Verbindungen gibt es daraus keinen pauschalen Grenzwert.

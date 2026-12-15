@@ -181,6 +181,11 @@ impl Service {
                     if changes {
                         self.engine.notify();
                     }
+                    #[cfg(test)]
+                    if matches!(&response, Reply::Start(start) if start.key.attempt_id.as_str()=="second")
+                    {
+                        crate::crash_test::checkpoint("reserved");
+                    }
                     let sent = self.clock.now();
                     protocol::write(&mut output, &response)?;
                     if let Reply::Start(start) = response {
@@ -464,7 +469,10 @@ fn serve_generation(
                 engine.notify();
             });
         }
-        scope.spawn(move || engine.run());
+        // A named dispatcher lets the Linux acceptance probe observe its idle wait separately.
+        std::thread::Builder::new()
+            .name("sp-dispatch".into())
+            .spawn_scoped(scope, move || engine.run())?;
         let sidecars = service.runners.clone();
         scope.spawn(move || sidecars.deliver_optional());
         scope.spawn(|| {

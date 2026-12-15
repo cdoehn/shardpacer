@@ -582,7 +582,7 @@ impl Store {
                 db.prepare_cached("UPDATE results SET durable=? WHERE attempt_id=?")?
                     .execute(params![json(&durable)?, a])?;
                 #[cfg(test)]
-                crate::crash_test::checkpoint("after_commit");
+                crate::crash_test::observed(db, a);
             }
             Ok((
                 Ack {
