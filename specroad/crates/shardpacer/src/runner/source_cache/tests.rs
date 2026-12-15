@@ -410,3 +410,78 @@ fn equal_bytes_from_different_sources_keep_distinct_bindings_and_one_object() {
         fs::metadata(pb.join("model.py")).unwrap().ino()
     );
 }
+
+#[test]
+fn incoming_manifest_rejects_external_targets_before_publication() {
+    use crate::snapshot::{Manifest, Member};
+
+    let dir = disk_temp();
+    let host = dir.path().join("host");
+    let outside = dir.path().join("outside");
+    fs::create_dir(&host).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("keep"), b"original").unwrap();
+    let untouched = || {
+        let entries = fs::read_dir(&outside)
+            .unwrap()
+            .collect::<std::io::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].file_name(), "keep");
+        assert_eq!(fs::read(entries[0].path()).unwrap(), b"original");
+    };
+
+    let transmit = |name: &str, mode: u32, bytes: &[u8]| {
+        let member = Member {
+            mode,
+            length: bytes.len() as u64,
+            digest: digest(bytes),
+        };
+        let manifest = Manifest {
+            source: "repo".into(),
+            revision: "worktree".into(),
+            files: BTreeMap::from([(name.to_owned(), member)]),
+        };
+        let id: SnapshotId = digest(&serde_json::to_vec(&manifest).unwrap())
+            .try_into()
+            .unwrap();
+        let mut wire = serde_json::to_vec(&Snapshot {
+            id: id.clone(),
+            manifest,
+        })
+        .unwrap();
+        let size = wire.len() as u64;
+        wire.extend_from_slice(bytes);
+        let result = receive(
+            &host,
+            &id,
+            size,
+            bytes.len() as u64,
+            None,
+            &mut wire.as_slice(),
+            &mut Vec::new(),
+        );
+        (tree(&host, &id).unwrap(), result)
+    };
+    let (dst, pin) = transmit("inside/data", 0o100644, b"verified");
+    let _pin = pin.unwrap();
+    assert_eq!(fs::read(dst.join("inside/data")).unwrap(), b"verified");
+    untouched();
+    let invalid = SnapshotId::try_from("../outside".to_owned()).unwrap();
+    assert!(tree(&host, &invalid).is_err());
+    untouched();
+    for (name, mode, body) in [
+        ("../outside/keep", 0o100644, b"changed".as_slice()),
+        (
+            outside.join("new").to_str().unwrap(),
+            0o100644,
+            b"new".as_slice(),
+        ),
+        ("link", 0o120000, outside.as_os_str().as_encoded_bytes()),
+    ] {
+        let (target, result) = transmit(name, mode, body);
+        assert!(matches!(result, Err(Error::Invalid(_))), "{result:?}");
+        assert!(!target.exists());
+        untouched();
+    }
+}

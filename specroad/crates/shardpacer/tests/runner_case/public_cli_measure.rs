@@ -1,6 +1,6 @@
 use super::{
     Fixture, binary,
-    collection::{checked, database},
+    collection::{await_value, checked, database},
     planning::python,
 };
 use serde_json::{Value, json};
@@ -26,6 +26,8 @@ fn cluster(program: &str, full: bool) -> Vec<Fixture> {
 
 fn sample(group: &[Fixture], repo: &Path, env: &str) -> Value {
     let f = &group[0];
+    // A previous batch may have completed while its final SSH slot is still held.
+    await_value(f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
     let load_before = std::fs::read_to_string("/proc/loadavg").unwrap();
     let program = &f.registration.binary;
     let batch = checked(
@@ -48,7 +50,9 @@ fn sample(group: &[Fixture], repo: &Path, env: &str) -> Value {
     );
     let batch = batch.trim();
     checked(
-        Command::new(program)
+        Command::new("timeout")
+            .arg(if group.len() == 3 { "1800" } else { "180" })
+            .arg(program)
             .arg("--server")
             .arg(&f.socket)
             .args(["batch", "wait", batch])
@@ -56,6 +60,18 @@ fn sample(group: &[Fixture], repo: &Path, env: &str) -> Value {
             .unwrap(),
     );
     let db = database(f);
+    let attempts: usize = db
+        .query_row(
+            "SELECT count(*) FROM attempts WHERE batch_id=?",
+            [batch],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        attempts,
+        if group.len() == 3 { 1500 } else { 24 },
+        "unexpected retry"
+    );
     let stamp = |raw: String| serde_json::from_str::<Stamp>(&raw).unwrap();
     let received = stamp(
         db.query_row(
@@ -157,34 +173,57 @@ fn short_cli_batch_binds_all_receipts_and_keeps_large_bytes_on_the_data_channel(
         return;
     };
     let candidate = std::env::var("SHARDPACER_BENCH_CANDIDATE").unwrap_or_else(|_| binary().into());
-    let reference = cluster(ref_path.to_str().unwrap(), full);
-    let variant = cluster(&candidate, full);
     let output = std::env::var_os("SHARDPACER_BENCH_REPORT").unwrap();
+    // Two fresh instances per phase. Reusing the first controller for the
+    // comparison would give it every calibration batch as additional history.
+    const PAIRS: usize = 12;
     let mut measures = Vec::new();
-    sample(&reference, repo, &env);
-    sample(&variant, repo, &env);
-    for pair in 0..10 {
-        let order = if pair < 5 {
-            ["reference", "reference"]
-        } else if pair % 2 == 1 {
-            ["candidate", "reference"]
-        } else {
-            ["reference", "candidate"]
-        };
-        let mut observations = Vec::new();
-        for runner in order {
-            let record = sample(
-                if runner == "reference" {
-                    &reference
+    for phase in ["reference", "comparison"] {
+        let control = cluster(ref_path.to_str().unwrap(), full);
+        let reference_only = phase == "reference";
+        let other = cluster(
+            if reference_only {
+                ref_path.to_str().unwrap()
+            } else {
+                &candidate
+            },
+            full,
+        );
+        let _ = sample(&control, repo, &env);
+        let _ = sample(&other, repo, &env);
+        for pair in 0..PAIRS {
+            let mut observations = Vec::new();
+            for second in [pair % 2 == 0, pair % 2 != 0] {
+                let runner = if second && !reference_only {
+                    "candidate"
                 } else {
-                    &variant
-                },
-                repo,
-                &env,
-            );
-            observations.push(json!({"build":runner,"measurement":record}));
+                    "reference"
+                };
+                let record = sample(if second { &other } else { &control }, repo, &env);
+                observations.push(json!({"build":runner, "measurement":record}));
+            }
+            measures.push(json!({"phase":phase,"pair":pair,"runs":observations}));
+            std::fs::write(&output, serde_json::to_vec_pretty(&measures).unwrap()).unwrap();
         }
-        measures.push(json!({"pair":pair,"runs":observations}));
-        std::fs::write(&output, serde_json::to_vec_pretty(&measures).unwrap()).unwrap();
+        if reference_only {
+            let tolerance = |metric: &str| {
+                let mut deltas: Vec<_> = measures
+                    .iter()
+                    .map(|p| {
+                        let value =
+                            |i: usize| p["runs"][i]["measurement"][metric].as_u64().unwrap();
+                        value(0).abs_diff(value(1))
+                    })
+                    .collect();
+                deltas.sort_unstable();
+                f64::midpoint(deltas[(PAIRS - 1) / 2] as f64, deltas[PAIRS / 2] as f64)
+            };
+            let limits = json!({"batch_ns":tolerance("batch_ns"),"p99_ns":tolerance("p99_ns")});
+            std::fs::write(
+                Path::new(&output).with_extension("limits.json"),
+                serde_json::to_vec(&limits).unwrap(),
+            )
+            .unwrap();
+        }
     }
 }

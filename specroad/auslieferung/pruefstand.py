@@ -1,0 +1,405 @@
+"""Repeat the V1 acceptance checks against an unpacked, immutable Linux build."""
+
+import os
+import re
+import subprocess
+from collections import Counter
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import abnahme as check
+import paket as pkg
+from paket import require
+
+PROGRAMS = {
+    "lib": ["--lib"],
+    "cli": ["--bin", "shardpacer"],
+    "controller": ["--test", "controller"],
+    "runners": ["--test", "runners"],
+}
+SPECIAL = {"learning", "sqlite", "clock", "monitor", "slow", "ssh", "protocol", "profile", "cpu", "license"}
+MATRIX = {"AK-20", "AK-46", "AK-47", "AK-83", "AK-98"}
+MEASUREMENTS = check.PROJECT / "messungen"
+
+
+def registration(cases):
+    plan = check.read(Path(__file__).with_name("fallplan.json"))
+    require(plan.keys() == cases.keys() == check.CASES, "Incomplete acceptance register")
+    for case, groups in plan.items():
+        require(groups.keys() <= set(PROGRAMS) | {"extra"}, f"Unknown test suite for {case}")
+        require(groups.keys() & {"controller", "runners", "extra"}, f"No installed product check for {case}")
+        for names in groups.values():
+            require(names and len(set(names)) == len(names), f"Empty or duplicate checks for {case}")
+            require(all(re.fullmatch(r"[a-z0-9_]+(?:::[a-z0-9_]+)*", n) for n in names), "Bad test name")
+    require(names_in(plan, "extra") == SPECIAL, "Incomplete product controls")
+    return plan
+
+
+def names_in(plan, group):
+    return {name for checks in plan.values() for name in checks.get(group, ())}
+
+
+def verify_inputs(folder, manifest):
+    for name, digest in manifest["inputs"].items():
+        target = folder / "kandidat" / pkg.safe(name)
+        require(
+            not target.is_symlink() and pkg.digest(target.read_bytes()) == digest, f"Changed input {name}"
+        )
+
+
+def verify_cargo(body, expected):
+    # Cargo exits successfully even when every supplied selector matched zero tests.
+    output = body.decode("utf8")
+    passed = re.findall(r"^test (\S+) \.\.\. ok$", output, re.MULTILINE)
+    summaries = re.findall(
+        r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored; 0 measured;", output, re.MULTILINE
+    )
+    require(bool(expected) and summaries == [str(len(expected))], "Missing or incomplete Rust test summary")
+    require(Counter(passed) == Counter(expected), "Rust test names differ from registration")
+
+
+def invoke(path, args, env):
+    print("V1", path.stem, flush=True)
+    with path.open("xb") as log:
+        proc = subprocess.run(args, cwd=pkg.ROOT, stdout=log, stderr=subprocess.STDOUT, env=env, check=False)
+    require(proc.returncode == 0, f"Failed {path.name} ({proc.returncode})")
+    return path.read_bytes()
+
+
+def environment(folder):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SHARDPACER_")}
+    env.update(CARGO_TERM_COLOR="never", PYTHONDONTWRITEBYTECODE="1")
+    env["SHARDPACER_TEST_BINARY"] = str(folder / "kandidat" / pkg.BINARY)
+    for profile, version in (("MIN", "9.0.0"), ("REF", "9.2.0")):
+        name = "SHARDPACER_TEST_PYTEST_" + profile
+        path = Path(os.environ[name]).absolute()
+        actual = subprocess.check_output([path, "-m", "pytest", "--version"], env=env, text=True)
+        require(actual.strip() == "pytest " + version, f"Wrong Pytest {profile}")
+        env[name] = str(path)
+    env["SHARDPACER_TEST_PYTEST"] = env["SHARDPACER_TEST_PYTEST_REF"]
+    return env
+
+
+def run_tests(log, group, names, env):
+    args = [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "shardpacer",
+        *PROGRAMS[group],
+        "--",
+        "--test-threads=2",
+        "--exact",
+        *sorted(names),
+    ]
+    body = invoke(log, args, env)
+    verify_cargo(body, names)
+
+
+def rust(folder, run, manifest, plan, env):
+    verify_inputs(folder, manifest)
+    for group in PROGRAMS:
+        run_tests(run / (group + ".log"), group, names_in(plan, group), env)
+    subset = {k: plan[k] for k in MATRIX}
+    low = dict(env, SHARDPACER_TEST_PYTEST=env["SHARDPACER_TEST_PYTEST_MIN"])
+    run_tests(run / "minimum.log", "runners", names_in(subset, "runners"), low)
+    verify_inputs(folder, manifest)
+
+
+def protocol(run, controls, env):
+    import protokoll
+
+    names = names_in({"AK-115": check.read(Path(__file__).with_name("fallplan.json"))["AK-115"]}, "runners")
+    require(len(names) == 1, "Expected a single AK-115 batch")
+    trace = controls / "trace" / "trace.jsonl"
+    require(not trace.exists(), "Old trace")
+    traced = dict(env, SHARDPACER_MEASURE_BINARY=str(controls / "trace" / pkg.BINARY))
+    run_tests(run / "instrumentiert.log", "runners", names, traced)
+    observation = protokoll.frames(trace)
+    pairs = run / "protocol-pairs.json"
+    timed = dict(
+        env,
+        SHARDPACER_BENCH_REFERENCE=str(controls / "stream" / pkg.BINARY),
+        SHARDPACER_BENCH_REPORT=str(pairs),
+    )
+    run_tests(run / "protokoll.log", "runners", names, timed)
+    metrics = protokoll.verify(check.read(pairs), check.read(pairs.with_suffix(".limits.json")))
+    (run / "protocol.json").write_bytes(pkg.encode({"trace": observation, "pairs": metrics}))
+    require(all(v["passed"] for v in metrics.values()), "Protocol tolerance exceeded")
+
+
+def suite_logs(run, plan):
+    groups = {name: names_in(plan, name) for name in PROGRAMS}
+    groups["minimum"] = names_in({k: plan[k] for k in MATRIX}, "runners")
+    logs = {}
+    for key, names in groups.items():
+        path = run / f"{key}.log"
+        body = path.read_bytes()
+        verify_cargo(body, names)
+        logs[key] = {n: f"test {n} ... ok" for n in names}
+    return logs
+
+
+def record(folder, run, manifest, cases, plan, supplements):
+    """Only materialize receipts after the case, input, and raw-log checks."""
+    verify_inputs(folder, manifest)
+    require(plan == registration(cases), "Test plan changed during run")
+    logs = suite_logs(run, plan)
+    require(supplements.keys() == SPECIAL and all(supplements.values()), "Missing mandatory product check")
+    require(run.parent == folder and run.name.startswith("v1-"), "Unexpected run folder")
+    files = {key: [run / (key + ".log")] for key in logs} | supplements
+    inventory = {
+        key: {path.relative_to(run).as_posix(): pkg.digest(path.read_bytes()) for path in paths}
+        for key, paths in files.items()
+    }
+    for paths in files.values():
+        require(all(p.is_file() and not p.is_symlink() and p.stat().st_size for p in paths), "Missing log")
+    target = run / "laeufe"
+    target.mkdir(mode=0o700)
+    produced = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for case, assignment in cases.items():
+        entry = plan[case]
+        suites = {k: v for k, v in entry.items() if k != "extra"}
+        if case in MATRIX:
+            suites["minimum"] = suites["runners"]
+        run_id = f"{run.name}:{case}"
+        report = {
+            "run_id": run_id,
+            "case": case,
+            "step": assignment["step"],
+            "test": assignment["test"],
+            "candidate": manifest,
+            "selection": entry,
+            "checks": {key: [logs[key][n] for n in names] for key, names in suites.items()},
+            "logs": {k: inventory[k] for k in [*suites, *entry.get("extra", [])]},
+        }
+        body = pkg.encode(report)
+        (target / (case + ".log")).write_bytes(body)
+        (target / (case + ".json")).write_bytes(
+            pkg.encode(
+                {
+                    "case": case,
+                    "test": assignment["test"],
+                    "candidate": manifest,
+                    "result": "passed",
+                    "exit_code": 0,
+                    "run_id": run_id,
+                    "produced_at": produced,
+                    "sha256": pkg.digest(body),
+                }
+            )
+        )
+    verify_inputs(folder, manifest)
+    target.rename(folder / "laeufe")
+    return validate(folder, manifest, cases)
+
+
+def validate(folder, manifest, cases):
+    """Recheck the original logs on resume. Isolated control receipts never qualify."""
+    plan = registration(cases)
+    verify_inputs(folder, manifest)
+    receipts = check.receipts(folder, manifest, cases)
+    run_ids = {row["run_id"].split(":")[0] for row in receipts.values()}
+    require(len(run_ids) == 1, "Multiple product runs")
+    token = next(iter(run_ids))
+    require(re.fullmatch("v1-[0-9a-f]{32}", token), "Not a product run")
+    run = folder / token
+    require(not run.is_symlink(), "Unexpected run directory")
+    logs = suite_logs(run, plan)
+    checked = {}
+    for case, item in cases.items():
+        receipt = receipts[case]
+        proof = check.read(folder / "laeufe" / (case + ".log"))
+        require(
+            proof["selection"] == plan[case]
+            and proof["step"] == item["step"]
+            and proof["test"] == item["test"]
+            and proof["case"] == case
+            and proof["candidate"] == manifest
+            and proof["run_id"] == receipt["run_id"] == f"{token}:{case}",
+            f"Unbound product report {case}",
+        )
+        groups = {k: v for k, v in plan[case].items() if k != "extra"}
+        if case in MATRIX:
+            groups["minimum"] = groups["runners"]
+        require(
+            proof["checks"] == {k: [logs[k][n] for n in names] for k, names in groups.items()},
+            f"Wrong tests for {case}",
+        )
+        require(proof["logs"].keys() == groups.keys() | set(plan[case].get("extra", ())), "Incomplete proof")
+        for group, files in proof["logs"].items():
+            require(files and (group not in groups or set(files) == {group + ".log"}), f"Missing {group} log")
+            for name, digest in files.items():
+                path = run / pkg.safe(name)
+                if name not in checked:
+                    require(path.resolve() == path and path.is_file(), f"Not a regular run log {name}")
+                    checked[name] = pkg.digest(path.read_bytes())
+                require(checked[name] == digest, f"Changed raw log {name}")
+    return receipts
+
+
+def controls(run, folder, env, live):
+    import shutil
+    import sys
+
+    package = run / "linux"
+    original = folder / "kandidat"
+    shutil.copytree(original / "release", package)
+    for name in (pkg.BINARY, pkg.PLUGIN):
+        dest = package / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(original / name, dest)
+    info = check.read(package / pkg.INVENTORY)
+    build = {
+        "binary": info["binaries"][pkg.BINARY],
+        "plugin": info["binaries"][pkg.PLUGIN],
+        "compiler": info["build"]["compiler"],
+        "lock": info["build"]["lock"],
+        "stage": "linux",
+    }
+    (package / "build.json").write_bytes(pkg.encode(build))
+    for variant in ("native", "cargo", "trace", "stream"):
+        live()
+        invoke(
+            run / f"build-{variant}.log",
+            [sys.executable, "-B", MEASUREMENTS / "vergleich.py", variant, run / variant],
+            env,
+        )
+        control = check.read(run / variant / "build.json")
+        require(all(control[key] == build[key] for key in ("compiler", "lock")), "Changed toolchain")
+        require(control["binary"] != build["binary"], "Identical comparison program")
+
+
+def specials(run, env, live):
+    import sys
+
+    import standorte
+
+    hosts = standorte.endpoints(os.environ["SHARDPACER_RELEASE_HOSTS"])
+    python = Path(os.environ["SHARDPACER_RELEASE_PYTHON"])
+    require(python.is_absolute(), "Use a common absolute path for the SSH interpreter")
+    emulator = Path(os.environ["SHARDPACER_QEMU"])
+    program = run / "linux" / pkg.BINARY
+    local_python = env["SHARDPACER_TEST_PYTEST_REF"]
+
+    def measure(label, script, *args):
+        live()
+        return invoke(run / (label + ".log"), [sys.executable, "-B", "-u", MEASUREMENTS / script, *args], env)
+
+    measure("clock", "kontrollen.py", run / "clock", "--binary", program, "--python", local_python)
+    measure(
+        "cpu",
+        "kontrollen.py",
+        run / "cpu",
+        "--binary",
+        program,
+        "--python",
+        local_python,
+        "--emulator",
+        emulator,
+    )
+    invoke(
+        run / "testtags.log",
+        [
+            sys.executable,
+            "-B",
+            check.PROJECT / "auslieferung/tests/releaseprobe.py",
+            run / "linux",
+            run / "cargo",
+        ],
+        env,
+    )
+    live()
+    protocol(run, run, env)
+    live()
+    with standorte.stage(run, hosts):
+        for label in ("lernen", "ssh"):
+            mode = ["--learning"] if label == "lernen" else []
+            measure(
+                label,
+                "transport.py",
+                run / label,
+                "--binary",
+                program,
+                "--python",
+                python,
+                "--hosts",
+                *hosts,
+                *mode,
+            )
+    for variant, control in (
+        ("monitor", "linux"),
+        ("slow", "linux"),
+        ("sqlite", "native"),
+        ("cargo", "cargo"),
+    ):
+        measure(
+            variant,
+            "paarlauf.py",
+            run / ("vergleich-" + variant),
+            "--variant",
+            variant,
+            "--reference",
+            run / control / pkg.BINARY,
+            "--candidate",
+            program,
+            "--python",
+            local_python,
+        )
+    measure("vergleich", "auswertung.py", run, "--builds", run)
+    return reports(run)
+
+
+def reports(run):
+    def series(name):
+        return sorted((run / name).glob("*.json"))
+
+    def paired(name):
+        paths = series("vergleich-" + name)
+        require(sum(p.name.startswith("run-") for p in paths) == 20, "Missing comparison samples")
+        return [run / "auswertung.json", *paths]
+
+    return {
+        "learning": series("lernen"),
+        "sqlite": [run / "native/build.json", *paired("sqlite")],
+        "clock": [run / "clock/times.json", run / "clock/limits.json"],
+        "monitor": paired("monitor"),
+        "slow": paired("slow"),
+        "ssh": series("ssh"),
+        "profile": [run / "linux/build.json", run / "cargo/build.json", *paired("cargo")],
+        "cpu": [run / "cpu/user.json", run / "cpu/cpu.json"],
+        "protocol": [
+            run / p
+            for p in (
+                "trace/build.json",
+                "stream/build.json",
+                "trace/trace.jsonl",
+                "protocol.json",
+                "protocol-pairs.json",
+                "protocol-pairs.limits.json",
+                "protokoll.log",
+                "instrumentiert.log",
+            )
+        ],
+        "license": [run / "testtags.log"],
+    }
+
+
+def product(folder, manifest, cases, live):
+    """An incomplete run is retained for diagnosis but never merged with another candidate."""
+    if (folder / "laeufe").exists():
+        return validate(folder, manifest, cases)
+    run = folder / ("v1-" + uuid4().hex)
+    run.mkdir(mode=0o700)
+    env = environment(folder)
+    env["CARGO_TARGET_DIR"] = str(run / "test-target")
+    plan = registration(cases)
+    (run / "stand.json").write_bytes(pkg.encode({"candidate": manifest, "selection": plan}))
+    live()
+    rust(folder, run, manifest, plan, env)
+    controls(run, folder, env, live)
+    supplemental = specials(run, env, live)
+    live()
+    return record(folder, run, manifest, cases, plan, supplemental)

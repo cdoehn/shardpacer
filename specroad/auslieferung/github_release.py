@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -159,7 +160,9 @@ def workflow(action, directory):
         require(remote.start()["draft"], "Published releases are immutable")
     elif action == "build":
         directory.mkdir(mode=0o700)
+        started = time.monotonic()
         files = pkg.build(commit)
+        print(f"Linux-Paket mit Lizenzprüfung in {time.monotonic() - started:.2f} s erstellt")
         for name, data in files.items():
             (directory / name).write_bytes(data)
         print(json.dumps(pkg.hashes(files), sort_keys=True))

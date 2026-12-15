@@ -137,24 +137,32 @@ def prepare(folder, files, commit, cases, cfg):
 
 def receipts(folder, manifest, cases):
     result = {}
+    seen = set()
     directory = folder / "laeufe"
+    require(not directory.is_symlink(), "Unexpected linked run directory")
     require({p.stem for p in directory.glob("*.json")} == cases.keys(), "Missing or extra run")
     for case, assignment in cases.items():
-        row = read(directory / (case + ".json"))
+        path = directory / (case + ".json")
+        require(not path.is_symlink() and path.is_file(), f"Missing proof {case}")
+        row = read(path)
         require(
             row["case"] == case and row["test"] == assignment["test"] and row["candidate"] == manifest,
             f"Wrong test or candidate {case}",
         )
         require(
             row["result"] == "passed"
+            and type(row["exit_code"]) is int
             and row["exit_code"] == 0
+            and row["run_id"] not in seen
             and re.fullmatch(r"[a-zA-Z0-9._:-]+", row["run_id"]),
             f"Failed run {case}",
         )
+        seen.add(row["run_id"])
         report = directory / (case + ".log")
         require(
-            report.stat().st_size
-            and not report.is_symlink()
+            not report.is_symlink()
+            and report.is_file()
+            and report.stat().st_size
             and pkg.digest(report.read_bytes()) == row["sha256"],
             f"Missing proof {case}",
         )

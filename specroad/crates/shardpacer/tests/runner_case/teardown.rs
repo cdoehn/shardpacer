@@ -158,7 +158,26 @@ def test_last(shared): pass
         .write_all(b"p")
         .unwrap();
     await_value(&f, "SELECT count(*) FROM batch_terminal", 1);
+    // The writer can observe the commit time only after the terminal row is
+    // visible. Wait for all three winning receipts before comparing clocks.
+    await_value(
+        &f,
+        "SELECT count(r.durable) FROM winners w JOIN results r USING(attempt_id)",
+        3,
+    );
+    let stamp: String = db
+        .query_row(
+            "SELECT r.durable FROM winners w JOIN results r USING(attempt_id)
+             WHERE w.batch_id=? ORDER BY r.rowid DESC LIMIT 1",
+            [&batch],
+            |r| r.get(0),
+        )
+        .unwrap();
     let final_state = completion(&f, &batch);
+    assert_eq!(
+        final_state["last_required_result"],
+        serde_json::from_str::<Value>(&stamp).unwrap()
+    );
     assert_eq!(final_state["remaining_ms"], 0);
     assert_eq!(final_state["occupied_after_completion"], 1);
     observe(true);

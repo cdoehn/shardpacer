@@ -3,6 +3,7 @@
 import os
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import abnahme as check
 import freigabe
 import github_release as github
 import paket as pkg
+import pruefstand
 from paket import require
 
 sys.path.insert(0, str(pkg.ROOT / "tools"))
@@ -129,19 +131,32 @@ def finish(remote, release, originals, check_gate):
     }
 
 
-def handoff(folder, token):
+def handoff(folder, token, update):
     commit = verify_series(folder, token)
     records, rows = check.load()
     cases = check.assignment(records, rows, finished=True)
+    # These are mandatory members of the native scope. A permanent tag could not
+    # later pick up missing approvals from a corrected commit.
     subjects = {s for item in cases.values() for s in item["subjects"]}
-    require(
-        all(
-            records[i]["maturity"] == "approved" and records[i]["implementation_status"] == "implemented"
-            for i in subjects
-        ),
-        "V1 implementation or formal approval still open",
-    )
+    scope = subjects | {item["test"] for item in cases.values()} | {check.RELEASE}
+    pending = sorted(i for i in scope if records[i]["maturity"] != "approved")
+    incomplete = sorted(i for i in subjects if records[i]["implementation_status"] != "implemented")
+    if pending or incomplete:
+        worker.save(
+            folder / "freigabestand.json",
+            {
+                "commit": commit,
+                "release": check.RELEASE,
+                "missing_approvals": [records[i].get("display_id", i) for i in pending],
+                "missing_implementations": [records[i].get("display_id", i) for i in incomplete],
+            },
+        )
+        raise ValueError(
+            f"Vor dem Produkt-Tag fehlen {len(pending)} formale SpecRoad-Freigaben und "
+            f"{len(incomplete)} Umsetzungen im V1-Mindestumfang. [Offene IDs](freigabestand.json)"
+        )
     cfg = check.configuration(records)
+    pruefstand.registration(cases)
     github.private_repo()
     ensure_tag(commit)
     remote = github.GitHub(commit)
@@ -155,21 +170,46 @@ def handoff(folder, token):
         )
         require(state["aktiv"] and state["lauf"] == token, "Release stopped")
 
+    update("Release · Linux-Paket", "Warte auf den zum Tag gehörenden GitHub-Actions-Lauf.")
     release = wait_for_linux(remote, live)
     originals = remote.fetch(release)
     manifest = check.prepare(destination, originals, commit, cases, cfg)
     print("Originaldateien und 116 Laufzuordnungen bereit", flush=True)
+    update("Release · Produktabnahme", "Prüfe 116 V1-Fälle. [Laufprotokoll](release.log)")
+    receipts = pruefstand.product(destination, manifest, cases, live)
 
     def gate():
         live()
+        update("Release · SpecRoad", "Prüfe die gespeicherten Läufe gegen die Originaldateien.")
         proof = freigabe.readiness(destination, records, cases, cfg, manifest)
+        require(pruefstand.validate(destination, manifest, cases) == receipts, "Changed product receipts")
         require(verify_series(folder, token) == commit, "Series changed")
+        live()
         return proof
 
     result = finish(remote, release, originals, gate)
     worker.save(destination / "veroeffentlicht.json", result)
 
 
+def main(folder, token):
+    status = worker.Status(folder)
+    status.update("Release · Abgleich", "Prüfe Commit, Git-Baum und Vollnachweis. [Protokoll](release.log)")
+    beat = threading.Thread(target=status.heartbeat, daemon=True)
+    beat.start()
+    try:
+        handoff(folder, token, status.update)
+    except BaseException as exc:
+        status.update("Release angehalten", f"{exc} · [Protokoll](release.log)")
+        raise
+    else:
+        status.update(
+            "Release bestätigt", "v1.0.0 und alle Anhänge geprüft. [Nachweis](release/veroeffentlicht.json)"
+        )
+    finally:
+        status.stop.set()
+        beat.join()
+
+
 if __name__ == "__main__":
     os.umask(0o077)
-    handoff(Path(sys.argv[1]).resolve(strict=True), sys.argv[2])
+    main(Path(sys.argv[1]).resolve(strict=True), sys.argv[2])

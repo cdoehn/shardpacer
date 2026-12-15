@@ -489,3 +489,34 @@ fn controller_reconciles_unclaimed_source_offers_after_restart() {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[test]
+fn external_source_link_is_rejected_without_writing_through_it() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    let outside = f.root.join("outside");
+    fs::create_dir(&repo).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("keep"), b"original").unwrap();
+    std::os::unix::fs::symlink(&outside, repo.join("link")).unwrap();
+    fs::write(repo.join("test_check.py"), "def test_check(): pass\n").unwrap();
+    let python =
+        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    let result = command(&f, &repo, &python, &["batch", "submit"])
+        .arg("--all")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let message = format!(
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        message.contains("symbolic link leaves bound snapshot"),
+        "{message}"
+    );
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+    assert_eq!(fs::read(outside.join("keep")).unwrap(), b"original");
+}

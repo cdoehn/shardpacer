@@ -42,6 +42,56 @@ def native_build(src):
     shutil.copyfile(Path(__file__).with_name("sqlite_native.rs"), source / "store/native.rs")
 
 
+def protocol_control(src, kind):
+    """AK-115. Keep the traced executable separate from the timed variants."""
+    root = src / "specroad/crates/shardpacer/src"
+    protocol = root / "protocol.rs"
+    send = r"""    let mut line = serde_json::to_vec(&Frame { version: 1, body })?;
+    line.push(b'\n');
+    writer.write_all(&line)?;"""
+    require(protocol.read_text().count(send) == 1, "unexpected JSON Lines writer")
+    if kind == "stream":
+        replacement = r"""    serde_json::to_writer(&mut *writer, &Frame { version: 1, body })?;
+    writer.write_all(b"\n")?;"""
+    else:
+        require(kind == "trace", "invalid control")
+        # Record identifiers and frame sizes only, never payloads or raw arguments.
+        trace = r"""
+    {
+        let value: serde_json::Value = serde_json::from_slice(&line)?;
+        let key = ["key", "result", "ack", "template", "grant"]
+            .iter().find_map(|k| value.get(*k)).unwrap_or(&value);
+        let mut row = serde_json::to_vec(&serde_json::json!({
+            "event": "frame", "kind": value.get("type"), "length": line.len(),
+            "batch": key.get("batch_id"), "test": key.get("test_id"), "attempt": key.get("attempt_id")
+        }))?;
+        row.push(10);
+        // The isolated child has a read-only host view. Observe the same
+        // exchange outside the sandbox without changing its I/O result.
+        if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true)
+            .open(env!("SP_MEASUREMENT_TRACE")) {
+            let _ = log.write_all(&row);
+        }
+    }"""
+        replacement = send.replace("    line.push", trace + "\n    line.push")
+        help_source = root / "help.rs"
+        start = "pub(super) fn parse(args: Vec<std::ffi::OsString>) -> Cli {"
+        require(help_source.read_text().count(start) == 1, "unexpected CLI entry")
+        parser = r"""
+    {
+        use std::io::Write as _;
+        let words: Vec<_> = args.iter().skip(1).filter_map(|s| s.to_str())
+            .filter(|s| matches!(*s, "batch" | "submit" | "runner-agent" | "runner-exec" |
+                                "runner-supervise" | "runner-probe")).collect();
+        let mut row = serde_json::to_vec(&serde_json::json!({"event":"clap","words":words})).unwrap();
+        row.push(10);
+        std::fs::OpenOptions::new().create(true).append(true)
+            .open(env!("SP_MEASUREMENT_TRACE")).unwrap().write_all(&row).unwrap();
+    }"""
+        help_source.write_text(help_source.read_text().replace(start, start + parser))
+    protocol.write_text(protocol.read_text().replace(send, replacement))
+
+
 def build_control(destination, kind):
     """Compile the selected control from the current, locked worktree."""
     import time
@@ -67,16 +117,21 @@ def build_control(destination, kind):
         cargo = manifest.read_text().split("[profile.release]")[0]
         require(tomllib.loads(cargo) == original, "other Cargo settings would change")
         manifest.write_text(cargo)
-    else:
-        require(kind == "native", "invalid control")
+    elif kind == "native":
         native_build(src)
+    else:
+        protocol_control(src, kind)
     target = destination / "target"
     started = time.monotonic()
     subprocess.run(
         ["cargo", "build", "--release", "--locked"],
         cwd=src,
         check=True,
-        env={**os.environ, "CARGO_TARGET_DIR": str(target)},
+        env={
+            **os.environ,
+            "CARGO_TARGET_DIR": str(target),
+            "SP_MEASUREMENT_TRACE": str(destination / "trace.jsonl"),
+        },
     )
     record = {
         "seconds": time.monotonic() - started,
@@ -150,7 +205,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("linux", "cargo", "native"))
+    parser.add_argument("kind", choices=("linux", "cargo", "native", "stream", "trace"))
     parser.add_argument("destination", type=Path)
     args = parser.parse_args()
     if args.kind == "linux":

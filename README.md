@@ -7,7 +7,7 @@ ShardPacers Produktcode einschließlich aller Testadapter wird in Rust entwickel
 - [SpecRoad-Projekt mit Anforderungen, Abnahmefällen und Entscheidungen](specroad/README.md)
 - [Anforderungen der Machbarkeitsstudie](phase0/specroad/generated/Machbarkeitsstudie.html) · [Ergebnisbericht](phase0/ShardPacer_Machbarkeitsstudie_Ergebnisse.md)
 
-## Erster Durchstich
+## Lokalen Dienst starten
 
 Mit `cargo build --locked` entsteht `target/debug/shardpacer`. Auf Linux startet `shardpacer server start` unter dem eigenen Benutzerkonto eine eigene Sitzung. `server status` prüft die Erreichbarkeit, `server stop` beendet den Dienst. `SHARDPACER_STATE_DIR` wählt das Zustandsverzeichnis. Standard ist `$XDG_STATE_HOME/shardpacer` beziehungsweise `~/.local/state/shardpacer`.
 
@@ -40,7 +40,7 @@ Das Wahlprofil `release-max` ist **ungetestet**. Für dieses Profil liegt kein G
 
 Der [GitHub-Actions-Job](.github/workflows/release.yml) erstellt im privaten Repository den Entwurf für `v1.0.0`. Der [Paketbau](specroad/auslieferung/paket.py) prüft beide Compileraufrufe und ordnet die direkten, transitiven und eingebetteten Bestandteile des Linux-Builds den Lizenzunterlagen zu. Die Volltexte und Hinweise stehen im Paket und als eigener Anhang bereit. Für die gewählten Komponenten gibt es derzeit keinen zusätzlich angeforderten Quellanhang. Unbekannte Zuordnungen oder fehlende Pflichtdateien sperren die Veröffentlichung.
 
-Die [Entwicklungsschleife](tools/entwicklungsschleife.py) ruft die [Übergabe](specroad/auslieferung/uebergabe.py) nach dem geprüften und gepushten Schritt 15.C mit dem Prüfgrund `release` auf. Sie prüft den bestehenden Tag vor jeder Wiederaufnahme. Die Originalanhänge bleiben bis zur [Produktabnahme](specroad/README.md) im Entwurf. Die Zuordnung in `release/auswahl.json` bindet jeden der 116 V1-Fälle an seinen R-Schritt, die Linux-Konfiguration sowie den Hash jeder Eingabedatei. Laufprotokolle und Ergebnisse bleiben im privaten Serienverzeichnis. Eine fehlende oder unvollständige Abnahme sperrt die Veröffentlichung.
+Die [Entwicklungsschleife](tools/entwicklungsschleife.py) ruft die [Übergabe](specroad/auslieferung/uebergabe.py) nach dem geprüften und gepushten Schritt 15.C mit dem Prüfgrund `release` auf. Sie prüft den bestehenden Tag vor jeder Wiederaufnahme. Die Originalanhänge bleiben bis zur [Produktabnahme](specroad/README.md) im Entwurf. Die Zuordnung in `release/auswahl.json` bindet jeden der 116 V1-Fälle an seinen R-Schritt, die Linux-Konfiguration sowie den Hash jeder Eingabedatei. Laufprotokolle und Ergebnisse bleiben im privaten Serienverzeichnis. Eine fehlende oder unvollständige Abnahme sperrt die Veröffentlichung. Die [Anleitung zur Paketabnahme](specroad/auslieferung/README.md) beschreibt die Voraussetzungen und die Wiederaufnahme.
 
 Die Tests für den Übergabeweg verwenden lokale Test-Tags und isolierte Prüfdaten. Für die Integrationstests der Freigabe wird derselbe Python-Interpreter wie für SpecRoad verwendet.
 
@@ -48,7 +48,7 @@ Die Tests für den Übergabeweg verwenden lokale Test-Tags und isolierte Prüfda
 "$(dirname "$(realpath "$(command -v specroad)")")/python3" -B -m unittest discover -s specroad/auslieferung/tests -v
 ```
 
-Für den Kurztest mit 1.500 Fällen wird `SHARDPACER_BENCH_V1=1` gesetzt. `SHARDPACER_TEST_BINARY` benennt den absoluten Programmpfad im entpackten Paket und `SHARDPACER_BENCH_REPORT` die lokale Ausgabedatei. Die drei lokalen SSH-Endpunkte verwenden je einen Slot und eigene Arbeitsverzeichnisse auf Disk. Für den Paarvergleich werden zusätzlich `SHARDPACER_BENCH_REFERENCE` und `SHARDPACER_BENCH_CANDIDATE` auf die beiden installierten Programme gesetzt. Auf derselben Maschine und CPU mit derselben Python-Umgebung laufen bei vergleichbarer Hintergrundlast je ein Warmlauf pro Variante, fünf Referenzpaare und fünf wechselnde Vergleichspaare. Die vorbereiteten Caches bleiben je Variante getrennt. Das Protokoll erfasst die Last vor und nach jedem Batch. Eine einzelne Ausführung prüft nur den Aufbau.
+Für den separaten Kurztest mit 1.500 Fällen wird `SHARDPACER_BENCH_V1=1` gesetzt. `SHARDPACER_TEST_BINARY` benennt den absoluten Programmpfad im entpackten Paket und `SHARDPACER_BENCH_REPORT` die lokale Ausgabedatei. Die drei lokalen SSH-Endpunkte verwenden je einen Slot und eigene Arbeitsverzeichnisse auf Disk. Der [Messablauf](specroad/messungen/README.md) beschreibt die Zeitreihen für Monitor, SQLite, Compilerprofil und den separaten Protokollvergleich. Ein einzelner Kurztest prüft den Aufbau und liefert noch keine Toleranzen.
 
 ```bash
 cargo test --locked -p shardpacer --test runners -- runner_case::public_cli_measure:: --test-threads=1

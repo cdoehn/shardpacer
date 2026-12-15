@@ -48,3 +48,11 @@ python3 -B "$P/auswertung.py" "$M" --builds "$M"
 ```
 
 Die Auswertung bindet alle Programme und den Adapter an ihre SHA-256-Werte und prüft die Rohzeiten, Ergebnisgleichheit, Monitorbeobachtung und Grenzwerte erneut. Sie schreibt auswertung.json und meldet verfehlte Paarvergleiche mit einem Fehlerstatus. Das lokale Vergleichsziel p99 unter einer Millisekunde wird separat ausgewiesen. Für reale SSH-Verbindungen gibt es daraus keinen pauschalen Grenzwert.
+
+## AK-01 und AK-115 wiederholen
+
+Für die vier Einreichungen aus AK-01 nimmt `transport.py` zusätzlich `--learning` an. Das Zielverzeichnis muss neu sein. Die drei Rechnernamen, die Programmdigests, alle Versuchs- und Batchkennungen sowie die Zuordnung zu den Runnern stehen in `setup.json` und `summary.json`.
+
+Den Protokollvergleich führt der [Prüfstand](../auslieferung/README.md) getrennt von den vorstehenden 1.500er-Reihen aus. Er verwendet 24 kurze Pytest-Fälle auf einem Runner mit zwei Slots und einer Pflichtdatei von einem MiB. `vergleich.py stream` baut die direkte Serialisierung, `vergleich.py trace` das gesonderte Zählprogramm. Der veröffentlichte Kandidat bleibt unverändert. Die Beobachtung im schreibgeschützten Testprozess darf den Nachrichtenaustausch nicht verändern. Im getrennten Auswertungsprozess müssen die 24 vollständigen Zuordnungen trotzdem vorliegen.
+
+Die Referenzphase vergleicht zwei eigene, gleich aufgewärmte Instanzen der Referenz über zwölf Paare. Vor dem Variantenvergleich hält der Test die Toleranzen beider Kennzahlen in `protocol-pairs.limits.json` fest. Für die zweite Phase starten zwei frische Instanzen mit jeweils einem Warmlauf. Ein Referenzdienst mit den zusätzlichen Batches der ersten Phase hätte einen anderen Lern- und Cachezustand. Die zweite Phase umfasst zwölf Paare mit je sechs Starts in beiden Reihenfolgen. Jede Messung wartet vor der Einreichung auf die Freigabe der vorherigen Belegung. Die ausgewertete Batchdauer endet weiterhin mit dem letzten erforderlichen Commit. Für p50 zählt der Median und für p95 und p99 der aufgerundete Rang. Alle Einzelmessungen stehen in `protocol-pairs.json`.

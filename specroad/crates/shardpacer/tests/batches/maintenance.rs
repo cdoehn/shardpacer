@@ -120,14 +120,14 @@ fn reset_refuses_active_batches_then_retains_only_its_receipt_and_fences_old_del
 
 #[test]
 fn help_is_offline_and_uses_the_same_content_for_tty_pipe_and_no_color() {
-    let binary = env!("CARGO_BIN_EXE_shardpacer");
+    let binary = test_binary();
     let empty = tempfile::tempdir().unwrap();
     for (args, needle) in [
         (vec!["--help"], "clean"),
         (vec!["clean", "-h"], "timings"),
         (vec!["clean", "timings", "--help"], "--apply"),
     ] {
-        let o = Command::new(binary)
+        let o = Command::new(&binary)
             .env("SHARDPACER_STATE_DIR", empty.path())
             .args(args)
             .output()
@@ -153,7 +153,7 @@ fn help_is_offline_and_uses_the_same_content_for_tty_pipe_and_no_color() {
         ("exec \"$SP_HELP_BINARY\" clean timings --help", true, false),
     ] {
         let mut tty = Command::new("script");
-        tty.env("SP_HELP_BINARY", binary)
+        tty.env("SP_HELP_BINARY", &binary)
             .env("SHARDPACER_STATE_DIR", empty.path())
             .env("TERM", "xterm-256color")
             .env_remove("CI")
@@ -359,7 +359,7 @@ fn documented_public_commands_offer_offline_help_and_examples() {
     let mut pending = vec![String::new()];
     let mut actual = BTreeSet::new();
     while let Some(path) = pending.pop() {
-        let output = Command::new(env!("CARGO_BIN_EXE_shardpacer"))
+        let output = Command::new(test_binary())
             .env("SHARDPACER_STATE_DIR", empty.path())
             .env("CI", "1")
             .args(path.split_whitespace())
