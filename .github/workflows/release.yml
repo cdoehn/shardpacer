@@ -1,0 +1,71 @@
+name: ShardPacer Linux V1 (existing tag)
+on:
+  push:
+    branches: ['release/v1.0.0-cb1514677-wHjzdXlo']
+permissions:
+  contents: write
+concurrency:
+  group: shardpacer-linux-v1
+  cancel-in-progress: false
+jobs:
+  draft:
+    if: github.repository == 'cdoehn/shardpacer' && github.event.repository.private && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PIN: cb151467717f9dee1b188596d4d4dbacfe94d37d
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Geprüften Produkt-Tag auschecken
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v1.0.0
+          persist-credentials: false
+      - name: Ziel prüfen und Entwurf anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$PIN"
+          test "$(git rev-parse HEAD^{tree})" = 11e22bfd382aa134994de69aeffcd93b2797ad2a
+          test -z "$(git status --porcelain)"
+          python3 -B - <<'PY'
+          import sys, os
+          sys.path.insert(0, "specroad/auslieferung")
+          import github_release as gh
+          gh.pkg.require(gh.pkg.TAG == "v1.0.0", "version")
+          release = gh.GitHub(os.environ["PIN"]).start()
+          gh.pkg.require(release["draft"], "release already published")
+          print("Entwurf", release["id"])
+          PY
+      - name: Linux-Standardprofil mit Cargo.lock und Lizenzunterlagen bauen
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal --component rust-docs
+          rustup show active-toolchain
+          test "$(git rev-parse HEAD)" = "$PIN"
+          python3 -B - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, "specroad/auslieferung")
+          import paket as pkg
+          target = Path(os.environ["RUNNER_TEMP"]) / "shardpacer-release"
+          target.mkdir(mode=0o700)
+          files = pkg.build(os.environ["PIN"])
+          for name, body in files.items():
+              (target / name).write_bytes(body)
+          print(pkg.hashes(files))
+          PY
+      - name: Originale hochladen und erneut herunterladen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$PIN"
+          python3 -B - <<'PY'
+          import sys, os
+          from pathlib import Path
+          sys.path.insert(0, "specroad/auslieferung")
+          import github_release as gh
+          target = Path(os.environ["RUNNER_TEMP"]) / "shardpacer-release"
+          files = {f.name: f.read_bytes() for f in target.iterdir()}
+          gh.upload(gh.GitHub(os.environ["PIN"]), files)
+          print(gh.pkg.hashes(files))
+          PY
