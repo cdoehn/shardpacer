@@ -1,7 +1,9 @@
 use crate::store::RunnerReceipt;
 mod optional;
 mod preloading;
-pub(crate) use preloading::binding as preview_binding;
+pub(crate) use preloading::{
+    binding as preview_binding, expected as expected_preview, selection as preview_selection,
+};
 mod reservation;
 mod telemetry;
 use super::{AgentReply, HostStatus, Job, Operation, Registration};

@@ -411,12 +411,14 @@
   "AK-45": {
     "lib": [
       "flow::planning::greedy::tests::one_slot_preserves_collection_order_for_the_next_buffered_block",
+      "flow::planning::preview::tests::replace_or_revoke_an_offer_only_reprices_waiting_work_on_its_host",
       "flow::planning::tests::forecast_restores_transfer_time_for_each_crossed_or_discarded_buffer",
       "runner::prefetch::tests::prefetch_verifies_each_received_byte_once_and_leaves_the_next_frame_unread"
     ],
     "runners": [
       "runner_case::prefetch::an_interrupted_prefetch_reports_only_bytes_read_and_keeps_off_time_out_of_the_trace",
-      "runner_case::prefetch::cold_source_bytes_stay_in_ram_until_the_matching_delivery_is_claimed"
+      "runner_case::prefetch::cold_source_bytes_stay_in_ram_until_the_matching_delivery_is_claimed",
+      "runner_case::profiles::twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries"
     ]
   },
   "AK-46": {
@@ -770,10 +772,12 @@
     "lib": [
       "flow::planning::greedy::tests::published_assignment_respects_generation_budget_and_the_last_clock_read",
       "flow::planning::greedy::tests::queued_cost_change_is_local_and_preserves_a_running_assignment",
-      "flow::planning::greedy::tests::ready_event_can_consume_the_live_plan_inside_each_background_budget"
+      "flow::planning::greedy::tests::ready_event_can_consume_the_live_plan_inside_each_background_budget",
+      "flow::planning::preview::tests::replace_or_revoke_an_offer_only_reprices_waiting_work_on_its_host"
     ],
     "runners": [
-      "runner_case::planning::cli_dispatches_reference_assignment_using_comparable_runner_series"
+      "runner_case::planning::cli_dispatches_reference_assignment_using_comparable_runner_series",
+      "runner_case::profiles::twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries"
     ]
   },
   "AK-80": {

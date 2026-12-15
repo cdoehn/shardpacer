@@ -721,6 +721,16 @@ fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
         }
         assert_eq!(profile_count("prefetch_handoff") > 0, prefetch == "1");
         assert_eq!(profile_count("prefetch_buffered") > 0, prefetch == "1");
+        // The gated first test forces a ready buffer before this slot is released.
+        // Neither the arrival nor the handoff should rebuild the remaining batch.
+        let builds: usize = db.query_row(
+            "SELECT count(*) FROM profile_events WHERE batch=?1 AND phase='scheduler_plan_build'",
+            [&id], |r|r.get(0),
+        ).unwrap();
+        assert_eq!(
+            builds, 1,
+            "unexpected rebuild for shared={mode} prefetch={prefetch}"
+        );
         // These real SSH fixtures share one kernel; compare stamps only within its boot clock.
         let mut blocks=db.prepare("SELECT g.block,count(DISTINCT g.attempt)
             FROM profile_events g JOIN profile_timeline s ON s.attempt=g.attempt AND s.phase='test_started'

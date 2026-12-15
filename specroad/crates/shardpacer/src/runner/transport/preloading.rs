@@ -380,6 +380,47 @@ impl Runners {
     }
 }
 
+/// The same selector and binding are used by the planner, sender and claimant.
+pub(crate) fn selection(
+    batch: &crate::domain::BatchId,
+    unit: i64,
+    limits: crate::transfer::BlockLimits,
+    items: &[crate::pytest::Item],
+) -> Result<(crate::domain::BlockId, Vec<u8>)> {
+    let count = items.len().min(limits.max_tests as usize);
+    let names = items[..count]
+        .iter()
+        .map(|i| i.nodeid.as_str())
+        .collect::<Vec<_>>();
+    Ok((
+        format!("block-{}-{unit}", batch.as_str()).try_into()?,
+        serde_json::to_vec(&names)?,
+    ))
+}
+
+pub(crate) fn expected(
+    host: &HostId,
+    batch: &crate::domain::BatchId,
+    program: &crate::flow::Program,
+    source: &str,
+    generation: u64,
+    plan_generation: u64,
+    selector: (&crate::domain::BlockId, &str),
+) -> Result<Binding> {
+    Ok(Binding {
+        batch: batch.clone(),
+        host: host.clone(),
+        block: selector.0.clone(),
+        snapshot: program.snapshot.clone(),
+        adapter: "pytest/v1".into(),
+        repository: source.into(),
+        environment: digest(&serde_json::to_vec(&program.fingerprint)?),
+        focus_generation: generation,
+        plan_generation,
+        selection_sha256: selector.1.into(),
+    })
+}
+
 pub(crate) fn binding(
     host: &HostId,
     unit_key: (&crate::domain::BatchId, i64),
@@ -390,25 +431,15 @@ pub(crate) fn binding(
     items: &[crate::pytest::Item],
 ) -> Result<(Binding, Vec<u8>)> {
     let (batch, unit) = unit_key;
-    let count = items.len().min(limits.max_tests as usize);
-    let names = items[..count]
-        .iter()
-        .map(|i| i.nodeid.as_str())
-        .collect::<Vec<_>>();
-    let selection = serde_json::to_vec(&names)?;
-    Ok((
-        Binding {
-            batch: batch.clone(),
-            host: host.clone(),
-            block: format!("block-{}-{unit}", batch.as_str()).try_into()?,
-            snapshot: program.snapshot.clone(),
-            adapter: "pytest/v1".into(),
-            repository: source.into(),
-            environment: digest(&serde_json::to_vec(&program.fingerprint)?),
-            focus_generation: generation,
-            plan_generation: limits.plan_generation,
-            selection_sha256: digest(&selection),
-        },
-        selection,
-    ))
+    let (block, bytes) = selection(batch, unit, limits, items)?;
+    let needed = expected(
+        host,
+        batch,
+        program,
+        source,
+        generation,
+        limits.plan_generation,
+        (&block, &digest(&bytes)),
+    )?;
+    Ok((needed, bytes))
 }

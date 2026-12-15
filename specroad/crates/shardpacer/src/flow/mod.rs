@@ -527,10 +527,15 @@ impl Engine {
             q.availability
                 .observe(&batch, generation, &candidates, known);
             let id = batch.as_str().to_owned();
-            if q.agenda
-                .as_ref()
-                .is_none_or(|a| !a.current(&batch, generation, &hosts, first, &self.runners))
-            {
+            if q.agenda.as_ref().is_none_or(|a| {
+                !a.current(
+                    &batch,
+                    generation,
+                    &hosts,
+                    first,
+                    self.store.transfers.block_limits().plan_generation,
+                )
+            }) {
                 let building = self.store.span();
                 q.agenda = Some(planning::Agenda::load(
                     self, &db, &batch, generation, &program, &hosts, &available,
@@ -544,6 +549,14 @@ impl Engine {
                     "scheduler_plan_build",
                     Default::default(),
                 );
+                q.plan_version = q.plan_version.wrapping_add(1);
+            } else if q
+                .agenda
+                .as_mut()
+                .unwrap()
+                .refresh_previews(self, &program)?
+            {
+                // Invalidate improvements sampled before the affected rows moved.
                 q.plan_version = q.plan_version.wrapping_add(1);
             }
             let selection = self.store.span();
