@@ -178,6 +178,21 @@ impl Inventory {
         let mut bytecode = BTreeSet::new();
         for entry in entries(&cache.join("snapshots"))? {
             if entry.file_type()?.is_dir() && entry.file_name().to_str().is_some_and(is_digest) {
+                // Logical checkout bytes are additional to the distinct
+                // transfer objects, even if the filesystem shares extents.
+                match std::fs::read_to_string(entry.path().join("checkout-bytes")) {
+                    Ok(raw) => {
+                        let size = raw.trim().parse::<u64>().map_err(|_| {
+                            io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "invalid checkout byte count",
+                            )
+                        })?;
+                        v.code_cache.bytes = v.code_cache.bytes.saturating_add(size);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                    Err(e) => return Err(e.into()),
+                }
                 v.bytecode.bytes = v
                     .bytecode
                     .bytes

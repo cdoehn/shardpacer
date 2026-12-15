@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 const WRITABLE: &[(&str, &str)] = &[
     ("home", "/home/test"),
     ("tmp", "/tmp"),
+    ("var-tmp", "/var/tmp"),
     ("cache", "/cache"),
     ("artifacts", "/artifacts"),
     ("config", "/config"),
@@ -30,6 +31,7 @@ pub fn create(area: &Path) -> Result<()> {
         "overlay-work",
         "home",
         "tmp",
+        "var-tmp",
         "cache",
         "artifacts",
         "config",
@@ -67,17 +69,7 @@ pub fn command_with_artifacts(area: &Path, snapshot: &Path, artifacts: &Path) ->
             cmd.arg("--ro-bind").arg(path).arg(path);
         }
     }
-    cmd.args([
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        "--dir",
-        "/var",
-        "--symlink",
-        "/tmp",
-        "/var/tmp",
-    ]);
+    cmd.args(["--dev", "/dev", "--proc", "/proc", "--dir", "/var"]);
     cmd.arg("--overlay-src")
         .arg(snapshot)
         .arg("--overlay")
@@ -228,6 +220,7 @@ fn probe_paths(path: &Path) -> Result<()> {
         "upper",
         "home",
         "tmp",
+        "var-tmp",
         "cache",
         "artifacts",
         "config",
@@ -260,6 +253,7 @@ pub fn inside_probe() -> Result<()> {
         "/work",
         "/home/test",
         "/tmp",
+        "/var/tmp",
         "/cache",
         "/artifacts",
         "/config",

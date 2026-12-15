@@ -3,7 +3,7 @@ use crate::{
     collection::{checked, command, database},
 };
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,8 @@ fn two_ssh_slots_share_the_verified_source_and_keep_private_writes() {
     let repo = f.root.join("application");
     fs::create_dir(&repo).unwrap();
     fs::write(repo.join("shared.txt"), b"unchanged").unwrap();
+    fs::write(repo.join("tool"), b"unchanged").unwrap();
+    fs::set_permissions(repo.join("tool"), fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(
         repo.join("test_cache.py"),
         r#"import os, time
@@ -32,6 +34,17 @@ def test_private(value):
     out = Path(os.environ['SHARDPACER_ARTIFACTS'])
     shared = Path('shared.txt')
     assert shared.read_bytes() == b'unchanged'
+    assert shared.stat().st_nlink == 1
+    tool = Path('tool')
+    assert tool.read_bytes() == shared.read_bytes()
+    assert tool.stat().st_nlink == 1 and not tool.samefile(shared)
+    assert os.access(tool, os.X_OK) and not os.access(shared, os.X_OK)
+    assert Path('/var/tmp').resolve() == Path('/var/tmp')
+    assert not Path('/var/tmp').samefile('/tmp')
+    Path('/tmp/private-name').write_text('tmp')
+    assert not Path('/var/tmp/private-name').exists()
+    Path('/var/tmp/private-name').write_text(value)
+    assert Path('/tmp/private-name').read_text() == 'tmp'
     shared.write_text(value)
     Path('private-large').write_bytes(b'p' * (2**17))
     (out / 'ready').write_text(value)
@@ -112,7 +125,8 @@ def test_private(value):
         let object = runner
             .join("code-cache/objects")
             .join(shardpacer::domain::digest(b"unchanged"));
-        assert_eq!(
+        assert_eq!(fs::metadata(&shared).unwrap().nlink(), 1);
+        assert_ne!(
             fs::metadata(&shared).unwrap().ino(),
             fs::metadata(object).unwrap().ino()
         );
@@ -177,6 +191,20 @@ def test_private(value):
         );
         let (workers,winners):(usize,usize)=db.query_row("SELECT count(DISTINCT json_extract(a.start,'$.worker_id')),count(*) FROM winners w JOIN attempts a USING(attempt_id) WHERE w.batch_id=?",[&batch],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
         assert_eq!((workers, winners), (2, 2));
+        if iteration == 0 {
+            // Simulate a pre-upgrade checkout: an extra directory entry and no
+            // standalone checkout size. Reopen through the actual wire protocol.
+            let marker = original[0].path().join("checkout-bytes");
+            fs::remove_file(marker).unwrap();
+            fs::hard_link(&shared, f.root.join("legacy-object")).unwrap();
+            assert_eq!(fs::metadata(&shared).unwrap().nlink(), 2);
+        } else {
+            assert_eq!(
+                fs::read(f.root.join("legacy-object")).unwrap(),
+                b"unchanged"
+            );
+            assert!(original[0].path().join("checkout-bytes").is_file());
+        }
     }
     assert_eq!(fs::read(repo.join("shared.txt")).unwrap(), b"unchanged");
 }

@@ -235,14 +235,18 @@ fn cold_warm_and_new_revision_transfer_only_missing_source_bytes() {
     assert_eq!(fs::read(second.join("link")).unwrap(), b"shared");
     assert_ne!(fs::metadata(second.join("copy")).unwrap().mode() & 0o111, 0);
     assert_eq!(fs::metadata(first.join("copy")).unwrap().mode() & 0o111, 0);
-    let shared = fs::metadata(first.join("a")).unwrap();
+    let mut identities = std::collections::BTreeSet::new();
     for path in [
+        first.join("a"),
         first.join("copy"),
         second.join("a"),
+        second.join("copy"),
         host.join("code-cache/objects").join(digest(b"shared")),
     ] {
+        assert_eq!(fs::read(&path).unwrap(), b"shared");
         let object = fs::metadata(path).unwrap();
-        assert_eq!((object.dev(), object.ino()), (shared.dev(), shared.ino()));
+        assert_eq!(object.nlink(), 1);
+        assert!(identities.insert((object.dev(), object.ino())));
     }
     let (back, request, bytes) = offer(&host, &packs, &a);
     assert_eq!(back, first);
@@ -258,6 +262,13 @@ fn cold_warm_and_new_revision_transfer_only_missing_source_bytes() {
     assert_eq!(totals, (14, 27));
     fs::write(first.join("a"), b"broken").unwrap();
     assert!(binding(&first, &a.id).is_err());
+    assert!(binding(&second, &b.id).unwrap().is_some());
+    assert_eq!(fs::read(second.join("a")).unwrap(), b"shared");
+    assert_eq!(
+        fs::read(host.join("code-cache/objects").join(digest(b"shared"))).unwrap(),
+        b"shared"
+    );
+    fs::write(second.join("a"), b"broken").unwrap();
     assert!(binding(&second, &b.id).is_err());
 }
 #[test]
@@ -406,6 +417,10 @@ fn equal_bytes_from_different_sources_keep_distinct_bindings_and_one_object() {
     assert_ne!(a.manifest.source, b.manifest.source);
     assert!(binding(pa, &b.id).is_err() && binding(pb, &a.id).is_err());
     assert_eq!(
+        fs::read(pa.join("model.py")).unwrap(),
+        fs::read(pb.join("model.py")).unwrap()
+    );
+    assert_ne!(
         fs::metadata(pa.join("model.py")).unwrap().ino(),
         fs::metadata(pb.join("model.py")).unwrap().ino()
     );

@@ -122,7 +122,7 @@ fn binding(tree: &Path, id: &SnapshotId) -> Result<Option<Binding>> {
         if *stamp == current {
             continue;
         }
-        // Adding a hard link for another revision changes ctime. Check content before refreshing.
+        // Revalidate metadata changes, including changes to legacy link counts.
         loop {
             let Some(expected) = hash.as_ref().filter(|_| current.mode == stamp.mode) else {
                 return Err(Error::Conflict("published source tree changed".into()));
@@ -151,7 +151,12 @@ fn binding(tree: &Path, id: &SnapshotId) -> Result<Option<Binding>> {
         temp.persist(dir.join("binding")).map_err(|e| e.error)?;
         File::open(dir)?.sync_all()?;
     }
-    Ok(Some(saved))
+    // Older versions published hard links. Rebuild once from the verified
+    // object store under the normal publication lock and space reservation.
+    Ok(tree
+        .with_file_name("checkout-bytes")
+        .is_file()
+        .then_some(saved))
 }
 
 // Includes the raw bytes of symbolic links and of executable variants. Those objects
@@ -208,36 +213,22 @@ pub(crate) fn bound(root: &Path, checkout: &Path, grant: &Start) -> Result<bool>
     Ok(true)
 }
 
-fn executable(objects: &Objects, cache: &Path, sha: &str) -> Result<PathBuf> {
-    let dir = cache.join("executables");
-    fs::create_dir_all(&dir)?;
-    let target = dir.join(sha);
-    if target.is_file() && crate::runner::agent::file_artifact(&target)?.sha256 != sha {
-        return Err(Error::Conflict(
-            "stored executable source object changed".into(),
-        ));
+/// A checkout is shared read-only by every slot, never by hard link with
+/// another path. Reflinks share extents without exposing cache link counts.
+fn checkout_file(objects: &Objects, path: &Path, digest: &str, mode: u32) -> Result<()> {
+    let mut source = objects.file(digest)?;
+    let mut target = File::create_new(path)?;
+    if rustix::fs::ioctl_ficlone(&target, &source).is_err() {
+        std::io::copy(&mut source, &mut target)?;
     }
-    if !target.is_file() {
-        let mut tmp = tempfile::Builder::new()
-            .prefix("pending-source-")
-            .tempfile_in(&dir)?;
-        std::io::copy(&mut objects.file(sha)?, &mut tmp)?;
-        tmp.as_file()
-            .set_permissions(fs::Permissions::from_mode(0o755))?;
-        tmp.as_file().sync_all()?;
-        match tmp.persist_noclobber(&target) {
-            Ok(_) => File::open(&dir)?.sync_all()?,
-            Err(err) if err.error.kind() == ErrorKind::AlreadyExists => (),
-            Err(err) => return Err(err.error.into()),
-        }
-    }
-    Ok(target)
+    target.set_permissions(fs::Permissions::from_mode(mode & 0o777))?;
+    target.sync_all()?;
+    Ok(())
 }
 
 fn publish(
     snapshot: &Snapshot,
     objects: &Objects,
-    cache: &Path,
     target: &Path,
     distinct_bytes: u64,
 ) -> Result<()> {
@@ -268,8 +259,7 @@ fn publish(
                 safe_link(rel, &link)?;
                 symlink(link, path)?;
             }
-            0o100755 => fs::hard_link(executable(objects, cache, &member.digest)?, path)?,
-            _ => fs::hard_link(objects.path(&member.digest)?, path)?,
+            mode => checkout_file(objects, &path, &member.digest, mode)?,
         }
     }
     for dir in directories.iter().rev() {
@@ -289,6 +279,17 @@ fn publish(
             (FileStamp::read(&tree.join(name))?, hash),
         );
     }
+    let view_bytes = sum_bytes(
+        snapshot
+            .manifest
+            .files
+            .values()
+            .filter(|m| m.mode != 0o120000)
+            .map(|m| m.length),
+    )?;
+    let size = File::create(tmp.path().join("checkout-bytes"))?;
+    writeln!(&size, "{view_bytes}")?;
+    size.sync_all()?;
     let saved = Binding {
         snapshot: snapshot.id.clone(),
         source: snapshot.manifest.source.clone(),
@@ -303,7 +304,30 @@ fn publish(
     serde_json::to_writer(&file, &saved)?;
     file.sync_all()?;
     File::open(tmp.path())?.sync_all()?;
-    fs::rename(tmp.path(), target)?;
+    if target.exists() {
+        // Replace a validated pre-1.0.2 hard-link checkout in one operation.
+        // Old readers retain their view until the new checkout is published.
+        let old = load_binding(&target.join("tree"), &snapshot.id)?
+            .ok_or_else(|| Error::Conflict("missing legacy snapshot binding".into()))?;
+        if target.join("checkout-bytes").exists()
+            || old.source != saved.source
+            || old.manifest_sha256 != saved.manifest_sha256
+        {
+            return Err(Error::Conflict(
+                "unexpected checkout during publication".into(),
+            ));
+        }
+        rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            tmp.path(),
+            rustix::fs::CWD,
+            target,
+            rustix::fs::RenameFlags::EXCHANGE,
+        )
+        .map_err(std::io::Error::from)?;
+    } else {
+        fs::rename(tmp.path(), target)?;
+    }
     File::open(parent)?.sync_all()?;
     Ok(())
 }
@@ -322,7 +346,6 @@ impl Selection {
         &self,
         snapshot: &Snapshot,
         objects: &Objects,
-        cache: &Path,
         target: &Path,
         mut receive: impl FnMut(&Artifact) -> Result<bool>,
     ) -> Result<()> {
@@ -336,7 +359,6 @@ impl Selection {
             publish(
                 snapshot,
                 objects,
-                cache,
                 target,
                 self.bytes.transferred + self.bytes.reused,
             )?;
@@ -351,12 +373,7 @@ fn sum_bytes(mut lengths: impl Iterator<Item = u64>) -> Result<u64> {
         .ok_or_else(|| Error::Invalid("source storage size overflow".into()))
 }
 
-fn missing_objects(
-    snap: &Snapshot,
-    objects: &Objects,
-    cache: &Path,
-    length: u64,
-) -> Result<Selection> {
+fn missing_objects(snap: &Snapshot, objects: &Objects, length: u64) -> Result<Selection> {
     let mut known = BTreeMap::new();
     let mut members = Vec::new();
     let mut missing = Vec::new();
@@ -384,18 +401,18 @@ fn missing_objects(
             Err(err) => return Err(err),
         }
     }
-    let extra: BTreeMap<_, _> = snap
-        .manifest
-        .files
-        .values()
-        .filter(|m| m.mode == 0o100755 && !cache.join("executables").join(&m.digest).is_file())
-        .map(|m| (&m.digest, m.length))
-        .collect();
+    let checkout = sum_bytes(
+        snap.manifest
+            .files
+            .values()
+            .filter(|m| m.mode != 0o120000)
+            .map(|m| m.length),
+    )?;
     let transferred = sum_bytes(missing.iter().map(|a| a.length))?;
     let misses = missing.len() as u64;
     let hits = known.len() as u64 - misses;
     let distinct = sum_bytes(known.into_values())?;
-    let space = sum_bytes(std::iter::once(transferred).chain(extra.values().copied()))?;
+    let space = sum_bytes([transferred, checkout].into_iter())?;
     if total != length {
         return Err(Error::Invalid("source pack length mismatch".into()));
     }
@@ -431,13 +448,13 @@ pub(crate) fn publish_received(
     let objects = Objects::open(&cache)?;
     let _transfer = super::space::transfer(root)?;
     let length = sum_bytes(snap.manifest.files.values().map(|m| m.length))?;
-    let selection = missing_objects(snap, &objects, &cache, length)?;
+    let selection = missing_objects(snap, &objects, length)?;
     let free = crate::runner::sandbox::free_bytes(root)?;
     if free < selection.space || free - selection.space < reserve {
         return Err(Error::Conflict("disk_reserve".into()));
     }
     let available: BTreeMap<_, _> = received.iter().map(|r| (&r.object.sha256, r)).collect();
-    selection.provision(snap, &objects, &cache, dst.parent().unwrap(), |object| {
+    selection.provision(snap, &objects, dst.parent().unwrap(), |object| {
         let Some(data) = available.get(&object.sha256) else {
             return Ok(false);
         };
@@ -557,14 +574,14 @@ fn materialize(
     snap.check()?;
     let objects = Objects::open(&cache)?;
     let mut transferring = super::space::transfer(root)?;
-    let mut selection = missing_objects(&snap, &objects, &cache, length)?;
+    let mut selection = missing_objects(&snap, &objects, length)?;
     let _demand;
     if crate::runner::sandbox::free_bytes(root)? < selection.space {
         _demand = super::space::demand(root, snap.manifest.files.values().map(|m| &m.digest))?;
         drop(transferring);
         super::space::require_for_transfer(root, selection.space)?;
         transferring = super::space::transfer(root)?;
-        selection = missing_objects(&snap, &objects, &cache, length)?;
+        selection = missing_objects(&snap, &objects, length)?;
         if crate::runner::sandbox::free_bytes(root)? < selection.space {
             return Err(Error::Conflict("disk_reserve".into()));
         }
@@ -584,7 +601,7 @@ fn materialize(
     } else {
         input
     };
-    selection.provision(&snap, &objects, &cache, dst.parent().unwrap(), |object| {
+    selection.provision(&snap, &objects, dst.parent().unwrap(), |object| {
         objects.receive_with_permissions(
             object,
             &mut stream,

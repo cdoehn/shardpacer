@@ -62,7 +62,7 @@ fn monitor_accounts_for_cold_warm_and_changed_source_on_the_owning_ssh_host() {
     let cold = primary(&mut observer);
     let all = (old.len() + test.len()) as u64;
     assert_eq!(cold.code_cache.transferred_bytes, all);
-    assert_eq!(cold.code_cache.bytes, all);
+    assert_eq!(cold.code_cache.bytes, 2 * all);
     assert_eq!(cold.code_cache.misses, 2);
     run_batch(&f, &repo, &python());
     let warm = primary(&mut observer);
