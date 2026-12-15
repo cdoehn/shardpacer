@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import subprocess
@@ -22,15 +23,8 @@ def api(endpoint, *, method="GET", body=None, raw=False, pages=False):
     if pages:
         args += ["--paginate"]
     if body is not None:
-        args += [
-            "--input",
-            "-",
-            "-H",
-            "Content-Type: "
-            + ("application/octet-stream" if isinstance(body, bytes) else "application/json"),
-        ]
-        if not isinstance(body, bytes):
-            body = pkg.encode(body)
+        args += ["--input", "-", "-H", "Content-Type: application/json"]
+        body = pkg.encode(body)
     if raw:
         args += ["-H", "Accept: application/octet-stream"]
     result = subprocess.run(args, input=body, stdout=subprocess.PIPE, check=True).stdout
@@ -57,6 +51,9 @@ class GitHub:
         self.commit = commit
         self.tag = pkg.TAG
         self.marker = f"ShardPacer {self.tag}\n\nLinux x86-64 · {commit}"
+        notes = pkg.ROOT / ".github/releases" / f"{self.tag}.md"
+        if notes.is_file():
+            self.marker += "\n\n" + notes.read_text(encoding="utf-8").strip()
 
     def check_target(self):
         private_repo()
@@ -110,8 +107,22 @@ class GitHub:
     def put(self, release, name, data):
         current = self.find()
         require(current["id"] == release["id"] and current["draft"], "Draft changed")
-        endpoint = f"https://uploads.github.com/{BASE}/releases/{release['id']}/assets"
-        api(endpoint + "?name=" + urllib.parse.quote(name, safe=""), method="POST", body=data)
+        # GitHub requires a fixed byte count. Streaming stdin via gh can send chunked data.
+        path = f"/{BASE}/releases/{release['id']}/assets?" + urllib.parse.urlencode({"name": name})
+        headers = {
+            "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(len(data)),
+            "User-Agent": "ShardPacer-release",
+        }
+        connection = http.client.HTTPSConnection("uploads.github.com", timeout=120)
+        try:
+            connection.request("POST", path, body=data, headers=headers)
+            response = connection.getresponse()
+            response.read()
+            require(response.status == 201, f"Upload failed for {name} with HTTP {response.status}")
+        finally:
+            connection.close()
 
     def discard_partial(self, release, asset):
         current = self.find()

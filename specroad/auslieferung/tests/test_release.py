@@ -62,6 +62,49 @@ class Remote:
 
 
 class ReleaseTest(unittest.TestCase):
+    def test_workflow_uses_runner_directory_in_steps(self):
+        workflow = (pkg.ROOT / ".github/workflows/release.yml").read_text()
+        self.assertIn(f"tags: ['{pkg.TAG}']", workflow)
+        self.assertNotIn("runner.temp", workflow)
+        for action in ("draft", "build", "upload"):
+            self.assertIn(f'"$WORKER" {action} "$RUNNER_TEMP/shardpacer-release"', workflow)
+
+    def test_upload_exact_bytes_and_reject_failed_request(self):
+        remote = gh.GitHub(COMMIT)
+        release = {"draft": True, "id": 13}
+        data = b"\x00\xff\r\n"
+        with (
+            patch.object(remote, "find", return_value=release),
+            patch.dict(gh.os.environ, GH_TOKEN="isolated"),
+            patch.object(gh.http.client, "HTTPSConnection") as https,
+        ):
+            connection = https.return_value
+            response = connection.getresponse.return_value
+            response.status = 201
+            remote.put(release, "demo+pkg.tar.gz", data)
+            https.assert_called_once_with("uploads.github.com", timeout=120)
+            args, kwargs = connection.request.call_args
+            self.assertEqual(args, ("POST", f"/{gh.BASE}/releases/13/assets?name=demo%2Bpkg.tar.gz"))
+            self.assertEqual(kwargs["body"], data)
+            self.assertEqual(kwargs["headers"]["Content-Length"], str(len(data)))
+            self.assertEqual(kwargs["headers"]["Content-Type"], "application/octet-stream")
+            connection.close.assert_called_once()
+            response.status = 411
+            with self.assertRaisesRegex(ValueError, "HTTP 411"):
+                remote.put(release, "test", data)
+            self.assertEqual(connection.close.call_count, 2)
+
+    def test_resume_requires_exact_release_notes(self):
+        remote = gh.GitHub(COMMIT)
+        notes = (pkg.ROOT / ".github/releases" / f"{pkg.TAG}.md").read_text().strip()
+        self.assertIn(notes, remote.marker)
+        release = {"tag_name": pkg.TAG, "prerelease": False, "draft": False, "body": remote.marker}
+        with patch.object(gh, "api", return_value=[release]):
+            self.assertEqual(remote.find(), release)
+            release["body"] += " changed"
+            with self.assertRaisesRegex(ValueError, "Unexpected release"):
+                remote.find()
+
     def setUp(self):
         self.remote = Remote()
         self.build = {"commit": COMMIT, "tag": pkg.TAG, "target": pkg.TARGET, "profile": "release"}

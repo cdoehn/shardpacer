@@ -203,7 +203,7 @@ def main(folder, token):
         raise
     else:
         status.update(
-            "Release bestätigt", "v1.0.0 und alle Anhänge geprüft. [Nachweis](release/veroeffentlicht.json)"
+            "Release bestätigt", f"{pkg.TAG} und alle Anhänge geprüft. [Nachweis](release/veroeffentlicht.json)"
         )
     finally:
         status.stop.set()

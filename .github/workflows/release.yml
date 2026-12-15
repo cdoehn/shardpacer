@@ -1,7 +1,7 @@
 name: ShardPacer Linux V1
 on:
   push:
-    tags: ['v1.0.0']
+    tags: ['v1.0.1']
 
 permissions:
   contents: write
@@ -12,12 +12,11 @@ concurrency:
 
 jobs:
   draft:
-    if: github.repository == 'cdoehn/shardpacer' && github.event.repository.private
+    if: github.repository == 'cdoehn/shardpacer' && github.event.repository.private && !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       WORKER: specroad/auslieferung/github_release.py
-      PACKAGE_DIR: ${{ runner.temp }}/shardpacer-release
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,12 +24,12 @@ jobs:
       - name: Ziel prüfen und Entwurf anlegen
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B "$WORKER" draft "$PACKAGE_DIR"
+        run: python3 -B "$WORKER" draft "$RUNNER_TEMP/shardpacer-release"
       - name: Linux-Standardprofil mit Cargo.lock bauen und Lizenztexte zuordnen
         run: |
           rustup show active-toolchain
-          python3 -B "$WORKER" build "$PACKAGE_DIR"
+          python3 -B "$WORKER" build "$RUNNER_TEMP/shardpacer-release"
       - name: Anhänge hochladen und wieder herunterladen
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B "$WORKER" upload "$PACKAGE_DIR"
+        run: python3 -B "$WORKER" upload "$RUNNER_TEMP/shardpacer-release"
