@@ -8,7 +8,7 @@ mod reservation;
 mod telemetry;
 use super::{AgentReply, HostStatus, Job, Operation, Registration};
 use crate::clock::{Clock, Stamp};
-use crate::domain::{AttemptId, HostId, Start, digest};
+use crate::domain::{AttemptId, HostId, OccupancyId, Start, digest};
 use crate::store::Store;
 use crate::{Error, Result, protocol};
 use rusqlite::{OptionalExtension, params};
@@ -117,6 +117,20 @@ fn settings(config: &Registration) -> Result<String> {
 
 fn remote_arg(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
+}
+
+/// Owned by one result consumer. A lost reply, final release or different
+/// occupancy invalidates the channel before the next confirmation.
+#[derive(Default)]
+pub(crate) struct Confirmations(Option<(HostId, OccupancyId, Channel)>);
+
+impl Confirmations {
+    fn take_for(&mut self, host: &HostId, occupancy: &OccupancyId) -> Option<Channel> {
+        self.0
+            .take()
+            .filter(|(h, o, _)| h == host && o == occupancy)
+            .map(|(_, _, channel)| channel)
+    }
 }
 
 struct Channel {
@@ -1245,14 +1259,21 @@ impl Runners {
         let first = grants
             .first()
             .ok_or_else(|| Error::Conflict("missing stored grants".into()))?;
-        let (acknowledged, revoked): (bool, bool) = self.store.read()?.query_row(
-            "SELECT a.grant_sent IS NOT NULL, coalesce(w.reason='unused_start_revoked',0)
+        let (acknowledged, revoked): (Option<String>, bool) = self.store.read()?.query_row(
+            "SELECT a.grant_sent, coalesce(w.reason='unused_start_revoked',0)
              FROM attempts a LEFT JOIN runner_waits w ON w.attempt=a.attempt_id WHERE a.attempt_id=?",
             [first.key.attempt_id.as_str()], |row| Ok((row.get(0)?,row.get(1)?)))?;
         if revoked {
             return Err(Error::Conflict("unused_start_revoked".into()));
         }
-        if !acknowledged {
+        let sent = if let Some(raw) = acknowledged {
+            if grants.len() == 1 {
+                return Ok(());
+            }
+            // Older controllers could crash after recording only the leader.
+            // Retain the proven send instant for any remaining members.
+            serde_json::from_str(&raw)?
+        } else {
             let holder = self.link(&first.host_id);
             let mut link = holder.lock().unwrap();
             let (reg, _, _) = self.config(&first.host_id)?;
@@ -1260,12 +1281,12 @@ impl Runners {
                 return Err(Error::Conflict("unused_start_revoked".into()));
             }
             // Only a positively identified accepted grant reaches this point.
-            for member in grants {
-                self.store
-                    .sent(member.key.attempt_id.clone(), clock.now())?;
-            }
-        }
-        Ok(())
+            clock.now()
+        };
+        self.store.sent_group(
+            grants.iter().map(|m| m.key.attempt_id.clone()).collect(),
+            sent,
+        )
     }
     pub fn remove(&self, id: &HostId) -> Result<HostStatus> {
         let holder = self.link(id);
@@ -1570,9 +1591,10 @@ impl Runners {
             Err(e) => return Err(e),
         };
         let sent_at = sent_at.unwrap_or_else(|| clock.now());
-        for member in grants {
-            self.store.sent(member.key.attempt_id, sent_at.clone())?;
-        }
+        self.store.sent_group(
+            grants.into_iter().map(|m| m.key.attempt_id).collect(),
+            sent_at,
+        )?;
         Ok(response)
     }
     pub fn abort(&self, id: &AttemptId, reason: String) -> Result<AgentReply> {
@@ -1682,9 +1704,18 @@ impl Runners {
         Ok(())
     }
     pub fn complete_observation(&self, grant: &Start, observed: AgentReply) -> Result<AgentReply> {
+        self.complete_member(grant, observed, &mut Confirmations::default())
+    }
+
+    pub(crate) fn complete_member(
+        &self,
+        grant: &Start,
+        observed: AgentReply,
+        saved: &mut Confirmations,
+    ) -> Result<AgentReply> {
         let has_optional = matches!(&observed, AgentReply::Attempt{result:Some(finish),..} if !finish.optional_artifacts.is_empty());
         let id = &grant.key.attempt_id;
-        let mut channel = None;
+        let mut channel = saved.take_for(&grant.host_id, &grant.occupancy_id);
         let ack = match observed {
             AgentReply::Omitted(ref omission) if omission.key == grant.key => {
                 self.store.confirm_omission(omission.clone())?
@@ -1743,14 +1774,25 @@ impl Runners {
                 has_optional,
             },
             channel,
+            saved,
         )
     }
 
-    pub(crate) fn confirm_member(&self, receipt: RunnerReceipt) -> Result<AgentReply> {
-        self.confirm(receipt, None)
+    pub(crate) fn confirm_member(
+        &self,
+        receipt: RunnerReceipt,
+        saved: &mut Confirmations,
+    ) -> Result<AgentReply> {
+        let channel = saved.take_for(&receipt.host, &receipt.occupancy);
+        self.confirm(receipt, channel, saved)
     }
 
-    fn confirm(&self, receipt: RunnerReceipt, channel: Option<Channel>) -> Result<AgentReply> {
+    fn confirm(
+        &self,
+        receipt: RunnerReceipt,
+        channel: Option<Channel>,
+        saved: &mut Confirmations,
+    ) -> Result<AgentReply> {
         let RunnerReceipt {
             ack,
             host,
@@ -1770,10 +1812,10 @@ impl Runners {
                 occupancy: occupancy.clone(),
             })? {
                 AgentReply::Failure { message } => Err(Error::Conflict(message)),
-                reply => Ok(reply),
+                reply => Ok((reply, channel)),
             }
         })();
-        let released = match released {
+        let (released, channel) = match released {
             Ok(reply) => reply,
             Err(error) => {
                 self.wait_reason(&attempt, &error.to_string())?;
@@ -1803,8 +1845,10 @@ impl Runners {
             self.optional_ready(&attempt)?;
         }
         if !fully_released {
+            saved.0 = Some((host, occupancy, channel));
             return Ok(released);
         }
+        drop(channel);
         let (attempt, occ, host) = (
             attempt.as_str().to_owned(),
             occupancy.as_str().to_owned(),

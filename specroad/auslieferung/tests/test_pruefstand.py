@@ -1,5 +1,7 @@
 """Private acceptance-register controls. The fake bytes only exercise verifier rejection paths."""
 
+import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -13,6 +15,9 @@ import protokoll
 import pruefstand as execution
 import standorte
 import uebergabe
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "messungen"))
+import vergleich
 
 
 def log(names):
@@ -155,6 +160,43 @@ class AcceptanceRegister(unittest.TestCase):
         for bad in ("one two", "one one two", "-v two three", "one two/three four"):
             with self.assertRaises(ValueError):
                 standorte.endpoints(bad)
+
+
+class NativeComparison(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        source = Path("specroad/crates/shardpacer/src")
+        self.store = self.root / source / "store.rs"
+        self.delivery = self.root / source / "store/delivery.rs"
+        self.delivery.parent.mkdir(parents=True)
+        for file in (self.store, self.delivery):
+            shutil.copyfile(pkg.ROOT / file.relative_to(self.root), file)
+
+    def test_native_control_retains_delivery_sql_order_and_group_commit_boundaries(self):
+        original = self.delivery.read_text()
+        vergleich.native_build(self.root)
+        native = self.delivery.read_text()
+        sql = r'"(?:SELECT|INSERT|DELETE|UPDATE) [^"]+"'
+        self.assertEqual(re.findall(sql, original), re.findall(sql, native))
+        self.assertEqual(native.count("native::binding("), 1)
+        self.assertEqual(native.count("native::execute("), 8)
+        self.assertNotIn(".prepare_cached", native)
+        boundaries = r"(?:db\.transaction|tx\.savepoint|guard\.finish|guard\.commit|tx\.commit|stamps\.commit)\(\)"
+        self.assertEqual(re.findall(boundaries, original), re.findall(boundaries, native))
+        self.assertEqual(self.store.read_text().count("native::Scope"), 1)
+        self.assertTrue(self.delivery.with_name("native.rs").is_file())
+
+    def test_unrecognized_delivery_prevents_a_partial_control(self):
+        original = self.store.read_bytes()
+        modified = self.delivery.read_text().replace("tx.savepoint()?", "tx.other_savepoint()?")
+        self.delivery.write_text(modified)
+        with self.assertRaisesRegex(ValueError, "transaction boundary changed"):
+            vergleich.native_build(self.root)
+        self.assertEqual(self.store.read_bytes(), original)
+        self.assertEqual(self.delivery.read_text(), modified)
+        self.assertFalse(self.delivery.with_name("native.rs").exists())
 
 
 class ProtocolComparison(unittest.TestCase):

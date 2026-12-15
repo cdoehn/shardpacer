@@ -824,3 +824,117 @@ fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
         );
     }
 }
+
+#[test]
+fn confirmation_channel_is_reused_within_one_occupancy_only() {
+    use super::collection::await_value;
+    use std::os::unix::fs::PermissionsExt;
+    let mut f = Fixture::new(1);
+    // Count channels opened by the ready queue and both transfer consumers.
+    // The real agent verifies every ACK and performs the final cleanup.
+    let wrapper = f.root.join("count-confirmations");
+    let log = f.root.join("confirm-channels");
+    let shim = r#"#!/bin/sh
+set -e
+IFS= read -r first || exit 0
+case "$first" in
+  *'"type":"confirm"'*|*'"type":"fetch"'*) printf '%s\n' "$first" >> 'COUNT' ;;
+esac
+case "$first" in
+  *'"type":"confirm"'*)
+    if mv 'DIR/drop-next-reply' 'DIR/armed' 2>/dev/null; then
+        # The real agent processes both ACKs, but only its first reply arrives.
+        { printf '%s\n' "$first"; IFS= read -r next; printf '%s\n' "$next"; } |
+        'BINARY' "$@" | {
+            IFS= read -r response
+            printf '%s\n' "$response"
+            IFS= read -r lost
+            printf '%s\n' "$lost" > 'DIR/lost-reply'
+        }
+        exit
+    fi ;;
+esac
+{ printf '%s\n' "$first"; cat; } | 'BINARY' "$@"
+"#;
+    let quote = |s: &str| s.replace('\'', "'\\''");
+    fs::write(
+        &wrapper,
+        shim.replace("COUNT", &quote(log.to_str().unwrap()))
+            .replace("DIR", &quote(f.root.to_str().unwrap()))
+            .replace("BINARY", &quote(binary())),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    f.registration.binary = wrapper.to_str().unwrap().into();
+    f.add();
+    let repo = f.root.join("confirmations");
+    fs::create_dir(&repo).unwrap();
+    fs::write(
+        repo.join("test_group.py"),
+        r#"import pytest
+@pytest.fixture(scope="module")
+def sequence():
+    yield []
+@pytest.mark.parametrize("i", range(6))
+def test_item(i, sequence):
+    assert i == len(sequence)
+    sequence.append(i)
+"#,
+    )
+    .unwrap();
+    let python = super::planning::python();
+    let mut previous = None;
+    for run in 0..3 {
+        if run == 2 {
+            fs::write(f.root.join("drop-next-reply"), b"").unwrap();
+        }
+        let batch = complete(&f, &repo, &python, &["--single-session"]);
+        await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active=1", 0);
+        let db = database(&f);
+        let (stored, occupancy): (usize, String) = db.query_row(
+            "SELECT count(*), json_extract(start,'$.occupancy_id') FROM attempts a JOIN winners w USING(attempt_id)
+             WHERE a.batch_id=? GROUP BY json_extract(start,'$.occupancy_id')",
+            [&batch], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(stored, 6);
+        let frames = fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|x| serde_json::from_str::<Value>(x).unwrap())
+            .collect::<Vec<_>>();
+        if run == 0 {
+            // Initially empty output objects may require up to two concurrent fetches.
+            assert!((1..=3).contains(&frames.len()), "{frames:?}");
+            assert!(frames.iter().any(|m| m["type"] == "fetch"));
+        } else {
+            if run == 1 {
+                assert_eq!(frames.len(), 1);
+            } else {
+                let lost: Value =
+                    serde_json::from_slice(&fs::read(f.root.join("lost-reply")).unwrap()).unwrap();
+                assert_eq!(lost["type"], "confirmed");
+                assert_eq!(lost["occupancy"], occupancy);
+                assert_eq!(
+                    frames.len(),
+                    2,
+                    "one fresh channel after the lost confirmation"
+                );
+            }
+            assert!(
+                frames
+                    .iter()
+                    .all(|m| m["type"] == "confirm" && m["occupancy"] == occupancy)
+            );
+            assert_ne!(previous.as_ref(), Some(&occupancy));
+        }
+        for frame in &frames {
+            let key = if frame["type"] == "fetch" {
+                &frame["key"]
+            } else {
+                &frame["ack"]
+            };
+            assert_eq!(key["batch_id"], batch);
+        }
+        previous = Some(occupancy);
+        fs::write(&log, b"").unwrap();
+    }
+}

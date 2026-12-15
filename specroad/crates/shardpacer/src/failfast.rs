@@ -147,10 +147,11 @@ pub(crate) fn stop_after_terminal(db: &Connection, batch: &str, reason: &str) ->
     batch::rerank(db, "batch_terminated")
 }
 pub(crate) fn record_pytest_exit(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Connection,
     key: &AttemptKey,
     exit: &crate::pytest::SessionExit,
 ) -> Result<()> {
+    debug_assert!(!tx.is_autocommit(), "pytest exit must be transactional");
     let batch = key.batch_id.as_str();
     let attempt = key.attempt_id.as_str();
     let bound: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_parts p JOIN attempts a ON a.attempt_id=p.attempt WHERE p.attempt=? AND p.batch_id=? AND a.test_id=?)", params![attempt,batch,key.test_id.as_str()], |row| row.get(0))?;

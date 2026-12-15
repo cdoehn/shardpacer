@@ -1,10 +1,12 @@
 //! Replayable test-boundary events. Only the listening socket is visible to pytest.
+mod journal;
 use super::{AgentReply, agent};
 use crate::{
     Error, Result,
     domain::{AttemptKey, Start},
     protocol,
 };
+use journal::Journal;
 use rustix::fs::inotify;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -41,6 +43,10 @@ pub enum Notice {
     },
 }
 impl Notice {
+    fn needs_response(&self) -> bool {
+        !matches!(self, Self::Failures { .. } | Self::SharedTeardown { .. })
+    }
+
     pub fn selector(&self) -> &str {
         match self {
             Self::Start { nodeid }
@@ -98,13 +104,6 @@ fn persist(path: &Path, data: &[u8]) -> Result<()> {
         }
         Err(e) => Err(e.error.into()),
     }
-}
-fn until<T>(
-    dir: &Path,
-    lease: Option<&Path>,
-    check: impl FnMut() -> Result<Option<T>>,
-) -> Result<T> {
-    until_journal(dir, lease, None, check)
 }
 pub(super) fn until_journal<T>(
     dir: &Path,
@@ -187,6 +186,8 @@ impl Gate {
         let dir = area.join("boundaries");
         fs::create_dir(&dir)?;
         let directory = File::open(&dir)?;
+        let mut records = Journal::create(&dir)?;
+        File::open(area)?.sync_all()?;
         let listener = UnixListener::bind(socket_path(&directory))?;
         let members: BTreeMap<_, _> = grants
             .iter()
@@ -245,26 +246,25 @@ impl Gate {
                     }
                     previous = Some(index);
                 }
-                let needs_response = !matches!(
-                    notice,
-                    Notice::Failures { .. } | Notice::SharedTeardown { .. }
-                );
-                persist(
-                    &base.join(format!("event-{number}")),
-                    &serde_json::to_vec(&StoredEvent {
-                        event: Event {
-                            number,
-                            key,
-                            notice,
-                        },
-                        ready,
-                    })?,
-                )?;
+                let needs_response = notice.needs_response();
+                records.publish(&StoredEvent {
+                    event: Event {
+                        number,
+                        key,
+                        notice,
+                    },
+                    ready,
+                })?;
                 let decision = if needs_response {
-                    let reply = base.join(format!("reply-{number}"));
-                    until(&base, None, || {
-                        if reply.exists() {
-                            Ok(Some(serde_json::from_slice(&fs::read(&reply)?)?))
+                    until_journal(&base, None, Some(&base.join(journal::NAME)), || {
+                        if let Some(reply) = records.read::<Decision>(false)? {
+                            let Decision::BoundaryDecision {
+                                number: observed, ..
+                            } = reply;
+                            if observed != number {
+                                return Err(Error::Conflict("misordered boundary reply".into()));
+                            }
+                            Ok(Some(reply))
                         } else if base.join("done").exists() {
                             Ok(Some(Decision::BoundaryDecision {
                                 number,
@@ -315,6 +315,26 @@ impl Drop for Gate {
         }
     }
 }
+fn next_event(
+    dir: &Path,
+    records: &mut Option<Journal>,
+    number: u64,
+    ended: bool,
+) -> Result<Option<StoredEvent>> {
+    if records.is_none() {
+        *records = Journal::open(&dir.join(journal::NAME))?;
+    }
+    if let Some(log) = records {
+        return log.read(ended);
+    }
+    // In-flight occupancies created before the journal upgrade.
+    match fs::read(dir.join(format!("event-{number}"))) {
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub fn drive(
     root: &Path,
     leader: &AttemptKey,
@@ -361,37 +381,36 @@ pub fn drive(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
     };
+    let path = dir.join(journal::NAME);
+    let mut records = None;
     for number in 1u64.. {
-        let path = dir.join(format!("event-{number}"));
-        let event = until(&dir, lease.as_ref().map(|_| lease_path.as_path()), || {
-            if path.exists() {
-                Ok(Some(Some(serde_json::from_slice::<StoredEvent>(
-                    &fs::read(&path)?,
-                )?)))
-            } else if dir.join("done").exists() {
-                Ok(Some(None))
-            } else if let Some(file) = &lease {
-                match file.try_lock_shared() {
-                    Ok(()) => {
-                        // A final event can be published between the first read and lock acquisition.
-                        match fs::read(&path) {
-                            Ok(bytes) => {
-                                Ok(Some(Some(serde_json::from_slice::<StoredEvent>(&bytes)?)))
-                            }
-                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(None)),
-                            Err(e) => Err(e.into()),
-                        }
-                    }
-                    Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-                    Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
-                }
-            } else {
-                Ok(None)
-            }
-        })?;
+        let event = until_journal(
+            &dir,
+            lease.as_ref().map(|_| lease_path.as_path()),
+            Some(&path),
+            || {
+                // Check the final state before reading so publication immediately
+                // before shutdown cannot be mistaken for an empty journal.
+                let ended = dir.join("done").try_exists()?
+                    || match &lease {
+                        Some(file) => match file.try_lock_shared() {
+                            Ok(()) => true,
+                            Err(std::fs::TryLockError::WouldBlock) => false,
+                            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+                        },
+                        None => false,
+                    };
+                let event = next_event(&dir, &mut records, number, ended)?;
+                Ok((ended || event.is_some()).then_some(event))
+            },
+        )?;
         let Some(event) = event else {
             break;
         };
+        if event.event.number != number {
+            return Err(Error::Conflict("misordered boundary event".into()));
+        }
+        let needs_response = event.event.notice.needs_response();
         let completed = event
             .ready
             .as_ref()
@@ -413,6 +432,12 @@ pub fn drive(
         )?;
         let wire = protocol::read::<WireDecision>(input)?.ok_or(Error::Closed)?;
         let decision = wire.decision;
+        let Decision::BoundaryDecision {
+            number: observed, ..
+        } = decision;
+        if observed != number {
+            return Err(Error::Conflict("unexpected boundary response".into()));
+        }
         if let Some(block) = entering
             && decision.allow()
         {
@@ -433,16 +458,16 @@ pub fn drive(
                 &serde_json::to_vec(&delivered)?,
             )?;
         }
-        let Decision::BoundaryDecision {
-            number: observed, ..
-        } = decision;
-        if observed != number {
-            return Err(Error::Conflict("unexpected boundary response".into()));
+        if needs_response {
+            if let Some(log) = &mut records {
+                log.publish(&decision)?;
+            } else {
+                persist(
+                    &dir.join(format!("reply-{number}")),
+                    &serde_json::to_vec(&decision)?,
+                )?;
+            }
         }
-        persist(
-            &dir.join(format!("reply-{number}")),
-            &serde_json::to_vec(&decision)?,
-        )?;
     }
     protocol::write(out, &AgentReply::BoundariesEnded)
 }

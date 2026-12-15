@@ -10,35 +10,55 @@ from produktlauf import require, save, sha
 
 
 def native_build(src):
+    """AK-110. Change only the SQL adapter in the disposable writer and delivery module."""
     source = src / "specroad/crates/shardpacer/src"
     store = source / "store.rs"
-    before, tail = store.read_text().split("    fn commit_delivery(")
-    original, after = tail.split("\n}", 1)
-    writer = "for job in jobs {"
-    require(before.count(writer) == 1, "writer changed")
-    before = before.replace(writer, "let _scope = native::Scope;\n                " + writer)
+    delivery = source / "store/delivery.rs"
+    writer = store.read_text()
+    original = delivery.read_text()
+    anchor = "let mut deferred = None;"
+    require(writer.count(anchor) == 1 and writer.count("mod delivery;") == 1, "writer changed")
+    writer = writer.replace("mod delivery;", "mod delivery;\nmod native;")
+    writer = writer.replace(anchor, "let _scope = native::Scope;\n                " + anchor)
+
+    # insert() receives a borrowed connection for both transactions and savepoints.
     query = "SELECT binding FROM results WHERE attempt_id=?"
     binding = f'''tx
-                .prepare_cached("{query}")?
-                .query_row([a], |r| r.get(0))
-                .optional()?'''
+            .prepare_cached("{query}")?
+            .query_row([a], |r| r.get(0))
+            .optional()?'''
     require(original.count(binding) == 1, "binding changed")
-    native = original.replace(binding, f'native::binding(&tx, "{query}", a)')
+    native = original.replace(binding, f'native::binding(tx, "{query}", a)')
+    native = native.replace("Connection, OptionalExtension, params", "Connection, params")
 
     def replace(match):
-        conn, sql, args = match.groups()
-        prefix = "&" if conn == "tx" else ""
-        return f"native::execute({prefix}{conn}, {sql}, {args or 'params![a]'})"
+        sql, args = match.groups()
+        return f"native::execute(tx, {sql}, {args or 'params![a]'})"
 
     pattern = (
-        r'(db|tx)\s*\.prepare_cached\(\s*("[^"]+"),?\s*\)\?\s*'
+        r'\btx\s*\.prepare_cached\(\s*("[^"]+"),?\s*\)\?\s*'
         r"\.execute\((?:(params!\[[^\]]+\])|\[a\])\)\?"
     )
     native, count = re.subn(pattern, replace, native)
-    require(count == 8 and ".prepare_cached" not in native, "delivery SQL changed")
-    require(original.count("tx.commit()?") == native.count("tx.commit()?") == 1, "boundary changed")
-    store.write_text("mod native;\n" + before + "    fn commit_delivery(" + native + "\n}" + after)
-    (source / "store").mkdir(exist_ok=True)
+    require(count == 7, "delivery SQL changed")
+
+    # Retain the single timestamp transaction and the per-member eligibility check.
+    stamp = "UPDATE results SET durable=? WHERE attempt_id=?"
+    native, prepared = re.subn(
+        r'let mut update\s*=\s*stamps\.prepare_cached\("' + re.escape(stamp) + r'"\)\?;',
+        f'let update = "{stamp}";',
+        native,
+    )
+    native, executed = re.subn(
+        r"\bupdate\.execute\((params!\[[^\]]+\])\)\?",
+        r"native::execute(&stamps, update, \1)",
+        native,
+    )
+    require(prepared == executed == 1 and ".prepare_cached" not in native, "stamp SQL changed")
+    for marker in ("tx.savepoint()?", "tx.commit()?", "stamps.commit()?"):
+        require(original.count(marker) == native.count(marker) == 1, "transaction boundary changed")
+    store.write_text(writer)
+    delivery.write_text(native.replace("use super::{", "use super::native;\nuse super::{", 1))
     shutil.copyfile(Path(__file__).with_name("sqlite_native.rs"), source / "store/native.rs")
 
 

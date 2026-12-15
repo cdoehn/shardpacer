@@ -9,7 +9,13 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 
-type Job = Box<dyn FnOnce(&mut Connection) + Send>;
+mod delivery;
+pub(crate) use delivery::PendingReceipt;
+
+enum Job {
+    Write(Box<dyn FnOnce(&mut Connection) + Send>),
+    Ready(Box<delivery::Delivery>),
+}
 #[derive(Clone)]
 pub struct Store {
     pub(crate) scheduler: std::sync::Arc<std::sync::OnceLock<std::sync::Weak<crate::flow::Engine>>>,
@@ -138,9 +144,15 @@ impl Store {
         thread::Builder::new()
             .name("sqlite-writer".into())
             .spawn(move || {
-                for job in jobs {
+                let mut deferred = None;
+                while let Some(job) = deferred.take().or_else(|| jobs.recv().ok()) {
                     let before = conn.total_changes();
-                    job(&mut conn);
+                    match job {
+                        Job::Write(write) => write(&mut conn),
+                        Job::Ready(first) => {
+                            deferred = delivery::drain(&mut conn, *first, &jobs);
+                        }
+                    }
                     if conn.total_changes() != before
                         && let Some(sender) = changes.get()
                     {
@@ -182,11 +194,11 @@ impl Store {
     ) {
         if self
             .writer
-            .send(Box::new(move |db| {
+            .send(Job::Write(Box::new(move |db| {
                 if let Err(e) = op(db) {
                     eprintln!("optional profiling write: {e}");
                 }
-            }))
+            })))
             .is_err()
         {
             eprintln!("optional profiling writer stopped");
@@ -198,9 +210,9 @@ impl Store {
     ) -> Result<T> {
         let (reply, rx) = mpsc::sync_channel(1);
         self.writer
-            .send(Box::new(move |db| {
+            .send(Job::Write(Box::new(move |db| {
                 let _ = reply.send(f(db));
-            }))
+            })))
             .map_err(|_| Error::Closed)?;
         rx.recv().map_err(|_| Error::Closed)?
     }
@@ -341,11 +353,22 @@ impl Store {
         Ok(())
     }
     pub fn sent(&self, id: AttemptId, time: Stamp) -> Result<()> {
+        self.sent_group(vec![id], time)
+    }
+    /// One accepted transmission has one send instant, also on reconciliation.
+    pub(crate) fn sent_group(&self, ids: Vec<AttemptId>, time: Stamp) -> Result<()> {
         self.write(move |db| {
-            db.prepare_cached(
-                "UPDATE attempts SET grant_sent=? WHERE attempt_id=? AND grant_sent IS NULL",
-            )?
-            .execute(params![json(&time)?, id.as_str()])?;
+            let tx = db.transaction()?;
+            {
+                let stamp = json(&time)?;
+                let mut update = tx.prepare_cached(
+                    "UPDATE attempts SET grant_sent=? WHERE attempt_id=? AND grant_sent IS NULL",
+                )?;
+                for id in ids {
+                    update.execute(params![stamp, id.as_str()])?;
+                }
+            }
+            tx.commit()?;
             Ok(())
         })
     }
@@ -420,26 +443,16 @@ impl Store {
     ) -> Result<Ack> {
         let checked = self.check_delivery(finish)?;
         let _permit = prepare(&checked.finish, &checked.start, checked.previous.is_some())?;
-        self.commit_delivery(checked)
+        Ok(self.submit_delivery(checked)?.wait(self)?.ack)
     }
 
-    /// Keep a block member's metadata durable while other members are delivered independently.
-    pub(crate) fn announce_member(&self, finish: Finish) -> Result<Option<RunnerReceipt>> {
+    /// Missing bytes take their own transfer path. Only complete deliveries enter the writer.
+    pub(crate) fn announce_member(&self, finish: Finish) -> Result<Option<PendingReceipt>> {
         let checked = self.check_delivery(finish)?;
         if checked.needs_bytes {
             return Ok(None);
         }
-        let host = checked.start.host_id.clone();
-        let occupancy = checked.start.occupancy_id.clone();
-        let has_optional = !checked.finish.optional_artifacts.is_empty();
-        let ack = self.commit_delivery(checked)?;
-        self.wake_waiters();
-        Ok(Some(RunnerReceipt {
-            ack,
-            host,
-            occupancy,
-            has_optional,
-        }))
+        self.submit_delivery(checked).map(Some)
     }
 
     fn check_delivery(&self, finish: Finish) -> Result<CheckedDelivery> {
@@ -482,119 +495,5 @@ impl Store {
             binding,
             needs_bytes,
         })
-    }
-    fn commit_delivery(&self, checked: CheckedDelivery) -> Result<Ack> {
-        let CheckedDelivery {
-            finish,
-            start,
-            previous,
-            raw,
-            binding,
-            ..
-        } = checked;
-        if let Some(ack) = &previous
-            && self.read()?.query_row(
-                "SELECT EXISTS(SELECT 1 FROM cleaned_attempts WHERE attempt=?)",
-                [finish.key.attempt_id.as_str()],
-                |r| r.get::<_, bool>(0),
-            )?
-        {
-            return Ok(ack.clone());
-        }
-        for object in finish.artifacts.values() {
-            self.objects.require(object)?;
-        }
-        if let Some(ack) = previous {
-            return Ok(ack);
-        }
-        let useful = finish.outcome.is_test_result();
-        let clock = self.clock.clone();
-        let entered = std::time::Instant::now();
-        let latency = self.receipt_latency.clone();
-        let store = self.clone();
-        let (ack, changed) = self.write(move |db| {
-            let mut changed = None;
-            let a = finish.key.attempt_id.as_str();
-            let tx = db.transaction()?;
-            let prior: Option<String> = tx
-                .prepare_cached("SELECT binding FROM results WHERE attempt_id=?")?
-                .query_row([a], |r| r.get(0))
-                .optional()?;
-            if let Some(value) = prior {
-                if value != binding {
-                    return Err(Error::Conflict(
-                        "different content for completed attempt".into(),
-                    ));
-                }
-            } else {
-                tx.prepare_cached(
-                    "INSERT INTO results(attempt_id,delivery,binding,observed_at_ms)
-                     VALUES(?,?,?,CAST(unixepoch('subsec')*1000 AS INTEGER))",
-                )?
-                .execute(params![a, raw, binding])?;
-                tx.prepare_cached("DELETE FROM pending_deliveries WHERE attempt_id=?")?
-                    .execute([a])?;
-                tx.prepare_cached("DELETE FROM fixture_waits WHERE attempt_id=?")?
-                    .execute([a])?;
-                for name in &finish.optional_artifacts {
-                    tx.prepare_cached(
-                        "INSERT INTO optional_deliveries(attempt_id,name) VALUES(?,?)",
-                    )?
-                    .execute(params![a, name])?;
-                }
-                for (name, object) in &finish.artifacts {
-                    tx.prepare_cached("INSERT INTO artifact_refs VALUES(?,?,?,?)")?
-                        .execute(params![a, name, object.sha256, object.length])?;
-                }
-                tx.prepare_cached("INSERT INTO timings VALUES(?,?)")?
-                    .execute(params![a, json(&finish.runtime)?])?;
-                changed = crate::learning::finished(&tx, &start, &finish)?;
-                if useful {
-                    let newly_completed = tx
-                        .prepare_cached("INSERT INTO winners VALUES(?,?,?) ON CONFLICT DO NOTHING")?
-                        .execute(params![
-                            finish.key.batch_id.as_str(),
-                            finish.key.test_id.as_str(),
-                            a
-                        ])?;
-                    if newly_completed == 1 {
-                        crate::batch::complete(&tx, &start)?;
-                    }
-                }
-                if start.identity.adapter == "pytest/v1"
-                    && let Some(exit) = crate::pytest::SessionExit::from_finish(&finish)?
-                {
-                    crate::failfast::record_pytest_exit(&tx, &finish.key, &exit)?;
-                }
-                if finish.outcome == crate::domain::Outcome::InfrastructureError
-                    && start.identity.adapter == "pytest/v1"
-                {
-                    crate::flow::retry::assess_infrastructure(&tx, a)?;
-                }
-                #[cfg(test)]
-                crate::crash_test::checkpoint("before_commit");
-                tx.commit()?;
-                #[cfg(test)]
-                crate::crash_test::checkpoint("commit_before_observation");
-                let durable = clock.now();
-                latency.record(entered.elapsed());
-                store.durable_ack(&start, durable.clone());
-                db.prepare_cached("UPDATE results SET durable=? WHERE attempt_id=?")?
-                    .execute(params![json(&durable)?, a])?;
-                #[cfg(test)]
-                crate::crash_test::observed(db, a);
-            }
-            Ok((
-                Ack {
-                    key: finish.key,
-                    binding_sha256: binding,
-                },
-                changed,
-            ))
-        })?;
-        if let Some(engine) = self.scheduler.get().and_then(std::sync::Weak::upgrade) {
-            engine.measurements_changed(changed.as_ref());
-        }
-        Ok(ack)
     }
 }

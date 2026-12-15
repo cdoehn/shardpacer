@@ -10,7 +10,10 @@ use crate::batch::{Submission, Upload};
 use crate::clock::{Clock, Stamp};
 use crate::domain::*;
 use crate::pytest::{Collected, Collection, Item};
-use crate::runner::{AgentReply, Job, transport::Runners};
+use crate::runner::{
+    AgentReply, Job,
+    transport::{Confirmations, Runners},
+};
 use crate::snapshot::{self, Snapshot};
 use crate::store::Store;
 use crate::{Error, Result, protocol::Reply};
@@ -1058,15 +1061,21 @@ impl Engine {
     }
     fn report(&self, finish: Finish) -> Result<()> {
         let start = self.store.attempt(&finish.key.attempt_id)?.start;
-        self.deliver_report(&start, finish)
+        self.deliver_report(&start, finish, &mut Confirmations::default())
     }
-    fn deliver_report(&self, start: &Start, finish: Finish) -> Result<()> {
-        self.runners.complete_observation(
+    fn deliver_report(
+        &self,
+        start: &Start,
+        finish: Finish,
+        confirmations: &mut Confirmations,
+    ) -> Result<()> {
+        self.runners.complete_member(
             start,
             AgentReply::Attempt {
                 state: "finished".into(),
                 result: Some(Box::new(finish)),
             },
+            confirmations,
         )?;
         Ok(())
     }
