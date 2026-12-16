@@ -173,8 +173,58 @@ fn counts(db: &Connection) -> Vec<i64> {
         })
         .collect()
 }
+// Keep the window between the durable result and its observation open until
+// a late waiter has had a chance to read the terminal row.
+fn wait_during_observation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let socket = root.join("socket");
+    let gate = UnixListener::bind(root.join("gate")).unwrap();
+    let _child = spawn(root, "commit_before_observation");
+    signal(&gate, "ready");
+    let (start, finish, bytes) = fixture(&socket);
+    setup(&socket, &start, &finish, &bytes);
+    let mut sender = UnixStream::connect(&socket).unwrap();
+    protocol::write(&mut sender, &Request::Result(finish)).unwrap();
+    let mut held = signal(&gate, "commit_before_observation");
+    let db = Connection::open(root.join("shardpacer.sqlite3")).unwrap();
+    let observed = || {
+        db.query_row(
+            "SELECT count(r.durable) FROM batch_terminal t JOIN winners w USING(batch_id)
+         JOIN results r USING(attempt_id) WHERE t.batch_id=? AND t.exit_code=0",
+            [start.key.batch_id.as_str()],
+            |r| r.get::<_, usize>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(observed(), 0);
+    let mut late = UnixStream::connect(&socket).unwrap();
+    protocol::write(
+        &mut late,
+        &Request::BatchWait {
+            batch_id: start.key.batch_id.clone(),
+        },
+    )
+    .unwrap();
+    late.set_read_timeout(Some(Duration::from_millis(250)))
+        .unwrap();
+    assert!(
+        matches!(late.read(&mut [0]), Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)),
+        "batch wait returned before the observation was persisted"
+    );
+    held.write_all(b"G").unwrap();
+    late.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    assert!(matches!(
+        protocol::read(&mut BufReader::new(late)).unwrap(),
+        Some(Reply::BatchFinished { exit_code: 0, .. })
+    ));
+    assert_eq!(observed(), 1);
+}
+
 #[test]
 fn recovers_at_both_sides_of_commit_without_duplicate_results() {
+    wait_during_observation();
     for stage in ["before_commit", "commit_before_observation", "after_commit"] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -227,6 +277,16 @@ fn recovers_at_both_sides_of_commit_without_duplicate_results() {
         assert_eq!(covered_nanos(&finish.phases).unwrap(), 30);
         if stage == "commit_before_observation" {
             assert!(verified.result_durable.is_none());
+            assert!(matches!(
+                request(
+                    &socket,
+                    &Request::BatchWait {
+                        batch_id: start.key.batch_id.clone()
+                    }
+                )
+                .unwrap(),
+                Reply::BatchFinished { exit_code: 0, .. }
+            ));
             assert_eq!(
                 verified.result_durable_missing_reason.as_deref(),
                 Some("commit_timestamp_unobserved")

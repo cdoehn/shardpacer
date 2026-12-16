@@ -178,9 +178,18 @@ pub(super) fn drain(
             Err(_) => break,
         }
     }
-    match commit(db, &group) {
+    let result = commit(db, &group);
+    // Always release the waiters, including on failure of the observation
+    // transaction. Never synthesize a durable timestamp on that path.
+    {
+        let (counter, change) = &*group[0].store.batch_changes;
+        let mut state = counter.lock().unwrap();
+        state.observing.clear();
+        state.generation = state.generation.wrapping_add(1);
+        change.notify_all();
+    }
+    match result {
         Ok(outcomes) => {
-            group[0].store.wake_waiters();
             for (item, result) in group.into_iter().zip(outcomes) {
                 let _ = item
                     .reply
@@ -220,6 +229,17 @@ fn commit(db: &mut Connection, group: &[Delivery]) -> Result<Vec<Result<Stored>>
                 guard.finish()?;
             }
             outcomes.push(result);
+        }
+    }
+    // Mark affected batches before any reader can see their terminal rows.
+    // No mutex is held during either SQLite commit.
+    {
+        let mut state = group[0].store.batch_changes.0.lock().unwrap();
+        for (item, outcome) in group.iter().zip(&outcomes) {
+            let id = &item.checked.finish.key.batch_id;
+            if matches!(outcome, Ok(Stored::New(_))) && !state.observing.contains(id) {
+                state.observing.push(id.clone());
+            }
         }
     }
     #[cfg(test)]

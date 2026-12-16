@@ -19,10 +19,17 @@ enum Job {
     Write(Box<dyn FnOnce(&mut Connection) + Send>),
     Ready(Box<delivery::Delivery>),
 }
+#[derive(Default)]
+pub(crate) struct BatchChanges {
+    pub(crate) generation: u64,
+    pub(crate) closed: bool,
+    // At most one group on the sole writer. Never reconstructed after a crash.
+    pub(crate) observing: Vec<BatchId>,
+}
 #[derive(Clone)]
 pub struct Store {
     pub(crate) scheduler: std::sync::Arc<std::sync::OnceLock<std::sync::Weak<crate::flow::Engine>>>,
-    pub(crate) batch_changes: std::sync::Arc<(std::sync::Mutex<(u64, bool)>, std::sync::Condvar)>,
+    pub(crate) batch_changes: std::sync::Arc<(std::sync::Mutex<BatchChanges>, std::sync::Condvar)>,
     pub(crate) status_changed: std::sync::Arc<std::sync::OnceLock<mpsc::SyncSender<()>>>,
     db: PathBuf,
     writer: mpsc::SyncSender<Job>,

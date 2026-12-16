@@ -357,28 +357,40 @@ impl Store {
     pub(crate) fn wake_waiters(&self) {
         let (counter, change) = &*self.batch_changes;
         let mut seq = counter.lock().unwrap();
-        seq.0 = seq.0.wrapping_add(1);
+        seq.generation = seq.generation.wrapping_add(1);
         change.notify_all();
     }
     pub(crate) fn stop_waiters(&self) {
         let (counter, change) = &*self.batch_changes;
-        counter.lock().unwrap().1 = true;
+        counter.lock().unwrap().closed = true;
         change.notify_all();
     }
     pub fn wait_batch(&self, id: &BatchId) -> Result<i32> {
         let (counter, change) = &*self.batch_changes;
         let mut seq = counter.lock().unwrap();
         loop {
-            let version = seq.0;
-            if seq.1 {
+            let version = seq.generation;
+            if seq.closed {
                 return Err(Error::Closed);
             }
             drop(seq);
-            if let Some(code) = self.batch_exit(id)? {
-                return Ok(code);
-            }
+            let terminal = self.batch_exit(id)?;
             seq = counter.lock().unwrap();
-            seq = change.wait_while(seq, |s| !s.1 && s.0 == version).unwrap();
+            if let Some(code) = terminal {
+                // A late waiter can see the terminal row after the result
+                // commit but before the writer publishes its observed time.
+                seq = change
+                    .wait_while(seq, |s| !s.closed && s.observing.contains(id))
+                    .unwrap();
+                return if seq.closed {
+                    Err(Error::Closed)
+                } else {
+                    Ok(code)
+                };
+            }
+            seq = change
+                .wait_while(seq, |s| !s.closed && s.generation == version)
+                .unwrap();
         }
     }
     pub fn batch_exit(&self, id: &BatchId) -> Result<Option<i32>> {
