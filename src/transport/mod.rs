@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS runner_source_offers(token TEXT PRIMARY KEY,host TEXT
 CREATE INDEX IF NOT EXISTS outstanding_source_offers ON runner_source_offers(host,releasing);
 CREATE TABLE IF NOT EXISTS runner_waits(attempt TEXT PRIMARY KEY,reason TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS runner_active_slot ON runner_bookings(host,slot) WHERE active=1;
+-- Existing databases keep their inventory view. Its truth predicate also
+-- covers old nonzero flags and cannot use the unique active=1 slot index.
+CREATE INDEX IF NOT EXISTS runner_live ON runner_bookings(host,slot,attempt) WHERE active;
 CREATE VIEW IF NOT EXISTS runner_inventory AS
     SELECT h.host,json_extract(h.registration,'$.slots') slots,h.mode,
         (SELECT count(*) FROM runner_bookings b WHERE b.host=h.host AND b.active)

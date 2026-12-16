@@ -22,9 +22,11 @@ impl Forecast {
             gate: Some(0),
             ..Default::default()
         };
+        // Sort the few live slots. An ordered walk of the attempt primary
+        // key would visit every completed booking for each status frame.
         let mut query=db.prepare("SELECT b.host,b.slot,a.batch_id,a.test_id,a.ready,c.profile,c.environment,
                 w.attempt_id IS NOT NULL,b.attempt
-            FROM runner_bookings b LEFT JOIN runner_parts p ON p.leader=b.attempt
+            FROM runner_bookings b INDEXED BY runner_live LEFT JOIN runner_parts p ON p.leader=b.attempt
             JOIN attempts a ON a.attempt_id=coalesce(p.attempt,b.attempt) LEFT JOIN learning_context c ON c.attempt=a.attempt_id
             LEFT JOIN winners w ON w.batch_id=a.batch_id AND w.test_id=a.test_id
             WHERE b.active ORDER BY b.attempt,a.rowid")?;

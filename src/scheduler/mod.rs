@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS runner_parts(attempt TEXT PRIMARY KEY,leader TEXT NOT
 CREATE INDEX IF NOT EXISTS runner_parts_leader ON runner_parts(leader);
 CREATE INDEX IF NOT EXISTS unit_attempts ON runner_parts(batch_id,unit_no);
 CREATE INDEX IF NOT EXISTS next_unit ON prepared_units(batch_id,state,unit_no);
+CREATE INDEX IF NOT EXISTS resume_units ON prepared_units(batch_id,unit_no) WHERE state='resume';
 CREATE TABLE IF NOT EXISTS pytest_retries(batch_id TEXT NOT NULL,unit_no INTEGER NOT NULL,
     previous_leader TEXT NOT NULL UNIQUE,depth INTEGER NOT NULL,available_ms INTEGER NOT NULL,PRIMARY KEY(batch_id,unit_no));
 CREATE TABLE IF NOT EXISTS batch_infrastructure_failures(batch_id TEXT PRIMARY KEY,attempt_id TEXT NOT NULL REFERENCES results(attempt_id),retry_block TEXT NOT NULL);

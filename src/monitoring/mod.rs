@@ -15,8 +15,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -57,7 +56,7 @@ struct Frame {
     bytes: Arc<[u8]>,
     pages: BTreeMap<PageRequest, Option<DetailPage>>,
     status: Status,
-    ticking: bool,
+    started: Instant,
 }
 impl Frame {
     fn build(
@@ -68,6 +67,7 @@ impl Frame {
         instance: &str,
         requests: BTreeSet<PageRequest>,
     ) -> Result<Self> {
+        let started = Instant::now();
         let snapshot = store.read()?;
         snapshot.execute_batch("BEGIN DEFERRED")?;
         let status = Status::observe(&snapshot, store, engine, version, poll, instance)?;
@@ -84,13 +84,6 @@ impl Frame {
             pages.insert(request, page);
         }
         drop(snapshot);
-        let ticking = status.batches.iter().any(|b| {
-            b.open
-                && (b.wait_reason.as_deref() == Some("required_artifacts")
-                    || b.estimated_finish_unix_ms.is_some() && b.running_attempts != 0
-                    || status.focus.batch_id.as_ref() != Some(&b.batch_id)
-                        && b.waiting_without_focus_ms.is_some())
-        });
         let mut bytes = serde_json::to_vec(&status)?;
         bytes.push(b'\n');
         Ok(Self {
@@ -98,7 +91,7 @@ impl Frame {
             bytes: bytes.into(),
             pages,
             status,
-            ticking,
+            started,
         })
     }
     fn render(&self, selection: Option<&PageRequest>) -> Result<Arc<[u8]>> {
@@ -124,16 +117,50 @@ impl Frame {
         Ok(bytes.into())
     }
 }
+// The stream is pull-driven. An open socket or a database commit alone
+// never asks the controller to reconstruct the remaining schedule.
+struct Publication {
+    latest: Option<Arc<Frame>>,
+    requests: BTreeMap<u64, Option<PageRequest>>,
+    poll: bool,
+}
 struct Shared {
     instance: String,
-    latest: Mutex<Option<Arc<Frame>>>,
+    publication: Mutex<Publication>,
+    demand: Condvar,
     changed: Condvar,
     clients: Mutex<BTreeMap<u64, UnixStream>>,
-    poll_requested: AtomicBool,
-    requested: Mutex<BTreeMap<u64, PageRequest>>,
-    dirty: mpsc::SyncSender<()>,
 }
 impl Shared {
+    fn frame(
+        &self,
+        id: u64,
+        mut seen: u64,
+        selection: Option<&PageRequest>,
+        poll: bool,
+    ) -> Option<Arc<Frame>> {
+        let mut state = self.publication.lock().unwrap();
+        let latest = state.latest.as_ref()?;
+        // Never replay an old idle frame to a new or returning reader. Its
+        // interval has already elapsed, so a refresh needs no timer delay.
+        if latest.started.elapsed() >= INTERVAL {
+            seen = latest.version;
+        }
+        if poll {
+            state.poll = true;
+            self.demand.notify_one();
+        }
+        loop {
+            let frame = state.latest.as_ref()?;
+            if frame.version != seen && selection.is_none_or(|p| frame.pages.contains_key(p)) {
+                return Some(frame.clone());
+            }
+            state.requests.insert(id, selection.cloned());
+            self.demand.notify_one();
+            state = self.changed.wait(state).unwrap();
+        }
+    }
+
     fn send(&self, id: u64, stream: UnixStream) -> Result<()> {
         let mut stream = BufReader::new(stream);
         let mut seen = 0;
@@ -141,33 +168,9 @@ impl Shared {
         let mut selection: Option<PageRequest> = None;
         let mut poll = false;
         loop {
-            if let Some(request) = &selection {
-                self.requested.lock().unwrap().insert(id, request.clone());
-            }
-            if poll {
-                self.request_poll();
-            } else if !first {
-                // Even an idle controller must advance an overview-only reader.
-                let _ = self.dirty.try_send(());
-            }
-            let frame = {
-                let latest = self
-                    .changed
-                    .wait_while(self.latest.lock().unwrap(), |v| {
-                        v.as_ref().is_some_and(|f| {
-                            f.version == seen
-                                || selection.as_ref().is_some_and(|q| !f.pages.contains_key(q))
-                        })
-                    })
-                    .unwrap();
-                let Some(f) = latest.as_ref() else {
-                    return Ok(());
-                };
-                f.clone()
+            let Some(frame) = self.frame(id, seen, selection.as_ref(), poll) else {
+                return Ok(());
             };
-            if selection.is_some() {
-                self.requested.lock().unwrap().remove(&id);
-            }
             seen = frame.version;
             let bytes = frame.render(selection.as_ref())?;
             // A stalled kernel write can retain one wire frame, never a WAL read transaction.
@@ -199,7 +202,8 @@ impl Shared {
                 // cleanly. Refresh the cached telemetry once for the next
                 // status command. A blocked reader cannot reach this path.
                 None if first => {
-                    self.request_poll();
+                    self.publication.lock().unwrap().poll = true;
+                    self.demand.notify_one();
                     return Ok(());
                 }
                 _ => return Ok(()),
@@ -211,7 +215,7 @@ impl Shared {
         thread::scope(|scope| {
             for (id, stream) in listener.incoming().enumerate() {
                 let mut clients = self.clients.lock().unwrap();
-                if self.latest.lock().unwrap().is_none() {
+                if self.publication.lock().unwrap().latest.is_none() {
                     break;
                 }
                 let Ok(stream) = stream else {
@@ -228,66 +232,39 @@ impl Shared {
             }
         });
     }
-    // A socket alone is not a request for more data. Collapse all
-    // consumption signals for the next frame into one round of probes.
-    fn request_poll(&self) {
-        if !self.poll_requested.swap(true, Ordering::Release) {
-            let _ = self.dirty.try_send(());
-        }
-    }
-    fn pending_pages(&self) -> BTreeSet<PageRequest> {
-        self.requested.lock().unwrap().values().cloned().collect()
-    }
-    fn publish(&self, store: Store, engine: Arc<Engine>, dirty: mpsc::Receiver<()>) {
-        let mut last = Instant::now();
-        let mut version = 1;
-        loop {
-            let ticking = self
-                .latest
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|f| f.ticking);
-            let next = last + INTERVAL;
-            if ticking {
-                if dirty.recv_timeout(next.saturating_duration_since(Instant::now()))
-                    == Err(mpsc::RecvTimeoutError::Disconnected)
-                {
-                    return;
-                }
-            } else if dirty.recv().is_err() {
-                return;
+    fn publish(&self, store: Store, engine: Arc<Engine>) {
+        let mut state = self.publication.lock().unwrap();
+        let mut due = Instant::now();
+        while let Some(frame) = state.latest.as_ref() {
+            if state.requests.is_empty() && !state.poll {
+                state = self.demand.wait(state).unwrap();
+                continue;
             }
-            if self.latest.lock().unwrap().is_none() {
-                return;
+            let next = due.max(frame.started + INTERVAL);
+            if let Some(delay) = next.checked_duration_since(Instant::now()) {
+                state = self.demand.wait_timeout(state, delay).unwrap().0;
+                continue;
             }
-            while let Some(left) = next.checked_duration_since(Instant::now()) {
-                if dirty.recv_timeout(left).is_err() {
-                    break;
-                }
-                if self.latest.lock().unwrap().is_none() {
-                    return;
-                }
+            let version = frame.version + 1;
+            let pages = state.requests.values().flatten().cloned().collect();
+            let poll = std::mem::take(&mut state.poll);
+            drop(state);
+            // Keep the cadence on errors too. No shared lock spans the read
+            // transaction, a telemetry request, serialization or a socket write.
+            due = Instant::now() + INTERVAL;
+            let result = Frame::build(&store, &engine, version, poll, &self.instance, pages);
+            state = self.publication.lock().unwrap();
+            if state.latest.is_none() {
+                break;
             }
-            if self.latest.lock().unwrap().is_none() {
-                return;
-            }
-            last = Instant::now();
-            match Frame::build(
-                &store,
-                &engine,
-                version + 1,
-                self.poll_requested.swap(false, Ordering::Acquire),
-                &self.instance,
-                self.pending_pages(),
-            ) {
+            match result {
                 Ok(frame) => {
-                    let mut current = self.latest.lock().unwrap();
-                    if current.is_none() {
-                        return;
-                    }
-                    version = frame.version;
-                    *current = Some(Arc::new(frame));
+                    // Requests arriving during the build can use this frame,
+                    // unless they need a page we have not materialized.
+                    state.requests.retain(|_, page| {
+                        page.as_ref().is_some_and(|p| !frame.pages.contains_key(p))
+                    });
+                    state.latest = Some(Arc::new(frame));
                     self.changed.notify_all();
                 }
                 Err(e) => eprintln!("status projection: {e}"),
@@ -297,16 +274,14 @@ impl Shared {
 }
 pub(crate) struct Server {
     shared: Arc<Shared>,
-    dirty: mpsc::SyncSender<()>,
     path: PathBuf,
     jobs: Vec<JoinHandle<()>>,
 }
 impl Server {
     pub fn start(control: &Path, store: Store, engine: Arc<Engine>) -> Result<Self> {
-        let (dirty, rx) = mpsc::sync_channel(1);
         store
-            .status_changed
-            .set(dirty.clone())
+            .status_publisher
+            .set(())
             .map_err(|_| Error::Conflict("status publisher already running".into()))?;
         let started = store.clock.now();
         let instance = format!(
@@ -320,16 +295,17 @@ impl Server {
         let listener = socket_call(&path, crate::service::bind)?;
         let shared = Arc::new(Shared {
             instance,
-            latest: Mutex::new(Some(Arc::new(initial))),
+            publication: Mutex::new(Publication {
+                latest: Some(Arc::new(initial)),
+                requests: BTreeMap::new(),
+                poll: false,
+            }),
+            demand: Condvar::new(),
             changed: Condvar::new(),
             clients: Mutex::new(BTreeMap::new()),
-            poll_requested: AtomicBool::new(false),
-            requested: Mutex::new(BTreeMap::new()),
-            dirty: dirty.clone(),
         });
         let mut server = Self {
             shared: shared.clone(),
-            dirty,
             path,
             jobs: Vec::new(),
         };
@@ -338,7 +314,7 @@ impl Server {
         server.jobs.push(
             thread::Builder::new()
                 .name("status-publisher".into())
-                .spawn(move || publisher.publish(store, engine, rx))?,
+                .spawn(move || publisher.publish(store, engine))?,
         );
         server.jobs.push(
             thread::Builder::new()
@@ -350,9 +326,9 @@ impl Server {
 }
 impl Drop for Server {
     fn drop(&mut self) {
-        *self.shared.latest.lock().unwrap() = None;
+        self.shared.publication.lock().unwrap().latest = None;
         self.shared.changed.notify_all();
-        let _ = self.dirty.try_send(());
+        self.shared.demand.notify_one();
         for stream in self.shared.clients.lock().unwrap().values() {
             let _ = stream.shutdown(Shutdown::Both);
         }
@@ -413,3 +389,115 @@ impl Reader {
 
 pub(crate) mod profile;
 pub mod progress;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{clock::Clock, runner::transport::Runners};
+    use rusqlite::StatementStatus;
+
+    #[test]
+    fn inventory_skips_closed_bookings_after_upgrade() {
+        let home = tempfile::tempdir().unwrap();
+        let store = Store::open(home.path()).unwrap();
+        store
+            .write(|db| {
+                db.execute_batch(
+                    "DROP INDEX IF EXISTS runner_live;
+                 DROP INDEX IF EXISTS resume_units;
+                 INSERT INTO runner_hosts VALUES('host','{\"slots\":2}','{}','ready',NULL);
+                 WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4096)
+                 INSERT INTO runner_bookings SELECT i,'host','worker-1',i,'{}',0 FROM n;
+                 INSERT INTO runner_bookings VALUES('now','host','worker-1','live','{}',1);
+                 INSERT INTO runner_waits VALUES('now','waiting'),('1','old');
+                 INSERT INTO prepared_units(batch_id,unit_no,items,state)
+                    SELECT 'past',rowid,'[]','done' FROM runner_bookings;
+                 INSERT INTO prepared_units VALUES('current',1,'[]','resume',NULL);",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+        let reopened = Store::open(home.path()).unwrap();
+        let db = reopened.read().unwrap();
+        let mut inventory = db
+            .prepare("SELECT occupied,reason FROM runner_inventory WHERE host='host'")
+            .unwrap();
+        let status: (i64, String) = inventory
+            .query_row([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap();
+        assert_eq!(status, (1, "waiting".into()));
+        let mut resume = db
+            .prepare("SELECT batch_id FROM prepared_units WHERE state='resume'")
+            .unwrap();
+        assert_eq!(
+            resume
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap(),
+            ["current"]
+        );
+        let steps = [
+            inventory.get_status(StatementStatus::FullscanStep),
+            resume.get_status(StatementStatus::FullscanStep),
+        ];
+        assert!(
+            steps.iter().all(|n| *n < 32),
+            "scanned historical rows {steps:?}"
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM runner_bookings WHERE active=0",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            4096
+        );
+    }
+
+    #[test]
+    fn idle_publisher_skips_writes_and_refreshes_on_demand() {
+        let home = tempfile::tempdir().unwrap();
+        let store = Store::open(home.path()).unwrap();
+        let runners = Arc::new(Runners::new(home.path(), store.clone()).unwrap());
+        let engine =
+            Engine::new(home.path(), store.clone(), runners, Clock::linux().unwrap()).unwrap();
+        let path = home.path().join("control");
+        let server = Server::start(&path, store.clone(), engine).unwrap();
+        let version = || {
+            server
+                .shared
+                .publication
+                .lock()
+                .unwrap()
+                .latest
+                .as_ref()
+                .unwrap()
+                .version
+        };
+        let stamp = serde_json::to_string(&store.clock.now()).unwrap();
+        store.write(move |db| {
+            db.execute("INSERT INTO batches(batch_id,source,requested,snapshot,selection,priority,received) VALUES('batch','src','[]','snap','[]',1,?)",[stamp])?;
+            db.execute("INSERT INTO batch_work VALUES('batch',1)",[])?;
+            Ok(())
+        }).unwrap();
+        thread::sleep(INTERVAL * 2);
+        assert_eq!(version(), 1, "a write alone published a new status");
+        let mut reader = Reader::connect(&path).unwrap();
+        reader.set_read_timeout(Some(INTERVAL * 8)).unwrap();
+        let first = reader.overview().unwrap();
+        assert_eq!(first.version, 2);
+        assert_eq!(first.batches[0].priority, 1);
+        store
+            .write(|db| Ok(db.execute_batch("UPDATE batches SET priority=5")?))
+            .unwrap();
+        thread::sleep(INTERVAL * 2);
+        assert_eq!(version(), first.version, "a passive reader triggered work");
+        let next = reader.overview().unwrap();
+        assert_eq!(next.version, first.version + 1);
+        assert_eq!(next.batches[0].priority, 5);
+        let again = reader.overview().unwrap();
+        assert!(again.version > next.version, "idle overview stalled");
+    }
+}

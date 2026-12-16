@@ -30,7 +30,7 @@ pub(crate) struct BatchChanges {
 pub struct Store {
     pub(crate) scheduler: std::sync::Arc<std::sync::OnceLock<std::sync::Weak<crate::flow::Engine>>>,
     pub(crate) batch_changes: std::sync::Arc<(std::sync::Mutex<BatchChanges>, std::sync::Condvar)>,
-    pub(crate) status_changed: std::sync::Arc<std::sync::OnceLock<mpsc::SyncSender<()>>>,
+    pub(crate) status_publisher: std::sync::Arc<std::sync::OnceLock<()>>,
     db: PathBuf,
     writer: mpsc::SyncSender<Job>,
     metrics: std::sync::Arc<health::Metrics>,
@@ -154,9 +154,6 @@ impl Store {
         let (writer, jobs) = mpsc::sync_channel::<Job>(4096);
         let metrics = std::sync::Arc::new(health::Metrics::default());
         let observer = metrics.clone();
-        let status_changed: std::sync::Arc<std::sync::OnceLock<mpsc::SyncSender<()>>> =
-            Default::default();
-        let changes = status_changed.clone();
         thread::Builder::new()
             .name("sqlite-writer".into())
             .spawn(move || {
@@ -164,7 +161,6 @@ impl Store {
                 let mut deferred = None;
                 while let Some(job) = deferred.take().or_else(|| jobs.recv().ok()) {
                     let now = observer.start();
-                    let before = conn.total_changes();
                     match job {
                         Job::Write(write) => write(&mut conn),
                         Job::Ready(first) => {
@@ -172,15 +168,10 @@ impl Store {
                         }
                     }
                     observer.completed(now);
-                    if conn.total_changes() != before
-                        && let Some(sender) = changes.get()
-                    {
-                        let _ = sender.try_send(());
-                    }
                 }
             })?;
         Ok(Self {
-            status_changed,
+            status_publisher: Default::default(),
             batch_changes: Default::default(),
             scheduler: Default::default(),
             db,

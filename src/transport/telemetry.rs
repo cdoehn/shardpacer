@@ -131,9 +131,6 @@ impl Runners {
                                             row.next = Instant::now() + Duration::from_secs(2);
                                         }
                                     }
-                                    if let Some(s) = r.store.status_changed.get() {
-                                        let _ = s.try_send(());
-                                    }
                                 }
                             });
                         }

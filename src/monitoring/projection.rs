@@ -168,8 +168,10 @@ impl Status {
         let focus = crate::batch::read_focus(db)?;
         let mut forecast = BatchForecast::new(db, engine, observed_unix_ms, &now)?;
         let mut uses = BTreeMap::new();
+        // Drive the join from live slots even when SQLite can group all past
+        // attempts in batch order without a sort.
         let mut q=db.prepare("SELECT a.batch_id,count(DISTINCT b.attempt),count(*)-count(r.attempt_id)
-            FROM runner_bookings b JOIN attempts a ON a.attempt_id=b.attempt
+            FROM runner_bookings b INDEXED BY runner_live CROSS JOIN attempts a ON a.attempt_id=b.attempt
             LEFT JOIN runner_parts p ON p.leader=b.attempt LEFT JOIN results r ON r.attempt_id=coalesce(p.attempt,b.attempt)
             WHERE b.active GROUP BY a.batch_id")?;
         for entry in q.query_map([], |r| {
