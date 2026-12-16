@@ -15,6 +15,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -128,7 +129,7 @@ struct Shared {
     latest: Mutex<Option<Arc<Frame>>>,
     changed: Condvar,
     clients: Mutex<BTreeMap<u64, UnixStream>>,
-    interest: Mutex<Option<Instant>>,
+    poll_requested: AtomicBool,
     requested: Mutex<BTreeMap<u64, PageRequest>>,
     dirty: mpsc::SyncSender<()>,
 }
@@ -136,10 +137,14 @@ impl Shared {
     fn send(&self, id: u64, stream: UnixStream) -> Result<()> {
         let mut stream = BufReader::new(stream);
         let mut seen = 0;
+        let mut first = true;
         let mut selection: Option<PageRequest> = None;
         loop {
             if let Some(request) = &selection {
                 self.requested.lock().unwrap().insert(id, request.clone());
+            }
+            if !first {
+                self.request_poll();
             }
             let frame = {
                 let latest = self
@@ -177,8 +182,16 @@ impl Shared {
                     selection = serde_json::from_slice::<Option<PageRequest>>(&line)?;
                     seen = 0;
                 }
+                // A one-shot status reader consumed its frame and closed
+                // cleanly. Refresh the cached telemetry once for the next
+                // status command. A blocked reader cannot reach this path.
+                None if first => {
+                    self.request_poll();
+                    return Ok(());
+                }
                 _ => return Ok(()),
             }
+            first = false;
         }
     }
     fn listen(&self, listener: UnixListener) {
@@ -195,8 +208,6 @@ impl Shared {
                     continue;
                 };
                 clients.insert(id as u64, close);
-                *self.interest.lock().unwrap() = Some(Instant::now() + INTERVAL * 3);
-                let _ = self.dirty.try_send(());
                 scope.spawn(move || {
                     let _ = self.send(id as u64, stream);
                     self.clients.lock().unwrap().remove(&(id as u64));
@@ -204,13 +215,12 @@ impl Shared {
             }
         });
     }
-    fn watching(&self) -> bool {
-        !self.clients.lock().unwrap().is_empty()
-            || self
-                .interest
-                .lock()
-                .unwrap()
-                .is_some_and(|until| Instant::now() < until)
+    // A socket alone is not a request for more data. Collapse all
+    // consumption signals for the next frame into one round of probes.
+    fn request_poll(&self) {
+        if !self.poll_requested.swap(true, Ordering::Release) {
+            let _ = self.dirty.try_send(());
+        }
     }
     fn pending_pages(&self) -> BTreeSet<PageRequest> {
         self.requested.lock().unwrap().values().cloned().collect()
@@ -219,13 +229,12 @@ impl Shared {
         let mut last = Instant::now();
         let mut version = 1;
         loop {
-            let ticking = self.watching()
-                || self
-                    .latest
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .is_some_and(|f| f.ticking);
+            let ticking = self
+                .latest
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|f| f.ticking);
             let next = last + INTERVAL;
             if ticking {
                 if dirty.recv_timeout(next.saturating_duration_since(Instant::now()))
@@ -255,7 +264,7 @@ impl Shared {
                 &store,
                 &engine,
                 version + 1,
-                self.watching(),
+                self.poll_requested.swap(false, Ordering::Acquire),
                 &self.instance,
                 self.pending_pages(),
             ) {
@@ -301,7 +310,7 @@ impl Server {
             latest: Mutex::new(Some(Arc::new(initial))),
             changed: Condvar::new(),
             clients: Mutex::new(BTreeMap::new()),
-            interest: Mutex::new(None),
+            poll_requested: AtomicBool::new(false),
             requested: Mutex::new(BTreeMap::new()),
             dirty: dirty.clone(),
         });

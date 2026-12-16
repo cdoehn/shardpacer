@@ -1,7 +1,7 @@
 # ShardPacer
 
 [![Tests on Ubuntu 24.04 and 26.04](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml/badge.svg?branch=dev&event=workflow_dispatch)](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml?query=branch%3Adev)
-[![Release v1.0.2](https://img.shields.io/badge/release-v1.0.2-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.2)
+[![Release v1.0.3](https://img.shields.io/badge/release-v1.0.3-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.3)
 [![Linux x86-64](https://img.shields.io/badge/Linux-x86__64-444444?logo=linux&logoColor=white)](#requirements)
 [![Ubuntu CI targets](https://img.shields.io/badge/Ubuntu_CI-24.04_%7C_26.04-E95420?logo=ubuntu&logoColor=white)](#ci)
 [![Rust toolchain](https://img.shields.io/badge/Rust-1.97.1-95522b?logo=rust&logoColor=white)](rust-toolchain.toml)
@@ -11,7 +11,7 @@ ShardPacer distributes a batch of tests across Linux machines over SSH. One cont
 
 A **batch** is one request to run a selection against one snapshot. If you send the same 500 tests again as a new request, the two runs have independent IDs and priorities. Raise the priority of an urgent batch while the others are running. Already started tests keep their slots until they finish.
 
-ShardPacer v1.0.2 supports pytest. The [Cargo preview](#cargo-preview) can discover and run individual Rust tests. The full V2 acceptance suite is still pending. Both the controller and the native pytest adapter are written in Rust.
+ShardPacer v1.0.3 supports pytest. The [Cargo preview](#cargo-preview) can discover and run individual Rust tests. The full V2 acceptance suite is still pending. Both the controller and the native pytest adapter are written in Rust.
 
 **Source** · [Rust entry point](src/main.rs) · [Library](src/lib.rs) · [Scheduler](src/scheduler/) · [Runner](src/runner/) · [Adapters](src/adapters/) · [Helper crates](crates/) · [Integration tests](tests/) · [Benchmarks](benches/)
 
@@ -55,11 +55,11 @@ bwrap --unshare-user --unshare-pid --ro-bind / / /usr/bin/true
 Sign in with `gh` using an account that can read the repository. Run these commands in a new directory on each machine, or copy the verified installation tree to each runner. The checksum file covers the complete set of downloads.
 
 ```sh
-gh release download v1.0.2 --repo cdoehn/shardpacer --dir downloads
+gh release download v1.0.3 --repo cdoehn/shardpacer --dir downloads
 (cd downloads && sha256sum -c SHA256SUMS)
-prefix="$HOME/.local/opt/shardpacer-1.0.2"
+prefix="$HOME/.local/opt/shardpacer-1.0.3"
 mkdir -p "$prefix"
-tar -xzf downloads/shardpacer-1.0.2-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
+tar -xzf downloads/shardpacer-1.0.3-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
 export PATH="$prefix/bin:$PATH"
 shardpacer --version
 ```
@@ -80,7 +80,7 @@ export PATH="$prefix/bin:$PATH"
 shardpacer --version
 ```
 
-The standard release uses optimization level 3, ThinLTO, 16 code generation units and no incremental compilation. `cargo build --locked --workspace --profile release-max` selects an optional local build with FatLTO and one code generation unit. Its output lives in `target/release-max`. This profile has no release performance guarantee. These settings apply to ShardPacer itself.
+The standard release uses optimization level 3, ThinLTO, 16 code generation units and no incremental compilation. `cargo build --locked --workspace --profile release-max` selects an optional local build with FatLTO and one code generation unit. Its output lives in `target/release-max`. The optional `release-max` profile is untested. Its runtime benefit is unknown. This profile has no release performance guarantee. These settings apply to ShardPacer itself.
 
 <a id="first-batch"></a>
 ### Run your first batch
@@ -91,7 +91,7 @@ Start in a pytest repository. Replace the example SSH destination, executable an
 shardpacer server start
 shardpacer server status
 shardpacer runner add worker-a --ssh ci@worker-a.example.org --slots 2 \
-  --binary /home/ci/.local/opt/shardpacer-1.0.2/bin/shardpacer \
+  --binary /home/ci/.local/opt/shardpacer-1.0.3/bin/shardpacer \
   --known-hosts "$HOME/.ssh/known_hosts"
 shardpacer runner check worker-a
 
@@ -137,7 +137,7 @@ A retry replaces an interrupted attempt. A parallel copy is an explicit opt-in f
 - **Learning.** ShardPacer learns from regular runs of the same test across batches. A changed snapshot gives the test a new identity. A worker slot is shared across batches and includes learning attempts and copies. Use `calibration run` to compare worker counts with a fixed pytest selection.
 - **Results.** A logical test can have several attempts. Use `batch results` for the confirmed result and `batch attempts` for the history. The controller checks artifact lengths and SHA-256 hashes, then commits the outcome, references and timing in SQLite before confirming delivery. A repeated identical delivery can recover its acknowledgement.
 - **Filesystem visibility.** Pytest gets independent directories at `/tmp` and `/var/tmp`. Offline service checks can write to a private `/run/systemd` on disk. POSIX shared memory at `/dev/shm` is private to the sandbox and disappears when it exits. No host service sockets or shared memory are exposed. Each regular file in the shared checkout has a single directory entry. ShardPacer uses reflinks when available and copies files once per snapshot otherwise. Logical cache size includes both objects and checkout files. Physical disk usage may be lower.
-- **Database health.** Each update reads the overview and requested detail pages from one snapshot. The monitor releases its SQLite read transaction before sending the in-memory update, so slow readers allow WAL recycling. The status stream shows SQLite and WAL bytes, free disk space, queue depth, average and maximum write time, lock waits and retries. A runner with a prolonged lock pauses new work until writes resume. Results are staged on disk before the runner commits them. Keep the controller and all runners on the same release. Stop work and back up the databases before upgrading from v1.0.1. The first open upgrades each database. Restore the backup before downgrading.
+- **Database health.** The controller coalesces requests for live runner metrics. An idle monitor socket does not keep triggering SSH probes. Each update reads the overview and requested detail pages from one snapshot. The monitor releases its SQLite read transaction before sending the in-memory update, so slow readers allow WAL recycling. The status stream shows SQLite and WAL bytes, free disk space, queue depth, average and maximum write time, lock waits and retries. A runner with a prolonged lock pauses new work until writes resume. Results are staged on disk before the runner commits them. Keep the controller and all runners on the same release. Stop work and back up the databases before upgrading from v1.0.1. The first open upgrades each database. Restore the backup before downgrading.
 - **Maintenance.** Preview any cleanup first. Read the protected and unreachable entries. Add `--apply` to submit the operation and use `clean status` with its ID to follow work on each host. Reset requires an idle installation.
 
 <a id="cargo-preview"></a>
@@ -1170,4 +1170,4 @@ cargo test --locked -p shardpacer --test runners -- integration::public_cli_meas
 - [SpecRoad project, acceptance cases and decisions](specroad/README.md) · [Development instructions](AGENTS.md)
 - [Feasibility study](phase0/specroad/generated/Machbarkeitsstudie.html) · [Measurement report](phase0/ShardPacer_Machbarkeitsstudie_Ergebnisse.md)
 
-The project documents are maintained in German. Download the HTML files to view them locally. The [v1.0.2 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.2) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.
+The project documents are maintained in German. Download the HTML files to view them locally. The [v1.0.3 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.3) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.

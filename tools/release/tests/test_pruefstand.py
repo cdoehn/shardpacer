@@ -18,6 +18,7 @@ import uebergabe
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "measurements"))
 import vergleich
+from kontrollen import profile_guidance
 
 
 def log(names):
@@ -25,6 +26,94 @@ def log(names):
     return (
         body + f"test result: ok. {len(names)} passed; 0 failed; 0 ignored; 0 measured; 1 filtered out;\n"
     ).encode()
+
+
+class BuildGuidance(unittest.TestCase):
+    def test_checked_in_guidance(self):
+        profile_guidance(Path(__file__).resolve().parents[3])
+
+    def test_incomplete_or_disconnected_guidance_is_rejected(self):
+        source = Path(__file__).resolve().parents[3]
+        spec = "specroad/generated/ShardPacer.md"
+        guide = "tools/release/README.md"
+        workflow = ".github/workflows/release.yml"
+        mutations = {
+            "README.md": [
+                "cargo build --locked --workspace --release",
+                "cargo build --locked --workspace --profile release-max",
+                "The optional `release-max` profile is untested.",
+                "Its runtime benefit is unknown.",
+                f"]({guide})",
+                f"]({spec})",
+            ],
+            spec: ["Dieses Profil ist zunächst ungetestet", "Ein Laufzeitgewinn am Produkt ist offen"],
+            guide: ["Das optionale Eigenbauprofil bleibt ungetestet."],
+            workflow: ['"$WORKER" build'],
+        }
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            for relative in mutations:
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source / relative, root / relative)
+            profile_guidance(root)
+            for relative, snippets in mutations.items():
+                target = root / relative
+                original = target.read_text()
+                for snippet in snippets:
+                    with self.subTest(path=relative, snippet=snippet):
+                        self.assertIn(snippet, original)
+                        target.write_text(original.replace(snippet, "missing"))
+                        with self.assertRaises(ValueError):
+                            profile_guidance(root)
+                        target.write_text(original)
+            with (root / workflow).open("a") as out:
+                out.write("cargo build --profile release-max")
+            with self.assertRaisesRegex(ValueError, "wrong release job"):
+                profile_guidance(root)
+
+
+class RunnerCleanup(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name).resolve()
+        self.scratch = home / ("v1-" + "0" * 32)
+        self.scratch.mkdir()
+        self.process = home / "cmdline"
+        self.process.write_bytes(bytes(self.scratch / "linux/bin/shardpacer") + b"\0runner-writer\0")
+        for mock in (
+            patch.object(Path, "home", return_value=home),
+            patch.object(Path, "glob", return_value=[self.process]),
+            patch.object(sys, "argv", ["-c", str(self.scratch)]),
+        ):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_idle_writer_exits_before_verified_removal(self):
+        def finish(_):
+            self.assertTrue(self.scratch.is_dir())
+            self.process.unlink()
+
+        with patch("time.sleep", side_effect=finish) as wait:
+            exec(standorte.CLEANUP, {})
+        wait.assert_called_once()
+        self.assertFalse(self.scratch.exists())
+
+    def test_busy_or_unexpected_state_preserves_the_directory(self):
+        with patch("time.monotonic", side_effect=(0, 40)):
+            with self.assertRaisesRegex(SystemExit, "writer still running"):
+                exec(standorte.CLEANUP, {})
+        self.process.write_bytes(bytes(self.scratch / "linux/bin/shardpacer"))
+        with self.assertRaisesRegex(SystemExit, "measurement still running"):
+            exec(standorte.CLEANUP, {})
+        self.assertTrue(self.scratch.exists())
+
+    def test_unknown_files_appearing_during_wait_are_preserved(self):
+        new = self.scratch / "unrelated"
+        with patch("time.sleep", side_effect=lambda _: new.touch()):
+            with self.assertRaisesRegex(SystemExit, "unknown content"):
+                exec(standorte.CLEANUP, {})
+        self.assertTrue(new.is_file())
 
 
 class AcceptanceRegister(unittest.TestCase):

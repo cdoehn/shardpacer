@@ -26,6 +26,39 @@ def tolerance_edges():
     return {"equal": exact, "slower_p99": missed}
 
 
+def profile_guidance(root):
+    """Check both workspace commands and the warnings in the linked build instructions."""
+    readme = (root / "README.md").read_text()
+    build = readme.partition("### Build from source")[2].split("###", 1)[0]
+    guide = "tools/release/README.md"
+    specification = "specroad/generated/ShardPacer.md"
+    require(
+        "cargo build --locked --workspace --release" in build.splitlines()
+        and "`cargo build --locked --workspace --profile release-max`" in build
+        and "FatLTO and one code generation unit" in build
+        and "The optional `release-max` profile is untested." in build
+        and "Its runtime benefit is unknown." in build
+        and f"]({guide})" in readme
+        and f"]({specification})" in readme,
+        "missing profile guidance or reference",
+    )
+    case = next((line for line in (root / guide).read_text().splitlines() if line.startswith("- AK-117 ")), "")
+    require("Das optionale Eigenbauprofil bleibt ungetestet." in case, "missing AK-117 warning")
+    instructions = (root / specification).read_text().replace("\\", "")
+    require(
+        any(
+            "cargo build --locked --profile release-max" in line
+            and "Dieses Profil ist zunächst ungetestet." in line
+            and "Ein Laufzeitgewinn am Produkt ist offen." in line
+            and "SP-18.05" in line
+            for line in instructions.splitlines()
+        ),
+        "missing release-max status or runtime caveat",
+    )
+    job = (root / ".github/workflows/release.yml").read_text()
+    require("release-max" not in job and '"$WORKER" build' in job, "wrong release job")
+
+
 def baseline_cpu(binary, emulator):
     target = "qemu64,-sse3,-ssse3,-sse4.1,-sse4.2,-popcnt,-cx16,-lahf-lm"
     emulate = [emulator, "-cpu", target]
@@ -37,17 +70,7 @@ def baseline_cpu(binary, emulator):
         [*emulate, "/usr/bin/python3", "-I", "-c", program, adapter.parent], text=True
     ).strip()
     require(Path(loaded).samefile(adapter), "wrong CPU adapter")
-    root = Path(__file__).resolve().parents[2]
-    readme = (root / "README.md").read_text()
-    job = (root / ".github/workflows/release.yml").read_text()
-    require(
-        "ungetestet" in readme
-        and "cargo build --locked --profile release-max" in readme
-        and "cargo build --locked --release" in readme
-        and "kein Geschwindigkeitsnachweis" in readme,
-        "missing profile guidance",
-    )
-    require("release-max" not in job and '"$WORKER" build' in job, "wrong release job")
+    profile_guidance(Path(__file__).resolve().parents[2])
     return {
         "cpu": target,
         "cli": version,

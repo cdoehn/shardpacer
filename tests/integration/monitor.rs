@@ -35,10 +35,29 @@ fn monitor_accounts_for_cold_warm_and_changed_source_on_the_owning_ssh_host() {
     let changed = b"answer = 6 * 7\n";
     fs::write(repo.join("test_example.py"), test).unwrap();
     fs::write(repo.join("helper.py"), old).unwrap();
+    // A connected reader that stops after the first frame must not keep
+    // starting SSH probes. Inspect the cached frame with a second client.
+    let mut passive = Reader::connect(&f.socket).unwrap();
+    passive
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    passive.receive().unwrap();
+    std::thread::sleep(shardpacer::monitor::INTERVAL * 4);
     let mut observer = Reader::connect(&f.socket).unwrap();
     observer
         .set_read_timeout(Some(Duration::from_secs(8)))
         .unwrap();
+    let view = observer.receive().unwrap();
+    let host = view
+        .hosts
+        .iter()
+        .find(|h| h.host.as_str() == "fixture")
+        .unwrap();
+    assert!(
+        host.resources.is_none() && host.observation_error.is_none(),
+        "passive monitor triggered SSH probes: {host:?}"
+    );
+
     let initial = sample(&mut observer, "fixture", |_| true);
     assert_eq!(initial.min_free_disk_bytes, 10_000_000_000);
     assert_ne!(initial.packet_limit_bytes, initial.min_free_disk_bytes);

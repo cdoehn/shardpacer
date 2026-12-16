@@ -23,6 +23,35 @@ def endpoints(value):
     return hosts
 
 
+# A runner writer can outlive its final SSH session by the idle period.
+# Give only that process time to exit. Recheck all guards before deletion.
+CLEANUP = """from pathlib import Path
+import os,re,sys,shutil,time
+p=Path(sys.argv[1])
+if not re.fullmatch("v1-[0-9a-f]{32}",p.name):
+    raise SystemExit("unexpected run name")
+deadline=time.monotonic()+35
+while True:
+    if p.resolve()!=p or not p.is_relative_to(Path.home()) or p.stat().st_uid!=os.getuid():
+        raise SystemExit('changed measurement directory')
+    if any(d.name not in {'linux','lernen','ssh'} for d in p.iterdir()):
+        raise SystemExit('unknown content in measurement directory')
+    active=False
+    for file in Path('/proc').glob('[0-9]*/cmdline'):
+        try: args=file.read_bytes().split(bytes([0]))
+        except OSError: continue
+        if str(p).encode() in args[0] and b'shardpacer' in args[0]:
+            if args[1:2]!=[b'runner-writer']:
+                raise SystemExit('measurement still running')
+            active=True
+    if not active: break
+    if time.monotonic()>=deadline:
+        raise SystemExit('runner writer still running')
+    time.sleep(0.25)
+shutil.rmtree(p)
+"""
+
+
 @contextlib.contextmanager
 def stage(run, hosts):
     """Only copy the two binaries. The same Pytest environment must already be present."""
@@ -36,24 +65,10 @@ p=Path(sys.argv[1])
 if not p.is_relative_to(Path.home()) or p.resolve()!=p: raise SystemExit('unexpected release path')
 p.mkdir(parents=True,exist_ok=False)
 """
-    cleanup = """from pathlib import Path
-import os,sys,shutil
-p=Path(sys.argv[1])
-if p.resolve()!=p or not p.is_relative_to(Path.home()) or p.stat().st_uid!=os.getuid():
-    raise SystemExit('changed measurement directory')
-if any(d.name not in {'linux','lernen','ssh'} for d in p.iterdir()):
-    raise SystemExit('unknown content in measurement directory')
-for file in Path('/proc').glob('[0-9]*/cmdline'):
-    try: args=file.read_bytes().split(bytes([0]))
-    except OSError: continue
-    if str(p).encode() in args[0] and b'shardpacer' in args[0]:
-        raise SystemExit('measurement still running')
-shutil.rmtree(p)
-"""
     with contextlib.ExitStack() as stack:
         for host in hosts:
             remote(host, "python3", "-B", "-c", create, run)
-            stack.callback(remote, host, "python3", "-B", "-c", cleanup, run)
+            stack.callback(remote, host, "python3", "-B", "-c", CLEANUP, run)
             subprocess.run(
                 [
                     "rsync",

@@ -104,7 +104,7 @@ class LoopTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "unbestätigt"):
                 self.loop.release_v1(folder, token)
             (folder / "release").mkdir()
-            dev.save(folder / "release/veroeffentlicht.json", {"tag": "v1.0.2"})
+            dev.save(folder / "release/veroeffentlicht.json", {"tag": "v1.0.3"})
             self.assertTrue(self.loop.release_v1(folder, token))
             self.assertEqual(run.call_args.args[0][-2:], [str(folder), token])
             self.loop.stop("manuell")
