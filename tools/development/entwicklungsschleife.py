@@ -109,7 +109,7 @@ class Loop:
             state = self.state()
             if not state["aktiv"] or state.get("lauf") != token or state["phase"] != "Prüfung":
                 return False
-            self.publish(state, "Prüfung", "15.C bestätigt. Prüfe das private Linux-Release v1.0.3.")
+            self.publish(state, "Prüfung", "15.C bestätigt. Prüfe das private Linux-Release v1.0.4.")
         interpreter = Path(shutil.which("specroad")).resolve().with_name("python3")
         script = self.repo / "tools/release/uebergabe.py"
         with (folder / "release.log").open("ab") as log:
@@ -141,7 +141,7 @@ class Loop:
                 return
             message = "Serie auf dev bestätigt." if success else "Pflichtprüfung fehlgeschlagen. " + outcome["grund"]
             if released:
-                message = "v1.0.3 veröffentlicht und überprüft. Weiter mit 16.W."
+                message = "v1.0.4 veröffentlicht und überprüft. Weiter mit 16.W."
             self.publish(state, "Wartezeit", message, faellig=due)
         time.sleep(max(0, deadline - time.monotonic()))
         self.resume(folder, token)

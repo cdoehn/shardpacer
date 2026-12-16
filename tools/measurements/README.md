@@ -36,7 +36,7 @@ python3 -B "$P/paarlauf.py" "$M/vergleich-sqlite" --variant sqlite \
     --reference "$M/native/bin/shardpacer" --candidate "$APP" --python "$PY"
 ```
 
-Jede Reihe beginnt mit fünf Referenzpaaren für eigene Toleranzen von Batchdauer und p99. Danach folgen fünf Paare mit wechselnder Reihenfolge. Die Einzelwerte stehen in run-*.json. Negative Differenzen bedeuten kürzere Zeiten beim Kandidaten. Der Median der Differenzen darf je Kennzahl höchstens die zugehörige Toleranz erreichen.
+Jede Reihe beginnt mit fünfzehn Referenzpaaren für eigene Toleranzen von Batchdauer und p99. Danach folgen fünfzehn Paare mit wechselnder Reihenfolge. Die Einzelwerte stehen in run-*.json. Negative Differenzen bedeuten kürzere Zeiten beim Kandidaten. Der Median der Differenzen darf je Kennzahl höchstens die zugehörige Toleranz erreichen.
 
 ## Transport und Auswertung
 

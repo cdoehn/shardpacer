@@ -237,6 +237,7 @@ pub(super) fn dispatch_db(
                 member_observation: true,
                 copy_boundary: true,
                 block_delivery: true,
+                reusable_block_sessions: true,
                 occupied,
                 free_bytes: sandbox::free_bytes(root).unwrap_or(0),
                 isolation: isolation.is_ok(),
@@ -257,6 +258,7 @@ pub(super) fn dispatch_db(
                 member_observation: true,
                 copy_boundary: true,
                 block_delivery: true,
+                reusable_block_sessions: true,
                 occupied,
                 free_bytes: sandbox::free_bytes(root)?,
                 isolation: true,
@@ -1250,8 +1252,11 @@ pub fn serve(root: &Path) -> Result<()> {
             })();
             if let Err(e) = received {
                 failure(&mut out, &e)?;
+                // A failed session can leave unread blocks on this channel.
+                return Ok(());
             }
-            return Ok(());
+            // All blocks consumed, reply flushed and session database dropped.
+            continue;
         }
         if let Operation::Boundaries { leader } = op {
             if let Err(e) = super::boundary::drive(root, &leader, &mut input, &mut out) {

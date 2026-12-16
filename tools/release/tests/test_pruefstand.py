@@ -18,7 +18,29 @@ import uebergabe
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "measurements"))
 import vergleich
+from paarlauf import schedule
 from kontrollen import profile_guidance
+
+
+class ReleaseSchedule(unittest.TestCase):
+    def test_fixed_comparison_size_and_order(self):
+        order = list(schedule(["monitor"]))
+        self.assertEqual(order[:15], [("reference", i, ("ref", "ref")) for i in range(15)])
+        self.assertEqual(len(order), 30)
+        for i, (name, index, pair) in enumerate(order[15:]):
+            self.assertEqual((name, index), ("monitor", i))
+            self.assertEqual(pair, ("monitor", "ref") if i % 2 else ("ref", "monitor"))
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            for name in ("sqlite", "monitor", "slow", "cargo"):
+                folder = run / ("vergleich-" + name)
+                folder.mkdir()
+                for i in range(60):
+                    (folder / f"run-{i:03}.json").touch()
+            self.assertEqual(len(execution.reports(run)["monitor"]), 61)
+            (run / "vergleich-monitor/run-059.json").unlink()
+            with self.assertRaisesRegex(ValueError, "Missing comparison samples"):
+                execution.reports(run)
 
 
 def log(names):

@@ -19,7 +19,11 @@ use shardpacer::{
 };
 use std::io::{self, IsTerminal};
 use std::path::Path;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 
 fn duration(ms: u64) -> String {
     if ms < 1000 {
@@ -402,7 +406,9 @@ pub(super) fn monitor(socket: &Path) -> Result<()> {
         ));
     }
     let mut reader = Reader::connect(socket)?;
-    let mut overview = reader.receive()?;
+    let mut overview = reader.overview()?;
+    let resources = Arc::new(AtomicBool::new(false));
+    let want_hosts = resources.clone();
     let (wake, events) = mpsc::channel();
     let pending = Arc::new(Mutex::new(None));
     let newest = pending.clone();
@@ -411,7 +417,12 @@ pub(super) fn monitor(socket: &Path) -> Result<()> {
         .name("monitor-status".into())
         .spawn(move || {
             loop {
-                match reader.receive() {
+                let frame = if want_hosts.load(Ordering::Acquire) {
+                    reader.receive()
+                } else {
+                    reader.overview()
+                };
+                match frame {
                     Ok(v) => {
                         let signal = newest.lock().unwrap().replace(v).is_none();
                         if signal && output.send(Wake::Status).is_err() {
@@ -502,6 +513,7 @@ pub(super) fn monitor(socket: &Path) -> Result<()> {
                 })
             })
             .unwrap_or(&overview);
+        resources.store(ui.tab == Tab::Hosts, Ordering::Release);
         screen.draw(|f| ui.draw(f, view))?;
         let needed = ui.query().map(|q| (q, overview.version));
         if needed != requested {

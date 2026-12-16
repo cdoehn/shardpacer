@@ -19,7 +19,8 @@ fn attempts(f: &Fixture, batch: &str, test: Option<&str>) -> Vec<serde_json::Val
     report["attempts"].as_array().unwrap().clone()
 }
 
-/// Stop only a copy's first start frame, before the runner has received it.
+/// Intercept each copy before the runner can accept its single manifest.
+/// A previous, unrelated start can share the same SSH stream.
 fn intercept_copy(peer: &mut Fixture) -> File {
     let gate = File::create(peer.root.join("copy-gate")).unwrap();
     gate.lock().unwrap();
@@ -27,22 +28,37 @@ fn intercept_copy(peer: &mut Fixture) -> File {
 set -eu
 IFS= read -r message || exit 0
 case "$message" in
-    *'"type":"block_session"'*'"purpose":"copy"'*)
-        printf '%s\n' '{"version":1,"type":"send_blocks"}'
-        IFS= read -r block
-        printf '%s\n' "$message" "$block" > 'RUN/copy-frames.tmp'
-        mv 'RUN/copy-frames.tmp' 'RUN/copy-frames'
+    *'"type":"block_session"'*) ;;
+    *) { printf '%s\n' "$message"; cat; } | 'BINARY' "$@"; exit 0 ;;
+esac
+capture() {
+    IFS= read -r block
+    printf '%s\n' "$message" "$block" > 'RUN/copy-frames.tmp'
+    mv 'RUN/copy-frames.tmp' 'RUN/copy-frames'
+}
+case "$message" in
+    *'"purpose":"copy"'*)
         if test -f 'RUN/lose-reply'; then
+            printf '%s\n' '{"version":1,"type":"send_blocks"}'
+            capture
             'BINARY' "$@" < 'RUN/copy-frames' > 'RUN/accepted-response.tmp'
             mv 'RUN/accepted-response.tmp' 'RUN/accepted-response'
             flock -s -w 60 'RUN/copy-gate' true
             exit 0
-        fi
-        flock -s -w 60 'RUN/copy-gate' true
-        'BINARY' "$@" < 'RUN/copy-frames' | sed '1d'
-        exit 0 ;;
+        fi ;;
 esac
-{ printf '%s\n' "$message"; cat; } | 'BINARY' "$@"
+{
+    while :; do
+        printf '%s\n' "$message"
+        case "$message" in
+            *'"type":"block_session"'*'"purpose":"copy"'*)
+                capture
+                flock -s -w 60 'RUN/copy-gate' true
+                printf '%s\n' "$block" ;;
+        esac
+        IFS= read -r message || break
+    done
+} | 'BINARY' "$@"
 "#;
     let quote = |s: &str| s.replace('\'', "'\"'\"'");
     let path = peer.root.join("captured-agent");
@@ -349,6 +365,9 @@ fn old_copy_grant_cannot_enter_after_focus_returns_and_accepted_copy_survives_re
     // A real, current second grant can now use the same host. Only this one enters.
     let mut fresh = step(&listener, b'T');
     let fresh_id:String=db.query_row("SELECT c.attempt FROM end_copy_orders c JOIN permitted_tests p ON p.attempt=c.attempt WHERE c.batch_id=?", [&batch],|r|r.get(0)).unwrap();
+    let frames = fs::read_to_string(&captured).unwrap();
+    let header: serde_json::Value = serde_json::from_str(frames.lines().next().unwrap()).unwrap();
+    assert_eq!(header["template"]["attempt_id"], fresh_id);
     assert_ne!(fresh_id, stale);
     assert_eq!(
         db.query_row(

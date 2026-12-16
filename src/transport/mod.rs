@@ -140,6 +140,7 @@ struct Channel {
     start_observation: bool,
     member_observation: bool,
     block_delivery: bool,
+    reusable_block_sessions: bool,
     child: Child,
     mux: Arc<tempfile::TempDir>,
     input: ChildStdin,
@@ -249,6 +250,7 @@ impl Channel {
             start_observation: false,
             member_observation: false,
             block_delivery: false,
+            reusable_block_sessions: false,
             mux,
             input: child.stdin.take().unwrap(),
             output: BufReader::new(child.stdout.take().unwrap()),
@@ -288,6 +290,7 @@ impl Channel {
         if let AgentReply::Capacity {
             resource_observation,
             block_delivery,
+            reusable_block_sessions,
             live_profile,
             start_observation,
             member_observation,
@@ -299,6 +302,7 @@ impl Channel {
             self.start_observation = *start_observation;
             self.member_observation = *member_observation;
             self.block_delivery = *block_delivery;
+            self.reusable_block_sessions = *reusable_block_sessions;
         }
         Ok(reply)
     }
@@ -306,6 +310,9 @@ impl Channel {
 struct Link {
     store: Store,
     channel: Option<Channel>,
+    // At most one idle start stream per authenticated master. Concurrent
+    // starts open their own stream and never wait for a busy one.
+    idle_start: Option<Channel>,
     retry_at: Option<Instant>,
 }
 impl Link {
@@ -371,6 +378,7 @@ impl Link {
                 eprintln!("optional runner profile synchronization: {error}");
             }
             Self::save_hardware(&self.store, &reg.host, &capacity)?;
+            self.idle_start = None;
             self.channel = Some(channel);
             Some(capacity)
         } else {
@@ -385,6 +393,7 @@ impl Link {
             Ok(AgentReply::Failure { message }) => return Err(Error::Conflict(message)),
             Ok(r) => r,
             Err(e) => {
+                self.idle_start = None;
                 self.channel = None;
                 self.retry_at = Some(Instant::now() + Duration::from_secs(1));
                 return Err(e);
@@ -395,6 +404,7 @@ impl Link {
         }
         let res = read(reply, &mut channel.output);
         if res.is_err() {
+            self.idle_start = None;
             self.channel = None;
         }
         res
@@ -450,6 +460,7 @@ impl Runners {
                     Arc::new(Mutex::new(Link {
                         store: self.store.clone(),
                         channel: None,
+                        idle_start: None,
                         retry_at: None,
                     }))
                 }),
@@ -1313,6 +1324,7 @@ impl Runners {
                 && self.show(id)?.occupied == 0
             {
                 self.recorded(id, "removed", None)?;
+                link.idle_start = None;
                 link.channel = None;
             }
         }
@@ -1501,11 +1513,25 @@ impl Runners {
         let mux = link.channel.as_ref().map(|ch| ch.mux.clone());
         let block_delivery = link.channel.as_ref().is_some_and(|c| c.block_delivery);
         let live_profile = link.channel.as_ref().is_some_and(|c| c.live_profile);
+        let reuse = unit.is_some()
+            && block_delivery
+            && link
+                .channel
+                .as_ref()
+                .is_some_and(|c| c.reusable_block_sessions);
+        let cached = if reuse { link.idle_start.take() } else { None };
         drop(link);
         let mut sent_at = None;
         let response = if let Some((_, expected, claimed)) = unit {
-            let mut data = Channel::open(&reg, &path, mux)?;
-            if !block_delivery {
+            let mut data = match cached.and_then(|mut data| {
+                (mux.as_ref().is_some_and(|m| Arc::ptr_eq(m, &data.mux))
+                    && matches!(data.child.try_wait(), Ok(None)))
+                .then_some(data)
+            }) {
+                Some(data) => data,
+                _ => Channel::open(&reg, &path, mux)?,
+            };
+            let reply = if !block_delivery {
                 // Older v1 agents already implement the session, member receipts and boundary grants.
                 match data.exchange_after_write(
                     &Operation::Unit {
@@ -1574,7 +1600,20 @@ impl Runners {
                         "runner did not accept transport blocks".into(),
                     )),
                 }
+            };
+            // Only reuse a complete, successful session on the same live master.
+            // Never replay an ambiguous delivery if a stream breaks.
+            if reuse
+                && matches!(reply, Ok(AgentReply::Attempt { .. }))
+                && let Ok(mut link) = holder.try_lock()
+                && link.idle_start.is_none()
+                && link.channel.as_ref().is_some_and(|master| {
+                    master.reusable_block_sessions && Arc::ptr_eq(&master.mux, &data.mux)
+                })
+            {
+                link.idle_start = Some(data);
             }
+            reply
         } else {
             let op = Operation::Start {
                 grant: Box::new(grant.clone()),

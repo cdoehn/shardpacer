@@ -139,12 +139,16 @@ impl Shared {
         let mut seen = 0;
         let mut first = true;
         let mut selection: Option<PageRequest> = None;
+        let mut poll = false;
         loop {
             if let Some(request) = &selection {
                 self.requested.lock().unwrap().insert(id, request.clone());
             }
-            if !first {
+            if poll {
                 self.request_poll();
+            } else if !first {
+                // Even an idle controller must advance an overview-only reader.
+                let _ = self.dirty.try_send(());
             }
             let frame = {
                 let latest = self
@@ -171,8 +175,17 @@ impl Shared {
             stream.get_mut().write_all(&bytes)?;
             drop(bytes);
             match stream.fill_buf()?.first().copied() {
-                Some(1) => stream.consume(1),
+                Some(1) => {
+                    stream.consume(1);
+                    poll = true;
+                }
+                Some(3) => {
+                    stream.consume(1);
+                    selection = None;
+                    poll = false;
+                }
                 Some(2) => {
+                    poll = true;
                     stream.consume(1);
                     let mut line = Vec::new();
                     (&mut stream).take(4097).read_until(b'\n', &mut line)?;
@@ -369,6 +382,13 @@ impl Reader {
     pub fn receive(&mut self) -> Result<Status> {
         if !self.first {
             self.stream.get_mut().write_all(&[1])?;
+        }
+        self.read_frame()
+    }
+    /// Advance the controller view without scheduling remote resource probes.
+    pub fn overview(&mut self) -> Result<Status> {
+        if !self.first {
+            self.stream.get_mut().write_all(&[3])?;
         }
         self.read_frame()
     }

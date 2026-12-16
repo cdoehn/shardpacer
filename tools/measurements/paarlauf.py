@@ -13,10 +13,11 @@ from pathlib import Path
 from produktlauf import cluster, require, sample, save, sha, source, wait
 
 METRICS = ("batch_ns", "p99_start_ns")
-PAIRS = 5
+PAIRS = 5  # Minimum for individual statistical checks.
+RELEASE_PAIRS = 15  # Fixed before collecting any release samples.
 
 
-def schedule(candidates, pairs=PAIRS):
+def schedule(candidates, pairs=RELEASE_PAIRS):
     for i in range(pairs):
         yield "reference", i, ("ref", "ref")
     for i in range(pairs):
@@ -111,7 +112,7 @@ def run_trial(folder, binary, repo, python, mode, size, groups, hosts):
         return row
 
 
-def paired(folder, programs, python, candidates, size=1500, width=50, pairs=PAIRS):
+def paired(folder, programs, python, candidates, size=1500, width=50, pairs=RELEASE_PAIRS):
     folder.mkdir(mode=0o700)
     repo = source(folder, size, width)
     groups = json.loads((folder / "groups.json").read_bytes())

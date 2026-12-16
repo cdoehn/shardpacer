@@ -58,6 +58,21 @@ fn monitor_accounts_for_cold_warm_and_changed_source_on_the_owning_ssh_host() {
         "passive monitor triggered SSH probes: {host:?}"
     );
 
+    let mut version = view.version;
+    for _ in 0..4 {
+        let next = observer.overview().unwrap();
+        assert!(next.version > version);
+        version = next.version;
+        let h = next
+            .hosts
+            .iter()
+            .find(|h| h.host.as_str() == "fixture")
+            .unwrap();
+        assert!(
+            h.resources.is_none() && h.observation_error.is_none(),
+            "overview triggered SSH probes: {h:?}"
+        );
+    }
     let initial = sample(&mut observer, "fixture", |_| true);
     assert_eq!(initial.min_free_disk_bytes, 10_000_000_000);
     assert_ne!(initial.packet_limit_bytes, initial.min_free_disk_bytes);

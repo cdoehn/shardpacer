@@ -285,6 +285,8 @@ pub enum AgentReply {
         copy_boundary: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         block_delivery: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reusable_block_sessions: bool,
         occupied: u32,
         free_bytes: u64,
         isolation: bool,

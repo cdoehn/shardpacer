@@ -360,7 +360,7 @@ def reports(run):
 
     def paired(name):
         paths = series("vergleich-" + name)
-        require(sum(p.name.startswith("run-") for p in paths) == 20, "Missing comparison samples")
+        require(sum(p.name.startswith("run-") for p in paths) == 60, "Missing comparison samples")
         return [run / "auswertung.json", *paths]
 
     return {
