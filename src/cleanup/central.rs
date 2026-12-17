@@ -96,7 +96,7 @@ fn remove_test(db: &Connection, id: &str) -> Result<()> {
     )?;
     Ok(())
 }
-fn rebuild_means(db: &Connection, ids: &str) -> Result<()> {
+fn rebuild_latest(db: &Connection, ids: &str) -> Result<()> {
     db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS clean_series(test,host,profile,environment,PRIMARY KEY(test,host,profile,environment)) WITHOUT ROWID;
         DELETE FROM clean_series;")?;
     db.execute("INSERT OR IGNORE INTO clean_series SELECT c.test,c.host,c.profile,c.environment FROM learning_context c JOIN json_each(?) j ON j.value=c.attempt",[ids])?;
@@ -138,7 +138,7 @@ pub(super) fn apply(
                 "DELETE FROM timing_values WHERE attempt_id IN (SELECT value FROM json_each(?))",
                 [&ids],
             )?;
-            rebuild_means(db, &ids)?;
+            rebuild_latest(db, &ids)?;
             for table in ["learning_stop_routes", "learning_issued", "learning_stops"] {
                 db.execute(
                     &format!(

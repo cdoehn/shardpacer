@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: bf7013d296e4efd4ff62da40da22d2d29f7edc0b7063daffbf445523600bd9ff
+model\_root\_sha256: e2d819e2e02cfae1b06ead5b4e3a18696233a3ccadc6459bf534867ef33d718c
 
 tool\_version: 1\.0\.0
 
@@ -3769,7 +3769,7 @@ Für zwei Runner genügt ein anderer Test mit demselben Laufzeitschlüssel und v
 
 artifact\_type: requirement
 
-revision: 52
+revision: 53
 
 <a id="artifact-53502d424c4f434b2d33333356475248444d573148354b335332353631314b46443930"></a>
 
@@ -3787,7 +3787,7 @@ Ohne definierten Quotienten verbleibt der abgebrochene Lernversuch als incomplet
 
 artifact\_type: requirement
 
-revision: 49
+revision: 50
 
 <a id="artifact-53502d424c4f434b2d3637413557504b304733584233525733484d5453304151444856"></a>
 
@@ -4454,7 +4454,7 @@ Vollständig gemessene, geschätzte und abgebrochene Laufzeiten werden ausdrück
 
 artifact\_type: requirement
 
-revision: 52
+revision: 53
 
 <a id="artifact-53502d424c4f434b2d3751424d424b36383130544d454a5938305836565636354a5a50"></a>
 
@@ -4472,7 +4472,7 @@ Eine Schätzung dokumentiert Referenzhost, Referenzwert, Stichprobengrundlage, b
 
 artifact\_type: requirement
 
-revision: 48
+revision: 49
 
 <a id="artifact-53502d424c4f434b2d3553434335395148535254525a4450545a504858345844454139"></a>
 
@@ -4670,7 +4670,7 @@ Je Laufzeitschlüssel, Host, Leistungsprofil und vergleichbarer Umgebung ersetzt
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d323531515638524d333038443938344e545135315a4d41414a42"></a>
 
@@ -4688,7 +4688,7 @@ Verkürzte frühe Fehlschläge, Schätzungen und Teilmessungen überschreiben ke
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 text\_direction: auto
 

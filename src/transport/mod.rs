@@ -1380,7 +1380,7 @@ impl Runners {
         } else if planned.is_some() {
             planned
         } else {
-            measured = crate::learning::block_means(&db, grants, environment)?;
+            measured = crate::learning::block_runtimes(&db, grants, environment)?;
             Some(&measured)
         };
         let target = limits.target_ms.saturating_mul(1_000_000);

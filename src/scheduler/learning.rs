@@ -61,11 +61,11 @@ impl Watch {
 }
 
 impl Engine {
-    pub(crate) fn measurements_changed(&self, changed: Option<&crate::learning::UpdatedMean>) {
+    pub(crate) fn measurements_changed(&self, changed: Option<&crate::learning::UpdatedTiming>) {
         let mut q = self.queue.lock().unwrap();
         let updated = changed
             .zip(q.agenda.as_mut())
-            .is_some_and(|(m, agenda)| agenda.update_mean(m, self.clock.now().nanos));
+            .is_some_and(|(m, agenda)| agenda.update_timing(m, self.clock.now().nanos));
         if updated {
             q.plan_version = q.plan_version.wrapping_add(1);
         }
@@ -288,13 +288,12 @@ impl Engine {
                 let Some(series) = profile(db, &worker.slot)? else {
                     continue;
                 };
-                let measured:Option<f64>=db.prepare_cached("SELECT duration_ns FROM learning_latest WHERE test=? AND host=? AND profile=? AND environment=?")?
+                let measured:Option<u64>=db.prepare_cached("SELECT duration_ns FROM learning_latest WHERE test=? AND host=? AND profile=? AND environment=?")?
                     .query_row(params![test,worker.slot.0.as_str(),series,env],|r|r.get(0)).optional()?;
-                if let Some(mean) = measured {
-                    let ns = mean.ceil() as u64;
-                    if q.learning.wait_reference(&since, &now, ns, minutes, at) {
-                        candidates.push((ns, worker.slot.clone()));
-                    }
+                if let Some(ns) = measured
+                    && q.learning.wait_reference(&since, &now, ns, minutes, at)
+                {
+                    candidates.push((ns, worker.slot.clone()));
                 }
             }
             candidates.sort();

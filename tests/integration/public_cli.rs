@@ -645,7 +645,7 @@ fn live_runner_joins_the_same_batch_and_both_cli_group_inputs_bind_the_same_sess
 }
 
 #[test]
-fn scoped_timing_cleanup_rebuilds_the_remaining_mean_and_keeps_history_separate() {
+fn scoped_timing_cleanup_rebuilds_the_latest_sample_and_keeps_history_separate() {
     use crate::{collection::database, learning::run_batch};
     let f = Fixture::new(1);
     register(&f);

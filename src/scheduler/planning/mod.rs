@@ -38,7 +38,7 @@ pub(super) struct Agenda {
     pub(super) cold: BTreeSet<i64>,
     environment: String,
     histories: BTreeMap<(HostId, String), BTreeMap<String, Measured>>,
-    rows_by_test: BTreeMap<TestId, Vec<usize>>,
+    rows_by_test: BTreeMap<String, (TestId, Vec<usize>)>,
     lanes_by_series: BTreeMap<(HostId, String), Vec<usize>>,
     lane_index: BTreeMap<Slot, usize>,
     pub(super) schedule: greedy::Plan,
@@ -52,7 +52,8 @@ pub(super) struct Pick {
 
 pub(super) struct Measured {
     pub(super) nanos: u64,
-    samples: u64,
+    order: (i64, i64),
+    series: String,
     pub(super) overhead: Option<u64>,
     requested: bool,
 }
@@ -65,7 +66,7 @@ pub(super) fn history(
     env: &str,
 ) -> Result<BTreeMap<String, Measured>> {
     let mut query=db.prepare_cached(learning::identity::inputs!(
-        "SELECT i.id,m.duration_ns,coalesce(k.requested,0),m.samples FROM inputs i
+        "SELECT i.id,m.duration_ns,coalesce(k.requested,0),m.measured_ns,m.grant_seq,m.test FROM inputs i
         JOIN learning_latest m ON m.test=i.series AND m.host=?2 AND m.profile=?3 AND m.environment=?4
         LEFT JOIN learning_marks k ON k.test=m.test AND k.host=m.host AND k.profile=m.profile AND k.environment=m.environment"
     ))?;
@@ -73,17 +74,19 @@ pub(super) fn history(
     for row in query.query_map(params![ids, host.as_str(), profile, env], |r| {
         Ok((
             r.get::<_, String>(0)?,
-            r.get::<_, f64>(1)?,
+            r.get::<_, u64>(1)?,
             r.get::<_, bool>(2)?,
-            r.get::<_, u64>(3)?,
+            (r.get(3)?, r.get(4)?),
+            r.get(5)?,
         ))
     })? {
-        let (id, mean, requested, samples) = row?;
+        let (id, nanos, requested, order, series) = row?;
         result.insert(
             id,
             Measured {
-                nanos: mean.round() as u64,
-                samples,
+                nanos,
+                order,
+                series,
                 overhead: None,
                 requested,
             },
@@ -95,7 +98,8 @@ pub(super) fn history(
     let mut elapsed=db.prepare_cached(learning::identity::inputs!(
       ", matched(test,leader) AS MATERIALIZED (
         SELECT i.id,coalesce(p.leader,c.attempt) FROM inputs i
-        JOIN learning_context c ON c.test=i.series AND c.runtime_version=1 AND c.host=?2 AND c.profile=?3 AND c.environment=?4
+        JOIN learning_latest m ON m.test=i.series AND m.host=?2 AND m.profile=?3 AND m.environment=?4
+        JOIN learning_context c ON c.rowid=m.grant_seq AND c.test=m.test AND c.runtime_version=1
         LEFT JOIN runner_parts p ON p.attempt=c.attempt),
       leaders AS MATERIALIZED (SELECT DISTINCT leader FROM matched),
       members(leader,attempt) AS (
@@ -108,7 +112,7 @@ pub(super) fn history(
           AND json_extract(r.delivery,'$.outcome') IN ('passed','failed') AND json_extract(r.durable,'$.domain')=json_extract(a.ready,'$.domain')
           AND json_extract(r.durable,'$.nanos')>=json_extract(a.ready,'$.nanos') THEN 1 END)
           AND count(DISTINCT json_extract(r.durable,'$.domain'))=1)
-      SELECT m.test,avg(s.overhead) FROM matched m JOIN spans s USING(leader) GROUP BY m.test"))?;
+      SELECT m.test,s.overhead FROM matched m JOIN spans s USING(leader)"))?;
     for row in elapsed.query_map(params![ids, host.as_str(), profile, env], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?))
     })? {
@@ -298,7 +302,7 @@ impl Agenda {
         }
         let mut cold = BTreeSet::new();
         let mut remaining = BTreeMap::new();
-        let mut rows_by_test = BTreeMap::<_, Vec<_>>::new();
+        let mut rows_by_test = BTreeMap::<_, (TestId, Vec<_>)>::new();
         let mut entries = Vec::with_capacity(members.len());
         let mut rows = Vec::with_capacity(members.len());
         for (unit, ids, module, retry, items) in members {
@@ -327,9 +331,14 @@ impl Agenda {
                     crate::runner::transport::preview_selection(batch, unit, limits, &items)?;
                 previews.index(block, crate::domain::digest(&selection), entries.len());
                 for id in &ids {
+                    let measured = histories
+                        .values()
+                        .find_map(|h| h.get(id.as_str()))
+                        .expect("priced test");
                     rows_by_test
-                        .entry(id.clone())
-                        .or_default()
+                        .entry(measured.series.clone())
+                        .or_insert_with(|| (id.clone(), Vec::new()))
+                        .1
                         .push(entries.len());
                 }
             }
@@ -442,26 +451,26 @@ impl Agenda {
         None
     }
 
-    pub fn update_mean(&mut self, changed: &learning::UpdatedMean, now: u64) -> bool {
+    pub fn update_timing(&mut self, changed: &learning::UpdatedTiming, now: u64) -> bool {
         if self.environment != changed.environment {
             return false;
         }
-        let Some(rows) = self.rows_by_test.get(&changed.test) else {
+        let Some((test, rows)) = self.rows_by_test.get(&changed.series) else {
             return false;
         };
         let key = (changed.host.clone(), changed.profile.clone());
         let Some(value) = self
             .histories
             .get_mut(&key)
-            .and_then(|h| h.get_mut(changed.test.as_str()))
+            .and_then(|h| h.get_mut(test.as_str()))
         else {
             return false;
         };
-        if value.samples >= changed.samples {
+        if value.order >= changed.order {
             return false;
         }
         let old = std::mem::replace(&mut value.nanos, changed.nanos);
-        value.samples = changed.samples;
+        value.order = changed.order;
         let mut updated = false;
         for &row in rows {
             updated |= self.schedule.reprice(
@@ -707,6 +716,7 @@ mod tests {
                 [key],
             )
             .unwrap();
+            db.execute("UPDATE learning_latest SET grant_seq=(SELECT rowid FROM learning_context WHERE attempt=?1) WHERE test=?1",[key]).unwrap();
             db.execute("INSERT INTO runner_parts VALUES(?,'a','batch',0)", [key])
                 .unwrap();
             db.execute("INSERT INTO results(attempt_id,delivery,binding,durable) VALUES(?,'{\"outcome\":\"passed\"}','hash',json_object('domain','boot','nanos',?))",params![key,finished]).unwrap();

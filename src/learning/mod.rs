@@ -64,7 +64,7 @@ struct Score {
     requested: usize,
     gaps: usize,
     known: usize,
-    nanos: f64,
+    nanos: u128,
 }
 impl Score {
     fn better_than(&self, other: &Self) -> bool {
@@ -81,7 +81,7 @@ impl Score {
                 Reverse(other.gaps),
                 Reverse(other.known),
             ))
-            .then_with(|| self.nanos.total_cmp(&other.nanos))
+            .then_with(|| self.nanos.cmp(&other.nanos))
             .is_lt()
     }
 }
@@ -121,13 +121,13 @@ pub(crate) fn choose(
             let mut rows = gaps.query(params![ids, candidate.slot.0.as_str(), key, env])?;
             while let Some(row) = rows.next()? {
                 let mark: Option<bool> = row.get(1)?;
-                let mean: Option<f64> = row.get(2)?;
+                let sample: Option<u64> = row.get(2)?;
                 let claimed: bool = row.get(3)?;
-                if let Some(nanos) = mean {
+                if let Some(nanos) = sample {
                     score.known += 1;
-                    score.nanos += nanos;
+                    score.nanos += u128::from(nanos);
                 }
-                if !claimed && (mark == Some(true) || (mark.is_none() && mean.is_none())) {
+                if !claimed && (mark == Some(true) || (mark.is_none() && sample.is_none())) {
                     score.requested += usize::from(mark == Some(true));
                     score.gaps += 1;
                     if multiple || mark == Some(true) {
@@ -189,7 +189,7 @@ impl Choice {
     }
 }
 
-pub(crate) fn block_means(
+pub(crate) fn block_runtimes(
     db: &Connection,
     grants: &[Start],
     env: &crate::adapter::Environment,
@@ -216,7 +216,7 @@ pub(crate) fn block_means(
             series,
             environment(env)?
         ],
-        |r| Ok((r.get(0)?, r.get::<_, f64>(1)?.round() as u64)),
+        |r| Ok((r.get(0)?, r.get::<_, u64>(1)?)),
     )?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -283,13 +283,13 @@ pub(crate) fn started(db: &Connection, start: &Start, at: &Stamp) -> Result<bool
     Ok(false)
 }
 
-pub(crate) struct UpdatedMean {
-    pub test: TestId,
+pub(crate) struct UpdatedTiming {
+    pub series: String,
     pub host: HostId,
     pub profile: String,
     pub environment: String,
     pub nanos: u64,
-    pub samples: u64,
+    pub order: (i64, i64),
 }
 
 /// Keep the same alignment across processes and restarts. A buffered result
@@ -324,7 +324,7 @@ pub(crate) fn finished(
     db: &Connection,
     start: &Start,
     finish: &Finish,
-) -> Result<Option<UpdatedMean>> {
+) -> Result<Option<UpdatedTiming>> {
     stops::confirm(db, finish)?;
     let attempt = start.key.attempt_id.as_str();
     if start.purpose == Purpose::Learning {
@@ -348,16 +348,16 @@ pub(crate) fn finished(
                 grant_seq=CASE WHEN (excluded.measured_ns,excluded.grant_seq)>(measured_ns,grant_seq)
                                THEN excluded.grant_seq ELSE grant_seq END,
                 measured_ns=max(measured_ns,excluded.measured_ns)
-                RETURNING profile,environment,duration_ns,samples",
+                RETURNING profile,environment,duration_ns,measured_ns,grant_seq,test",
         )?
         .query_row(params![attempt, nanos.min(i64::MAX as u64), measured], |r| {
-            Ok(UpdatedMean {
-                test: start.key.test_id.clone(),
+            Ok(UpdatedTiming {
+                series: r.get(5)?,
                 host: start.host_id.clone(),
                 profile: r.get(0)?,
                 environment: r.get(1)?,
                 nanos: r.get(2)?,
-                samples: r.get(3)?,
+                order: (r.get(3)?,r.get(4)?),
             })
         })
         .optional()?

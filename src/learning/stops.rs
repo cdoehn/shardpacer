@@ -31,13 +31,13 @@ pub(crate) fn reference(
              OR EXISTS(SELECT 1 FROM learning_classes c WHERE c.host=s.host AND c.worker<>'' AND s.profile=h.hardware||'/'||c.class
                  AND CAST(substr(c.worker,8) AS INTEGER)<=json_extract(r.registration,'$.slots')))
         ORDER BY s.duration_ns,s.host,s.profile LIMIT 1")?.query_row(params![test,env,target],
-        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,f64>(2)?))).optional()?;
+        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,u64>(2)?))).optional()?;
     candidate
         .map(|(host, performance, n)| {
             Ok(Reference {
                 runner: host.try_into()?,
                 performance,
-                nanos: n.ceil() as u64,
+                nanos: n,
             })
         })
         .transpose()

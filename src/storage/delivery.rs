@@ -1,6 +1,6 @@
 //! FIFO group commit for complete, independently validated deliveries.
 use super::{CheckedDelivery, Job, RunnerReceipt, Store, json};
-use crate::{Error, Result, domain::Ack, learning::UpdatedMean};
+use crate::{Error, Result, domain::Ack, learning::UpdatedTiming};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::mpsc;
 use std::time::Instant;
@@ -9,7 +9,7 @@ const MAX_GROUP: usize = 32;
 
 enum Stored {
     Replay,
-    New(Option<UpdatedMean>),
+    New(Option<UpdatedTiming>),
 }
 
 pub(crate) struct PendingReceipt(mpsc::Receiver<Result<(RunnerReceipt, Stored)>>);
