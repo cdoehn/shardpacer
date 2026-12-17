@@ -102,7 +102,7 @@ pub(super) fn apply(
             ));
         }
         tx.commit()?;
-        crate::storage::maintenance::compact(db, true)?;
+        crate::storage::maintenance::compact_runner(db)?;
         db.transaction()?
     } else {
         tx
@@ -146,7 +146,7 @@ pub(super) fn apply(
             DELETE FROM fenced_collections; DELETE FROM cleanup_order; DELETE FROM revoked; DELETE FROM clean_receipts;")?;
     }
     if matches!(kind, Kind::Tests | Kind::Reset) {
-        crate::storage::maintenance::sweep(&tx, true)?;
+        crate::storage::maintenance::sweep_runner(&tx)?;
     }
     tx.execute(
         "INSERT INTO clean_receipts VALUES(?,?,?)",

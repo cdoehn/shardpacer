@@ -133,6 +133,21 @@ class ReleaseTest(unittest.TestCase):
     def files(self):
         return pkg.distribution(self.products, self.build, self.parts, self.docs, self.sources)
 
+    def test_bundled_sqlite_version_is_checked_at_the_patch_boundary(self):
+        for version in ("3.51.3", "3.51.10", "3.55.0"):
+            src = f'#define SQLITE_VERSION        "{version}"'.encode()
+            self.assertEqual(pkg.sqlite_version(src), version)
+        for version in ("3.9.9", "3.51.2", "3.51.2.1"):
+            with self.assertRaisesRegex(ValueError, "or later required"):
+                pkg.sqlite_version(f'#define SQLITE_VERSION "{version}"'.encode())
+        with self.assertRaisesRegex(ValueError, "Missing SQLite version"):
+            pkg.sqlite_version(b"#define SQLITE_VERSION_NUMBER 3055000")
+
+    def test_license_inventory_requires_bundled_sqlite(self):
+        with patch.object(pkg, "runtime_graph", return_value=[]):
+            with self.assertRaisesRegex(ValueError, "Bundled SQLite missing"):
+                pkg.licenses()
+
     def test_exact_license_annex_without_unrelated_sources(self):
         files = self.files()
         gh.upload(self.remote, files)

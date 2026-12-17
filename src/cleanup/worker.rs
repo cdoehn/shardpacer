@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     flow::Engine,
     runner::{AgentReply, Operation},
+    storage::maintenance::{compact_controller, controller_idle},
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -137,7 +138,7 @@ impl Worker {
         if active_reset(&db)? {
             return Err(Error::Conflict("reset in progress".into()));
         }
-        if scope.kind == Kind::Reset && apply && !idle(&db)? {
+        if scope.kind == Kind::Reset && apply && !controller_idle(&db)? {
             return Err(Error::Conflict("active work prevents reset".into()));
         }
         let cut = now_ms()?;
@@ -206,7 +207,7 @@ impl Worker {
         let kind = scope.kind;
         let id=self.store.write(move|db|{
             let tx=db.transaction()?;
-            if kind==Kind::Reset && !idle(&tx)?{return Err(Error::Conflict("active work prevents reset".into()));}
+            if kind==Kind::Reset && !controller_idle(&tx)?{return Err(Error::Conflict("active work prevents reset".into()));}
             let id:String=tx.query_row("SELECT lower(hex(randomblob(16)))",[],|r|r.get(0))?;
             tx.execute("INSERT INTO clean_jobs(id,request,scope,cut) VALUES(?,?,?,?)",params![id,request,serde_json::to_string(&scope)?,cut])?;
             for l in locations{
@@ -253,12 +254,12 @@ impl Worker {
                 None
             };
             let root = self.root.clone();
-            let id = job.to_owned();
             let kind = scope.kind;
             if kind == Kind::Database && scope.all {
-                self.store
-                    .write(move |db| crate::storage::maintenance::compact(db, false))?;
+                let order = job.to_owned();
+                self.store.write(move |db| compact_controller(db, &order))?;
             }
+            let id = job.to_owned();
             let n=self.store.write(move |db| {
                 let tx = db.transaction()?;
                 if let Some(previous)=tx.query_row("SELECT removed,protected FROM clean_sites WHERE job=? AND location='controller' AND state='files_pending'",[&id],|r|Ok(Counts{removed:r.get(0)?,protected:r.get(1)?})).optional()? {

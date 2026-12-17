@@ -272,7 +272,7 @@ mod tests {
             )?,
             789 + count * (count + 1) / 2
         );
-        crate::storage::maintenance::compact(&mut db, false)?;
+        crate::storage::maintenance::compact_controller(&mut db, "growth-test")?;
         let bytes: u64 = db.query_row(
             "SELECT page_size*page_count FROM pragma_page_size,pragma_page_count",
             [],

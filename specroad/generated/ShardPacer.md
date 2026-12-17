@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 29418f45f7259ec79a8a2b8ef564f98665dea75b7fd6f9aae963fda490c33c5f
+model\_root\_sha256: b2de4e70c62e7b5b2d9ae3ab400e8b16558dadb7f8284e69de0b25c2b1754b00
 
 tool\_version: 1\.0\.0
 
@@ -1305,7 +1305,7 @@ Controller und Runner liefern über rusqlite eine eingebundene SQLite\-Version a
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d3458523735474252463038474342594e304d4345593134415a31"></a>
 
@@ -1323,7 +1323,7 @@ Nur beim ersten Leerlauf nach Start oder Arbeit und bei mehr als 8 MiB WAL versu
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d3542543850384433434638323856434533583037593257393436"></a>
 
@@ -1341,7 +1341,7 @@ Der Wartungsversuch wartet nicht auf Sperren und stellt die normale Sperrbehandl
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d3543454a4647574d4334383051383452323354585657414a574e"></a>
 
@@ -4904,7 +4904,7 @@ Ein Schreiber verwendet synchronous=FULL und bündelt höchstens 32 bereits bere
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 

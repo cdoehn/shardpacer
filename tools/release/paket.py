@@ -203,6 +203,15 @@ def runtime_graph():
         )
 
 
+def sqlite_version(source):
+    """Use the embedded library's version rather than the crate's version."""
+    match = re.search(rb'^#define SQLITE_VERSION[ \t]+"([0-9]+(?:\.[0-9]+){2,3})"', source, re.MULTILINE)
+    require(match, "Missing SQLite version")
+    version = match[1].decode()
+    require(tuple(map(int, version.split("."))) >= (3, 51, 3), "SQLite 3.51.3 or later required")
+    return version
+
+
 def licenses():
     docs, components = {}, []
     locked = tomllib.loads((ROOT / "Cargo.lock").read_text())["package"]
@@ -247,7 +256,7 @@ def licenses():
                 require("bundled" in features, "Bundled SQLite expected")
                 src = original.extractfile(key + "/sqlite3/sqlite3.c").read()
                 require(src == (root / "sqlite3/sqlite3.c").read_bytes(), "SQLite source changed")
-                sql_version = re.search(rb'#define SQLITE_VERSION\s+"([^"]+)"', src)[1].decode()
+                sql_version = sqlite_version(src)
                 start = src.index(b"** The author disclaims copyright")
                 notice = f"sqlite-{sql_version}/NOTICE"
                 docs[notice] = src[start : src.index(b"********", start)]
@@ -275,6 +284,10 @@ def licenses():
                 "sources": [],
             }
         )
+    require(
+        any(c["name"] == "SQLite" and c["kind"] == "embedded" for c in components),
+        "Bundled SQLite missing",
+    )
     rust = Path(output("rustc", "--print", "sysroot")) / "share/doc/rust"
     docs["rust/COPYRIGHT-library.html"] = (rust / "COPYRIGHT-library.html").read_bytes()
     for filename in ("MIT.txt", "Apache-2.0.txt", "LLVM-exception.txt", "Unicode-3.0.txt"):

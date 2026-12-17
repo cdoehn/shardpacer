@@ -169,7 +169,7 @@ fn all_work_kinds_protect_the_log_until_the_last_one_finishes() -> Result<()> {
             [],
         )?;
         assert_eq!(f.observe().attempts, 0, "{table}");
-        assert!(!crate::cleanup::idle(&f.db)?, "{table}");
+        assert!(!controller_idle(&f.db)?, "{table}");
         f.db.execute(&format!("DELETE FROM {table} WHERE rowid>=0"), [])?;
     }
     assert_eq!(f.observe().after_bytes, Some(0));
@@ -296,7 +296,7 @@ fn repeated_idle_checks_reuse_sql_but_observe_each_new_occupancy() -> Result<()>
             }
             Authorization::Allow
         }))?;
-        assert!(crate::cleanup::idle(db)?);
+        assert!(controller_idle(db)?);
         let first = count.load(Relaxed);
         assert!(first > 0);
         for id in 1..=3 {
@@ -306,12 +306,70 @@ fn repeated_idle_checks_reuse_sql_but_observe_each_new_occupancy() -> Result<()>
                 db.prepare_cached(&format!("SELECT {index}"))?
                     .query_row([], |_| Ok(()))?;
             }
-            assert!(!crate::cleanup::idle(db)?);
+            assert!(!controller_idle(db)?);
             db.execute("DELETE FROM collection_queue WHERE sequence=?", [id])?;
-            assert!(crate::cleanup::idle(db)?);
+            assert!(controller_idle(db)?);
         }
         Ok((first, count.load(Relaxed)))
     })?;
     assert_eq!(prepared.0, prepared.1);
+    Ok(())
+}
+
+#[test]
+fn explicit_compaction_ignores_only_its_own_active_order() -> Result<()> {
+    let mut f = Fixture::new()?;
+    f.db.execute_batch(
+        "PRAGMA foreign_keys=OFF;
+         INSERT INTO clean_jobs(id,scope,cut) VALUES('mine','{\"kind\":\"database\"}',1);
+         INSERT INTO clean_sites(job,location,items,discovered,matched,state)
+             VALUES('mine','controller','{}',1,1,'pending');
+         INSERT INTO collection_slots(id,host,slot) VALUES('c','host','slot');",
+    )?;
+    let compact = |db: &mut Connection| crate::storage::maintenance::compact_controller(db, "mine");
+    assert!(matches!(compact(&mut f.db), Err(crate::Error::Conflict(_))));
+    f.db.execute_batch(
+        "DELETE FROM collection_slots WHERE id='c';
+         INSERT INTO clean_jobs(id,scope,cut) VALUES('other','{\"kind\":\"database\"}',2);
+         INSERT INTO clean_sites(job,location,items,discovered,matched,state) VALUES
+           ('other','controller','{}',1,1,'failed'),('other','runner:h','{}',1,1,'pending');",
+    )?;
+    assert!(matches!(compact(&mut f.db), Err(crate::Error::Conflict(_))));
+    f.db.execute(
+        "UPDATE clean_sites SET state='done' WHERE location='runner:h'",
+        [],
+    )?;
+    assert!(!controller_idle(&f.db)?);
+    compact(&mut f.db)?;
+    f.db.execute("UPDATE clean_jobs SET done=1 WHERE id='mine'", [])?;
+    assert!(controller_idle(&f.db)?);
+    // A failed reset is still fenced. It cannot be bypassed as a retired order.
+    f.db.execute(
+        "UPDATE clean_jobs SET scope=json_object('kind','reset') WHERE id='other'",
+        [],
+    )?;
+    assert!(!controller_idle(&f.db)?);
+    Ok(())
+}
+
+#[test]
+fn idle_checkpoint_preserves_free_pages_and_reacts_to_a_final_site_failure() -> Result<()> {
+    let mut f = Fixture::new()?;
+    f.db.execute_batch(
+        "INSERT INTO clean_jobs(id,scope,cut) VALUES('old','{\"kind\":\"database\"}',1);
+         INSERT INTO clean_sites(job,location,items,discovered,matched,state)
+             VALUES('old','controller','{}',1,1,'pending');
+         DROP TABLE big;",
+    )?;
+    assert_eq!(f.observe().attempts, 0);
+    let free =
+        |db: &Connection| db.query_row("PRAGMA freelist_count", [], |r| r.get::<_, usize>(0));
+    let before = free(&f.db)?;
+    assert!(before > 500);
+    f.db.execute("UPDATE clean_sites SET state='failed' WHERE job='old'", [])?;
+    let stats = f.observe();
+    assert_eq!((stats.attempts, stats.after_bytes), (1, Some(0)));
+    assert_eq!(free(&f.db)?, before);
+    assert_eq!(f.observe(), stats);
     Ok(())
 }

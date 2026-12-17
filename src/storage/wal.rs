@@ -1,5 +1,6 @@
 //! Only the controller's existing writer owns this state. Snapshots never run SQL.
 use super::health::{Metrics, without_wait};
+use super::maintenance::controller_idle;
 use crate::Result;
 use rusqlite::{Connection, hooks::Wal, wal::CheckpointMode};
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,7 @@ impl Idle {
                         | "collection_slots"
                         | "calibrations"
                         | "clean_jobs"
+                        | "clean_sites"
                         | "optional_deliveries"
                         | "artifact_refs"
                         | "runner_source_offers"
@@ -89,7 +91,7 @@ impl Idle {
     }
 
     fn check(&mut self, db: &Connection, metrics: &Metrics) -> Result<()> {
-        if !crate::cleanup::idle(db)? {
+        if !controller_idle(db)? {
             self.armed = true;
             return Ok(());
         }
