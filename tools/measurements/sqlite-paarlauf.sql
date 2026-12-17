@@ -32,7 +32,7 @@ SELECT json_object(
     'median_start_ns', (SELECT avg(elapsed) FROM ranked WHERE rank IN ((n+1)/2,(n+2)/2)),
     'p95_start_ns', (SELECT elapsed FROM ranked WHERE rank=(95*n+99)/100),
     'p99_start_ns', (SELECT elapsed FROM ranked WHERE rank=(99*n+99)/100),
-    'starts', (SELECT json_group_array(json_object(
+    'starts', json((SELECT json_group_array(json_object(
         'attempt_id', id, 'ready', json(start), 'sent', json(stop), 'latency_ns', elapsed, 'reason', reason
-    ) ORDER BY id) FROM samples WHERE kind='start')
+    ) ORDER BY id) FROM samples WHERE kind='start'))
 ) FROM selected b JOIN samples s ON s.kind='batch' AND s.id=b.batch_id;

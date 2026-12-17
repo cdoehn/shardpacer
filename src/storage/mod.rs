@@ -1,6 +1,7 @@
 pub(crate) mod compact;
 pub mod health;
 pub(crate) mod maintenance;
+mod wal;
 use crate::artifacts::Objects;
 use crate::clock::{Clock, Stamp};
 use crate::domain::*;
@@ -154,10 +155,12 @@ impl Store {
         let (writer, jobs) = mpsc::sync_channel::<Job>(4096);
         let metrics = std::sync::Arc::new(health::Metrics::default());
         let observer = metrics.clone();
+        let mut idle = wal::Idle::watch(&mut conn, &db, &observer)?;
         thread::Builder::new()
             .name("sqlite-writer".into())
             .spawn(move || {
                 health::activate(&observer);
+                idle.poll(&conn, &observer);
                 let mut deferred = None;
                 while let Some(job) = deferred.take().or_else(|| jobs.recv().ok()) {
                     let now = observer.start();
@@ -168,6 +171,7 @@ impl Store {
                         }
                     }
                     observer.completed(now);
+                    idle.poll(&conn, &observer);
                 }
             })?;
         Ok(Self {

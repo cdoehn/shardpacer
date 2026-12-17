@@ -237,7 +237,7 @@ In zwei isolierten Vergleichen lehnte SpecRoad bei einem übergeordneten Verzeic
 
 <p><strong>SP-DEC-17</strong> · <a class="key" href="#sp-10-10">SP-10.10</a></p>
 <p>Bei der Zuteilung einer Ausführungseinheit liest und dekodiert der Controller nur die dafür benötigten Batchdaten und die ausgewählten Tests. Die vollständige Testliste bleibt dauerhaft in SQLite gespeichert. Wo der Controller sie vollständig benötigt, kann er sie einmalig laden und im RAM wiederverwenden. Vor jeder Startfreigabe prüft er weiterhin die aktuelle Priorität, den Fokus, den Abbruchstatus und die Verfügbarkeit des Workers.</p>
-<p><strong>Grund</strong></p>
+<p><strong>Grund.</strong> Im fünften Dauerlauf umfasste die Testliste 4.087.882 Bytes für 30.899 Tests. Ein vollständiges Dekodieren pro Einzelzuteilung würde rechnerisch 126,31 GB verarbeiten. Wie viel davon die Festplatte liest, hängt vom Cache ab.</p>
 <p><strong>Abnahme bei der Umsetzung</strong></p>
 <ul><li><p>Bei einem Batch mit mindestens 30.000 Tests nachweisen, dass die Zuteilung einzelner Tests die vollständige Auswahl weder aus SQLite abruft noch erneut aus JSON dekodiert.</p>
 </li>
@@ -390,7 +390,7 @@ Suggested SSH server setting: MaxSessions 64
 <p><strong>13.1 · Kompakte Startdaten bei Pytest-Meldungen</strong></p>
 <p>In <code>src/controller/failfast.rs</code> verwendet <code>Store::boundary</code> innerhalb seiner Schreibtransaktion für die Zuordnung einer neuen Meldung den vorhandenen kompakten Startdatensatz <code>attempts.start</code>. Die Verknüpfung über <code>runner_parts</code> mit <code>leader</code> und <code>attempt</code> sowie die Prüfung von Versuchsschlüssel und Selektor bleiben bestehen. Das vollständige Manifest wird an dieser Stelle nicht rekonstruiert. Für Identitätsprüfung, Export und die vorgelagerte Abfrage der Originalausführung einer Beschleunigungskopie bleibt der vollständige Nachweis erhalten.</p>
 <p><strong>13.2 · Korrigierte SQLite-Version mitliefern</strong></p>
-<p>ShardPacer liefert mit <code>rusqlite</code> eine korrigierte, eingebundene SQLite-Version <strong>ab 3.51.3</strong> aus. Vor der Freigabe die tatsächlich verlinkte Version nachweisen, Lizenzunterlagen aktualisieren und die Kompatibilität an einer privaten Kopie einer vorhandenen Datenbank prüfen. Das Update erfolgt vor Auslieferung der automatischen WAL-Pflege. Hintergrund bei SQLite</p>
+<p>ShardPacer liefert mit <code>rusqlite</code> eine korrigierte, eingebundene SQLite-Version <strong>ab 3.51.3</strong> aus. Vor der Freigabe die tatsächlich verlinkte Version nachweisen, Lizenzunterlagen aktualisieren und die Kompatibilität an einer privaten Kopie einer vorhandenen Datenbank prüfen. Das Update erfolgt vor Auslieferung der automatischen WAL-Pflege. SQLite beschreibt den behobenen WAL-Fehler unter https://www.sqlite.org/wal.html#the_wal_reset_bug.</p>
 <p><strong>13.3 · Einmalige WAL-Pflege im Leerlauf</strong></p>
 <ul><li><p>Beim ersten Eintritt in den Leerlauf nach dem Serverstart und nach jeder Arbeitsphase prüft der Controller die Größe des SQLite-Schreibprotokolls (WAL). <strong>Mehr als 8 MiB</strong> lösen höchstens einen Verkleinerungsversuch je Leerlaufphase aus. Der Wert ist keine Größenbegrenzung für den laufenden Betrieb.</p>
 </li>
@@ -3302,7 +3302,7 @@ on_learning_attempt_progress(attempt):
 </ul>
 </div>
 <section id="reviewabdeckung-v1"><h2>Fachreview-Abdeckung für Version 1</h2><p>Für diesen Quellenstand ist keine passende Fachreview-Auswertung verfügbar.</p></section><section id="reviewabdeckung-v1-0-7"><h2>Fachreview-Abdeckung für Version 1.0.7</h2><p>Für diesen Quellenstand ist keine passende Fachreview-Auswertung verfügbar.</p></section><section id="reviewabdeckung-v2"><h2>Fachreview-Abdeckung für Version 2</h2><p>Für diesen Quellenstand ist keine passende Fachreview-Auswertung verfügbar.</p></section><section id="reviewabdeckung-v3"><h2>Fachreview-Abdeckung für Version 3</h2><p>Für diesen Quellenstand ist keine passende Fachreview-Auswertung verfügbar.</p></section><section id="fachreviews"><h2>Fachreviews zur ShardPacer-Spezifikation</h2><p>Fachreviews bewerten die Zuordnung von Anforderungen zu Abnahmefällen. Die zugehörigen R-Schritte prüfen das Produkt. Für v1.0.7 folgt die abschließende Freigabeprüfung nach 107-16.C.</p><p>Für den aktuellen Stand liegt noch kein bestandenes Fachreview vor.</p></section></main></div><footer><details><summary>SpecRoad-Exportdaten</summary><p>GENERATED — DO NOT EDIT</p>
-<p>model_root_sha256: 4d5b612f4b8c6bd45cc356f0f2b6f8a2faec5b8e3b91e741f07723c01923b937</p>
+<p>model_root_sha256: 64d9af9abebba557e8d346921485fcbdadb8b5b73d87fed90cc8f185f149995d</p>
 <p>tool_version: 1.0.0</p>
 <p>schema_version: 0.2.0</p>
 <p>profiles: ["core@0.2.0", "software-de@0.2.0"]</p>

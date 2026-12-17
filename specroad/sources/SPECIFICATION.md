@@ -197,7 +197,7 @@ Die folgende Prüfliste sichert den Funktionsumfang von v1.0.6.
 
 Bei der Zuteilung einer Ausführungseinheit liest und dekodiert der Controller nur die dafür benötigten Batchdaten und die ausgewählten Tests. Die vollständige Testliste bleibt dauerhaft in SQLite gespeichert. Wo der Controller sie vollständig benötigt, kann er sie einmalig laden und im RAM wiederverwenden. Vor jeder Startfreigabe prüft er weiterhin die aktuelle Priorität, den Fokus, den Abbruchstatus und die Verfügbarkeit des Workers.
 
-**Grund**
+**Grund.** Im fünften Dauerlauf umfasste die Testliste 4.087.882 Bytes für 30.899 Tests. Ein vollständiges Dekodieren pro Einzelzuteilung würde rechnerisch 126,31 GB verarbeiten. Wie viel davon die Festplatte liest, hängt vom Cache ab.
 
 **Abnahme bei der Umsetzung**
 
@@ -347,7 +347,7 @@ In `src/controller/failfast.rs` verwendet `Store::boundary` innerhalb seiner Sch
 
 **13.2 · Korrigierte SQLite-Version mitliefern**
 
-ShardPacer liefert mit `rusqlite` eine korrigierte, eingebundene SQLite-Version **ab 3.51.3** aus. Vor der Freigabe die tatsächlich verlinkte Version nachweisen, Lizenzunterlagen aktualisieren und die Kompatibilität an einer privaten Kopie einer vorhandenen Datenbank prüfen. Das Update erfolgt vor Auslieferung der automatischen WAL-Pflege. Hintergrund bei SQLite
+ShardPacer liefert mit `rusqlite` eine korrigierte, eingebundene SQLite-Version **ab 3.51.3** aus. Vor der Freigabe die tatsächlich verlinkte Version nachweisen, Lizenzunterlagen aktualisieren und die Kompatibilität an einer privaten Kopie einer vorhandenen Datenbank prüfen. Das Update erfolgt vor Auslieferung der automatischen WAL-Pflege. SQLite beschreibt den behobenen WAL-Fehler unter https://www.sqlite.org/wal.html#the_wal_reset_bug.
 
 **13.3 · Einmalige WAL-Pflege im Leerlauf**
 

@@ -6,7 +6,7 @@ Der aktive Entwurf verwendet das Projektkürzel `SP`. Die Kurznummer führt im F
 
 ## Nächstes Release v1.0.7
 
-Die 13 [Beschlüsse für v1.0.7](generated/ShardPacer.html#beschluesse-v1-0-7) vom 17. Dezember 2026 entsprechen SP-DEC-12 bis SP-DEC-24. [Der eigene SpecRoad-Plan](spec/implementation-plans/SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS.md) bindet 43 neue und 12 überarbeitete Anforderungen. Die 16 Schritte enthalten je einen funktionsfähigen Stand (W), eine Prüfung der Grenz- und Fehlerfälle (R) und eine Bereinigung mit Wiederholungsprüfung (C). Die Planung lässt alle 48 Teile offen.
+Die 13 [Beschlüsse für v1.0.7](generated/ShardPacer.html#beschluesse-v1-0-7) vom 17. Dezember 2026 entsprechen SP-DEC-12 bis SP-DEC-24. [Der eigene SpecRoad-Plan](spec/implementation-plans/SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS.md) bindet 43 neue und 12 überarbeitete Anforderungen. Die 16 Schritte enthalten je einen funktionsfähigen Stand (W), eine Prüfung der Grenz- und Fehlerfälle (R) und eine Bereinigung mit Wiederholungsprüfung (C). Den aktuellen Stand der 48 Teile zeigt der [Releaseplan](generated/ShardPacer-Implementierungsplan-v1.0.7.html).
 
 Für [v1.0.7](generated/ShardPacer.html#sp-v-1-0-7) gelten 213 Anforderungen. Die 158 unveränderten V1-Anforderungen behalten ihre bisherigen Planbezüge. Bei den zwölf überarbeiteten Regeln setzt auch die Abdeckung im bisherigen Plan die zugehörigen W/R/C-Teile im neuen Plan voraus. Alte Häkchen allein reichen dafür nicht aus.
 

@@ -15,6 +15,7 @@ pub struct DatabaseStats {
     pub bytes: u64,
     pub free_disk_bytes: Option<u64>,
     pub wal_bytes: u64,
+    pub wal: super::wal::WalStats,
     pub queued: u64,
     pub writes: u64,
     pub average_us: u64,
@@ -27,6 +28,7 @@ pub struct DatabaseStats {
 }
 #[derive(Default)]
 pub(crate) struct Metrics {
+    pub(super) wal: std::sync::Mutex<super::wal::WalStats>,
     queued: AtomicU64,
     count: AtomicU64,
     total: AtomicU64,
@@ -36,6 +38,9 @@ pub(crate) struct Metrics {
     blocked: std::sync::Mutex<Option<Instant>>,
 }
 impl Metrics {
+    pub(super) fn work_pending(&self) -> bool {
+        self.queued.load(Relaxed) != 0
+    }
     pub fn enqueue(&self) {
         self.queued.fetch_add(1, Relaxed);
     }
@@ -71,6 +76,7 @@ impl Metrics {
                 .with_extension("sqlite3-wal")
                 .metadata()
                 .map_or(0, |m| m.len()),
+            wal: self.wal.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             queued: self.queued.load(Relaxed),
             writes,
             average_us: self
@@ -91,7 +97,22 @@ thread_local! {static ACTIVE:RefCell<Option<Arc<Metrics>>>=const{RefCell::new(No
 pub(crate) fn activate(m: &Arc<Metrics>) {
     ACTIVE.with(|c| *c.borrow_mut() = Some(m.clone()));
 }
+thread_local! { static NOWAIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// Switch only this writer's busy callback to immediate refusal, including on early returns.
+pub(super) fn without_wait<T>(operation: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            NOWAIT.set(self.0);
+        }
+    }
+    let _reset = Restore(NOWAIT.replace(true));
+    operation()
+}
 fn retry(count: i32) -> bool {
+    if NOWAIT.get() {
+        return false;
+    }
     ACTIVE.with(|c| {
         if let Some(m) = c.borrow().as_ref() {
             let mut lock = m.blocked.lock().unwrap_or_else(|e| e.into_inner());
