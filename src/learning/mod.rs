@@ -93,14 +93,16 @@ pub(crate) fn choose(
     env: &str,
 ) -> Result<Choice> {
     let ids = json(&ids)?;
-    let mut gaps = db.prepare_cached("SELECT x.value, m.requested, s.mean_ns,
-           EXISTS(SELECT 1 FROM learning_claims c WHERE c.test=x.value AND c.host=?2 AND c.profile=?3 AND c.environment=?4)
+    let mut gaps = db.prepare_cached(identity::inputs!(
+        "SELECT x.id, m.requested, s.mean_ns,
+           x.series IS NULL
+           OR EXISTS(SELECT 1 FROM learning_claims c WHERE c.test=x.id AND c.host=?2 AND c.profile=?3 AND c.environment=?4)
            OR EXISTS(SELECT 1 FROM runtime_aliases a JOIN learning_claims c ON c.test=a.test_id
-                     WHERE a.runtime_key=r.runtime_key AND c.host=?2 AND c.profile=?3 AND c.environment=?4)
-           OR (r.test_id IS NOT NULL AND r.runtime_key IS NULL)
-        FROM json_each(?1) x LEFT JOIN runtime_aliases r ON r.test_id=x.value
-        LEFT JOIN learning_marks m ON m.test=CASE WHEN r.test_id IS NULL THEN x.value ELSE r.runtime_key END AND m.host=?2 AND m.profile=?3 AND m.environment=?4
-        LEFT JOIN learning_means s ON s.test=CASE WHEN r.test_id IS NULL THEN x.value ELSE r.runtime_key END AND s.host=?2 AND s.profile=?3 AND s.environment=?4")?;
+                     WHERE a.runtime_key=x.series AND c.host=?2 AND c.profile=?3 AND c.environment=?4)
+        FROM inputs x
+        LEFT JOIN learning_marks m ON m.test=x.series AND m.host=?2 AND m.profile=?3 AND m.environment=?4
+        LEFT JOIN learning_means s ON s.test=x.series AND s.host=?2 AND s.profile=?3 AND s.environment=?4"
+    ))?;
     let multiple: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM learning_hosts l JOIN runner_hosts r USING(host)
         WHERE r.mode IN ('ready','disk_reserve','draining') LIMIT 1 OFFSET 1)",
@@ -203,11 +205,10 @@ pub(crate) fn block_means(
         .iter()
         .map(|g| g.key.test_id.as_str())
         .collect::<Vec<_>>();
-    let mut query = db.prepare_cached(
-        "SELECT i.value,s.mean_ns FROM json_each(?1) i LEFT JOIN runtime_aliases r ON r.test_id=i.value
-         JOIN learning_means s ON s.test=CASE WHEN r.test_id IS NULL THEN i.value ELSE r.runtime_key END
-        WHERE s.host=?2 AND s.profile=?3 AND s.environment=?4",
-    )?;
+    let mut query = db.prepare_cached(identity::inputs!(
+        "SELECT i.id,s.mean_ns FROM inputs i JOIN learning_means s ON s.test=i.series
+         WHERE s.host=?2 AND s.profile=?3 AND s.environment=?4"
+    ))?;
     let rows = query.query_map(
         params![
             json(&ids)?,

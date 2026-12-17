@@ -628,9 +628,9 @@ fn typed_parameter_conflicts_and_contradictory_digest_proofs_fail_closed() {
                 &[(name.into(), id.to_owned().try_into().unwrap())],
                 &[vec![item]],
             )
-            .unwrap();
+            .unwrap()
         };
-        insert("exact1", "int");
+        assert!(!insert("exact1", "int"));
         let key = runtime_key("repo", "pytest/v1", name).unwrap();
         db.execute(
             "INSERT INTO learning_means VALUES(?,'host','cpu','env',20,1)",
@@ -642,7 +642,7 @@ fn typed_parameter_conflicts_and_contradictory_digest_proofs_fail_closed() {
             db.execute("UPDATE runtime_keys SET source='foreign'", [])
                 .unwrap();
         }
-        insert("exact2", if wrong_source { "int" } else { "str" });
+        assert!(insert("exact2", if wrong_source { "int" } else { "str" }));
         insert("exact3", "int");
         insert("exact4", "opaque");
         assert_eq!(

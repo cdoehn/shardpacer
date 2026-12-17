@@ -230,7 +230,8 @@ impl Store {
             header: upload.header,
             selectors: upload.requested,
         };
-        self.write(move |db| {
+        let (batch, invalidated) = self.write(move |db| {
+            let mut invalidated = false;
             let tx = db.transaction()?;
             let submitted = json(&binding)?;
             let header = &binding.header;
@@ -249,7 +250,7 @@ impl Store {
                             "request ID has different original submission".into(),
                         ));
                     }
-                    return id.try_into();
+                    return Ok((BatchId::try_from(id)?,false));
                 }
             }
             if upload.resolved.is_empty() || upload.resolved.iter().any(String::is_empty) {
@@ -313,7 +314,7 @@ impl Store {
             }) = prepared
             {
                 tx.execute("INSERT INTO batch_identities SELECT ?1,json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?2)",params![id,json(&identities)?])?;
-                crate::learning::identity::register(&tx,&header.source,program.fingerprint.adapter(),&identities,&units)?;
+                invalidated=crate::learning::identity::register(&tx,&header.source,program.fingerprint.adapter(),&identities,&units)?;
                 if let Some(binding) = calibration {
                     binding.admit(&tx, &id)?;
                 }
@@ -359,8 +360,14 @@ impl Store {
             index_context(&tx, &id, &header.environment, header.single_session, &header.groups)?;
             rerank(&tx, "batch_admitted")?;
             tx.commit()?;
-            id.try_into()
-        })
+            Ok((BatchId::try_from(id)?,invalidated))
+        })?;
+        if invalidated
+            && let Some(scheduler) = self.scheduler.get().and_then(std::sync::Weak::upgrade)
+        {
+            scheduler.inventory_changed();
+        }
+        Ok(batch)
     }
     pub fn focus(&self) -> Result<Focus> {
         read_focus(&self.read()?)

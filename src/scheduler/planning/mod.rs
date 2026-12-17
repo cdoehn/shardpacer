@@ -64,10 +64,11 @@ pub(super) fn history(
     profile: &str,
     env: &str,
 ) -> Result<BTreeMap<String, Measured>> {
-    let mut query=db.prepare_cached("SELECT i.value,m.mean_ns,coalesce(k.requested,0),m.samples FROM json_each(?1) i
-        LEFT JOIN runtime_aliases r ON r.test_id=i.value
-        JOIN learning_means m ON m.test=CASE WHEN r.test_id IS NULL THEN i.value ELSE r.runtime_key END AND m.host=?2 AND m.profile=?3 AND m.environment=?4
-        LEFT JOIN learning_marks k ON k.test=m.test AND k.host=m.host AND k.profile=m.profile AND k.environment=m.environment")?;
+    let mut query=db.prepare_cached(learning::identity::inputs!(
+        "SELECT i.id,m.mean_ns,coalesce(k.requested,0),m.samples FROM inputs i
+        JOIN learning_means m ON m.test=i.series AND m.host=?2 AND m.profile=?3 AND m.environment=?4
+        LEFT JOIN learning_marks k ON k.test=m.test AND k.host=m.host AND k.profile=m.profile AND k.environment=m.environment"
+    ))?;
     let mut result = BTreeMap::new();
     for row in query.query_map(params![ids, host.as_str(), profile, env], |r| {
         Ok((
@@ -91,10 +92,10 @@ pub(super) fn history(
     // Members of one session share startup and delivery. A later member's
     // grant-to-result interval also contains its predecessors' runtimes.
     // Subtract the complete session's measured work exactly once.
-    let mut elapsed=db.prepare_cached("WITH matched(test,leader) AS MATERIALIZED (
-        SELECT i.value,coalesce(p.leader,c.attempt) FROM json_each(?1) i
-        LEFT JOIN runtime_aliases r ON r.test_id=i.value
-        JOIN learning_context c ON c.test=CASE WHEN r.test_id IS NULL THEN i.value ELSE r.runtime_key END AND c.runtime_version=1 AND c.host=?2 AND c.profile=?3 AND c.environment=?4
+    let mut elapsed=db.prepare_cached(learning::identity::inputs!(
+      ", matched(test,leader) AS MATERIALIZED (
+        SELECT i.id,coalesce(p.leader,c.attempt) FROM inputs i
+        JOIN learning_context c ON c.test=i.series AND c.runtime_version=1 AND c.host=?2 AND c.profile=?3 AND c.environment=?4
         LEFT JOIN runner_parts p ON p.attempt=c.attempt),
       leaders AS MATERIALIZED (SELECT DISTINCT leader FROM matched),
       members(leader,attempt) AS (
@@ -107,7 +108,7 @@ pub(super) fn history(
           AND json_extract(r.delivery,'$.outcome') IN ('passed','failed') AND json_extract(r.durable,'$.domain')=json_extract(a.ready,'$.domain')
           AND json_extract(r.durable,'$.nanos')>=json_extract(a.ready,'$.nanos') THEN 1 END)
           AND count(DISTINCT json_extract(r.durable,'$.domain'))=1)
-      SELECT m.test,avg(s.overhead) FROM matched m JOIN spans s USING(leader) GROUP BY m.test")?;
+      SELECT m.test,avg(s.overhead) FROM matched m JOIN spans s USING(leader) GROUP BY m.test"))?;
     for row in elapsed.query_map(params![ids, host.as_str(), profile, env], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?))
     })? {

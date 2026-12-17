@@ -10,7 +10,10 @@ use std::collections::BTreeMap;
 /// durable cutover marker. Existing attempts (including late deliveries) stay
 /// at generation zero. No old profile, mark or timing is imported.
 pub(crate) fn upgrade(db: &Connection) -> Result<()> {
-    let present:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('learning_context') WHERE name='runtime_version')",[],|r|r.get(0))?;
+    let present: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('learning_context') WHERE name='runtime_version')",
+        [], |r|r.get(0),
+    )?;
     if !present {
         db.execute_batch(
             "ALTER TABLE learning_context ADD COLUMN runtime_version INTEGER NOT NULL DEFAULT 0;
@@ -21,16 +24,34 @@ pub(crate) fn upgrade(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+// Keep each lookup indexed by the exact ID. Return that ID alongside the
+// runtime key so callers cannot accidentally use prediction keys for grants.
+// NULL is a rejected proof. Unmapped non-pytest rows retain exact-ID lookup.
+macro_rules! inputs {
+    ($query:literal) => {
+        concat!(
+            "WITH inputs(id,series) AS NOT MATERIALIZED (
+              SELECT i.value,CASE WHEN r.test_id IS NULL THEN i.value ELSE r.runtime_key END
+              FROM json_each(?1) i LEFT JOIN runtime_aliases r ON r.test_id=i.value) ",
+            $query
+        )
+    };
+}
+pub(crate) use inputs;
+
+/// Return true when a newly conflicting proof invalidates an existing plan.
+/// The caller wakes the scheduler only after the admission transaction commits.
 pub(crate) fn register(
     db: &Connection,
     source: &str,
     adapter: Kind,
     ids: &[(String, TestId)],
     units: &[Vec<Item>],
-) -> Result<()> {
+) -> Result<bool> {
     if !adapter.is_pytest() {
-        return Ok(());
+        return Ok(false);
     }
+    let mut invalidated = false;
     let by_name: BTreeMap<_, _> = ids.iter().map(|(name, id)| (name.as_str(), id)).collect();
     let mut series = db.prepare_cached(
         "INSERT INTO runtime_keys(runtime_key,source,adapter,nodeid,parameters) VALUES(?,?,?,?,?)
@@ -40,7 +61,8 @@ pub(crate) fn register(
     )?;
     let mut link=db.prepare_cached("INSERT INTO runtime_aliases(test_id,runtime_key)
         SELECT ?1,CASE WHEN NOT blocked THEN runtime_key END FROM runtime_keys WHERE runtime_key=?2
-        ON CONFLICT(test_id) DO UPDATE SET runtime_key=NULL WHERE runtime_aliases.runtime_key IS NOT excluded.runtime_key")?;
+        ON CONFLICT(test_id) DO UPDATE SET runtime_key=NULL WHERE runtime_aliases.runtime_key IS NOT NULL AND runtime_aliases.runtime_key IS NOT excluded.runtime_key
+        RETURNING runtime_key IS NULL")?;
     for item in units.iter().flatten() {
         let id = by_name
             .get(item.nodeid.as_str())
@@ -68,6 +90,7 @@ pub(crate) fn register(
             .transpose()?
             .unwrap_or(false);
         if blocked {
+            invalidated = true;
             // Different proofs for the same key invalidate both sides. Keep
             // results queryable but never reconstruct this series on cleanup.
             db.execute(
@@ -81,7 +104,12 @@ pub(crate) fn register(
             db.execute("DELETE FROM learning_means WHERE test=?", [&key])?;
             db.execute("DELETE FROM learning_marks WHERE test=?", [&key])?;
         }
-        link.execute(params![id.as_str(), key])?;
+        invalidated |= link
+            .query(params![id.as_str(), key])?
+            .next()?
+            .map(|r| r.get::<_, bool>(0))
+            .transpose()?
+            .unwrap_or(false);
     }
-    Ok(())
+    Ok(invalidated)
 }
