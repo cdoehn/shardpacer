@@ -45,8 +45,29 @@ pub(super) fn create_private(path: &Path) -> Result<()> {
     // locally instead of changing the process-wide umask.
     fs::DirBuilder::new().mode(0o700).create(path)?;
     let meta = fs::symlink_metadata(path)?;
-    if meta.is_dir() && meta.mode() & 0o7777 != 0o700 {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    if !meta.is_dir() || meta.uid() != rustix::process::geteuid().as_raw() {
+        return Err(Error::Conflict(
+            "private runner directory was replaced".into(),
+        ));
+    }
+    if meta.mode() & 0o7777 != 0o700 {
+        // Only adjust the inode we created. Never follow a replacement link.
+        use rustix::fs::{Mode, OFlags, open};
+        use std::os::fd::AsRawFd;
+        let fd = open(
+            path,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(std::io::Error::from)?;
+        let pinned = format!("/proc/self/fd/{}", fd.as_raw_fd());
+        let target = fs::metadata(&pinned)?;
+        if (target.dev(), target.ino()) != (meta.dev(), meta.ino()) {
+            return Err(Error::Conflict(
+                "private runner directory was replaced".into(),
+            ));
+        }
+        fs::set_permissions(pinned, fs::Permissions::from_mode(0o700))?;
         check_private(path)?;
     }
     Ok(())
@@ -76,6 +97,9 @@ pub fn command(area: &Path, snapshot: &Path) -> Result<Command> {
 
 pub fn command_with_artifacts(area: &Path, snapshot: &Path, artifacts: &Path) -> Result<Command> {
     check_private(area)?;
+    for directory in ["upper", "overlay-work"] {
+        check_private(&area.join(directory))?;
+    }
     let mut cmd = Command::new("bwrap");
     cmd.args([
         "--unshare-user",
@@ -308,3 +332,6 @@ pub fn inside_probe() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

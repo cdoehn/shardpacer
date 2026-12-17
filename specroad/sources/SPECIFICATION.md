@@ -2,7 +2,7 @@
 
 **Stand 17.12.2026.** ShardPacer verteilt in Version 1 Batches mit Python-Tests nach ihrer live änderbaren Batch-Priorität auf geeignete Linux-Runner. Die verbindliche Implementierungssprache für ShardPacer ist Rust. Seine Pytest-Anbindung verwendet die Python-Laufzeit und Pytest der gebundenen Testumgebung, um die eingereichten Tests auszuführen. Diese Spezifikation legt Ausführung, Laufzeitmessung, Ergebnisbestätigung und Produktabnahme fest.
 
-**Planungsstand v1.0.7.** Die Änderungen für Linux und Pytest folgen auf v1.0.6. Es gelten die 13 Beschlüsse dieses Releases mit eigenen Abnahmen und einem gesonderten WRC-Plan. Alle neuen Arbeitsschritte sind offen. Der frühere V1-Plan dokumentiert den Ausgangsstand. Cargo bleibt V2 vorbehalten.
+**Planungsstand v1.0.7.** Die Änderungen für Linux und Pytest folgen auf v1.0.6. Es gelten die 13 Beschlüsse dieses Releases mit eigenen Abnahmen und einem gesonderten WRC-Plan. Den Umsetzungsstand jedes Teilschritts zeigt der WRC-Plan für v1.0.7. Der frühere V1-Plan dokumentiert den Ausgangsstand. Cargo bleibt V2 vorbehalten.
 
 **Erste Version.** Steuerungshost und Runner verwenden Linux. Der in Rust implementierte Scheduler verteilt die Tests der zur Ausführung zugelassenen Batches über bestehende SSH-Verbindungen. Je Host dienen ein verifizierter Disk-Code-Cache und passende Python-Umgebungen mehreren Workern. Der Runner kann einen Transportblock in den Prozess-RAM vorladen. Jeder Versuch schreibt seine Testdateien in einen isolierten Disk-Arbeitsbereich ohne Größenbegrenzung durch ShardPacer. Für den letzten offenen Test auf einem langsamen Host ist höchstens eine zusätzliche Beschleunigungskopie je anderem geeigneten Host zulässig. ([SP-02.08](#sp-02-08) · [SP-06.01](#sp-06-01) · [SP-07](#sp-07) · [SP-12](#sp-12) · [SP-02.11](#sp-02-11) · [SP-03.17](#sp-03-17))
 
@@ -22,7 +22,7 @@ Zur ersten Version gehört die vollständige Kommandozeile `shardpacer` für Bed
 **SP-V-03 · Version 3.** Auf Linux zusätzlich Skriptaufträge mit Ein- und Ausgaben im Gigabytebereich über den gemeinsamen Disk-Code-Cache, C/C++-Tests mit CTest, Flutter-Unit- und Widget-Tests sowie lokale Kotlin- und Java-Tests für Android-Projekte auf der JVM ausführen.
 
 <a id="sp-v-1-0-7"></a>
-**SP-V-1.0.7 · v1.0.7.** Pytest unter Linux mit aktueller Laufzeithistorie, automatischen Bündeln, englischer Bedienung, SSH-Diagnose und kürzerem SQLite-Schreibpfad. Die Abnahme baut auf V1 auf. Alle Schritte des eigenen WRC-Plans und die zusätzlichen Abnahmen sind offen. Für den unveränderten Kandidaten zählen die bisherigen 170 Anforderungen einschließlich der zwölf geänderten Regeln und die 43 Ergänzungen. Die Abnahme umfasst 116 bisherige und 32 neue Fälle.
+**SP-V-1.0.7 · v1.0.7.** Pytest unter Linux mit aktueller Laufzeithistorie, automatischen Bündeln, englischer Bedienung, SSH-Diagnose und kürzerem SQLite-Schreibpfad. Die Abnahme baut auf V1 auf. Maßgeblich sind der aktuelle WRC-Plan und die Abnahmen am geprüften Releasekandidaten. Für den unveränderten Kandidaten zählen die bisherigen 170 Anforderungen einschließlich der zwölf geänderten Regeln und die 43 Ergänzungen. Die Abnahme umfasst 116 bisherige und 32 neue Fälle.
 
 ## Beschlüsse für v1.0.7
 
