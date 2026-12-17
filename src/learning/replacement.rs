@@ -20,7 +20,7 @@ pub(super) fn reserve(
     };
     let measured: Option<f64> = db
         .prepare_cached(
-            "SELECT s.mean_ns FROM learning_means s JOIN runner_inventory h USING(host)
+            "SELECT s.duration_ns FROM learning_latest s JOIN runner_inventory h USING(host)
          WHERE s.test=(SELECT test FROM learning_context WHERE attempt=?1 AND runtime_version=1) AND s.host=?2 AND s.profile=?3 AND s.environment=?4 AND h.mode='ready'
          AND CAST(substr(?5,8) AS INTEGER) BETWEEN 1 AND h.slots
          AND h.occupied<h.slots

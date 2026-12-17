@@ -13,10 +13,12 @@ CREATE INDEX IF NOT EXISTS by_runtime_key ON runtime_aliases(runtime_key);
 CREATE TABLE IF NOT EXISTS learning_context(
     attempt TEXT PRIMARY KEY REFERENCES attempts(attempt_id), test TEXT NOT NULL, host TEXT NOT NULL,
     profile TEXT NOT NULL, environment TEXT NOT NULL, started TEXT, runtime_version INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS learning_means(
+CREATE TABLE IF NOT EXISTS learning_latest(
     test TEXT NOT NULL, host TEXT NOT NULL, profile TEXT NOT NULL, environment TEXT NOT NULL,
-    mean_ns REAL NOT NULL, samples INTEGER NOT NULL, PRIMARY KEY(test,host,profile,environment));
-CREATE INDEX IF NOT EXISTS learning_series ON learning_means(host,profile,environment,test);
+    duration_ns INTEGER NOT NULL, samples INTEGER NOT NULL,
+    measured_ns INTEGER NOT NULL DEFAULT 0, grant_seq INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(test,host,profile,environment));
+CREATE INDEX IF NOT EXISTS latest_by_host ON learning_latest(host,profile,environment,test);
 CREATE TABLE IF NOT EXISTS learning_marks(
     test TEXT NOT NULL, host TEXT NOT NULL, profile TEXT NOT NULL, environment TEXT NOT NULL,
     requested INTEGER NOT NULL, PRIMARY KEY(test,host,profile,environment));

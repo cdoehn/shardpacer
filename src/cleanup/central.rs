@@ -89,7 +89,9 @@ fn remove_test(db: &Connection, id: &str) -> Result<()> {
     db.execute("DELETE FROM optional_deliveries WHERE attempt_id=?", [id])?;
     db.execute("DELETE FROM profile_events WHERE attempt=?", [id])?;
     db.execute(
-        "UPDATE results SET delivery=json_object('outcome',json_extract(delivery,'$.outcome'),'reason',json_extract(delivery,'$.reason'),'phase',json_extract(delivery,'$.phase'))
+        "UPDATE results SET delivery=json_object('outcome',json_extract(delivery,'$.outcome'),'reason',json_extract(delivery,'$.reason'),'phase',json_extract(delivery,'$.phase'),
+            'measured_end_ns',coalesce(json_extract(delivery,'$.adapter_report.measured_end_unix_ns'),
+                json_extract(delivery,'$.phases[#-1].end.nanos'),0))
         WHERE attempt_id=?",
         [id],
     )?;
@@ -100,14 +102,25 @@ fn rebuild_means(db: &Connection, ids: &str) -> Result<()> {
         DELETE FROM clean_series;")?;
     db.execute("INSERT OR IGNORE INTO clean_series SELECT c.test,c.host,c.profile,c.environment FROM learning_context c JOIN json_each(?) j ON j.value=c.attempt",[ids])?;
     db.execute(
-        "DELETE FROM learning_means WHERE (test,host,profile,environment) IN clean_series",
+        "DELETE FROM learning_latest WHERE (test,host,profile,environment) IN clean_series",
         [],
     )?;
-    db.execute("INSERT INTO learning_means SELECT c.test,c.host,c.profile,c.environment,avg(json_extract(t.runtime,'$.nanos')),count(*)
-        FROM timings t JOIN results r USING(attempt_id) JOIN learning_context c ON c.attempt=t.attempt_id
-        JOIN clean_series s USING(test,host,profile,environment)
-        WHERE c.runtime_version=1 AND json_extract(t.runtime,'$.quality')='measured' AND json_extract(r.delivery,'$.outcome') IN ('passed','failed')
-        GROUP BY c.test,c.host,c.profile,c.environment",[])?;
+    db.execute("WITH kept AS (
+            SELECT c.test,c.host,c.profile,c.environment,c.rowid AS grant_seq,
+                   json_extract(t.runtime,'$.nanos') AS ns,
+                   coalesce(json_extract(r.delivery,'$.adapter_report.measured_end_unix_ns'),
+                            json_extract(r.delivery,'$.measured_end_ns'),
+                            json_extract(r.delivery,'$.phases[#-1].end.nanos'),0) AS measured_ns
+            FROM timings t JOIN results r USING(attempt_id) JOIN learning_context c ON c.attempt=t.attempt_id
+            JOIN clean_series s USING(test,host,profile,environment)
+            WHERE c.runtime_version=1 AND json_extract(t.runtime,'$.quality')='measured'
+              AND json_extract(r.delivery,'$.outcome')='passed'
+        ), ranked AS (
+            SELECT *, count(*) OVER series AS samples,
+                   row_number() OVER (series ORDER BY measured_ns DESC,grant_seq DESC) AS position
+            FROM kept WINDOW series AS (PARTITION BY test,host,profile,environment)
+        ) INSERT INTO learning_latest SELECT test,host,profile,environment,ns,samples,measured_ns,grant_seq
+            FROM ranked WHERE position=1",[])?;
     Ok(())
 }
 pub(super) fn apply(

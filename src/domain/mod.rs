@@ -222,10 +222,10 @@ pub struct Ack {
 }
 
 impl Runtime {
-    /// Only a completed test contributes a full sample to its measured host series.
+    /// A failed assertion can truncate a call. Preserve its duration as evidence only.
     pub(crate) fn measured_sample(&self, outcome: Outcome) -> Option<u64> {
         match self {
-            Self::Measured { nanos } if outcome.is_test_result() => Some(*nanos),
+            Self::Measured { nanos } if outcome == Outcome::Passed => Some(*nanos),
             _ => None,
         }
     }

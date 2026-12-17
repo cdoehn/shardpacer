@@ -55,7 +55,7 @@ fn five_free_hosts_cover_five_submissions_and_share_reservations_between_concurr
             assert_eq!(competing.slot.0.as_str(), "b");
         }
         db.execute(
-            "INSERT INTO learning_means VALUES('t',?,'cpu1/','env',?,1)",
+            "INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples) VALUES('t',?,'cpu1/','env',?,1)",
             params![h, (5 - i) as u64],
         )
         .unwrap();
@@ -101,7 +101,7 @@ fn host_factor_weights_each_other_paired_test_once_and_accepts_a_zero_numerator(
     let db = memory();
     let insert = |test: &str, host: &str, profile: &str, env: &str, mean: f64, samples: u64| {
         db.execute(
-            "INSERT INTO learning_means VALUES(?,?,?,?,?,?)",
+            "INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples) VALUES(?,?,?,?,?,?)",
             params![test, host, profile, env, mean, samples],
         )
         .unwrap();
@@ -128,8 +128,11 @@ fn host_factor_weights_each_other_paired_test_once_and_accepts_a_zero_numerator(
     insert("wrong-machine", "fast", "old", "env", 2., 1);
     insert("wrong-machine", "slow", "s", "env", 12., 1);
     assert_eq!(factor(), (Some(4.), 3));
-    db.execute("UPDATE learning_means SET mean_ns=0 WHERE host='slow'", [])
-        .unwrap();
+    db.execute(
+        "UPDATE learning_latest SET duration_ns=0 WHERE host='slow'",
+        [],
+    )
+    .unwrap();
     assert_eq!(factor(), (Some(0.), 3));
     assert!(
         Runtime::Estimated {
@@ -169,10 +172,10 @@ fn replay_confirmed_cutoff(factor: Option<u64>) -> (Vec<String>, u128, Vec<Runti
             INSERT INTO results(attempt_id,delivery,binding) VALUES('fast-old','{}','old');
             INSERT INTO winners VALUES('prior','t','fast-old');
             INSERT INTO learning_context VALUES('slow-a','t','slow','cpu1/','env','{\"domain\":\"clock\",\"nanos\":0}',1);")?;
-        db.execute("INSERT INTO learning_means VALUES('t','fast','cpu1/','env',?,1)",[120*MIN])?;
+        db.execute("INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples) VALUES('t','fast','cpu1/','env',?,1)",[120*MIN])?;
         db.execute("UPDATE attempts SET start=? WHERE attempt_id='slow-a'",[saved_start])?;
         if let Some(value) = factor {
-            db.execute("INSERT INTO learning_means VALUES('other','fast','cpu1/','env',10,1),('other','slow','cpu1/','env',?,2)",[value*10])?;
+            db.execute("INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples) VALUES('other','fast','cpu1/','env',10,1),('other','slow','cpu1/','env',?,2)",[value*10])?;
         }
         Ok(())
     }).unwrap();
@@ -434,8 +437,20 @@ fn arithmetic_host_factor_uses_full_observations_and_gives_each_test_one_vote() 
     };
     assert_eq!(read(), (None, 0));
     record("test_a", "ref-a", "ref", 10);
-    record("test_a", "target-a1", "target", 18);
-    record("test_a", "target-a2", "target", 22);
+    for index in 0..9 {
+        record("cold", &format!("old-{index}"), "target", 1_000_000_000);
+    }
+    record("cold", "new", "target", 61_000_000_000);
+    let latest: (u64, u64) = db
+        .query_row(
+            "SELECT duration_ns,samples FROM learning_latest WHERE test='cold'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(latest, (61_000_000_000, 10));
+    record("test_a", "target-a1", "target", 8);
+    record("test_a", "target-a2", "target", 20);
     assert_eq!(read(), (Some(2.), 1));
     record("test_b", "ref-b", "ref", 100);
     record("test_b", "target-b", "target", 100);
@@ -449,7 +464,7 @@ fn arithmetic_host_factor_uses_full_observations_and_gives_each_test_one_vote() 
 fn the_reference_uses_a_performance_class_assigned_to_a_current_worker() {
     let db = memory();
     add_host(&db, "reference");
-    db.execute_batch("INSERT INTO learning_means VALUES('t','reference','cpu1/','env',10,1),('t','reference','cpu1/other','env',20,1);
+    db.execute_batch("INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples) VALUES('t','reference','cpu1/','env',10,1),('t','reference','cpu1/other','env',20,1);
         INSERT INTO learning_classes VALUES('reference','worker-1','other'),('reference','worker-3','retired')").unwrap();
     let reference = || {
         stops::reference(&db, "t", "target", "env")
@@ -519,7 +534,7 @@ fn suspended_series_yields_to_unmeasured_and_known_hosts_without_excluding_regul
         add_host(&db, host);
     }
     db.execute_batch(
-        "INSERT INTO learning_means VALUES('t','fast','cpu1/','env',50,1);
+        "INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples) VALUES('t','fast','cpu1/','env',50,1);
         INSERT INTO learning_marks VALUES('t','slow','cpu1/','env',0)",
     )
     .unwrap();
@@ -540,7 +555,7 @@ fn suspended_series_yields_to_unmeasured_and_known_hosts_without_excluding_regul
     assert_eq!(third.slot.0.as_str(), "third");
     assert!(third.learners.contains(&test));
     db.execute(
-        "INSERT INTO learning_means VALUES('t','third','cpu1/','env',75,1)",
+        "INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples) VALUES('t','third','cpu1/','env',75,1)",
         [],
     )
     .unwrap();
@@ -633,7 +648,7 @@ fn typed_parameter_conflicts_and_contradictory_digest_proofs_fail_closed() {
         assert!(!insert("exact1", "int"));
         let key = runtime_key("repo", "pytest/v1", name).unwrap();
         db.execute(
-            "INSERT INTO learning_means VALUES(?,'host','cpu','env',20,1)",
+            "INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples) VALUES(?,'host','cpu','env',20,1)",
             [&key],
         )
         .unwrap();
@@ -655,7 +670,7 @@ fn typed_parameter_conflicts_and_contradictory_digest_proofs_fail_closed() {
             4
         );
         assert_eq!(
-            db.query_row("SELECT count(*) FROM learning_means", [], |r| r
+            db.query_row("SELECT count(*) FROM learning_latest", [], |r| r
                 .get::<_, usize>(0))
                 .unwrap(),
             0
@@ -672,11 +687,11 @@ fn old_contexts_and_late_results_never_seed_the_new_index() {
         INSERT INTO attempts VALUES('old'),('new');
         INSERT INTO learning_context VALUES('old','t','target','hw','env',NULL);
         INSERT INTO learning_marks VALUES('t','target','hw','env',1);
-        INSERT INTO learning_means VALUES('t','target','hw','env',9000,10),('t','other','hw','env',1000,3);").unwrap();
+        INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples) VALUES('t','target','hw','env',9000,10),('t','other','hw','env',1000,3);").unwrap();
     db.execute_batch(SCHEMA).unwrap();
     identity::upgrade(&db).unwrap();
     let value = || {
-        db.query_row("SELECT sum(mean_ns) FROM learning_means", [], |r| {
+        db.query_row("SELECT sum(duration_ns) FROM learning_latest", [], |r| {
             r.get::<_, Option<f64>>(0)
         })
         .unwrap()
@@ -773,7 +788,7 @@ fn parameter_reordering_reuses_the_proven_series_across_hosts_and_active_claims(
     assert_eq!(b.slot.0.as_str(), "beta");
     db.execute("DELETE FROM learning_claims", []).unwrap();
     db.execute(
-        "INSERT INTO learning_means VALUES(?,'alpha','cpu1/','env',42,1)",
+        "INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples) VALUES(?,'alpha','cpu1/','env',42,1)",
         [runtime_key("repo", "pytest/v1", name).unwrap()],
     )
     .unwrap();

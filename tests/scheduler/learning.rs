@@ -113,20 +113,24 @@ fn recurring_unchanged_tests_fill_three_ssh_runner_series_without_extra_attempts
     assert_eq!(test_ids.len(), 1);
     let stats: (usize, usize) = db
         .query_row(
-            "SELECT count(*),sum(samples) FROM learning_means",
+            "SELECT count(*),sum(samples) FROM learning_latest",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
     assert_eq!(stats, (3, 4));
-    let deviation:f64=db.query_row("WITH raw AS (
-        SELECT c.test,c.host,c.profile,c.environment,avg(json_extract(t.runtime,'$.nanos')) AS mean
-        FROM learning_context c JOIN timings t ON t.attempt_id=c.attempt GROUP BY c.test,c.host,c.profile,c.environment)
-        SELECT max(abs(s.mean_ns-raw.mean)) FROM learning_means s JOIN raw USING(test,host,profile,environment)",[],|r|r.get(0)).unwrap();
-    assert!(
-        deviation <= 1.0,
-        "running means disagree with measured durations by {deviation} ns"
-    );
+    let matched: u64 = db
+        .query_row(
+            "SELECT count(*) FROM learning_latest s JOIN learning_context c ON c.rowid=s.grant_seq
+         JOIN timings t ON t.attempt_id=c.attempt JOIN results r USING(attempt_id)
+         WHERE s.duration_ns=json_extract(t.runtime,'$.nanos') AND s.measured_ns>0
+           AND s.measured_ns=json_extract(r.delivery,'$.adapter_report.measured_end_unix_ns')
+           AND c.rowid=(SELECT max(x.rowid) FROM learning_context x WHERE x.host=c.host)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(matched, 3);
 
     let class = Command::new(binary())
         .arg("--server")
@@ -330,14 +334,14 @@ fn same_node_after_source_change_reuses_a_series_but_executes_again() {
     let db = database(&f);
     let prior:(String,String,i64) = db.query_row(
         "SELECT a.test_id,c.test,m.samples FROM attempts a JOIN learning_context c ON c.attempt=a.attempt_id
-         JOIN learning_means m USING(test,host,profile,environment) WHERE a.batch_id=?", [&first],
+         JOIN learning_latest m USING(test,host,profile,environment) WHERE a.batch_id=?", [&first],
         |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
     assert_eq!(prior.2, 1);
     let second = run(2);
     assert_ne!(first, second);
     let (id,series,count):(String,String,i64) = db.query_row(
         "SELECT a.test_id,c.test,m.samples FROM attempts a JOIN learning_context c ON c.attempt=a.attempt_id
-         JOIN learning_means m USING(test,host,profile,environment) WHERE a.batch_id=?", [&second],
+         JOIN learning_latest m USING(test,host,profile,environment) WHERE a.batch_id=?", [&second],
         |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
     assert_ne!(id, prior.0);
     assert_eq!(series, prior.1);
@@ -382,7 +386,7 @@ fn old_controller_preserves_receipts_but_only_new_measurements_survive_as_predic
         DROP TABLE runtime_keys;
         ALTER TABLE learning_context DROP COLUMN runtime_version;
         UPDATE learning_context SET test=(SELECT test_id FROM attempts WHERE attempt_id=attempt);
-        UPDATE learning_means SET test=(SELECT test FROM learning_context);
+        UPDATE learning_latest SET test=(SELECT test FROM learning_context);
         INSERT INTO learning_marks SELECT test,host,profile,environment,0 FROM learning_context;
         COMMIT;",
     )
@@ -390,7 +394,7 @@ fn old_controller_preserves_receipts_but_only_new_measurements_survive_as_predic
     f.start_controller();
     let samples = || {
         db.query_row(
-            "SELECT coalesce(sum(samples),0) FROM learning_means",
+            "SELECT coalesce(sum(samples),0) FROM learning_latest",
             [],
             |r| r.get::<_, u64>(0),
         )
@@ -418,7 +422,7 @@ fn old_controller_preserves_receipts_but_only_new_measurements_survive_as_predic
     assert_ne!(second, first);
     assert_eq!(samples(), 2);
     assert_eq!(
-        db.query_row("SELECT count(*) FROM learning_means", [], |r| r
+        db.query_row("SELECT count(*) FROM learning_latest", [], |r| r
             .get::<_, u64>(0))
             .unwrap(),
         1

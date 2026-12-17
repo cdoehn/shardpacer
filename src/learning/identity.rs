@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 /// durable cutover marker. Existing attempts (including late deliveries) stay
 /// at generation zero. No old profile, mark or timing is imported.
 pub(crate) fn upgrade(db: &Connection) -> Result<()> {
+    // A previous release stored aggregates only. Never reinterpret one as a sample.
+    db.execute_batch("DROP TABLE IF EXISTS learning_means")?;
     let present: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('learning_context') WHERE name='runtime_version')",
         [], |r|r.get(0),
@@ -17,7 +19,7 @@ pub(crate) fn upgrade(db: &Connection) -> Result<()> {
     if !present {
         db.execute_batch(
             "ALTER TABLE learning_context ADD COLUMN runtime_version INTEGER NOT NULL DEFAULT 0;
-            DELETE FROM learning_means;
+            DELETE FROM learning_latest;
             DELETE FROM learning_marks;",
         )?;
     }
@@ -101,7 +103,7 @@ pub(crate) fn register(
                 "UPDATE learning_context SET runtime_version=0 WHERE test=?",
                 [&key],
             )?;
-            db.execute("DELETE FROM learning_means WHERE test=?", [&key])?;
+            db.execute("DELETE FROM learning_latest WHERE test=?", [&key])?;
             db.execute("DELETE FROM learning_marks WHERE test=?", [&key])?;
         }
         invalidated |= link

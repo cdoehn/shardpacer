@@ -65,8 +65,8 @@ pub(super) fn history(
     env: &str,
 ) -> Result<BTreeMap<String, Measured>> {
     let mut query=db.prepare_cached(learning::identity::inputs!(
-        "SELECT i.id,m.mean_ns,coalesce(k.requested,0),m.samples FROM inputs i
-        JOIN learning_means m ON m.test=i.series AND m.host=?2 AND m.profile=?3 AND m.environment=?4
+        "SELECT i.id,m.duration_ns,coalesce(k.requested,0),m.samples FROM inputs i
+        JOIN learning_latest m ON m.test=i.series AND m.host=?2 AND m.profile=?3 AND m.environment=?4
         LEFT JOIN learning_marks k ON k.test=m.test AND k.host=m.host AND k.profile=m.profile AND k.environment=m.environment"
     ))?;
     let mut result = BTreeMap::new();
@@ -149,9 +149,9 @@ fn topology(hosts: &[HostStatus]) -> Vec<(HostId, u32, bool)> {
 fn fixed(db: &Connection, slot: &Slot, clock: &crate::clock::Stamp) -> Result<u64> {
     let running: Option<(Option<f64>, String)> = db
         .prepare_cached(
-            "SELECT sum(m.mean_ns),a.ready FROM runner_bookings b
+            "SELECT sum(m.duration_ns),a.ready FROM runner_bookings b
         JOIN runner_parts p ON p.leader=b.attempt JOIN attempts a ON a.attempt_id=p.attempt
-        LEFT JOIN learning_context c ON c.attempt=p.attempt LEFT JOIN learning_means m
+        LEFT JOIN learning_context c ON c.attempt=p.attempt LEFT JOIN learning_latest m
         ON c.runtime_version=1 AND m.test=c.test AND m.host=c.host AND m.profile=c.profile AND m.environment=c.environment
         WHERE b.active AND b.host=?1 AND b.slot=?2 GROUP BY b.attempt",
         )?
@@ -698,7 +698,7 @@ mod tests {
                 .unwrap();
             db.execute("INSERT INTO attempts VALUES(?1,'batch',?1,'{}','{}',json_object('domain','boot','nanos',100),NULL)",[key]).unwrap();
             db.execute(
-                "INSERT INTO learning_means VALUES(?,'runner','class','env',?,1)",
+                "INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples) VALUES(?,'runner','class','env',?,1)",
                 params![key, nanos],
             )
             .unwrap();

@@ -158,7 +158,7 @@ impl Forecast {
         let program: Program = serde_json::from_str(&raw)?;
         let env = crate::learning::environment(&program.fingerprint)?;
         if !db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM learning_means WHERE environment=?)",
+            "SELECT EXISTS(SELECT 1 FROM learning_latest WHERE environment=?)",
             [env],
             |r| r.get::<_, bool>(0),
         )? {

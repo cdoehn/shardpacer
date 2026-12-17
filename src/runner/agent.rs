@@ -689,7 +689,19 @@ pub(super) fn save_member(
         if grants.last().is_some_and(|last| last.key == member.key) {
             report.session_exit = session.explicit_exit.clone();
         }
-        adapter_report = Some(serde_json::to_value(report)?);
+        let mut report = serde_json::to_value(report)?;
+        // Project the runner's actual phase end onto its wall clock before
+        // spooling. Delayed uploads and session exit order must not date a sample.
+        if let Some(end) = phases.iter().map(|p| p.end.nanos).max() {
+            let since = crate::clock::monotonic_nanos().saturating_sub(end);
+            if let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+                let stamp = now.as_nanos().saturating_sub(u128::from(since));
+                if let Ok(stamp) = i64::try_from(stamp) {
+                    report["measured_end_unix_ns"] = stamp.into();
+                }
+            }
+        }
+        adapter_report = Some(report);
         (outcome, reason, runtime)
     } else {
         (

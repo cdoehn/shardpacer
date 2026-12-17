@@ -107,7 +107,7 @@ fn two_four_slot_targets_book_one_copy_each_before_ssh_and_keep_the_first_result
         await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
     }
     let db = database(&f);
-    assert_eq!(db.execute("UPDATE learning_means SET mean_ns=CASE host WHEN 'fixture' THEN 120000000000 ELSE 1000000000 END",[]).unwrap(),3);
+    assert_eq!(db.execute("UPDATE learning_latest SET duration_ns=CASE host WHEN 'fixture' THEN 120000000000 ELSE 1000000000 END",[]).unwrap(),3);
     for name in ["second", "third"] {
         cli(&f, &["runner", "remove", name]);
     }
@@ -326,7 +326,7 @@ fn measured_pair(f: &Fixture, peer: &Fixture, repo: &std::path::Path, listener: 
         cli(f, &["batch", "wait", &b]);
         await_value(f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
     }
-    assert_eq!(database(f).execute("UPDATE learning_means SET mean_ns=CASE host WHEN 'fixture' THEN 120000000000 ELSE 1000000000 END",[]).unwrap(),2);
+    assert_eq!(database(f).execute("UPDATE learning_latest SET duration_ns=CASE host WHEN 'fixture' THEN 120000000000 ELSE 1000000000 END",[]).unwrap(),2);
     cli(f, &["runner", "remove", "second"]);
 }
 
@@ -526,14 +526,14 @@ fn the_next_batch_uses_slots_when_estimates_are_missing_or_slower_or_two_origina
         if counterexample == "slower" {
             assert_eq!(
                 db.execute(
-                    "UPDATE learning_means SET mean_ns=180000000000 WHERE host='second'",
+                    "UPDATE learning_latest SET duration_ns=180000000000 WHERE host='second'",
                     []
                 )
                 .unwrap(),
                 1
             );
         } else if counterexample == "missing" {
-            assert_eq!(db.execute("DELETE FROM learning_means WHERE host='second' AND test IN (SELECT test FROM learning_context WHERE host='fixture' AND test IN (SELECT test FROM learning_context WHERE host='second'))",[]).unwrap(),1);
+            assert_eq!(db.execute("DELETE FROM learning_latest WHERE host='second' AND test IN (SELECT test FROM learning_context WHERE host='fixture' AND test IN (SELECT test FROM learning_context WHERE host='second'))",[]).unwrap(),1);
         }
         let high = submit_all(&f, target, "9", &["--allow-copies"]);
         let byte = if two { b'D' } else { b'T' };

@@ -1,5 +1,5 @@
 -- Preserve every individual measurement independently of result cleanup. The
--- learning index contains the mean and sample count for each comparable series.
+-- learning index stores the newest eligible value for each comparable series.
 -- Keep measured integer nanoseconds in native form, with full JSON for estimates,
 -- bounds, noncanonical input and numbers outside SQLite's signed integer range.
 ALTER TABLE timings RENAME TO legacy_timings;

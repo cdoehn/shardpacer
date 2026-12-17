@@ -52,7 +52,7 @@ fn cli_dispatches_reference_assignment_using_comparable_runner_series() {
     let db = database(&f);
     // Seed only predictions from the plan example; all placements, reservations,
     // processes and results below use the ordinary CLI, SSH and Pytest paths.
-    let inserted=db.execute("INSERT OR REPLACE INTO learning_means(test,host,profile,environment,mean_ns,samples)
+    let inserted=db.execute("INSERT OR REPLACE INTO learning_latest(test,host,profile,environment,duration_ns,samples)
         SELECT c.test,h.host,h.hardware||'/',c.environment,60000000000.0 * CASE
         WHEN json_extract(a.start,'$.selector')='test_a.py::test_a' THEN CASE h.host WHEN 'fixture' THEN 8 ELSE 9 END
         ELSE CASE h.host WHEN 'fixture' THEN 7 ELSE 100 END END,1
@@ -554,7 +554,7 @@ fn receive_tag(listener: &TcpListener) -> (u8, TcpStream) {
 }
 
 fn seed_runtimes(db: &rusqlite::Connection, warmup: &str) {
-    let count=db.execute("INSERT OR REPLACE INTO learning_means(test,host,profile,environment,mean_ns,samples)
+    let count=db.execute("INSERT OR REPLACE INTO learning_latest(test,host,profile,environment,duration_ns,samples)
             SELECT c.test,h.host,h.hardware||'/',c.environment,10000000000.0 * CASE
             WHEN json_extract(a.start,'$.selector') LIKE 'test_A.%' THEN CASE h.host WHEN 'fixture' THEN 9 ELSE 90 END
             WHEN json_extract(a.start,'$.selector') LIKE 'test_B.%' THEN CASE h.host WHEN 'fixture' THEN 80 ELSE 8 END

@@ -73,7 +73,7 @@ pub(super) fn page(db: &Connection, q: &PageRequest) -> Result<DetailPage> {
         SELECT h.host,h.hardware||'/'||o.class AS profile FROM classes h JOIN overrides o USING(host)
         UNION SELECT h.host,h.hardware||'/'||h.base FROM classes h
             WHERE h.slots>(SELECT count(*) FROM overrides o WHERE o.host=h.host)
-    ) SELECT DISTINCT m.host FROM learning_context c JOIN learning_means m ON m.test=c.test AND m.environment=c.environment
+    ) SELECT DISTINCT m.host FROM learning_context c JOIN learning_latest m ON m.test=c.test AND m.environment=c.environment
       JOIN usable u ON u.host=m.host AND u.profile=m.profile WHERE c.attempt=? AND c.runtime_version=1 AND m.samples>0 ORDER BY m.host")?;
     let mut tests = Vec::with_capacity(selectors.len());
     for selector in selectors {

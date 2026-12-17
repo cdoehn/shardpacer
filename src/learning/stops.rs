@@ -22,7 +22,7 @@ pub(crate) fn reference(
     target: &str,
     env: &str,
 ) -> Result<Option<Reference>> {
-    let candidate=db.prepare_cached("SELECT s.host,s.profile,s.mean_ns FROM learning_means s
+    let candidate=db.prepare_cached("SELECT s.host,s.profile,s.duration_ns FROM learning_latest s
         JOIN learning_hosts h USING(host) JOIN runner_hosts r USING(host)
         WHERE s.test=?1 AND s.environment=?2 AND s.host<>?3 AND r.mode IN ('ready','disk_reserve')
           AND ((s.profile=h.hardware||'/'||coalesce((SELECT class FROM learning_classes WHERE host=s.host AND worker=''),'')
@@ -30,7 +30,7 @@ pub(crate) fn reference(
                      AND CAST(substr(c.worker,8) AS INTEGER)<=json_extract(r.registration,'$.slots'))<json_extract(r.registration,'$.slots'))
              OR EXISTS(SELECT 1 FROM learning_classes c WHERE c.host=s.host AND c.worker<>'' AND s.profile=h.hardware||'/'||c.class
                  AND CAST(substr(c.worker,8) AS INTEGER)<=json_extract(r.registration,'$.slots')))
-        ORDER BY s.mean_ns,s.host,s.profile LIMIT 1")?.query_row(params![test,env,target],
+        ORDER BY s.duration_ns,s.host,s.profile LIMIT 1")?.query_row(params![test,env,target],
         |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,f64>(2)?))).optional()?;
     candidate
         .map(|(host, performance, n)| {
@@ -50,9 +50,9 @@ pub(super) fn factor(
     env: &str,
     reference: &Reference,
 ) -> Result<(Option<f64>, u64)> {
-    Ok(db.prepare_cached("SELECT avg(dst.mean_ns / src.mean_ns),count(*) FROM learning_means dst JOIN learning_means src
+    Ok(db.prepare_cached("SELECT avg(1.0 * dst.duration_ns / src.duration_ns),count(*) FROM learning_latest dst JOIN learning_latest src
         ON src.test=dst.test AND src.environment=dst.environment WHERE dst.host=? AND dst.profile=? AND dst.environment=?
-        AND src.host=? AND src.profile=? AND dst.test<>? AND src.mean_ns>0")?.query_row(
+        AND src.host=? AND src.profile=? AND dst.test<>? AND src.duration_ns>0")?.query_row(
             params![target.0,target.1,env,reference.runner.as_str(),reference.performance,test],|r|Ok((r.get(0)?,r.get(1)?)))?)
 }
 

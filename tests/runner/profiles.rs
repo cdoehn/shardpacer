@@ -1035,7 +1035,7 @@ fn relocated_venvs_ignore_launcher_and_install_receipts_but_detect_code_and_plug
     assert_eq!(first.1, moved.1);
     assert_eq!(
         database(&f)
-            .query_row("SELECT samples FROM learning_means", [], |r| r
+            .query_row("SELECT samples FROM learning_latest", [], |r| r
                 .get::<_, usize>(0))
             .unwrap(),
         2

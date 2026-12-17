@@ -76,7 +76,7 @@ fn measured_reference(
     await_value(f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
     let (test, nanos): (String, f64) = database(f)
         .query_row(
-            "SELECT a.test_id,m.mean_ns FROM learning_means m JOIN runtime_aliases a ON a.runtime_key=m.test WHERE m.host='fixture'",
+            "SELECT a.test_id,m.duration_ns FROM learning_latest m JOIN runtime_aliases a ON a.runtime_key=m.test WHERE m.host='fixture'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )

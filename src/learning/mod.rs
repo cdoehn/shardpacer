@@ -94,14 +94,14 @@ pub(crate) fn choose(
 ) -> Result<Choice> {
     let ids = json(&ids)?;
     let mut gaps = db.prepare_cached(identity::inputs!(
-        "SELECT x.id, m.requested, s.mean_ns,
+        "SELECT x.id, m.requested, s.duration_ns,
            x.series IS NULL
            OR EXISTS(SELECT 1 FROM learning_claims c WHERE c.test=x.id AND c.host=?2 AND c.profile=?3 AND c.environment=?4)
            OR EXISTS(SELECT 1 FROM runtime_aliases a JOIN learning_claims c ON c.test=a.test_id
                      WHERE a.runtime_key=x.series AND c.host=?2 AND c.profile=?3 AND c.environment=?4)
         FROM inputs x
         LEFT JOIN learning_marks m ON m.test=x.series AND m.host=?2 AND m.profile=?3 AND m.environment=?4
-        LEFT JOIN learning_means s ON s.test=x.series AND s.host=?2 AND s.profile=?3 AND s.environment=?4"
+        LEFT JOIN learning_latest s ON s.test=x.series AND s.host=?2 AND s.profile=?3 AND s.environment=?4"
     ))?;
     let multiple: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM learning_hosts l JOIN runner_hosts r USING(host)
@@ -206,7 +206,7 @@ pub(crate) fn block_means(
         .map(|g| g.key.test_id.as_str())
         .collect::<Vec<_>>();
     let mut query = db.prepare_cached(identity::inputs!(
-        "SELECT i.id,s.mean_ns FROM inputs i JOIN learning_means s ON s.test=i.series
+        "SELECT i.id,s.duration_ns FROM inputs i JOIN learning_latest s ON s.test=i.series
          WHERE s.host=?2 AND s.profile=?3 AND s.environment=?4"
     ))?;
     let rows = query.query_map(
@@ -309,20 +309,33 @@ pub(crate) fn finished(
         }
     }
     let changed = if let Some(nanos) = finish.runtime.measured_sample(finish.outcome) {
+        let measured = finish
+            .adapter_report
+            .as_ref()
+            .and_then(|report| report.get("measured_end_unix_ns"))
+            .and_then(serde_json::Value::as_u64)
+            .or_else(|| finish.phases.iter().map(|p| p.end.nanos).max())
+            .unwrap_or_default()
+            .min(i64::MAX as u64);
         db.prepare_cached(
-            "INSERT INTO learning_means(test,host,profile,environment,mean_ns,samples)
-            SELECT test,host,profile,environment,?2,1 FROM learning_context WHERE attempt=?1 AND runtime_version=1
+            "INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples,measured_ns,grant_seq)
+            SELECT test,host,profile,environment,?2,1,?3,rowid FROM learning_context WHERE attempt=?1 AND runtime_version=1
             ON CONFLICT(test,host,profile,environment) DO UPDATE SET
-                mean_ns=mean_ns+(excluded.mean_ns-mean_ns)/(samples+1),samples=samples+1
-                RETURNING profile,environment,mean_ns,samples",
+                samples=samples+1,
+                duration_ns=CASE WHEN (excluded.measured_ns,excluded.grant_seq)>(measured_ns,grant_seq)
+                                 THEN excluded.duration_ns ELSE duration_ns END,
+                grant_seq=CASE WHEN (excluded.measured_ns,excluded.grant_seq)>(measured_ns,grant_seq)
+                               THEN excluded.grant_seq ELSE grant_seq END,
+                measured_ns=max(measured_ns,excluded.measured_ns)
+                RETURNING profile,environment,duration_ns,samples",
         )?
-        .query_row(params![attempt, nanos as f64], |r| {
+        .query_row(params![attempt, nanos.min(i64::MAX as u64), measured], |r| {
             Ok(UpdatedMean {
                 test: start.key.test_id.clone(),
                 host: start.host_id.clone(),
                 profile: r.get(0)?,
                 environment: r.get(1)?,
-                nanos: r.get::<_, f64>(2)?.round() as u64,
+                nanos: r.get(2)?,
                 samples: r.get(3)?,
             })
         })

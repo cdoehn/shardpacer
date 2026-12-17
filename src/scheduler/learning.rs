@@ -288,7 +288,7 @@ impl Engine {
                 let Some(series) = profile(db, &worker.slot)? else {
                     continue;
                 };
-                let measured:Option<f64>=db.prepare_cached("SELECT mean_ns FROM learning_means WHERE test=? AND host=? AND profile=? AND environment=?")?
+                let measured:Option<f64>=db.prepare_cached("SELECT duration_ns FROM learning_latest WHERE test=? AND host=? AND profile=? AND environment=?")?
                     .query_row(params![test,worker.slot.0.as_str(),series,env],|r|r.get(0)).optional()?;
                 if let Some(mean) = measured {
                     let ns = mean.ceil() as u64;
