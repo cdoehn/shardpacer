@@ -29,7 +29,10 @@ def native_build(src):
             .optional()?'''
     require(original.count(binding) == 1, "binding changed")
     native = original.replace(binding, f'native::binding(tx, "{query}", a)')
-    native = native.replace("Connection, OptionalExtension, params", "Connection, params")
+    native = native.replace(
+        "use rusqlite::{Connection, OptionalExtension, params};",
+        "use rusqlite::Connection;\nuse super::native::params;",
+    )
 
     def replace(match):
         sql, args = match.groups()

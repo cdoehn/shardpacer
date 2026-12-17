@@ -211,3 +211,63 @@ fn group_send_is_atomic_and_preserves_a_known_send_instant() {
         );
     }
 }
+
+#[test]
+fn one_and_thirty_two_ready_results_survive_restart_with_the_same_receipts() {
+    for size in [1, 32] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let batch: Vec<_> = (0..size)
+            .map(|i| member(&store, &format!("test{i}")))
+            .collect();
+        let release = hold(&store);
+        let waiting: Vec<_> = batch
+            .iter()
+            .map(|m| store.announce_member(m.clone()).unwrap().unwrap())
+            .collect();
+        assert!(
+            waiting
+                .iter()
+                .all(|w| matches!(w.0.try_recv(), Err(mpsc::TryRecvError::Empty)))
+        );
+        let now = Instant::now();
+        release.send(()).unwrap();
+        let receipts: Vec<_> = waiting
+            .into_iter()
+            .map(|w| w.wait(&store).unwrap().ack)
+            .collect();
+        println!("FULL {size} ready receipts {:?}", now.elapsed());
+        let observed = store
+            .attempt(&batch[0].key.attempt_id)
+            .unwrap()
+            .result_durable;
+        assert!(observed.is_some());
+        drop(store);
+        let reopened = Store::open(dir.path()).unwrap();
+        for (m, receipt) in batch.into_iter().zip(receipts) {
+            assert_eq!(
+                reopened.attempt(&m.key.attempt_id).unwrap().result_durable,
+                observed
+            );
+            assert_eq!(
+                reopened
+                    .announce_member(m)
+                    .unwrap()
+                    .unwrap()
+                    .wait(&reopened)
+                    .unwrap()
+                    .ack,
+                receipt
+            );
+        }
+        assert_eq!(
+            reopened
+                .read()
+                .unwrap()
+                .query_row("SELECT count(*) FROM results", [], |row| row
+                    .get::<_, usize>(0))
+                .unwrap(),
+            size
+        );
+    }
+}

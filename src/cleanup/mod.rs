@@ -149,11 +149,11 @@ fn active_reset(db: &Connection) -> Result<bool> {
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM clean_jobs WHERE NOT done AND json_extract(scope,'$.kind')='reset')",[],|r|r.get(0))?)
 }
 pub(crate) fn idle(db: &Connection) -> Result<bool> {
-    Ok(db.query_row("SELECT NOT (EXISTS(SELECT 1 FROM batches WHERE open) OR EXISTS(SELECT 1 FROM runner_bookings WHERE active)
+    Ok(db.prepare_cached("SELECT NOT (EXISTS(SELECT 1 FROM batches WHERE open) OR EXISTS(SELECT 1 FROM runner_bookings WHERE active)
         OR EXISTS(SELECT 1 FROM pending_deliveries) OR EXISTS(SELECT 1 FROM collection_queue) OR EXISTS(SELECT 1 FROM collection_slots)
         OR EXISTS(SELECT 1 FROM calibrations WHERE active) OR EXISTS(SELECT 1 FROM clean_jobs WHERE NOT done)
         OR EXISTS(SELECT 1 FROM optional_deliveries d LEFT JOIN artifact_refs a USING(attempt_id,name) WHERE a.name IS NULL OR NOT d.remote_done)
-        OR EXISTS(SELECT 1 FROM runner_source_offers))",[],|r|r.get(0))?)
+        OR EXISTS(SELECT 1 FROM runner_source_offers))")?.query_row([], |r| r.get(0))?)
 }
 
 impl Store {

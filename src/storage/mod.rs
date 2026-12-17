@@ -103,6 +103,9 @@ impl Store {
         let db = root.join("shardpacer.sqlite3");
         let mut conn = Connection::open(&db)?;
         health::configure(&mut conn)?;
+        // The three-slot delivery workload uses about 60 different statements.
+        // Keep the hot statements resident on the single controller writer.
+        conn.set_prepared_statement_cache_capacity(64);
         conn.execute_batch("PRAGMA foreign_keys=ON;")?;
         // The previous controller can still be finishing a SQLite commit when the
         // new process takes the service lock. Acquire the writer before reading schema.

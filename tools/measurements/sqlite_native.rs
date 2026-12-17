@@ -1,9 +1,44 @@
 //! Comparison only. This module is copied into a disposable workspace, never into the release.
 use rusqlite::{
-    Connection, ToSql, ffi,
-    types::{ToSqlOutput, ValueRef},
+    Connection, ffi,
+    types::{Value, ValueRef},
 };
 use std::{cell::RefCell, collections::HashMap, ptr};
+
+// rusqlite 0.44 binds ToSql inputs straight into a private Assign.
+// Borrow only the text and integer types used by the measured statements.
+pub(super) trait Argument {
+    fn value(&self) -> ValueRef<'_>;
+}
+impl Argument for str {
+    fn value(&self) -> ValueRef<'_> {
+        ValueRef::Text(self.as_bytes())
+    }
+}
+impl Argument for String {
+    fn value(&self) -> ValueRef<'_> {
+        self.as_str().value()
+    }
+}
+impl Argument for Value {
+    fn value(&self) -> ValueRef<'_> {
+        ValueRef::from(self)
+    }
+}
+impl Argument for u64 {
+    fn value(&self) -> ValueRef<'_> {
+        ValueRef::Integer((*self).try_into().unwrap())
+    }
+}
+impl<T: Argument + ?Sized> Argument for &T {
+    fn value(&self) -> ValueRef<'_> {
+        T::value(*self)
+    }
+}
+macro_rules! params {
+    ($($arg:expr),+ $(,)?) => { &[$(crate::storage::native::Argument::value(&$arg)),+] };
+}
+pub(super) use params;
 
 struct Statement(*mut ffi::sqlite3_stmt);
 
@@ -31,7 +66,7 @@ impl Drop for Scope {
 fn run(
     db: &Connection,
     sql: &'static str,
-    args: &[&dyn ToSql],
+    args: &[ValueRef<'_>],
     select: bool,
 ) -> (usize, Option<String>) {
     CACHE.with(|cache| {
@@ -60,13 +95,7 @@ fn run(
             assert_eq!(ffi::sqlite3_bind_parameter_count(st) as usize, args.len());
             for (index, arg) in args.iter().enumerate() {
                 let param = (index + 1) as i32;
-                let value = arg.to_sql().unwrap();
-                let bound = match &value {
-                    ToSqlOutput::Borrowed(v) => *v,
-                    ToSqlOutput::Owned(v) => ValueRef::from(v),
-                    _ => panic!("unexpected SQLite input"),
-                };
-                let rc = match bound {
+                let rc = match *arg {
                     ValueRef::Integer(n) => ffi::sqlite3_bind_int64(st, param, n),
                     ValueRef::Text(s) => ffi::sqlite3_bind_text(
                         st,
@@ -98,9 +127,9 @@ fn run(
     })
 }
 
-pub(super) fn execute(db: &Connection, sql: &'static str, args: &[&dyn ToSql]) -> usize {
+pub(super) fn execute(db: &Connection, sql: &'static str, args: &[ValueRef<'_>]) -> usize {
     run(db, sql, args, false).0
 }
 pub(super) fn binding(db: &Connection, sql: &'static str, id: &str) -> Option<String> {
-    run(db, sql, rusqlite::params![id], true).1
+    run(db, sql, params![id], true).1
 }
