@@ -349,3 +349,86 @@ fn same_node_after_source_change_reuses_a_series_but_executes_again() {
         .unwrap();
     assert_eq!(results, 2);
 }
+
+#[test]
+fn old_controller_preserves_receipts_but_only_new_measurements_survive_as_predictions() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("upgrade");
+    std::fs::create_dir(&repo).unwrap();
+    let case = repo.join("test_version.py");
+    let run = |n| {
+        std::fs::write(&case, format!("def test_version(): print({n})\n")).unwrap();
+        let id = run_batch(&f, &repo, "/usr/bin/python3");
+        await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+        id
+    };
+    let old = run(0);
+    f.stop_controller();
+    // Reconstruct the on-disk v1.0.6 learning schema around a real receipt.
+    let db = database(&f);
+    let receipt = || {
+        db.query_row(
+            "SELECT delivery FROM results JOIN attempts USING(attempt_id) WHERE batch_id=?",
+            [&old],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    let previous = receipt();
+    db.execute_batch(
+        "BEGIN IMMEDIATE;
+        DROP TABLE runtime_aliases;
+        DROP TABLE runtime_keys;
+        ALTER TABLE learning_context DROP COLUMN runtime_version;
+        UPDATE learning_context SET test=(SELECT test_id FROM attempts WHERE attempt_id=attempt);
+        UPDATE learning_means SET test=(SELECT test FROM learning_context);
+        INSERT INTO learning_marks SELECT test,host,profile,environment,0 FROM learning_context;
+        COMMIT;",
+    )
+    .unwrap();
+    f.start_controller();
+    let samples = || {
+        db.query_row(
+            "SELECT coalesce(sum(samples),0) FROM learning_means",
+            [],
+            |r| r.get::<_, u64>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(samples(), 0);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM learning_marks", [], |r| r
+            .get::<_, u64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(receipt(), previous);
+    // The first new execution even uses the identical exact ID.
+    let first = run(0);
+    assert_ne!(old, first);
+    assert_eq!(samples(), 1);
+    for _ in 0..2 {
+        f.stop_controller();
+        f.start_controller();
+        assert_eq!(samples(), 1);
+        assert_eq!(receipt(), previous);
+    }
+    let second = run(1);
+    assert_ne!(second, first);
+    assert_eq!(samples(), 2);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM learning_means", [], |r| r
+            .get::<_, u64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.query_row("SELECT count(DISTINCT attempt_id) FROM winners", [], |r| {
+            r.get::<_, u64>(0)
+        })
+        .unwrap(),
+        3
+    );
+    assert_eq!(receipt(), previous);
+}

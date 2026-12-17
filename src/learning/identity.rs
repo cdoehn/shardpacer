@@ -53,7 +53,14 @@ pub(crate) fn register(
             continue;
         }
         let key = crate::domain::runtime_key(source, adapter.id(), &item.nodeid)?;
-        let parameters = digest(&serde_json::to_vec(&item.parameters)?);
+        // Pytest's collection order is part of the execution proof only.
+        // Moving an explicitly named parameter must not invalidate its time.
+        let typed: BTreeMap<_, _> = item
+            .parameters
+            .iter()
+            .filter(|(_, param)| param.kind != "pytest_indices")
+            .collect();
+        let parameters = digest(&serde_json::to_vec(&typed)?);
         let blocked = series
             .query(params![key, source, adapter.id(), item.nodeid, parameters])?
             .next()?

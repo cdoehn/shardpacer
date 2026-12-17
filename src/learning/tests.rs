@@ -559,3 +559,241 @@ fn suspended_series_yields_to_unmeasured_and_known_hosts_without_excluding_regul
     assert_eq!(changed.slot.0.as_str(), "slow");
     assert!(changed.learners.contains(&test));
 }
+
+#[test]
+fn runtime_key_frames_each_field_including_selector_and_adapter() {
+    let name = "tests/test_parser.py::Parser::test_read[json]";
+    let key = runtime_key("repo", "pytest/v1", name).unwrap();
+    assert!(is_digest(key.strip_prefix("v1:").unwrap()));
+    let mut keys = BTreeSet::from([key]);
+    for (source, adapter, node) in [
+        ("other", "pytest/v1", name),
+        ("repo", "cargo/v1", name),
+        (
+            "repo",
+            "pytest/v1",
+            "test_parser.py::Parser::test_read[json]",
+        ),
+        (
+            "repo",
+            "pytest/v1",
+            "tests/test_parser.py::Other::test_read[json]",
+        ),
+        (
+            "repo",
+            "pytest/v1",
+            "tests/test_parser.py::Parser::test_write[json]",
+        ),
+        (
+            "repo",
+            "pytest/v1",
+            "tests/test_parser.py::Parser::test_read[csv]",
+        ),
+        ("repop", "ytest/v1", name),
+        ("repo", "pytest/v1t", &name[1..]),
+    ] {
+        assert!(keys.insert(runtime_key(source, adapter, node).unwrap()));
+    }
+    assert!(runtime_key("", "pytest/v1", name).is_err());
+    assert!(runtime_key("repo", "pytest/v1", "").is_err());
+}
+
+#[test]
+fn typed_parameter_conflicts_and_contradictory_digest_proofs_fail_closed() {
+    use crate::adapter::{Item, Kind};
+    for wrong_source in [false, true] {
+        let db = memory();
+        let name = "test_x.py::test_values[same]";
+        let insert = |id: &str, parameter: &str| {
+            let item = Item {
+                nodeid: name.into(),
+                logical_path: "test_x.py::test_values".into(),
+                compatible_module: None,
+                parameters: std::collections::BTreeMap::from([(
+                    "p".into(),
+                    Parameter {
+                        kind: parameter.into(),
+                        value: if parameter == "int" {
+                            json!(1)
+                        } else {
+                            json!("1")
+                        },
+                    },
+                )]),
+            };
+            identity::register(
+                &db,
+                "repo",
+                Kind::Pytest,
+                &[(name.into(), id.to_owned().try_into().unwrap())],
+                &[vec![item]],
+            )
+            .unwrap();
+        };
+        insert("exact1", "int");
+        let key = runtime_key("repo", "pytest/v1", name).unwrap();
+        db.execute(
+            "INSERT INTO learning_means VALUES(?,'host','cpu','env',20,1)",
+            [&key],
+        )
+        .unwrap();
+        if wrong_source {
+            // A conflicting preimage with the same digest, without requiring a hash collision.
+            db.execute("UPDATE runtime_keys SET source='foreign'", [])
+                .unwrap();
+        }
+        insert("exact2", if wrong_source { "int" } else { "str" });
+        insert("exact3", "int");
+        insert("exact4", "opaque");
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM runtime_aliases WHERE runtime_key IS NULL",
+                [],
+                |r| r.get::<_, usize>(0)
+            )
+            .unwrap(),
+            4
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM learning_means", [], |r| r
+                .get::<_, usize>(0))
+                .unwrap(),
+            0
+        );
+    }
+}
+
+#[test]
+fn old_contexts_and_late_results_never_seed_the_new_index() {
+    let db = memory();
+    db.execute_batch("CREATE TABLE runner_parts(attempt TEXT PRIMARY KEY, unit_no INTEGER);
+        DROP TABLE runtime_aliases; DROP TABLE runtime_keys;
+        ALTER TABLE learning_context DROP COLUMN runtime_version;
+        INSERT INTO attempts VALUES('old'),('new');
+        INSERT INTO learning_context VALUES('old','t','target','hw','env',NULL);
+        INSERT INTO learning_marks VALUES('t','target','hw','env',1);
+        INSERT INTO learning_means VALUES('t','target','hw','env',9000,10),('t','other','hw','env',1000,3);").unwrap();
+    db.execute_batch(SCHEMA).unwrap();
+    identity::upgrade(&db).unwrap();
+    let value = || {
+        db.query_row("SELECT sum(mean_ns) FROM learning_means", [], |r| {
+            r.get::<_, Option<f64>>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(value(), None);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM learning_marks", [], |r| r
+            .get::<_, u64>(0))
+            .unwrap(),
+        0
+    );
+    let deliver = |attempt: &str, nanos: u64| {
+        let start:Start=serde_json::from_value(json!({"batch_id":attempt,"attempt_id":attempt,"test_id":"t","snapshot_id":"s",
+            "identity":{"source":"repo","manifest":{"tests.py":digest(b"test")},"adapter":"pytest/v1","logical_path":"test","parameters":{}},
+            "environment":"env","host_id":"target","worker_id":"worker-1","block_id":"b","occupancy_id":"o","purpose":"regular","required":[]})).unwrap();
+        let finish = Finish {
+            key: start.key.clone(),
+            outcome: Outcome::Passed,
+            reason: None,
+            runtime: Runtime::Measured { nanos },
+            artifacts: Default::default(),
+            optional_artifacts: Default::default(),
+            phases: vec![],
+            phase: None,
+            adapter_report: None,
+        };
+        finished(&db, &start, &finish).unwrap().is_some()
+    };
+    assert!(!deliver("old", 2345));
+    assert_eq!(value(), None);
+    db.execute(
+        "INSERT INTO learning_context VALUES('new','t','target','hw','env',NULL,1)",
+        [],
+    )
+    .unwrap();
+    assert!(deliver("new", 77));
+    db.execute_batch(SCHEMA).unwrap();
+    identity::upgrade(&db).unwrap();
+    assert!(!deliver("old", 2345));
+    assert_eq!(value(), Some(77.0));
+}
+
+#[test]
+fn parameter_reordering_reuses_the_proven_series_across_hosts_and_active_claims() {
+    use crate::adapter::{Item, Kind};
+    let db = memory();
+    for host in ["alpha", "beta"] {
+        add_host(&db, host);
+    }
+    let name = "test_x.py::test_pair[explicit]";
+    for (index, id) in ["before", "after"].into_iter().enumerate() {
+        let item = Item {
+            compatible_module: None,
+            nodeid: name.into(),
+            logical_path: "test_x.py::test_pair".into(),
+            parameters: std::collections::BTreeMap::from([
+                (
+                    "@pytest:indices".into(),
+                    Parameter {
+                        kind: "pytest_indices".into(),
+                        value: json!({"n":index}),
+                    },
+                ),
+                (
+                    "n".into(),
+                    Parameter {
+                        kind: "int".into(),
+                        value: json!(9),
+                    },
+                ),
+            ]),
+        };
+        identity::register(
+            &db,
+            "repo",
+            Kind::Pytest,
+            &[(name.into(), id.to_owned().try_into().unwrap())],
+            &[vec![item]],
+        )
+        .unwrap();
+    }
+    let slots = || {
+        vec![
+            candidate("alpha", "worker-1"),
+            candidate("beta", "worker-1"),
+        ]
+    };
+    let before = vec![TestId::try_from("before".to_owned()).unwrap()];
+    let after = vec![TestId::try_from("after".to_owned()).unwrap()];
+    let a = choose(&db, slots(), &before, "env").unwrap();
+    assert_eq!(a.slot.0.as_str(), "alpha");
+    a.claim(&db, "first", 1, &before, "env").unwrap();
+    let b = choose(&db, slots(), &after, "env").unwrap();
+    assert_eq!(b.slot.0.as_str(), "beta");
+    db.execute("DELETE FROM learning_claims", []).unwrap();
+    db.execute(
+        "INSERT INTO learning_means VALUES(?,'alpha','cpu1/','env',42,1)",
+        [runtime_key("repo", "pytest/v1", name).unwrap()],
+    )
+    .unwrap();
+    let next = choose(&db, slots(), &after, "env").unwrap();
+    assert_eq!(next.slot.0.as_str(), "beta");
+    assert_eq!(
+        choose(&db, slots(), &after, "other")
+            .unwrap()
+            .slot
+            .0
+            .as_str(),
+        "alpha"
+    );
+    db.execute(
+        "UPDATE learning_hosts SET hardware='cpu2' WHERE host='alpha'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        choose(&db, slots(), &after, "env").unwrap().slot.0.as_str(),
+        "alpha"
+    );
+}

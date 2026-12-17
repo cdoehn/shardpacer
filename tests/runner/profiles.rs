@@ -972,3 +972,80 @@ def test_values(v):
         assert_eq!(a.2, b.2);
     }
 }
+
+#[test]
+fn relocated_venvs_ignore_launcher_and_install_receipts_but_detect_code_and_plugins() {
+    let f = Fixture::new(1);
+    f.add();
+    let base = registered_python(&f, "ref", "9.2.0");
+    let repo = f.root.join("sample");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("test_ok.py"), "def test_ok(): pass\n").unwrap();
+    let run = |env: &Path| {
+        let batch = complete(&f, &repo, env.to_str().unwrap(), &[]);
+        database(&f).query_row(
+           "SELECT json_extract(p.program,'$.fingerprint.profile_sha256'),c.environment FROM prepared_batches p JOIN attempts a USING(batch_id)
+            JOIN learning_context c ON c.attempt=a.attempt_id WHERE p.batch_id=?",[batch],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).unwrap()
+    };
+    let setup = |name: &str| {
+        let venv = f.root.join(name);
+        checked(
+            Command::new("cp")
+                .arg("-a")
+                .arg(base.parent().unwrap().parent().unwrap())
+                .arg(&venv)
+                .output()
+                .unwrap(),
+        );
+        let python = venv.join("bin/python");
+        let site = PathBuf::from(
+            checked(
+                Command::new(&python)
+                    .args([
+                        "-c",
+                        "import sysconfig;print(sysconfig.get_path('purelib'))",
+                    ])
+                    .output()
+                    .unwrap(),
+            )
+            .trim(),
+        );
+        assert!(site.starts_with(&venv));
+        let meta = site.join("probe-1.0.dist-info");
+        fs::create_dir(&meta).unwrap();
+        fs::write(
+            meta.join("METADATA"),
+            "Metadata-Version: 2.1\nName: probe\nVersion: 1.0\n",
+        )
+        .unwrap();
+        fs::write(meta.join("INSTALLER"), name).unwrap();
+        fs::write(venv.join("bin/probe"), format!("#!{}\n", python.display())).unwrap();
+        fs::write(meta.join("RECORD"),format!("../../../bin/probe,sha256={name},42\nprobe-1.0.dist-info/INSTALLER,sha256={name},10\nprobe.py,sha256=same,10\n")).unwrap();
+        fs::write(site.join("probe.py"), "VERSION=1\n").unwrap();
+        (python, meta)
+    };
+    let (a, _) = setup("first");
+    let (b, meta) = setup("second");
+    let first = run(&a);
+    let moved = run(&b);
+    assert_ne!(
+        first.0, moved.0,
+        "full execution fingerprints must retain installation evidence"
+    );
+    assert_eq!(first.1, moved.1);
+    assert_eq!(
+        database(&f)
+            .query_row("SELECT samples FROM learning_means", [], |r| r
+                .get::<_, usize>(0))
+            .unwrap(),
+        2
+    );
+    fs::write(meta.parent().unwrap().join("probe.py"), "VERSION=2\n").unwrap();
+    fs::write(meta.join("RECORD"), "probe.py,sha256=changed,10\n").unwrap();
+    let changed = run(&b);
+    assert_ne!(moved.1, changed.1);
+    fs::write(meta.join("entry_points.txt"), "[pytest11]\nprobe = probe\n").unwrap();
+    let plugin = run(&b);
+    assert_ne!(changed.1, plugin.1);
+    assert_eq!(first, run(&a));
+}
