@@ -25,12 +25,19 @@ pub fn free_bytes(path: &Path) -> Result<u64> {
     Ok(space.f_bavail.saturating_mul(space.f_frsize))
 }
 
-fn check_private(path: &Path) -> Result<()> {
+fn private_metadata(path: &Path) -> Result<fs::Metadata> {
     let meta = fs::symlink_metadata(path)?;
-    if !meta.is_dir()
-        || meta.uid() != rustix::process::geteuid().as_raw()
-        || meta.mode() & 0o7777 != 0o700
-    {
+    if !meta.is_dir() || meta.uid() != rustix::process::geteuid().as_raw() {
+        return Err(Error::Conflict(format!(
+            "invalid private runner directory: {}",
+            path.display()
+        )));
+    }
+    Ok(meta)
+}
+
+fn check_private(path: &Path) -> Result<()> {
+    if private_metadata(path)?.mode() & 0o7777 != 0o700 {
         return Err(Error::Conflict(format!(
             "unsafe private runner directory: {}",
             path.display()
@@ -44,12 +51,7 @@ pub(super) fn create_private(path: &Path) -> Result<()> {
     // A restrictive umask can only remove permissions. Restore owner access
     // locally instead of changing the process-wide umask.
     fs::DirBuilder::new().mode(0o700).create(path)?;
-    let meta = fs::symlink_metadata(path)?;
-    if !meta.is_dir() || meta.uid() != rustix::process::geteuid().as_raw() {
-        return Err(Error::Conflict(
-            "private runner directory was replaced".into(),
-        ));
-    }
+    let meta = private_metadata(path)?;
     if meta.mode() & 0o7777 != 0o700 {
         // Only adjust the inode we created. Never follow a replacement link.
         use rustix::fs::{Mode, OFlags, open};
@@ -75,17 +77,10 @@ pub(super) fn create_private(path: &Path) -> Result<()> {
 
 pub fn create(area: &Path) -> Result<()> {
     create_private(area)?;
-    for directory in [
-        "upper",
-        "overlay-work",
-        "home",
-        "tmp",
-        "var-tmp",
-        "cache",
-        "artifacts",
-        "config",
-        "systemd",
-    ] {
+    for directory in ["upper", "overlay-work"]
+        .into_iter()
+        .chain(WRITABLE.iter().map(|&(name, _)| name))
+    {
         create_private(&area.join(directory))?;
     }
     Ok(())
@@ -252,7 +247,7 @@ pub fn probe(root: &Path) -> Result<()> {
 fn probe_paths(path: &Path) -> Result<()> {
     let area = path.join("attempt");
     let base = path.join("source");
-    fs::create_dir(&base)?;
+    create_private(&base)?;
     create(&area)?;
     let canary = path.join("outside");
     fs::write(&canary, b"untouched")?;
@@ -274,16 +269,7 @@ fn probe_paths(path: &Path) -> Result<()> {
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
-    for dir in [
-        "upper",
-        "home",
-        "tmp",
-        "var-tmp",
-        "cache",
-        "artifacts",
-        "config",
-        "systemd",
-    ] {
+    for dir in std::iter::once("upper").chain(WRITABLE.iter().map(|&(name, _)| name)) {
         if fs::read(area.join(dir).join("probe"))? != b"private" {
             return Err(Error::Conflict(
                 "isolation probe did not observe private disk data".into(),
@@ -317,17 +303,10 @@ pub fn inside_probe() -> Result<()> {
             "private POSIX shared memory unavailable".into(),
         ));
     }
-    for path in [
-        "/work",
-        "/home/test",
-        "/tmp",
-        "/var/tmp",
-        "/cache",
-        "/artifacts",
-        "/config",
-        "/dev/shm",
-        "/run/systemd",
-    ] {
+    for path in ["/work", "/dev/shm"]
+        .into_iter()
+        .chain(WRITABLE.iter().map(|&(_, mount)| mount))
+    {
         fs::write(PathBuf::from(path).join("probe"), b"private")?;
     }
     Ok(())
