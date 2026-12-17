@@ -79,14 +79,19 @@ fn thirty_thousand_members_need_no_full_read_or_decode_after_preparation() -> Re
     for selector in names.iter().step_by(30) {
         assert!(unit_context(&db, &batch, &[item(selector)])?.repeat_safe);
     }
+    let preview = unit_context(&db, &batch, std::slice::from_ref(&first))?;
+    assert!(preview.can_claim_preview(&db)?);
     let pending = grant(&store, &batch, &first, "first")?;
+    assert_eq!(pending.generation, Some(preview.generation));
     let attempt = |start: &Start| store.start(start.clone(), store.clock.now(), store.clock.now());
     assert_eq!(store.set_priority(other.clone(), 9)?.batch_id, Some(other));
+    assert!(!preview.can_claim_preview(&db)?);
     assert!(matches!(attempt(&pending),Err(Error::Conflict(reason)) if reason=="stale_generation"));
     assert_eq!(
         store.set_priority(batch.clone(), 10)?.batch_id,
         Some(batch.clone())
     );
+    assert!(!preview.can_claim_preview(&db)?);
     assert!(matches!(attempt(&pending),Err(Error::Conflict(reason)) if reason=="stale_generation"));
     let current = grant(&store, &batch, &first, "first")?;
     let book = |start: &Start| {
@@ -115,5 +120,91 @@ fn thirty_thousand_members_need_no_full_read_or_decode_after_preparation() -> Re
     assert_eq!(Store::batch_from(&db, &batch)?.selection, names);
     assert_eq!(reads.load(Ordering::Relaxed), 1);
     assert_eq!(FULL_DECODES.get(), initial + 1);
+    Ok(())
+}
+
+#[test]
+fn admitting_a_group_never_reads_back_the_saved_submission() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let names = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
+    store.write(forbid_full_reads)?;
+    let batch = submit_with_groups(
+        &store,
+        names.clone(),
+        Default::default(),
+        vec![names[..2].to_vec(), names[1..].to_vec()],
+    )?;
+    let members = |store: &Store| -> Result<Vec<String>> {
+        let db = store.read()?;
+        let mut query =
+            db.prepare("SELECT selector FROM grouped_members WHERE batch_id=? ORDER BY selector")?;
+        Ok(query
+            .query_map([batch.as_str()], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    };
+    assert_eq!(members(&store)?, names);
+    // Opening a pre-index store must reconstruct the same group binding.
+    store.write(|db| {
+        db.execute_batch("DELETE FROM batch_contexts; DELETE FROM grouped_members;")?;
+        Ok(())
+    })?;
+    drop(store);
+    let reopened = Store::open(dir.path())?;
+    assert_eq!(members(&reopened)?, names);
+    let attempt = grant(&reopened, &batch, &item(&names[1]), "separate")?;
+    assert!(
+        matches!(reopened.start(attempt,reopened.clock.now(),reopened.clock.now()), Err(Error::Conflict(reason)) if reason=="group_start_required")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_rejected_member_rolls_back_the_entire_grant_and_replays_keep_their_owner() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let batch = submit(&store, vec!["one".into(), "two".into()], Default::default())?;
+    let first = grant(&store, &batch, &item("one"), "first")?;
+    let second = |name: &str| -> Result<Start> {
+        let mut start = grant(&store, &batch, &item(name), "second")?;
+        start.block_id = first.block_id.clone();
+        start.occupancy_id = first.occupancy_id.clone();
+        Ok(start)
+    };
+    let book = |last: Start| {
+        store.record_grants(
+            vec![first.clone(), last],
+            store.clock.now(),
+            store.clock.now(),
+            None,
+            None,
+        )
+    };
+    let count = || -> Result<(u64, u64)> {
+        Ok(store.read()?.query_row(
+            "SELECT (SELECT count(*) FROM reservations), (SELECT count(*) FROM attempts)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    };
+    assert!(
+        matches!(book(second("outside")?), Err(Error::Conflict(reason)) if reason=="outside batch selection")
+    );
+    assert_eq!(count()?, (0, 0));
+    let mut wrong = second("two")?;
+    wrong.identity.source = "other".into();
+    wrong.key.test_id = wrong.identity.id()?;
+    assert!(
+        matches!(book(wrong), Err(Error::Conflict(reason)) if reason=="start differs from bound batch")
+    );
+    assert_eq!(count()?, (0, 0));
+    book(second("two")?)?;
+    book(second("two")?)?;
+    let replacement = grant(&store, &batch, &item("two"), "other")?;
+    assert!(
+        matches!(store.start(replacement,store.clock.now(),store.clock.now()), Err(Error::Conflict(reason)) if reason=="already_granted")
+    );
+    assert_eq!(count()?, (2, 2));
+    assert_eq!(store.attempt(&first.key.attempt_id)?.start, first);
     Ok(())
 }

@@ -98,7 +98,16 @@ Im privaten `serie.json` stehen die Git-Basis `base`, die mit `specroad version 
 
 Treffen mehrere Gründe auf demselben Stand zusammen, genügt eine vollständige Prüfung. Ein grüner Zwischenstand ersetzt die Prüfung eines späteren Serienendes nicht. Der Vollnachweis umfasst den vollständigen JSON-Bericht, den SpecRoad-Build sowie Git-Commit und Baum. Der Worker prüft Exitcode, Vollständigkeit, Diagnosen und die erwartete Artefaktzahl. Nach einem grünen Serienende pusht er alle lokalen Seriencommits gemeinsam. Hat sich das Remote-Ziel zwischenzeitlich verändert, hält er vor dem Push an.
 
-### Automatische Veröffentlichung von ShardPacer V1
+### Freigabe zur Veröffentlichung von v1.0.7
+
+Der Auftraggeber hat am 17. Dezember 2026 die automatische Veröffentlichung von `v1.0.7` im privaten Repository `cdoehn/shardpacer` genehmigt. Die Sichtbarkeit bleibt unverändert. Die frühere Ausnahme für v1.0.6 ist versionsgebunden.
+
+1. Stelle im Schritt 107-16.W die Paketversion, die Übergabe aus der Entwicklungsschleife und die Prüfungen auf den neuen Plan um. Prüfe in 107-16.R besonders die Sperren und die Wiederaufnahme bei unterbrochener Übergabe. Der letzte Schritt ist `107-16.C` mit Prüfgrund `release`.
+2. Verwende nach dem erfolgreichen Push genau den vollständig geprüften Commit auf `origin/dev`. Verifiziere Git-Baum und strikten SpecRoad-Vollnachweis mit sechs Jobs. Prüfe bei einem bestehenden Tag das Ziel. Verschiebe oder lösche keinen vorhandenen Tag.
+3. Halte das Release im Entwurf, bis SP-18.07 und AK-156 erfüllt sind. Prüfe alle 48 Teilschritte, den aktuellen V1- und v1.0.7-Abnahmeumfang, die erforderlichen Leistungs- und Integritätsnachweise, den Standalone-Betrieb, die Originalpakete samt Prüfsummen und Lizenzunterlagen sowie den endgültigen SpecRoad-Freigabestand. Bestimme den Umfang aus dem geltenden Modell. Weder frühere Ergebnisse noch die Zustimmung zum Veröffentlichen ersetzen einen erforderlichen Prüfbeleg.
+4. Veröffentliche nach bestandenen Prüfungen automatisch. Verifiziere anschließend den Tag und die erneut heruntergeladenen Anhänge. Beende nach der bestätigten Veröffentlichung die Entwicklungsschleife. Die Installation auf den Hosts und eine neue Dauertestserie sind gesonderte Aufträge.
+
+### Frühere Veröffentlichung von ShardPacer v1.0.6
 
 Der Auftraggeber hat die Veröffentlichung im privaten GitHub-Repository `cdoehn/shardpacer` unter **`v1.0.6`** freigegeben. Nach dem geprüften Release endet der Auftrag. Die Testserie bleibt pausiert. Die Sichtbarkeit des Repositorys bleibt unverändert.
 

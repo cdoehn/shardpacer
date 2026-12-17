@@ -333,9 +333,9 @@ impl Store {
                 let program:String = tx.query_row("SELECT program FROM prepared_batches WHERE batch_id=?", [first.key.batch_id.as_str()], |r|r.get(0))?;
                 Some(crate::learning::environment(&serde_json::from_str::<crate::flow::Program>(&program)?.fingerprint)?)
             } else {None};
+            crate::batch::reserve(&tx,&grants,unit.is_some())?;
             let manifest=manifest.store(&tx)?;
             for start in &grants {
-                crate::batch::reserve(&tx,start,unit.is_some())?;
                 Self::record_bound(&tx,start,&received,&ready,manifest)?;
                 if let Some(unit)=unit{
                     crate::learning::bind(&tx,start,unit,environment.as_deref().expect("prepared batch"))?;

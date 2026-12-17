@@ -19,7 +19,6 @@ pub struct AssignedUnit<'a> {
     pub unit: i64,
     pub purpose: Purpose,
     pub slot: &'a (HostId, String),
-    pub generation: u64,
     pub clock: &'a Clock,
     pub checkout: PathBuf,
     pub runners: &'a std::sync::Arc<Runners>,
@@ -90,7 +89,7 @@ impl TestAdapter for AssignedUnit<'_> {
                 block_id: format!("block-{}-{}", b.as_str(), self.unit).try_into()?,
                 occupancy_id: occupancy.clone(),
                 purpose: self.purpose,
-                generation: Some(self.generation),
+                generation: Some(self.batch.generation),
                 selector: Some(selected.selector.clone()),
                 required: vec!["stdout".into(), "stderr".into()],
             })

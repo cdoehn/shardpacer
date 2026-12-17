@@ -63,8 +63,8 @@ fn prepare(store: &Store, full: bool) -> Result<Vec<Start>> {
             "INSERT INTO batch_failfast(batch_id,maximum) VALUES(?,1)",
             [batch.as_str()],
         )?;
+        reserve(&tx, &bindings, true)?;
         for (n, start) in bindings.iter().enumerate() {
-            reserve(&tx, start, true)?;
             Store::record_attempt(&tx, start, &now, &now)?;
             tx.execute(
                 "INSERT INTO runner_parts VALUES(?,?,?,?)",

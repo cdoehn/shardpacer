@@ -1013,23 +1013,22 @@ impl Engine {
     ) -> Result<()> {
         let source = self.verified_source(&program.snapshot)?;
         let data = &selection.items;
-        let info = crate::batch::unit_context(&self.store.read()?, batch, data)?;
-        let generation = self.store.focus()?.generation;
+        let db = self.store.read()?;
+        let info = crate::batch::unit_context(&db, batch, data)?;
         let (binding, _) = crate::runner::transport::preview_binding(
             &slot.0,
             (batch, unit),
             program,
             &info.source,
-            generation,
+            info.generation,
             self.store.transfers.block_limits(),
             data,
         )?;
-        let claimed = if self
-            .store
-            .eligibility(batch, generation)?
-            .wait_reason
-            .is_none()
-        {
+        // Autocommit observes priority changes made during preview preparation.
+        // Release the reader before SSH or any other blocking operation.
+        let can_claim = info.can_claim_preview(&db)?;
+        drop(db);
+        let claimed = if can_claim {
             self.runners
                 .claim_preview(&binding)
                 .unwrap_or(None)
@@ -1060,7 +1059,6 @@ impl Engine {
             purpose,
             slot,
             clock: &self.clock,
-            generation,
             after_start: &|grants| self.after_grant(grants, unit),
             claimed,
             checkout: reserved.path.clone(),

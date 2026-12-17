@@ -355,7 +355,7 @@ impl Store {
             }
             index_members(&tx, &id, &selection)?;
             index_retry_policy(&tx, &id, &header.pytest_retry)?;
-            index_context(&tx, &id)?;
+            index_context(&tx, &id, &header.environment, header.single_session, &header.groups)?;
             rerank(&tx, "batch_admitted")?;
             tx.commit()?;
             id.try_into()
@@ -461,19 +461,27 @@ pub(crate) fn upgrade_identities(db: &Connection, snapshots: &std::path::Path) -
     Ok(())
 }
 
-fn index_context(db: &Connection, id: &str) -> Result<()> {
+fn index_context(
+    db: &Connection,
+    id: &str,
+    environment: &str,
+    single_session: bool,
+    groups: &[Vec<String>],
+) -> Result<()> {
     db.prepare_cached(
-        "INSERT INTO batch_contexts SELECT batch_id,json_extract(requested,'$.header.environment'),
-        json_extract(requested,'$.header.single_session') FROM batches WHERE batch_id=?",
+        "INSERT INTO batch_contexts(batch_id,environment,single_session) VALUES(?,?,?)",
     )?
-    .execute([id])?;
-    db.prepare_cached(
-        "INSERT INTO grouped_members SELECT b.batch_id, member.value FROM batches b,
-        json_each(b.requested,'$.header.groups') g,json_each(g.value) member WHERE b.batch_id=?",
-    )?
-    .execute([id])?;
+    .execute(params![id, environment, single_session])?;
+    if !groups.is_empty() {
+        let mut member =
+            db.prepare_cached("INSERT INTO grouped_members(batch_id,selector) VALUES(?,?)")?;
+        for selector in groups.iter().flatten() {
+            member.execute(params![id, selector])?;
+        }
+    }
     Ok(())
 }
+
 fn index_retry_policy(
     db: &Connection,
     id: &str,
@@ -562,11 +570,23 @@ pub(crate) fn upgrade(db: &Connection) -> Result<i64> {
             restore_retry_policy(db, &id?)?;
         }
     }
+    // Only upgrades need the submitted header. New batches already have it in memory.
     let mut missing = db.prepare(
-        "SELECT batch_id FROM batches WHERE batch_id NOT IN (SELECT batch_id FROM batch_contexts)",
+        "SELECT batch_id,json_extract(requested,'$.header.environment'),
+                json_extract(requested,'$.header.single_session'),
+                coalesce(json_extract(requested,'$.header.groups'),'[]')
+         FROM batches WHERE batch_id NOT IN (SELECT batch_id FROM batch_contexts)",
     )?;
-    for id in missing.query_map([], |r| r.get::<_, String>(0))? {
-        index_context(db, &id?)?;
+    let mut rows = missing.query([])?;
+    while let Some(row) = rows.next()? {
+        let groups: Vec<Vec<String>> = serde_json::from_str(&row.get::<_, String>(3)?)?;
+        index_context(
+            db,
+            &row.get::<_, String>(0)?,
+            &row.get::<_, String>(1)?,
+            row.get(2)?,
+            &groups,
+        )?;
     }
     db.execute_batch("INSERT OR IGNORE INTO batch_terminal SELECT b.batch_id,EXISTS(SELECT 1 FROM winners w JOIN results r USING(attempt_id) WHERE w.batch_id=b.batch_id AND json_extract(r.delivery,'$.outcome')='failed') FROM batches b WHERE b.open=0;")?;
     rerank(db, "controller_recovered")?;
@@ -581,14 +601,24 @@ pub struct Eligibility {
     pub generation: u64,
     pub wait_reason: Option<String>,
 }
-/// Immutable information for a single execution unit. The writer still checks
-/// the live generation, eligibility, reservations and slot before granting it.
+/// One execution unit and the focus generation used to prepare its preview.
+/// The writer still checks live eligibility, reservations and the slot.
 pub(crate) struct UnitContext {
     pub batch_id: BatchId,
+    pub generation: u64,
     pub source: String,
     pub environment: String,
     pub repeat_safe: bool,
     pub parallel_safe: bool,
+}
+
+impl UnitContext {
+    pub(crate) fn can_claim_preview(&self, db: &Connection) -> Result<bool> {
+        Ok(dispatch_state(db, &self.batch_id, Some(self.generation))?
+            .eligibility
+            .wait_reason
+            .is_none())
+    }
 }
 
 pub(crate) fn unit_context(
@@ -597,31 +627,36 @@ pub(crate) fn unit_context(
     items: &[crate::adapter::Item],
 ) -> Result<UnitContext> {
     let batch = id.as_str();
-    let (source, environment) = db
+    let (source, environment, generation) = db
         .prepare_cached(
-            "SELECT b.source,c.environment FROM batches b JOIN batch_contexts c USING(batch_id)
-         WHERE b.batch_id=?",
+            "SELECT b.source,c.environment,q.generation
+             FROM batches b JOIN batch_contexts c USING(batch_id) CROSS JOIN queue_focus q
+             WHERE b.batch_id=? AND q.singleton=1",
         )?
-        .query_row([batch], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row([batch], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?
         .ok_or_else(|| Error::Missing("batch".into()))?;
     // end_copy_members already excludes mandatory groups and single sessions.
     let mut permission = db.prepare_cached(
-        "SELECT retry_allowed,EXISTS(SELECT 1 FROM end_copy_members
-         WHERE batch_id=?1 AND selector=?2) FROM batch_members WHERE batch_id=?1 AND selector=?2",
+        "SELECT retry_allowed, CASE WHEN ?3 THEN EXISTS(
+             SELECT 1 FROM end_copy_members WHERE batch_id=?1 AND selector=?2)
+             ELSE 0 END FROM batch_members WHERE batch_id=?1 AND selector=?2",
     )?;
     let mut repeat_safe = true;
     let mut parallel_safe = false;
     for item in items {
         let (retry, copy): (bool, bool) = permission
-            .query_row(params![batch, item.nodeid], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(params![batch, item.nodeid, items.len() == 1], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .optional()?
             .ok_or_else(|| Error::Conflict("outside batch selection".into()))?;
         repeat_safe &= retry;
-        parallel_safe = items.len() == 1 && copy;
+        parallel_safe = copy;
     }
     Ok(UnitContext {
         batch_id: id.clone(),
+        generation,
         source,
         environment,
         repeat_safe,
@@ -733,49 +768,63 @@ impl Store {
         })
     }
 }
-pub(crate) fn reserve(db: &Connection, start: &Start, bound_unit: bool) -> Result<()> {
-    let b = start.key.batch_id.as_str();
-    let context = dispatch_state(db, &start.key.batch_id, start.generation)?;
+/// All members are granted atomically. Check the live queue once inside the
+/// writer transaction, then verify every member against that same batch.
+pub(crate) fn reserve(db: &Connection, grants: &[Start], bound_unit: bool) -> Result<()> {
+    let first = grants
+        .first()
+        .ok_or_else(|| Error::Invalid("empty start unit".into()))?;
+    let batch = &first.key.batch_id;
+    let context = dispatch_state(db, batch, first.generation)?;
     if let Some(reason) = context.eligibility.wait_reason {
         return Err(Error::Conflict(reason));
     }
-    if start.snapshot_id.as_str() != context.snapshot
-        || start.identity.source != context.source
-        || start.environment != context.environment
-    {
-        return Err(Error::Conflict("start differs from bound batch".into()));
-    }
-    let selector = start
-        .selector
-        .as_deref()
-        .ok_or_else(|| Error::Invalid("missing adapter selection key".into()))?;
-    let grouped: bool = db
-        .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM grouped_members WHERE batch_id=? AND selector=?)",
-        )?
-        .query_row(params![b, selector], |r| r.get(0))?;
-    if (context.single_session || grouped) && !bound_unit {
-        return Err(Error::Conflict("group_start_required".into()));
-    }
-    let selected: bool = db
-        .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM batch_members WHERE batch_id=? AND selector=?)",
-        )?
-        .query_row(params![b, selector], |r| r.get(0))?;
-    if !selected {
-        return Err(Error::Conflict("outside batch selection".into()));
-    }
-    if start.purpose == crate::domain::Purpose::Copy {
-        // The copy booking retains the original selector reservation.
-        return Ok(());
-    }
-    db.prepare_cached("INSERT INTO reservations VALUES(?,?,?) ON CONFLICT DO NOTHING")?
-        .execute(params![b, selector, start.key.attempt_id.as_str()])?;
-    let actual: String = db
-        .prepare_cached("SELECT attempt_id FROM reservations WHERE batch_id=? AND selector=?")?
-        .query_row(params![b, selector], |r| r.get(0))?;
-    if actual != start.key.attempt_id.as_str() {
-        return Err(Error::Conflict("already_granted".into()));
+    let mut membership = db.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM batch_members WHERE batch_id=?1 AND selector=?2),
+                CASE WHEN ?3 THEN 0 ELSE EXISTS(
+                    SELECT 1 FROM grouped_members WHERE batch_id=?1 AND selector=?2) END",
+    )?;
+    let mut insert =
+        db.prepare_cached("INSERT INTO reservations VALUES(?,?,?) ON CONFLICT DO NOTHING")?;
+    for start in grants {
+        if &start.key.batch_id != batch
+            || start.generation != first.generation
+            || start.snapshot_id.as_str() != context.snapshot
+            || start.identity.source != context.source
+            || start.environment != context.environment
+        {
+            return Err(Error::Conflict("start differs from bound batch".into()));
+        }
+        let selector = start
+            .selector
+            .as_deref()
+            .ok_or_else(|| Error::Invalid("missing adapter selection key".into()))?;
+        let (selected, grouped): (bool, bool) = membership
+            .query_row(params![batch.as_str(), selector, bound_unit], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        if (context.single_session || grouped) && !bound_unit {
+            return Err(Error::Conflict("group_start_required".into()));
+        }
+        if !selected {
+            return Err(Error::Conflict("outside batch selection".into()));
+        }
+        if start.purpose == crate::domain::Purpose::Copy {
+            // The copy retains the original selector reservation.
+            continue;
+        }
+        let attempt = start.key.attempt_id.as_str();
+        if insert.execute(params![batch.as_str(), selector, attempt])? == 0 {
+            let same: bool = db
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM reservations
+                        WHERE batch_id=? AND selector=? AND attempt_id=?)",
+                )?
+                .query_row(params![batch.as_str(), selector, attempt], |r| r.get(0))?;
+            if !same {
+                return Err(Error::Conflict("already_granted".into()));
+            }
+        }
     }
     Ok(())
 }
