@@ -644,3 +644,68 @@ fn monitor_reforecasts_a_batch_when_work_moves_between_two_ssh_runners() {
     slow.write_all(b"G").unwrap();
     cli(&f, &["batch", "wait", &id]);
 }
+
+#[test]
+fn one_known_long_test_is_dispatched_before_the_cold_queue_across_four_hosts() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("partial");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::write(repo.join("test_z.py"), "def test_long(): pass\n").unwrap();
+    let first = run_batch(&f, &repo, &python());
+    await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+    let db = database(&f);
+    assert_eq!(
+        db.execute(
+            "UPDATE learning_latest SET duration_ns=60000000000 WHERE host='fixture'",
+            []
+        )
+        .unwrap(),
+        1
+    );
+    let other = [Fixture::new(1), Fixture::new(1), Fixture::new(1)];
+    for (runner, name) in other.iter().zip(["b", "c", "d"]) {
+        attach(&f, runner, name);
+    }
+    // Real requests and processes. Only the single historical 60 s cost is seeded.
+    std::fs::write(
+        repo.join("test_z.py"),
+        "import time\ndef test_long(): time.sleep(2)\n",
+    )
+    .unwrap();
+    for i in 0..12 {
+        std::fs::write(
+            repo.join(format!("test_{i:02}.py")),
+            format!("def test_unknown_{i}(): pass\n"),
+        )
+        .unwrap();
+    }
+    let started = Instant::now();
+    let next = run_batch(&f, &repo, &python());
+    let wall = started.elapsed();
+    let (grant,complete):(u64,u64)= db.query_row("SELECT
+        min(CASE WHEN json_extract(a.start,'$.selector')='test_z.py::test_long' THEN json_extract(a.ready,'$.nanos') END) - min(json_extract(a.ready,'$.nanos')),
+        max(json_extract(r.durable,'$.nanos')) - min(json_extract(a.ready,'$.nanos'))
+        FROM attempts a JOIN results r USING(attempt_id) WHERE a.batch_id=?", [&next],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert_ne!(first, next);
+    let (position,host,purpose):(usize,String,String)=db.query_row(
+        "WITH issued AS (SELECT row_number() OVER (ORDER BY rowid) AS pos,start FROM attempts WHERE batch_id=?)
+         SELECT pos,json_extract(start,'$.host_id'),json_extract(start,'$.purpose') FROM issued
+         WHERE json_extract(start,'$.selector')='test_z.py::test_long'",[&next],
+         |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    eprintln!(
+        "one known test: grant {position}/13, host {host}, purpose {purpose}, long grant {grant} ns, last durable {complete} ns, wall {wall:?}"
+    );
+    assert!(position <= 4, "known test deferred until grant {position}");
+    assert_ne!(host, "fixture");
+    assert_eq!(purpose, "learning");
+    let counts: (usize, usize) = db
+        .query_row(
+            "SELECT count(*),count(DISTINCT test_id) FROM attempts WHERE batch_id=?",
+            [&next],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(counts, (13, 13));
+    assert_eq!(db.query_row("SELECT count(*) FROM learning_latest WHERE test=(SELECT test FROM learning_context JOIN attempts ON attempt_id=attempt WHERE batch_id=?)",[&first],|r|r.get::<_,usize>(0)).unwrap(),2);
+}

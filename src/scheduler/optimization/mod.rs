@@ -147,6 +147,32 @@ impl Plan {
         best.map(|(_, _, row, slot)| (row, slot))
     }
 
+    /// If normal dispatch would idle, a projection on an occupied lane
+    /// must not hold back a runnable unit indefinitely. Keep measured plans
+    /// intact and consider at most the head of each assigned queue.
+    pub fn available_alternative(
+        &self,
+        free: &[usize],
+        projected: impl Fn(usize, usize) -> bool,
+    ) -> Option<(usize, usize)> {
+        self.lanes
+            .iter()
+            .enumerate()
+            .filter_map(|(source, queue)| {
+                let &(rank, row) = queue.first()?;
+                if !projected(row, source) {
+                    return None;
+                }
+                let (time, slot) = free
+                    .iter()
+                    .filter_map(|&i| Some((self.rows[row].cost[i]?, i)))
+                    .min()?;
+                Some((rank, time, row, slot))
+            })
+            .min()
+            .map(|(_, _, row, slot)| (row, slot))
+    }
+
     pub fn take(&mut self, row: usize, slot: usize, now: u128) {
         let source = self.owner[row];
         let key = (self.rank[row], row);
@@ -363,6 +389,19 @@ mod tests {
             module: None,
         }
     }
+    #[test]
+    fn only_a_projected_advantage_yields_to_an_idle_eligible_lane() {
+        let mut plan = Plan::build(vec![row(&[Some(3), Some(8), None])], &lanes(&[0, 0, 0]));
+        assert_eq!(plan.next(&[1, 2], 0), None);
+        assert_eq!(plan.available_alternative(&[1, 2], |_, _| false), None);
+        assert_eq!(plan.available_alternative(&[2], |_, _| true), None);
+        let pick = plan.available_alternative(&[1, 2], |row, source| row == 0 && source == 0);
+        assert_eq!(pick, Some((0, 1)));
+        plan.take(0, 1, 0);
+        assert_eq!(plan.next(&[0, 1, 2], 0), None);
+        assert_eq!(plan.available_alternative(&[0, 1, 2], |_, _| true), None);
+    }
+
     #[test]
     fn regret_reaches_the_exhaustive_two_host_reference() {
         let rows = [[8, 9], [7, 100], [7, 100]];

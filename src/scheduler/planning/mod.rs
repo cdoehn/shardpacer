@@ -1,6 +1,7 @@
 //! Prepare a batch's comparable host costs once and consume its assigned queues on slot events.
 use super::optimization as greedy;
 mod preview;
+mod sparse;
 use super::{Engine, Program, Queue, Slot};
 use crate::domain::{BatchId, HostId, TestId};
 use crate::learning;
@@ -37,7 +38,7 @@ pub(super) struct Agenda {
     remaining: BTreeMap<i64, usize>,
     pub(super) cold: BTreeSet<i64>,
     environment: String,
-    histories: BTreeMap<(HostId, String), BTreeMap<String, Measured>>,
+    histories: sparse::Histories,
     rows_by_test: BTreeMap<String, (TestId, Vec<usize>)>,
     lanes_by_series: BTreeMap<(HostId, String), Vec<usize>>,
     lane_index: BTreeMap<Slot, usize>,
@@ -46,7 +47,7 @@ pub(super) struct Agenda {
 pub(super) struct Pick {
     pub unit: i64,
     pub ids: Vec<TestId>,
-    pub known: Option<(Slot, String)>,
+    pub known: Option<learning::Choice>,
     pub estimates: Option<BTreeMap<String, u64>>,
 }
 
@@ -56,6 +57,8 @@ pub(super) struct Measured {
     series: String,
     pub(super) overhead: Option<u64>,
     requested: bool,
+    source: sparse::Source,
+    learn: bool,
 }
 
 pub(super) fn history(
@@ -89,6 +92,8 @@ pub(super) fn history(
                 series,
                 overhead: None,
                 requested,
+                source: sparse::Source::Local,
+                learn: requested,
             },
         );
     }
@@ -300,6 +305,8 @@ impl Agenda {
                 slots.push((slot, profile));
             }
         }
+        sparse::estimate(db, &env, &mut histories)?;
+        sparse::targets(db, &env, &all, &mut histories)?;
         let mut cold = BTreeSet::new();
         let mut remaining = BTreeMap::new();
         let mut rows_by_test = BTreeMap::<_, (TestId, Vec<_>)>::new();
@@ -314,16 +321,13 @@ impl Agenda {
                     let mut overhead = 0u64;
                     for id in &ids {
                         let m = h.get(id.as_str())?;
-                        if m.requested {
-                            return None;
-                        }
                         exec = exec.saturating_add(m.nanos);
                         overhead = overhead.max(m.overhead.unwrap_or(0));
                     }
                     Some(exec.saturating_add(overhead))
                 })
                 .collect();
-            let missing = retry || costs.is_empty() || costs.iter().any(Option::is_none);
+            let missing = retry || costs.iter().all(Option::is_none);
             if missing {
                 cold.insert(unit);
             } else {
@@ -405,17 +409,32 @@ impl Agenda {
         )
     }
 
-    pub fn pick(&mut self, available: &Available, now: u64) -> Option<Pick> {
-        if let Some(unit) = self.cold.pop_first() {
-            let i = self.remaining.remove(&unit)?;
-            debug_assert!(self.entries[i].cold);
-            return Some(Pick {
-                unit,
-                ids: self.entries[i].ids.clone(),
-                known: None,
-                estimates: None,
-            });
+    /// Keep the greedy row. Only the required first run can fill a learning
+    /// gap, and only on a free lane with prices for the entire execution unit.
+    fn prefer_learning_slot(&self, ids: &[TestId], planned: usize, free: &[usize]) -> usize {
+        let mut best = (0, 0, false);
+        let mut choice = planned;
+        for &lane in free {
+            let (slot, Some(profile)) = &self.slots[lane] else {
+                continue;
+            };
+            let history = &self.histories[&(slot.0.clone(), profile.clone())];
+            let Some((requests, gaps)) = ids.iter().try_fold((0, 0), |(r, g), id| {
+                let m = history.get(id.as_str())?;
+                Some((r + usize::from(m.requested), g + usize::from(m.learn)))
+            }) else {
+                continue;
+            };
+            let score = (requests, gaps, lane == planned);
+            if score > best {
+                best = score;
+                choice = lane;
+            }
         }
+        choice
+    }
+
+    pub fn pick(&mut self, available: &Available, now: u64) -> Option<Pick> {
         let free: Vec<_> = self
             .slots
             .iter()
@@ -427,14 +446,33 @@ impl Agenda {
                     .then_some(i)
             })
             .collect();
-        if let Some((row, slot)) = self.schedule.next(&free, u128::from(now)) {
+        let selected = self.schedule.next(&free, u128::from(now)).or_else(|| {
+            self.schedule.available_alternative(&free, |row, lane| {
+                let (slot, Some(profile)) = &self.slots[lane] else {
+                    return false;
+                };
+                let costs = &self.histories[&(slot.0.clone(), profile.clone())];
+                self.entries[row]
+                    .ids
+                    .iter()
+                    .any(|id| costs[id.as_str()].source != sparse::Source::Local)
+            })
+        });
+        if let Some((row, slot)) = selected {
             let unit = self.entries[row].unit;
+            let ids = &self.entries[row].ids;
+            let slot = self.prefer_learning_slot(ids, slot, &free);
             self.schedule.take(row, slot, u128::from(now));
             self.remaining.remove(&unit);
             let (worker, series) = &self.slots[slot];
             let profile = series.as_ref().expect("comparable series");
+            let history = &self.histories[&(worker.0.clone(), profile.clone())];
+            let learners = ids
+                .iter()
+                .filter(|id| history[id.as_str()].learn)
+                .cloned()
+                .collect();
             let estimates = (self.entries[row].ids.len() > 1).then(|| {
-                let history = &self.histories[&(worker.0.clone(), profile.clone())];
                 self.entries[row]
                     .ids
                     .iter()
@@ -444,8 +482,22 @@ impl Agenda {
             return Some(Pick {
                 unit,
                 ids: self.entries[row].ids.clone(),
-                known: Some((worker.clone(), profile.clone())),
+                known: Some(learning::Choice::planned(
+                    worker.clone(),
+                    profile.clone(),
+                    learners,
+                )),
                 estimates,
+            });
+        }
+        if let Some(unit) = self.cold.pop_first() {
+            let i = self.remaining.remove(&unit)?;
+            debug_assert!(self.entries[i].cold);
+            return Some(Pick {
+                unit,
+                ids: self.entries[i].ids.clone(),
+                known: None,
+                estimates: None,
             });
         }
         None
@@ -466,11 +518,14 @@ impl Agenda {
         else {
             return false;
         };
-        if value.order >= changed.order {
+        if value.source == sparse::Source::Local && value.order >= changed.order {
             return false;
         }
         let old = std::mem::replace(&mut value.nanos, changed.nanos);
         value.order = changed.order;
+        value.source = sparse::Source::Local;
+        value.learn = false;
+        value.requested = false;
         let mut updated = false;
         for &row in rows {
             updated |= self.schedule.reprice(

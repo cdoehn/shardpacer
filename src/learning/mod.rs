@@ -155,11 +155,11 @@ pub(crate) fn choose(
 }
 
 impl Choice {
-    pub(crate) fn planned(slot: Slot, profile: String) -> Self {
+    pub(crate) fn planned(slot: Slot, profile: String, learners: BTreeSet<TestId>) -> Self {
         Self {
             slot,
             profile: Some(profile),
-            learners: BTreeSet::new(),
+            learners,
         }
     }
     pub fn claim(

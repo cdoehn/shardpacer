@@ -43,7 +43,7 @@ pub(crate) fn reference(
         .transpose()
 }
 
-pub(super) fn factor(
+pub(crate) fn factor(
     db: &Connection,
     test: &str,
     target: (&str, &str),

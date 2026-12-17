@@ -612,7 +612,7 @@ impl Engine {
                 }
                 let chosen=if is_retry { fallback } else {
                     let choice=match pick.known {
-                        Some((slot,profile)) => crate::learning::Choice::planned(slot,profile),
+                        Some(choice) => choice,
                         None=>crate::learning::choose(&tx,candidates,&ids,&env)?,
                     };
                     choice.claim(&tx,&id,unit,&ids,&env)?

@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: e2d819e2e02cfae1b06ead5b4e3a18696233a3ccadc6459bf534867ef33d718c
+model\_root\_sha256: f1fd79ce7e7e891c44f148757c6ca5cb390cec116c346a2481c860143556308d
 
 tool\_version: 1\.0\.0
 
@@ -3673,7 +3673,7 @@ Ein Worker kann reguläre Tests und offene Lernziele im selben zulässigen Batch
 
 artifact\_type: requirement
 
-revision: 49
+revision: 50
 
 <a id="artifact-53502d424c4f434b2d354434504d35424d594e54594735503144544d4b303243503453"></a>
 
@@ -3709,7 +3709,7 @@ Fehlt ein eigener Wert, verwendet der Scheduler die jüngste vergleichbare Messu
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 
@@ -3886,7 +3886,7 @@ Eine gültige Laufzeit auf einem geeigneten Host genügt für die Makespan\-Plan
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d324341345737364e484738365a39384242444b47533158414339"></a>
 
