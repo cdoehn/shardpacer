@@ -54,6 +54,9 @@ def test_case():
     socket.create_connection(("127.0.0.1", REPORT_PORT)).close()
     paths = [Path.cwd(), *(Path(os.environ[name]) for name in
              ('HOME', 'TMPDIR', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'SHARDPACER_ARTIFACTS'))]
+    for base in paths[1:]:
+        assert base.stat().st_mode & 0o7777 == 0o700
+    assert Path.home().parent.stat().st_mode & 0o7777 == 0o700
     for base in paths:
         private = base / 'private.bin'
         assert not private.exists()

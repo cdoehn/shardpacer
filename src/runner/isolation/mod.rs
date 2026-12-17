@@ -2,6 +2,7 @@
 use crate::{Error, Result};
 use rustix::fs::{statfs, statvfs};
 use std::fs;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -24,8 +25,35 @@ pub fn free_bytes(path: &Path) -> Result<u64> {
     Ok(space.f_bavail.saturating_mul(space.f_frsize))
 }
 
+fn check_private(path: &Path) -> Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_dir()
+        || meta.uid() != rustix::process::geteuid().as_raw()
+        || meta.mode() & 0o7777 != 0o700
+    {
+        return Err(Error::Conflict(format!(
+            "unsafe private runner directory: {}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn create_private(path: &Path) -> Result<()> {
+    // mkdir must never expose the directory to another user, even briefly.
+    // A restrictive umask can only remove permissions. Restore owner access
+    // locally instead of changing the process-wide umask.
+    fs::DirBuilder::new().mode(0o700).create(path)?;
+    let meta = fs::symlink_metadata(path)?;
+    if meta.is_dir() && meta.mode() & 0o7777 != 0o700 {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        check_private(path)?;
+    }
+    Ok(())
+}
+
 pub fn create(area: &Path) -> Result<()> {
-    fs::create_dir(area)?;
+    create_private(area)?;
     for directory in [
         "upper",
         "overlay-work",
@@ -37,7 +65,7 @@ pub fn create(area: &Path) -> Result<()> {
         "config",
         "systemd",
     ] {
-        fs::create_dir(area.join(directory))?;
+        create_private(&area.join(directory))?;
     }
     Ok(())
 }
@@ -47,6 +75,7 @@ pub fn command(area: &Path, snapshot: &Path) -> Result<Command> {
 }
 
 pub fn command_with_artifacts(area: &Path, snapshot: &Path, artifacts: &Path) -> Result<Command> {
+    check_private(area)?;
     let mut cmd = Command::new("bwrap");
     cmd.args([
         "--unshare-user",
@@ -72,7 +101,8 @@ pub fn command_with_artifacts(area: &Path, snapshot: &Path, artifacts: &Path) ->
     // Keep host IPC and service sockets outside the namespace. Only the POSIX
     // shared memory API needs RAM backing. All workspace paths stay on disk.
     cmd.args([
-        "--dev", "/dev", "--tmpfs", "/dev/shm", "--proc", "/proc", "--dir", "/var",
+        "--dev", "/dev", "--tmpfs", "/dev/shm", "--proc", "/proc", "--dir", "/var", "--perms",
+        "0700", "--dir", "/home",
     ]);
     cmd.arg("--overlay-src")
         .arg(snapshot)
@@ -86,6 +116,7 @@ pub fn command_with_artifacts(area: &Path, snapshot: &Path, artifacts: &Path) ->
         } else {
             area.join(name)
         };
+        check_private(&source)?;
         cmd.arg("--bind").arg(source).arg(mount);
     }
     cmd.args([
@@ -173,7 +204,6 @@ pub fn bind_interpreter(cmd: &mut Command, python: &Path) -> Result<()> {
 
 // Remove an owned tree at its cleanup boundary; links are removed as entries.
 pub fn remove_tree(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_dir() {
         return fs::remove_file(path);
@@ -241,6 +271,11 @@ fn probe_paths(path: &Path) -> Result<()> {
 
 // Executed as the child of the namespace supervisor, with no inherited host descriptors.
 pub fn inside_probe() -> Result<()> {
+    // Check what an isolated process actually sees, including the parent of HOME.
+    check_private(Path::new("/home"))?;
+    for (_, mount) in WRITABLE {
+        check_private(Path::new(mount))?;
+    }
     if !matches!(fs::write("/control",b"unsafe"),Err(e) if e.kind()==std::io::ErrorKind::ReadOnlyFilesystem)
     {
         return Err(Error::Conflict(

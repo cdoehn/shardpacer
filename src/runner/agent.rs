@@ -939,7 +939,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             // Each member owns its SHARDPACER_ARTIFACTS. An absolute path in
             // the common namespace remains usable by the group until its end.
             let shared_artifacts = dir.join("session-artifacts");
-            fs::create_dir(&shared_artifacts)?;
+            sandbox::create_private(&shared_artifacts)?;
             sandbox::command_with_artifacts(&dir, &source, &shared_artifacts)?
         } else {
             sandbox::command(&dir, &source)?
