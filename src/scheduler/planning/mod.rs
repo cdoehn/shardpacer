@@ -27,6 +27,7 @@ pub(super) struct Entry {
     unit: i64,
     pub ids: Vec<TestId>,
     cold: bool,
+    learning: bool,
 }
 pub(super) struct Agenda {
     batch: BatchId,
@@ -39,6 +40,7 @@ pub(super) struct Agenda {
     pub(super) cold: BTreeSet<i64>,
     environment: String,
     histories: sparse::Histories,
+    dirty: BTreeSet<usize>,
     rows_by_test: BTreeMap<String, (TestId, Vec<usize>)>,
     lanes_by_series: BTreeMap<(HostId, String), Vec<usize>>,
     lane_index: BTreeMap<Slot, usize>,
@@ -310,26 +312,19 @@ impl Agenda {
         let mut cold = BTreeSet::new();
         let mut remaining = BTreeMap::new();
         let mut rows_by_test = BTreeMap::<_, (TestId, Vec<_>)>::new();
+        let mut pending = BTreeMap::<TestId, Vec<usize>>::new();
         let mut entries = Vec::with_capacity(members.len());
         let mut rows = Vec::with_capacity(members.len());
         for (unit, ids, module, retry, items) in members {
-            let costs: Vec<_> = slots
-                .iter()
-                .map(|(slot, profile)| {
-                    let h = histories.get(&(slot.0.clone(), profile.clone()?))?;
-                    let mut exec = 0u64;
-                    let mut overhead = 0u64;
-                    for id in &ids {
-                        let m = h.get(id.as_str())?;
-                        exec = exec.saturating_add(m.nanos);
-                        overhead = overhead.max(m.overhead.unwrap_or(0));
-                    }
-                    Some(exec.saturating_add(overhead))
-                })
-                .collect();
+            let (costs, learning) = sparse::costs(&slots, &histories, &ids);
             let missing = retry || costs.iter().all(Option::is_none);
             if missing {
                 cold.insert(unit);
+                if !retry {
+                    for id in &ids {
+                        pending.entry(id.clone()).or_default().push(entries.len());
+                    }
+                }
             } else {
                 let (block, selection) =
                     crate::runner::transport::preview_selection(batch, unit, limits, &items)?;
@@ -359,7 +354,24 @@ impl Agenda {
                 unit,
                 ids,
                 cold: missing,
+                learning,
             });
+        }
+        if !pending.is_empty() {
+            let ids = serde_json::to_string(&pending.keys().collect::<Vec<_>>())?;
+            let mut query = db.prepare_cached(learning::identity::inputs!(
+                "SELECT id,series FROM inputs WHERE series IS NOT NULL"
+            ))?;
+            let mut keys = query.query([ids])?;
+            while let Some(row) = keys.next()? {
+                let test = TestId::try_from(row.get::<_, String>(0)?)?;
+                let rows = pending.remove(&test).unwrap();
+                rows_by_test
+                    .entry(row.get(1)?)
+                    .or_insert_with(|| (test, Vec::new()))
+                    .1
+                    .extend(rows);
+            }
         }
         previews.initialize(&mut rows, engine, db, batch, generation, program)?;
         Ok(Self {
@@ -374,6 +386,7 @@ impl Agenda {
                 .collect(),
             slots,
             histories,
+            dirty: BTreeSet::new(),
             environment: env,
             rows_by_test,
             lanes_by_series,
@@ -399,14 +412,15 @@ impl Agenda {
             && self.previews.generation == plan_generation
     }
 
-    pub fn refresh_previews(&mut self, engine: &Engine, program: &Program) -> Result<bool> {
-        self.previews.refresh(
+    pub fn refresh(&mut self, engine: &Engine, program: &Program, db: &Connection) -> Result<bool> {
+        let repriced = self.refresh_measurements(db, engine.clock.now().nanos)?;
+        Ok(self.previews.refresh(
             &mut self.schedule,
             engine,
             &self.batch,
             self.generation,
             program,
-        )
+        )? || repriced)
     }
 
     /// Keep the greedy row. Only the required first run can fill a learning
@@ -461,7 +475,11 @@ impl Agenda {
         if let Some((row, slot)) = selected {
             let unit = self.entries[row].unit;
             let ids = &self.entries[row].ids;
-            let slot = self.prefer_learning_slot(ids, slot, &free);
+            let slot = if self.entries[row].learning {
+                self.prefer_learning_slot(ids, slot, &free)
+            } else {
+                slot
+            };
             self.schedule.take(row, slot, u128::from(now));
             self.remaining.remove(&unit);
             let (worker, series) = &self.slots[slot];
@@ -511,6 +529,28 @@ impl Agenda {
             return false;
         };
         let key = (changed.host.clone(), changed.profile.clone());
+        // The usual case is completion of an already dispatched unit. A
+        // different batch may also finish the same test while it is queued.
+        if !rows
+            .iter()
+            .any(|&i| self.remaining.contains_key(&self.entries[i].unit))
+            || !self.histories.contains_key(&key)
+        {
+            return false;
+        }
+        if rows.iter().any(|&i| self.entries[i].cold)
+            || self.histories.values().any(|h| {
+                h.get(test.as_str())
+                    .is_some_and(|m| m.source != sparse::Source::Local || m.learn)
+            })
+        {
+            self.dirty.extend(
+                rows.iter()
+                    .copied()
+                    .filter(|&i| self.remaining.contains_key(&self.entries[i].unit)),
+            );
+            return true;
+        }
         let Some(value) = self
             .histories
             .get_mut(&key)

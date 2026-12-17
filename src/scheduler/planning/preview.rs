@@ -18,7 +18,7 @@ pub(super) struct Prices {
     pub generation: u64,
     source: String,
     hosts: BTreeMap<HostId, Host>,
-    // Only comparable units participate in the greedy plan. Learning keeps its own ordering.
+    // The initial plan indexes selections that already have a comparable price.
     targets: BTreeMap<BlockId, (usize, String)>,
 }
 
@@ -133,6 +133,21 @@ impl Prices {
                     if let Some(cost) = &mut row.cost[lane] {
                         *cost = cost.saturating_add(setup);
                     }
+                }
+            }
+        }
+    }
+
+    pub(super) fn setup(&self, row: usize, costs: &mut [Option<u64>]) {
+        for h in self.hosts.values() {
+            let extra = if h.buffered == Some(row) {
+                h.lookup
+            } else {
+                h.direct
+            };
+            for &lane in &h.lanes {
+                if let Some(value) = &mut costs[lane] {
+                    *value = value.saturating_add(extra);
                 }
             }
         }

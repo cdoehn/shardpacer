@@ -102,7 +102,7 @@ pub(super) fn targets(
     histories: &mut Histories,
 ) -> Result<()> {
     let mut q = db.prepare_cached(crate::learning::identity::inputs!(
-        "SELECT i.id, m.requested FROM inputs i JOIN learning_marks m ON m.test=i.series
+        "SELECT id,min(requested) FROM (SELECT i.id, m.requested FROM inputs i JOIN learning_marks m ON m.test=i.series
            AND m.host=?2 AND m.profile=?3 AND m.environment=?4
          UNION ALL
          SELECT i.id,0 FROM inputs i JOIN learning_claims c ON c.test=i.id
@@ -110,7 +110,7 @@ pub(super) fn targets(
          UNION ALL
          SELECT i.id,0 FROM inputs i JOIN runtime_aliases alias ON alias.runtime_key=i.series
            JOIN learning_claims c ON c.test=alias.test_id
-           AND c.host=?2 AND c.profile=?3 AND c.environment=?4"
+           AND c.host=?2 AND c.profile=?3 AND c.environment=?4) GROUP BY id"
     ))?;
     for ((host, profile), entries) in histories.iter_mut() {
         if !entries.values().any(|m| m.learn) {
@@ -126,6 +126,72 @@ pub(super) fn targets(
         }
     }
     Ok(())
+}
+
+use super::{Agenda, Slot, TestId};
+
+pub(super) fn costs(
+    slots: &[(Slot, Option<String>)],
+    histories: &Histories,
+    ids: &[TestId],
+) -> (Vec<Option<u64>>, bool) {
+    let mut learning = false;
+    let costs = slots
+        .iter()
+        .map(|(slot, profile)| {
+            let history = histories.get(&(slot.0.clone(), profile.clone()?))?;
+            let (mut exec, mut overhead) = (0u64, 0u64);
+            for id in ids {
+                let m = history.get(id.as_str())?;
+                learning |= m.learn;
+                exec = exec.saturating_add(m.nanos);
+                overhead = overhead.max(m.overhead.unwrap_or(0));
+            }
+            Some(exec.saturating_add(overhead))
+        })
+        .collect();
+    (costs, learning)
+}
+
+impl Agenda {
+    /// Coalesce cross-batch updates until the next selection. A delivery for
+    /// a running row has no work here. Only affected unit members are read.
+    pub(super) fn refresh_measurements(&mut self, db: &Connection, now: u64) -> Result<bool> {
+        if self.dirty.is_empty() {
+            return Ok(false);
+        }
+        let ids = self
+            .dirty
+            .iter()
+            .flat_map(|&row| &self.entries[row].ids)
+            .collect::<std::collections::BTreeSet<_>>();
+        let query = serde_json::to_string(&ids)?;
+        let mut current = Histories::new();
+        for (host, profile) in self.histories.keys() {
+            current.insert(
+                (host.clone(), profile.clone()),
+                super::history(db, &query, host, profile, &self.environment)?,
+            );
+        }
+        estimate(db, &self.environment, &mut current)?;
+        targets(db, &self.environment, &query, &mut current)?;
+        for (class, items) in current {
+            self.histories.get_mut(&class).unwrap().extend(items);
+        }
+        for row in std::mem::take(&mut self.dirty) {
+            let entry = &mut self.entries[row];
+            let (mut costs, learn) = costs(&self.slots, &self.histories, &entry.ids);
+            if costs.iter().all(Option::is_none) {
+                continue;
+            }
+            entry.learning = learn;
+            entry.cold = false;
+            self.cold.remove(&entry.unit);
+            self.previews.setup(row, &mut costs);
+            self.schedule.measured(row, costs, u128::from(now));
+        }
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -165,5 +231,177 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    fn matrix(db: &Connection, a: (u64, i64), b: Option<(u64, i64)>) -> Histories {
+        let mut h: Histories = ["a", "b", "c", "d"]
+            .map(|host| (class(host), BTreeMap::new()))
+            .into();
+        for (host, sample) in [("a", Some(a)), ("b", b)] {
+            if let Some((n, t)) = sample {
+                h.get_mut(&class(host))
+                    .unwrap()
+                    .insert("test".into(), prior(n * 1_000_000_000, t));
+            }
+        }
+        estimate(db, "env", &mut h).unwrap();
+        h
+    }
+
+    #[test]
+    fn latest_reference_can_change_without_overwriting_local_costs() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::learning::SCHEMA).unwrap();
+        let second = matrix(&db, (60, 1), Some((40, 2)));
+        assert_eq!(second[&class("c")]["test"].nanos, 40_000_000_000);
+        let last = matrix(&db, (55, 3), Some((40, 2)));
+        let costs = ["a", "b", "c", "d"].map(|host| {
+            let m = &last[&class(host)]["test"];
+            (m.nanos / 1_000_000_000, m.learn)
+        });
+        assert_eq!(costs, [(55, false), (40, false), (55, true), (55, true)]);
+    }
+
+    #[test]
+    fn factor_and_provisional_prices_are_replaced_by_a_real_measurement() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::learning::SCHEMA).unwrap();
+        db.execute_batch(
+            "INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples) VALUES
+        ('other','a','cpu','env',10,1),('other','b','cpu','env',15,1),
+        ('other','c','cpu','elsewhere',50,1),('other','d','different','env',30,1)",
+        )
+        .unwrap();
+        let forecasts = matrix(&db, (60, 1), None);
+        let b = &forecasts[&class("b")]["test"];
+        assert_eq!(
+            (b.nanos, b.source, b.learn),
+            (90_000_000_000, Source::Scaled(1.5), true)
+        );
+        for host in ["c", "d"] {
+            let f = &forecasts[&class(host)]["test"];
+            assert_eq!(
+                (f.nanos, f.source, f.learn),
+                (60_000_000_000, Source::Provisional, true)
+            );
+        }
+        let real = matrix(&db, (60, 1), Some((40, 2)));
+        let b = &real[&class("b")]["test"];
+        assert_eq!(
+            (b.nanos, b.source, b.learn),
+            (40_000_000_000, Source::Local, false)
+        );
+    }
+
+    #[test]
+    fn other_batches_and_suspensions_only_block_learning_not_planning() {
+        let home = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(home.path()).unwrap();
+        store.write(|db|Ok(db.execute_batch("INSERT INTO runtime_keys VALUES('stable','repo','pytest','test','args',0);
+          INSERT INTO runtime_aliases VALUES('test','stable'),('previous','stable');
+          INSERT INTO learning_latest VALUES('stable','a','cpu','env',60000000000,1,1,1);
+          INSERT INTO learning_marks VALUES('stable','a','cpu','env',1),('stable','b','cpu','env',0),('stable','c','cpu','env',1);
+          INSERT INTO learning_claims VALUES('first',0,'previous','c','cpu','env',1)")?)).unwrap();
+        let db = store.read().unwrap();
+        let mut h = Histories::new();
+        for host in ["a", "b", "c", "d"] {
+            let key = class(host);
+            let samples = super::super::history(&db, r#"["test"]"#, &key.0, &key.1, "env").unwrap();
+            h.insert(key, samples);
+        }
+        estimate(&db, "env", &mut h).unwrap();
+        targets(&db, "env", r#"["test"]"#, &mut h).unwrap();
+        assert_eq!(
+            ["a", "b", "c", "d"].map(|host| {
+                let m = &h[&class(host)]["test"];
+                assert_eq!(m.nanos, 60_000_000_000);
+                (m.requested, m.learn)
+            }),
+            [(true, true), (false, false), (false, false), (false, true)]
+        );
+    }
+
+    #[test]
+    fn first_measurement_from_another_batch_activates_only_the_waiting_unit() {
+        use super::super::{Entry, greedy, preview};
+        let home = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(home.path()).unwrap();
+        let id = TestId::try_from("test".to_owned()).unwrap();
+        let lane = greedy::Lane {
+            host: 0,
+            free_at: 0,
+            warm: false,
+        };
+        let host = class("a").0;
+        let mut plan = Agenda {
+            batch: "pending".to_owned().try_into().unwrap(),
+            generation: 1,
+            topology: vec![],
+            previews: preview::Prices::new(0),
+            slots: vec![((host.clone(), "worker-1".into()), Some("cpu".into()))],
+            entries: vec![
+                Entry {
+                    unit: 1,
+                    ids: vec!["unknown".to_owned().try_into().unwrap()],
+                    cold: true,
+                    learning: false,
+                },
+                Entry {
+                    unit: 2,
+                    ids: vec![id.clone()],
+                    cold: true,
+                    learning: false,
+                },
+            ],
+            remaining: [(1, 0), (2, 1)].into(),
+            cold: [1, 2].into(),
+            environment: "env".into(),
+            histories: [(class("a"), BTreeMap::new())].into(),
+            dirty: Default::default(),
+            rows_by_test: [("stable".to_owned(), (id, vec![1]))].into(),
+            lanes_by_series: [(class("a"), vec![0])].into(),
+            lane_index: Default::default(),
+            schedule: greedy::Plan::build(
+                vec![
+                    greedy::Row {
+                        cost: vec![None],
+                        module: None
+                    };
+                    2
+                ],
+                &[lane],
+            ),
+        };
+        store
+            .write(|db| {
+                Ok(db.execute_batch(
+                    "INSERT INTO runtime_keys VALUES('stable','repo','pytest','test','args',0);
+          INSERT INTO runtime_aliases VALUES('test','stable');
+          INSERT INTO learning_latest VALUES('stable','a','cpu','env',60000000000,1,1,1)",
+                )?)
+            })
+            .unwrap();
+        let change = crate::learning::UpdatedTiming {
+            host: host.clone(),
+            profile: "cpu".into(),
+            environment: "env".into(),
+            nanos: 60_000_000_000,
+            series: "stable".into(),
+            order: (1, 1),
+        };
+        assert!(plan.update_timing(&change, 0));
+        let db = store.read().unwrap();
+        assert!(plan.refresh_measurements(&db, 0).unwrap());
+        assert!(!plan.refresh_measurements(&db, 0).unwrap());
+        assert_eq!(plan.cold, [1].into());
+        assert_eq!(
+            plan.schedule.queued_costs(0),
+            Some((60_000_000_000, 60_000_000_000))
+        );
+        let free = [(host, Default::default())].into();
+        assert_eq!(plan.pick(&free, 0).unwrap().unit, 2);
+        assert!(!plan.update_timing(&change, 0));
+        assert_eq!(plan.pick(&free, 0).unwrap().unit, 1);
+        assert!(plan.pick(&free, 0).is_none());
     }
 }

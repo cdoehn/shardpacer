@@ -212,6 +212,25 @@ impl Plan {
                 *cost = cost.saturating_sub(old).saturating_add(new);
             }
         }
+        self.assign(row, from, now);
+        true
+    }
+
+    /// The caller has verified the row is still pending. Unpriced work is
+    /// absent from all queues until it receives its first comparable sample.
+    pub fn measured(&mut self, row: usize, costs: Vec<Option<u64>>, now: u128) {
+        let from = self.owner[row];
+        if from != usize::MAX {
+            assert!(self.lanes[from].remove(&(self.rank[row], row)));
+            self.queued[from] -= u128::from(self.rows[row].cost[from].unwrap());
+        }
+        Arc::make_mut(&mut self.rows[row]).cost = costs;
+        self.assign(row, from, now);
+    }
+
+    fn assign(&mut self, row: usize, from: usize, now: u128) {
+        let work = &self.rows[row];
+        let key = (self.rank[row], row);
         let target = work
             .cost
             .iter()
@@ -229,7 +248,6 @@ impl Plan {
         self.queued[target] += u128::from(work.cost[target].unwrap());
         self.lanes[target].insert(key);
         self.owner[row] = target;
-        true
     }
 
     fn relocate(&mut self, row: usize, from: usize, to: usize) {

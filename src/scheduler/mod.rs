@@ -566,12 +566,7 @@ impl Engine {
                     Default::default(),
                 );
                 q.plan_version = q.plan_version.wrapping_add(1);
-            } else if q
-                .agenda
-                .as_mut()
-                .unwrap()
-                .refresh_previews(self, &program)?
-            {
+            } else if q.agenda.as_mut().unwrap().refresh(self, &program, &db)? {
                 // Invalidate improvements sampled before the affected rows moved.
                 q.plan_version = q.plan_version.wrapping_add(1);
             }
