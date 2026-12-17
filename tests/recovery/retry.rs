@@ -421,6 +421,10 @@ def test_task():
     legacy
         .execute("DELETE FROM batch_terminal WHERE batch_id=?", [&batch])
         .unwrap();
+    // That schema did not have the derived per-selector retry permission either.
+    legacy
+        .execute_batch("ALTER TABLE batch_members DROP COLUMN retry_allowed")
+        .unwrap();
     legacy.execute("UPDATE batches SET open=1,requested=json_remove(requested,'$.header.pytest_retry') WHERE batch_id=?", [&batch]).unwrap();
     legacy
         .execute(

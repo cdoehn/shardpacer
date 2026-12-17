@@ -13,23 +13,16 @@ pub(crate) fn can_repeat_active_unit(db: &Connection, start: &Start) -> Result<b
         return Ok(false);
     }
     let batch = start.key.batch_id.as_str();
-    let policy: Option<Option<String>>=db.prepare_cached(
-        "SELECT json_extract(b.requested,'$.header.pytest_retry') FROM batches b
+    let allowed: Option<bool>=db.prepare_cached(
+        "SELECT member.retry_allowed FROM batches b
          JOIN queue_focus q ON q.batch_id=b.batch_id JOIN reservations r ON r.batch_id=b.batch_id
+         JOIN batch_members member ON member.batch_id=b.batch_id AND member.selector=r.selector
          JOIN runner_parts p ON p.attempt=r.attempt_id JOIN prepared_units u ON u.batch_id=p.batch_id AND u.unit_no=p.unit_no
          WHERE b.open AND b.batch_id=? AND r.attempt_id=? AND r.selector=?
            AND (json_array_length(u.items)=1 OR EXISTS(SELECT 1 FROM optional_sessions o WHERE o.batch_id=p.batch_id AND o.unit_no=p.unit_no))
            AND NOT EXISTS(SELECT 1 FROM collection_queue WHERE priority>b.priority)")?
         .query_row(params![batch,start.key.attempt_id.as_str(),selector],|r|r.get(0)).optional()?;
-    let Some(raw) = policy else {
-        return Ok(false);
-    };
-    let policy: crate::pytest::RetryPolicy = raw
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?
-        .unwrap_or_default();
-    Ok(policy.allows(selector) && !crate::failfast::stopped(db, batch)?)
+    Ok(allowed.unwrap_or(false) && !crate::failfast::stopped(db, batch)?)
 }
 
 /// Run targeted collection on the reserved runner. The test body starts only after

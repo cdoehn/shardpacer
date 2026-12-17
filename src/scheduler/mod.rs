@@ -1013,13 +1013,13 @@ impl Engine {
     ) -> Result<()> {
         let source = self.verified_source(&program.snapshot)?;
         let data = &selection.items;
-        let info = self.store.batch(batch)?;
+        let info = crate::batch::unit_context(&self.store.read()?, batch, data)?;
         let generation = self.store.focus()?.generation;
         let (binding, _) = crate::runner::transport::preview_binding(
             &slot.0,
             (batch, unit),
             program,
-            &info.submission.source,
+            &info.source,
             generation,
             self.store.transfers.block_limits(),
             data,

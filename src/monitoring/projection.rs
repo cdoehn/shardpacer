@@ -269,7 +269,7 @@ mod tests {
             for (id,minutes) in [("A",12),("B",4)] {
                 tx.execute("INSERT INTO batches(batch_id,source,requested,snapshot,selection,priority,received) VALUES(?,'src','[]','snap','[]',1,?)",params![id,raw])?;
                 tx.execute("INSERT INTO batch_work VALUES(?,1)",[id])?;
-                tx.execute("INSERT INTO batch_members VALUES(?,?)", [id,id])?;
+                tx.execute("INSERT INTO batch_members(batch_id,selector) VALUES(?,?)", [id,id])?;
                 tx.execute("INSERT INTO test_proofs VALUES(?,'{}')",[id])?;
                 tx.execute("INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready) VALUES(?1,?1,?1,'{}',?2,?2)",params![id,raw])?;
                 tx.execute("INSERT INTO runner_bookings VALUES(?1,?1,'worker-1',?1,'{}',1)",[id])?;

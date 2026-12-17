@@ -44,10 +44,6 @@ impl RetryPolicy {
     pub fn is_default(&self) -> bool {
         !self.disabled && self.excluded.is_empty()
     }
-
-    pub(crate) fn allows(&self, selector: &str) -> bool {
-        !self.disabled && !self.excluded.contains(selector)
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

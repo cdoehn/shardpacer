@@ -17,7 +17,8 @@ CREATE INDEX IF NOT EXISTS batch_rank ON batches(open, priority DESC, seq);
 CREATE TABLE IF NOT EXISTS queue_focus(singleton INTEGER PRIMARY KEY CHECK(singleton=1), batch_id TEXT, generation INTEGER NOT NULL);
 INSERT OR IGNORE INTO queue_focus VALUES(1,NULL,0);
 CREATE TABLE IF NOT EXISTS batch_identities(batch_id TEXT,selector TEXT,test_id TEXT NOT NULL,PRIMARY KEY(batch_id,selector));
-CREATE TABLE IF NOT EXISTS batch_members(batch_id TEXT NOT NULL,selector TEXT NOT NULL,PRIMARY KEY(batch_id,selector));
+CREATE TABLE IF NOT EXISTS batch_members(batch_id TEXT NOT NULL,selector TEXT NOT NULL,
+    retry_allowed INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(batch_id,selector));
 CREATE TABLE IF NOT EXISTS batch_work(batch_id TEXT PRIMARY KEY,remaining INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS reservations(batch_id TEXT NOT NULL,selector TEXT NOT NULL,attempt_id TEXT UNIQUE NOT NULL,PRIMARY KEY(batch_id,selector));
 CREATE TABLE IF NOT EXISTS batch_contexts(batch_id TEXT PRIMARY KEY,environment TEXT NOT NULL,single_session INTEGER NOT NULL);
@@ -289,6 +290,7 @@ impl Store {
                 tx.query_row("SELECT 'b-' || lower(hex(randomblob(16)))", [], |row| {
                     row.get(0)
                 })?;
+            let selection = json(&upload.resolved)?;
             let insert = "INSERT INTO batches(seq,batch_id,source,request_id,requested,snapshot,
                           selection,priority,received) VALUES(?,?,?,?,?,?,?,?,?)";
             tx.prepare_cached(insert)?.execute(params![
@@ -298,7 +300,7 @@ impl Store {
                 header.request_id,
                 submitted,
                 resolved_snapshot.as_str(),
-                json(&upload.resolved)?,
+                selection,
                 header.priority,
                 json(&upload.received)?
             ])?;
@@ -351,7 +353,8 @@ impl Store {
                     }
                 }
             }
-            index_members(&tx, &id)?;
+            index_members(&tx, &id, &selection)?;
+            index_retry_policy(&tx, &id, &header.pytest_retry)?;
             index_context(&tx, &id)?;
             rerank(&tx, "batch_admitted")?;
             tx.commit()?;
@@ -468,15 +471,59 @@ fn index_context(db: &Connection, id: &str) -> Result<()> {
     .execute([id])?;
     Ok(())
 }
-fn index_members(db: &Connection, id: &str) -> Result<()> {
-    db.prepare_cached("INSERT OR IGNORE INTO batch_members SELECT batch_id, j.value FROM batches,json_each(batches.selection) j WHERE batch_id=?")?.execute([id])?;
+fn index_retry_policy(
+    db: &Connection,
+    id: &str,
+    policy: &crate::pytest::RetryPolicy,
+) -> Result<()> {
+    // The policy is immutable. Keep its decision on the existing selector row.
+    if policy.disabled {
+        db.prepare_cached("UPDATE batch_members SET retry_allowed=0 WHERE batch_id=?")?
+            .execute([id])?;
+    } else if !policy.excluded.is_empty() {
+        let mut exclude = db.prepare_cached(
+            "UPDATE batch_members SET retry_allowed=0 WHERE batch_id=? AND selector=?",
+        )?;
+        for selector in &policy.excluded {
+            exclude.execute(params![id, selector])?;
+        }
+    }
+    Ok(())
+}
+
+fn index_members(db: &Connection, id: &str, selection: &str) -> Result<()> {
+    db.prepare_cached(
+        "INSERT OR IGNORE INTO batch_members(batch_id,selector) SELECT ?1,value FROM json_each(?2)",
+    )?
+    .execute(params![id, selection])?;
     db.prepare_cached(
         "INSERT INTO batch_work SELECT ?, count(*) FROM batch_members WHERE batch_id=?1",
     )?
     .execute([id])?;
     Ok(())
 }
+fn restore_retry_policy(db: &Connection, id: &str) -> Result<()> {
+    let policy: Option<String> = db
+        .prepare_cached(
+            "SELECT json_extract(requested,'$.header.pytest_retry') FROM batches WHERE batch_id=?",
+        )?
+        .query_row([id], |r| r.get(0))?;
+    if let Some(raw) = policy {
+        index_retry_policy(db, id, &serde_json::from_str(&raw)?)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn upgrade(db: &Connection) -> Result<i64> {
+    let legacy: bool = db.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('batch_members') WHERE name='retry_allowed')",
+        [], |r|r.get(0),
+    )?;
+    if legacy {
+        db.execute_batch(
+            "ALTER TABLE batch_members ADD COLUMN retry_allowed INTEGER NOT NULL DEFAULT 1",
+        )?;
+    }
     let mut statement = db.prepare(
         "SELECT batch_id FROM batches WHERE batch_id NOT IN (SELECT batch_id FROM batch_work)",
     )?;
@@ -484,7 +531,15 @@ pub(crate) fn upgrade(db: &Connection) -> Result<i64> {
         .query_map([], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for id in ids {
-        index_members(db, &id)?;
+        let selection: String = db.query_row(
+            "SELECT selection FROM batches WHERE batch_id=?",
+            [&id],
+            |r| r.get(0),
+        )?;
+        index_members(db, &id, &selection)?;
+        if !legacy {
+            restore_retry_policy(db, &id)?;
+        }
         // 02.W recorded the logical path in the identity before adapter selection keys were explicit.
         db.prepare_cached("INSERT OR IGNORE INTO reservations(batch_id,selector,attempt_id)
             SELECT a.batch_id, m.selector, a.attempt_id FROM attempts a
@@ -496,6 +551,13 @@ pub(crate) fn upgrade(db: &Connection) -> Result<i64> {
         )?
         .execute([&id])?;
         db.prepare_cached("UPDATE batches SET open=0 WHERE batch_id=?1 AND (SELECT remaining FROM batch_work WHERE batch_id=?1)=0")?.execute([&id])?;
+    }
+    if legacy {
+        // The schema change and backfill share the controller's startup transaction.
+        let mut batches = db.prepare("SELECT batch_id FROM batches")?;
+        for id in batches.query_map([], |r| r.get::<_, String>(0))? {
+            restore_retry_policy(db, &id?)?;
+        }
     }
     let mut missing = db.prepare(
         "SELECT batch_id FROM batches WHERE batch_id NOT IN (SELECT batch_id FROM batch_contexts)",
@@ -516,6 +578,54 @@ pub struct Eligibility {
     pub generation: u64,
     pub wait_reason: Option<String>,
 }
+/// Immutable information for a single execution unit. The writer still checks
+/// the live generation, eligibility, reservations and slot before granting it.
+pub(crate) struct UnitContext {
+    pub batch_id: BatchId,
+    pub source: String,
+    pub environment: String,
+    pub repeat_safe: bool,
+    pub parallel_safe: bool,
+}
+
+pub(crate) fn unit_context(
+    db: &Connection,
+    id: &BatchId,
+    items: &[crate::adapter::Item],
+) -> Result<UnitContext> {
+    let batch = id.as_str();
+    let (source, environment) = db
+        .prepare_cached(
+            "SELECT b.source,c.environment FROM batches b JOIN batch_contexts c USING(batch_id)
+         WHERE b.batch_id=?",
+        )?
+        .query_row([batch], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .ok_or_else(|| Error::Missing("batch".into()))?;
+    // end_copy_members already excludes mandatory groups and single sessions.
+    let mut permission = db.prepare_cached(
+        "SELECT retry_allowed,EXISTS(SELECT 1 FROM end_copy_members
+         WHERE batch_id=?1 AND selector=?2) FROM batch_members WHERE batch_id=?1 AND selector=?2",
+    )?;
+    let mut repeat_safe = true;
+    let mut parallel_safe = false;
+    for item in items {
+        let (retry, copy): (bool, bool) = permission
+            .query_row(params![batch, item.nodeid], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?
+            .ok_or_else(|| Error::Conflict("outside batch selection".into()))?;
+        repeat_safe &= retry;
+        parallel_safe = items.len() == 1 && copy;
+    }
+    Ok(UnitContext {
+        batch_id: id.clone(),
+        source,
+        environment,
+        repeat_safe,
+        parallel_safe,
+    })
+}
+
 struct DispatchState {
     eligibility: Eligibility,
     source: String,
@@ -682,3 +792,6 @@ pub(crate) fn complete_count(db: &Connection, b: &str, count: usize) -> Result<(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

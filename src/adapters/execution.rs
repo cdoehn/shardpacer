@@ -1,7 +1,7 @@
 //! Dispatch an adapter selection through the common grant and delivery protocol.
 use super::Item;
 use crate::adapter::{ExecutionUnit, SelectedTest, TestAdapter};
-use crate::batch::Batch;
+use crate::batch::UnitContext;
 use crate::clock::Clock;
 use crate::domain::*;
 use crate::flow::Program;
@@ -14,7 +14,7 @@ pub struct AssignedUnit<'a> {
     pub ready: crate::clock::Stamp,
     pub items: &'a [Item],
     pub estimates: Option<&'a BTreeMap<String, u64>>,
-    pub batch: Batch,
+    pub batch: UnitContext,
     pub program: &'a Program,
     pub unit: i64,
     pub purpose: Purpose,
@@ -39,7 +39,7 @@ impl TestAdapter for AssignedUnit<'_> {
                 selector: item.nodeid.clone(),
                 identity: item.identity_for(
                     self.program.fingerprint.adapter(),
-                    &self.batch.submission.source,
+                    &self.batch.source,
                     self.manifest,
                     &self.program.occurrence,
                 ),
@@ -48,21 +48,9 @@ impl TestAdapter for AssignedUnit<'_> {
         Ok(vec![ExecutionUnit {
             tests,
             eligible_hosts: vec![self.slot.0.clone()],
-            repeat_safe: self.program.fingerprint.adapter().is_pytest()
-                && selectors
-                    .iter()
-                    .all(|id| self.batch.submission.pytest_retry.allows(id)),
+            repeat_safe: self.program.fingerprint.adapter().is_pytest() && self.batch.repeat_safe,
             parallel_safe: self.program.fingerprint.adapter().is_pytest()
-                && selectors.len() == 1
-                && !self.batch.submission.single_session
-                && !self
-                    .batch
-                    .submission
-                    .groups
-                    .iter()
-                    .flatten()
-                    .any(|id| id == &selectors[0])
-                && self.batch.submission.pytest_parallel.allows(&selectors[0]),
+                && self.batch.parallel_safe,
         }])
     }
     fn execute(
@@ -96,7 +84,7 @@ impl TestAdapter for AssignedUnit<'_> {
                 },
                 snapshot_id: self.program.snapshot.clone(),
                 identity: selected.identity.clone(),
-                environment: self.batch.submission.environment.clone(),
+                environment: self.batch.environment.clone(),
                 host_id: self.slot.0.clone(),
                 worker_id: self.slot.1.clone().try_into()?,
                 block_id: format!("block-{}-{}", b.as_str(), self.unit).try_into()?,

@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: b2de4e70c62e7b5b2d9ae3ab400e8b16558dadb7f8284e69de0b25c2b1754b00
+model\_root\_sha256: 351212959950daebb6f8b63b1eec9330135d1cd16bc84dcffdba75368a5b82ec
 
 tool\_version: 1\.0\.0
 
@@ -1359,7 +1359,7 @@ Store::boundary ordnet eine Meldung in der Schreibtransaktion über leader und a
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d3435315130374e4144483931535356324a593152444333355733"></a>
 
@@ -3868,7 +3868,7 @@ Der Controller lädt und dekodiert die persistierte Gesamtauswahl bei Bedarf ein
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d34325750485952514a3438574454535330395146544b5a54474e"></a>
 
