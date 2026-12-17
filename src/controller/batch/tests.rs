@@ -14,6 +14,15 @@ fn item(selector: &str) -> Item {
 }
 
 fn submit(store: &Store, names: Vec<String>, retry: crate::pytest::RetryPolicy) -> Result<BatchId> {
+    submit_with_groups(store, names, retry, vec![])
+}
+
+fn submit_with_groups(
+    store: &Store,
+    names: Vec<String>,
+    retry: crate::pytest::RetryPolicy,
+    groups: Vec<Vec<String>>,
+) -> Result<BatchId> {
     let submission = Submission {
         adapter: Default::default(),
         source: "repo".into(),
@@ -21,7 +30,7 @@ fn submit(store: &Store, names: Vec<String>, retry: crate::pytest::RetryPolicy) 
         environment: "python".into(),
         priority: 0,
         request_id: None,
-        groups: vec![],
+        groups,
         single_session: false,
         pytest_retry: retry,
         pytest_parallel: Default::default(),
@@ -181,3 +190,10 @@ fn legacy_retry_settings_are_indexed_at_upgrade_and_survive_reopening() -> Resul
     }
     Ok(())
 }
+
+thread_local! {
+    pub(super) static FULL_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+mod boundary;
+mod dispatch;

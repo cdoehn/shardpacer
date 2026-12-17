@@ -388,12 +388,15 @@ impl Store {
             })
             .optional()?
             .ok_or_else(|| Error::Missing("batch".into()))?;
+        let selection = serde_json::from_str(&ids)?;
+        #[cfg(test)]
+        tests::FULL_DECODES.set(tests::FULL_DECODES.get() + 1);
         Ok(Batch {
             completion: None,
             batch_id: id.clone(),
             submission: serde_json::from_str::<Binding>(&header)?.header,
             resolved_snapshot: snapshot.try_into()?,
-            selection: serde_json::from_str(&ids)?,
+            selection,
             priority,
             received: serde_json::from_str(&received)?,
             infrastructure_failure: conn.prepare_cached(

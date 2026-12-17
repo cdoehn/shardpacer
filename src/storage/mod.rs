@@ -346,7 +346,7 @@ impl Store {
         })
     }
     #[cfg(test)]
-    fn record_attempt(
+    pub(crate) fn record_attempt(
         tx: &Connection,
         start: &Start,
         received: &Stamp,
