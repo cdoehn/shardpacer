@@ -20,7 +20,8 @@ fn add_host(db: &Connection, name: &str) {
 fn memory() -> Connection {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch("CREATE TABLE runner_hosts(host TEXT PRIMARY KEY,registration TEXT,pins TEXT,mode TEXT,reason TEXT);
-                      CREATE TABLE attempts(attempt_id TEXT PRIMARY KEY);").unwrap();
+                      CREATE TABLE attempts(attempt_id TEXT PRIMARY KEY);
+                      CREATE TABLE results(attempt_id TEXT PRIMARY KEY,delivery TEXT NOT NULL);").unwrap();
     db.execute_batch(SCHEMA).unwrap();
     db
 }
@@ -449,15 +450,48 @@ fn arithmetic_host_factor_uses_full_observations_and_gives_each_test_one_vote() 
         )
         .unwrap();
     assert_eq!(latest, (61_000_000_000, 10));
+    record("cold", "four", "target", 4_000_000_000);
+    record("cold", "elsewhere", "other", 5_000_000_000);
+    assert_eq!(
+        db.query_row(
+            "SELECT duration_ns FROM learning_latest WHERE test='cold' AND host='target'",
+            [],
+            |r| r.get::<_, u64>(0)
+        )
+        .unwrap(),
+        4_000_000_000
+    );
     record("test_a", "target-a1", "target", 8);
-    record("test_a", "target-a2", "target", 20);
-    assert_eq!(read(), (Some(2.), 1));
-    record("test_b", "ref-b", "ref", 100);
-    record("test_b", "target-b", "target", 100);
-    assert_eq!(read(), (Some(1.5), 2));
+    assert_eq!(read(), (Some(0.8), 1));
+    record("test_a", "target-a2", "target", 12);
+    assert_eq!(read(), (Some(1.2), 1));
+    record("test_b", "ref-b", "ref", 10);
+    record("test_b", "target-b", "target", 20);
+    record("test_c", "ref-c", "ref", 10);
+    record("test_c", "target-c", "target", 90);
+    let expected = (1.2 + 2. + 9.) / 3.;
+    let check = |factor: f64, count: u64| {
+        let (actual, n) = read();
+        assert_eq!(n, count);
+        assert!((actual.unwrap() - factor).abs() < 1e-12);
+    };
+    check(expected, 3);
     record("test_zero", "zero-r", "ref", 0);
     record("test_zero", "zero-t", "target", 17);
-    assert_eq!(read(), (Some(1.5), 2));
+    check(expected, 3);
+    record("test_zero", "positive", "ref", 11);
+    record("test_zero", "zero", "target", 0);
+    check(12.2 / 4., 4);
+    record("test_zero", "zero-again", "ref", 0);
+    check(expected, 3);
+    db.execute(
+        "DELETE FROM learning_latest WHERE host='target' AND test='test_c'",
+        [],
+    )
+    .unwrap();
+    check(1.6, 2);
+    record("test_c", "again", "target", 90);
+    check(expected, 3);
 }
 
 #[test]
@@ -687,9 +721,13 @@ fn old_contexts_and_late_results_never_seed_the_new_index() {
         INSERT INTO attempts VALUES('old'),('new');
         INSERT INTO learning_context VALUES('old','t','target','hw','env',NULL);
         INSERT INTO learning_marks VALUES('t','target','hw','env',1);
-        INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples) VALUES('t','target','hw','env',9000,10),('t','other','hw','env',1000,3);").unwrap();
+        DROP TABLE learning_latest;
+        CREATE TABLE learning_means(test TEXT,host TEXT,profile TEXT,environment TEXT,mean_ns REAL,samples INTEGER);
+        CREATE INDEX learning_series ON learning_means(host,profile,environment,test);
+        INSERT INTO learning_means VALUES('t','target','hw','env',9000,10),('t','other','hw','env',1000,3);").unwrap();
     db.execute_batch(SCHEMA).unwrap();
     identity::upgrade(&db).unwrap();
+    assert!(!db.table_exists(None, "learning_means").unwrap());
     let value = || {
         db.query_row("SELECT sum(duration_ns) FROM learning_latest", [], |r| {
             r.get::<_, Option<f64>>(0)

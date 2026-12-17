@@ -673,6 +673,33 @@ fn scoped_timing_cleanup_rebuilds_the_remaining_mean_and_keeps_history_separate(
             &env,
         ],
     );
+    // Three runs distinguish the newest remaining value from an average.
+    let third = run_batch(&f, &repo, &env);
+    let clean_last = [
+        "clean",
+        "timings",
+        "--batch",
+        &third,
+        "--test-id",
+        &id,
+        "--runner",
+        "fixture",
+    ];
+    let preview = query(&f, &clean_last);
+    assert_eq!(preview["state"], "preview");
+    let mut apply = clean_last.to_vec();
+    apply.push("--apply");
+    order(&f, &apply);
+    let pair: (u64, u64) = db
+        .query_row("SELECT duration_ns,samples FROM learning_latest", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(pair, (ns, 2));
+    assert_eq!(
+        query(&f, &["batch", "results", &third])["results"][0]["outcome"],
+        "passed"
+    );
     let selected = [
         "clean",
         "timings",

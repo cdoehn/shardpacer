@@ -13,6 +13,18 @@ CREATE INDEX IF NOT EXISTS by_runtime_key ON runtime_aliases(runtime_key);
 CREATE TABLE IF NOT EXISTS learning_context(
     attempt TEXT PRIMARY KEY REFERENCES attempts(attempt_id), test TEXT NOT NULL, host TEXT NOT NULL,
     profile TEXT NOT NULL, environment TEXT NOT NULL, started TEXT, runtime_version INTEGER NOT NULL DEFAULT 0);
+-- One alignment per monotonic boot domain, never one per result. Within a
+-- domain the runner's monotonic clock decides, even after a wall-clock step.
+CREATE TABLE IF NOT EXISTS learning_clocks(
+    domain TEXT PRIMARY KEY, origin_ns INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE VIEW IF NOT EXISTS learning_ends AS
+    SELECT r.attempt_id,coalesce(json_extract(r.delivery,'$.measured_end_ns'),
+        k.origin_ns + json_extract(r.delivery,'$.phases[#-1].end.nanos'),
+        json_extract(r.delivery,'$.adapter_report.measured_end_unix_ns'),
+        json_extract(r.delivery,'$.phases[#-1].end.nanos'),0) AS measured_ns
+    FROM results r LEFT JOIN learning_clocks k
+        ON k.domain=json_extract(r.delivery,'$.phases[#-1].end.domain');
 CREATE TABLE IF NOT EXISTS learning_latest(
     test TEXT NOT NULL, host TEXT NOT NULL, profile TEXT NOT NULL, environment TEXT NOT NULL,
     duration_ns INTEGER NOT NULL, samples INTEGER NOT NULL,

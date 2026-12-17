@@ -90,9 +90,8 @@ fn remove_test(db: &Connection, id: &str) -> Result<()> {
     db.execute("DELETE FROM profile_events WHERE attempt=?", [id])?;
     db.execute(
         "UPDATE results SET delivery=json_object('outcome',json_extract(delivery,'$.outcome'),'reason',json_extract(delivery,'$.reason'),'phase',json_extract(delivery,'$.phase'),
-            'measured_end_ns',coalesce(json_extract(delivery,'$.adapter_report.measured_end_unix_ns'),
-                json_extract(delivery,'$.phases[#-1].end.nanos'),0))
-        WHERE attempt_id=?",
+            'measured_end_ns',(SELECT measured_ns FROM learning_ends WHERE attempt_id=?1))
+        WHERE attempt_id=?1",
         [id],
     )?;
     Ok(())
@@ -108,10 +107,9 @@ fn rebuild_means(db: &Connection, ids: &str) -> Result<()> {
     db.execute("WITH kept AS (
             SELECT c.test,c.host,c.profile,c.environment,c.rowid AS grant_seq,
                    json_extract(t.runtime,'$.nanos') AS ns,
-                   coalesce(json_extract(r.delivery,'$.adapter_report.measured_end_unix_ns'),
-                            json_extract(r.delivery,'$.measured_end_ns'),
-                            json_extract(r.delivery,'$.phases[#-1].end.nanos'),0) AS measured_ns
-            FROM timings t JOIN results r USING(attempt_id) JOIN learning_context c ON c.attempt=t.attempt_id
+                   e.measured_ns
+            FROM timings t JOIN results r USING(attempt_id) JOIN learning_ends e USING(attempt_id)
+            JOIN learning_context c ON c.attempt=t.attempt_id
             JOIN clean_series s USING(test,host,profile,environment)
             WHERE c.runtime_version=1 AND json_extract(t.runtime,'$.quality')='measured'
               AND json_extract(r.delivery,'$.outcome')='passed'

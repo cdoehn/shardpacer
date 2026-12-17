@@ -292,6 +292,34 @@ pub(crate) struct UpdatedMean {
     pub samples: u64,
 }
 
+/// Keep the same alignment across processes and restarts. A buffered result
+/// supplies its own measurement time, never its arrival time on the controller.
+fn measured_end(db: &Connection, finish: &Finish) -> Result<i64> {
+    let wall = finish
+        .adapter_report
+        .as_ref()
+        .and_then(|report| report.get("measured_end_unix_ns"))
+        .and_then(serde_json::Value::as_i64)
+        .filter(|t| *t >= 0);
+    let Some(end) = finish.phases.last().map(|p| &p.end) else {
+        return Ok(wall.unwrap_or(0));
+    };
+    let tick = i64::try_from(end.nanos).unwrap_or(i64::MAX);
+    let origin: Option<i64> = db
+        .prepare_cached("SELECT origin_ns FROM learning_clocks WHERE domain=?")?
+        .query_row([&end.domain], |r| r.get(0))
+        .optional()?;
+    if let Some(origin) = origin {
+        return Ok(origin.saturating_add(tick));
+    }
+    if let Some(wall) = wall {
+        db.prepare_cached("INSERT INTO learning_clocks VALUES(?,?)")?
+            .execute(params![end.domain, wall - tick])?;
+        return Ok(wall);
+    }
+    Ok(tick)
+}
+
 pub(crate) fn finished(
     db: &Connection,
     start: &Start,
@@ -309,14 +337,7 @@ pub(crate) fn finished(
         }
     }
     let changed = if let Some(nanos) = finish.runtime.measured_sample(finish.outcome) {
-        let measured = finish
-            .adapter_report
-            .as_ref()
-            .and_then(|report| report.get("measured_end_unix_ns"))
-            .and_then(serde_json::Value::as_u64)
-            .or_else(|| finish.phases.iter().map(|p| p.end.nanos).max())
-            .unwrap_or_default()
-            .min(i64::MAX as u64);
+        let measured = measured_end(db, finish)?;
         db.prepare_cached(
             "INSERT INTO learning_latest(test,host,profile,environment,duration_ns,samples,measured_ns,grant_seq)
             SELECT test,host,profile,environment,?2,1,?3,rowid FROM learning_context WHERE attempt=?1 AND runtime_version=1

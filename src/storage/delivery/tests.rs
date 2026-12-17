@@ -271,3 +271,94 @@ fn one_and_thirty_two_ready_results_survive_restart_with_the_same_receipts() {
         );
     }
 }
+
+#[test]
+fn runner_measurement_order_survives_late_replay_early_failure_and_restart() {
+    use crate::clock::{Interval, Stamp};
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path()).unwrap();
+    let timed = |name: &str, tick: u64, nanos: u64| {
+        let mut f = member(&store, name);
+        let id = name.to_owned();
+        store
+            .write(move |db| {
+                db.execute(
+                    "INSERT INTO learning_context VALUES(?,'series','host','cpu','python',NULL,1)",
+                    [id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let at = |nanos| Stamp {
+            domain: "runner-boot".into(),
+            nanos,
+        };
+        f.phases.push(Interval {
+            phase: "pytest_teardown".into(),
+            start: at(tick - 1),
+            end: at(tick),
+        });
+        // The wall clock jumps backwards. Monotonic order still wins.
+        f.adapter_report = Some(json!({"measured_end_unix_ns": 10_000 - tick}));
+        f.runtime = Runtime::Measured { nanos };
+        f
+    };
+    let deliver = |s: &Store, f: &Finish| {
+        s.announce_member(f.clone())
+            .unwrap()
+            .unwrap()
+            .wait(s)
+            .unwrap()
+            .ack
+    };
+    let read = |s: &Store| {
+        s.read()
+            .unwrap()
+            .query_row(
+                "SELECT duration_ns,samples FROM learning_latest WHERE test='series'",
+                [],
+                |r| Ok((r.get::<_, u64>(0)?, r.get::<_, u64>(1)?)),
+            )
+            .unwrap()
+    };
+    // Grant order, end order and delivery order are all different.
+    let latest = timed("latest", 30, 4_000_000_000);
+    let old = timed("old", 10, 1_000_000_000);
+    let delayed = timed("delayed", 20, 61_000_000_000);
+    deliver(&store, &old);
+    deliver(&store, &latest);
+    let receipt = deliver(&store, &delayed);
+    assert_eq!(receipt, deliver(&store, &delayed));
+    assert_eq!(read(&store), (4_000_000_000, 3));
+    let mut fail = timed("early", 40, 3);
+    fail.outcome = Outcome::Failed;
+    fail.reason = Some("assertion failed before slow work".into());
+    deliver(&store, &fail);
+    let mut cutoff = timed("bound", 50, 6);
+    cutoff.outcome = Outcome::Aborted;
+    cutoff.reason = Some("cancelled".into());
+    cutoff.phase = Some("execution".into());
+    cutoff.runtime = Runtime::Incomplete {
+        lower_bound_nanos: 6,
+    };
+    deliver(&store, &cutoff);
+    let mut estimate = timed("estimated", 60, 7);
+    estimate.runtime = Runtime::Estimated {
+        nanos: 7,
+        reference_host: "ref".to_string().try_into().unwrap(),
+        reference_nanos: 7,
+        host_factor: 1.,
+        sample_size: 1,
+        lower_bound_nanos: 6,
+    };
+    deliver(&store, &estimate);
+    assert_eq!(read(&store), (4_000_000_000, 3));
+    let results=store.read().unwrap().query_row(
+        "SELECT count(*),sum(json_extract(delivery,'$.outcome')='failed') FROM results JOIN timings USING(attempt_id)",[],
+        |r|Ok((r.get::<_,usize>(0)?,r.get::<_,usize>(1)?))).unwrap();
+    assert_eq!(results, (6, 1));
+    drop(store);
+    let reopened = Store::open(temp.path()).unwrap();
+    assert_eq!(receipt, deliver(&reopened, &delayed));
+    assert_eq!(read(&reopened), (4_000_000_000, 3));
+}

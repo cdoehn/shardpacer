@@ -124,7 +124,7 @@ fn recurring_unchanged_tests_fill_three_ssh_runner_series_without_extra_attempts
             "SELECT count(*) FROM learning_latest s JOIN learning_context c ON c.rowid=s.grant_seq
          JOIN timings t ON t.attempt_id=c.attempt JOIN results r USING(attempt_id)
          WHERE s.duration_ns=json_extract(t.runtime,'$.nanos') AND s.measured_ns>0
-           AND s.measured_ns=json_extract(r.delivery,'$.adapter_report.measured_end_unix_ns')
+           AND json_extract(r.delivery,'$.adapter_report.measured_end_unix_ns')>0 AND s.measured_ns=(SELECT measured_ns FROM learning_ends WHERE attempt_id=c.attempt)
            AND c.rowid=(SELECT max(x.rowid) FROM learning_context x WHERE x.host=c.host)",
             [],
             |r| r.get(0),
