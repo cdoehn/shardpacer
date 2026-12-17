@@ -16,22 +16,43 @@ pub struct Reference {
     pub nanos: u64,
 }
 
+// Keep hardware and worker eligibility identical for a stop reference
+// and for forecasts. Their ordering and their evidentiary use differ.
+macro_rules! active_profile {
+    () => {
+        "r.mode IN ('ready','disk_reserve')
+          AND ((s.profile=h.hardware||'/'||coalesce((SELECT class FROM learning_classes WHERE host=s.host AND worker=''),'')
+                AND (SELECT count(*) FROM learning_classes c WHERE c.host=s.host AND c.worker<>''
+                     AND CAST(substr(c.worker,8) AS INTEGER)<=json_extract(r.registration,'$.slots'))<json_extract(r.registration,'$.slots'))
+             OR EXISTS(SELECT 1 FROM learning_classes c WHERE c.host=s.host AND c.worker<>'' AND s.profile=h.hardware||'/'||c.class
+                 AND CAST(substr(c.worker,8) AS INTEGER)<=json_extract(r.registration,'$.slots')))"
+    };
+}
+pub(crate) use active_profile;
+
 pub(crate) fn reference(
     db: &Connection,
     test: &str,
     target: &str,
     env: &str,
 ) -> Result<Option<Reference>> {
-    let candidate=db.prepare_cached("SELECT s.host,s.profile,s.duration_ns FROM learning_latest s
+    let candidate = db
+        .prepare_cached(concat!(
+            "SELECT s.host,s.profile,s.duration_ns FROM learning_latest s
         JOIN learning_hosts h USING(host) JOIN runner_hosts r USING(host)
-        WHERE s.test=?1 AND s.environment=?2 AND s.host<>?3 AND r.mode IN ('ready','disk_reserve')
-          AND ((s.profile=h.hardware||'/'||coalesce((SELECT class FROM learning_classes WHERE host=s.host AND worker=''),'')
-                AND (SELECT count(*) FROM learning_classes c WHERE c.host=s.host AND c.worker<>''
-                     AND CAST(substr(c.worker,8) AS INTEGER)<=json_extract(r.registration,'$.slots'))<json_extract(r.registration,'$.slots'))
-             OR EXISTS(SELECT 1 FROM learning_classes c WHERE c.host=s.host AND c.worker<>'' AND s.profile=h.hardware||'/'||c.class
-                 AND CAST(substr(c.worker,8) AS INTEGER)<=json_extract(r.registration,'$.slots')))
-        ORDER BY s.duration_ns,s.host,s.profile LIMIT 1")?.query_row(params![test,env,target],
-        |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,u64>(2)?))).optional()?;
+        WHERE s.test=?1 AND s.environment=?2 AND s.host<>?3 AND ",
+            active_profile!(),
+            "
+        ORDER BY s.duration_ns,s.host,s.profile LIMIT 1"
+        ))?
+        .query_row(params![test, env, target], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, u64>(2)?,
+            ))
+        })
+        .optional()?;
     candidate
         .map(|(host, performance, n)| {
             Ok(Reference {

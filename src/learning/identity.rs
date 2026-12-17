@@ -30,12 +30,12 @@ pub(crate) fn upgrade(db: &Connection) -> Result<()> {
 // runtime key so callers cannot accidentally use prediction keys for grants.
 // NULL is a rejected proof. Unmapped non-pytest rows retain exact-ID lookup.
 macro_rules! inputs {
-    ($query:literal) => {
+    ($($query:expr),+) => {
         concat!(
             "WITH inputs(id,series) AS NOT MATERIALIZED (
               SELECT i.value,CASE WHEN r.test_id IS NULL THEN i.value ELSE r.runtime_key END
               FROM json_each(?1) i LEFT JOIN runtime_aliases r ON r.test_id=i.value) ",
-            $query
+            $($query),+
         )
     };
 }

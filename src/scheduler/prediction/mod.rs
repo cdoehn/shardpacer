@@ -1,5 +1,5 @@
 //! Project the scheduler's host-dependent costs without consuming its live queues.
-use super::planning::{Agenda, Available, history};
+use super::planning::{Agenda, Available, live_costs};
 use super::{Engine, Program, Slot};
 use crate::Result;
 use crate::clock::Stamp;
@@ -54,11 +54,7 @@ impl Forecast {
                 row.get::<_, bool>(7)?,
             ));
         }
-        let mut costs = BTreeMap::new();
-        for (key, ids) in series {
-            let samples = history(db, &serde_json::to_string(&ids)?, &key.0, &key.1, &key.2)?;
-            costs.insert(key, samples);
-        }
+        let costs = live_costs(db, series)?;
         let mut previous = String::new();
         let mut exec = Some(0_u64);
         let mut overhead = 0;

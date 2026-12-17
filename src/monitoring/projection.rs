@@ -346,6 +346,55 @@ mod tests {
             })
             .unwrap();
         expected();
+        // A's current host has never timed this test. Only a *different*
+        // test measured on both hosts may scale the reference runner's time.
+        store.write(|db| {
+            let reg=serde_json::json!({"host":"C","ssh":"operator@fixture","slots":1,"min_free_bytes":10000000000_u64,"known_hosts":"known_hosts","binary":"shardpacer","state":null});
+            db.execute("INSERT INTO runner_hosts(host,registration,pins,mode,reason) VALUES('C',?,'','ready',NULL)",[reg.to_string()])?;
+            db.execute_batch("INSERT INTO learning_hosts VALUES('C','model');
+                UPDATE learning_latest SET host='C' WHERE test='A'")?;
+            Ok(())
+        }).unwrap();
+        expected();
+        store.write(|db|Ok(db.execute_batch(
+           "INSERT INTO learning_latest VALUES('comparison','C','model/','env',10,1,1,1),('comparison','A','model/','env',15,1,2,2);
+            INSERT INTO learning_latest VALUES('A','C','old/','env',1,1,3,3);")?)).unwrap();
+        let projected = view();
+        let eta = projected
+            .batches
+            .iter()
+            .find(|b| b.batch_id.as_str() == "A")
+            .unwrap();
+        assert_eq!(eta.remaining_ms, Some(18 * 60_000));
+        assert_eq!(eta.estimated_finish_unix_ms, Some(wall + 18 * 60_000));
+        assert_eq!(
+            store
+                .read()
+                .unwrap()
+                .query_row(
+                    "SELECT count(*) FROM learning_latest WHERE test='A' AND host='A'",
+                    [],
+                    |r| r.get::<_, usize>(0)
+                )
+                .unwrap(),
+            0
+        );
+        store
+            .write(|db| {
+                Ok(db.execute_batch(
+            "INSERT INTO learning_latest VALUES('A','A','model/','env',720000000000,1,4,4);")?)
+            })
+            .unwrap();
+        expected();
+        store
+            .write(|db| {
+                Ok(db.execute_batch(
+                    "DELETE FROM learning_latest WHERE host='C' OR test='comparison';
+            DELETE FROM learning_hosts WHERE host='C';
+            DELETE FROM runner_hosts WHERE host='C';",
+                )?)
+            })
+            .unwrap();
         // Disk pressure blocks the queued A. B has already started and keeps its own deadline.
         store.write(|db| {
             let reg=serde_json::json!({"host":"A","ssh":"operator@fixture","slots":1,"min_free_bytes":10000000000_u64,"known_hosts":"known_hosts","binary":"shardpacer","state":null});

@@ -683,10 +683,17 @@ fn one_known_long_test_is_dispatched_before_the_cold_queue_across_four_hosts() {
     let started = Instant::now();
     let next = run_batch(&f, &repo, &python());
     let wall = started.elapsed();
-    let (grant,complete):(u64,u64)= db.query_row("SELECT
-        min(CASE WHEN json_extract(a.start,'$.selector')='test_z.py::test_long' THEN json_extract(a.ready,'$.nanos') END) - min(json_extract(a.ready,'$.nanos')),
-        max(json_extract(r.durable,'$.nanos')) - min(json_extract(a.ready,'$.nanos'))
-        FROM attempts a JOIN results r USING(attempt_id) WHERE a.batch_id=?", [&next],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    let (grant,confirmed,complete,domains):(u64,Option<u64>,u64,bool)= db.query_row("SELECT
+        min(CASE WHEN json_extract(a.start,'$.selector')='test_z.py::test_long' THEN json_extract(a.ready,'$.nanos') END) - json_extract(b.received,'$.nanos'),
+        min(CASE WHEN json_extract(a.start,'$.selector')='test_z.py::test_long' THEN json_extract(c.started,'$.nanos') END) - json_extract(b.received,'$.nanos'),
+        max(json_extract(r.durable,'$.nanos')) - json_extract(b.received,'$.nanos'),
+        min(json_extract(b.received,'$.domain')=json_extract(r.durable,'$.domain')
+            AND json_extract(b.received,'$.domain')=json_extract(a.ready,'$.domain')
+            AND (c.started IS NULL OR json_extract(b.received,'$.domain')=json_extract(c.started,'$.domain')))
+        FROM attempts a JOIN results r USING(attempt_id) JOIN batches b ON a.batch_id=b.batch_id
+        JOIN learning_context c ON c.attempt=a.attempt_id WHERE a.batch_id=? GROUP BY b.batch_id", [&next],
+        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+    assert!(domains);
     assert_ne!(first, next);
     let (position,host,purpose):(usize,String,String)=db.query_row(
         "WITH issued AS (SELECT row_number() OVER (ORDER BY rowid) AS pos,start FROM attempts WHERE batch_id=?)
@@ -694,11 +701,12 @@ fn one_known_long_test_is_dispatched_before_the_cold_queue_across_four_hosts() {
          WHERE json_extract(start,'$.selector')='test_z.py::test_long'",[&next],
          |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
     eprintln!(
-        "one known test: grant {position}/13, host {host}, purpose {purpose}, long grant {grant} ns, last durable {complete} ns, wall {wall:?}"
+        "one known test: grant {position}/13, host {host}, purpose {purpose}, long grant {grant} ns, confirmed {confirmed:?} ns, last durable {complete} ns, wall {wall:?}"
     );
     assert!(position <= 4, "known test deferred until grant {position}");
     assert_ne!(host, "fixture");
     assert_eq!(purpose, "learning");
+    assert!(confirmed.is_some_and(|start| start >= grant && start <= complete));
     let counts: (usize, usize) = db
         .query_row(
             "SELECT count(*),count(DISTINCT test_id) FROM attempts WHERE batch_id=?",

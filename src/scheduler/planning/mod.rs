@@ -131,6 +131,51 @@ pub(super) fn history(
     Ok(result)
 }
 
+type Series = (HostId, String, String);
+type LiveCosts = BTreeMap<Series, BTreeMap<String, Measured>>;
+
+/// A running attempt on a new runner still has a forecast. Query other
+/// classes only for the missing IDs, once per environment and observation.
+/// Never feed these in-memory prices to evidence, cutoffs or tail copies.
+pub(super) fn live_costs(
+    db: &Connection,
+    series: BTreeMap<Series, BTreeSet<String>>,
+) -> Result<LiveCosts> {
+    let mut result = LiveCosts::new();
+    let mut gaps = BTreeMap::<String, BTreeMap<sparse::Class, BTreeSet<String>>>::new();
+    for (key, ids) in series {
+        let samples = history(db, &serde_json::to_string(&ids)?, &key.0, &key.1, &key.2)?;
+        if samples.len() < ids.len() {
+            let missing = ids
+                .into_iter()
+                .filter(|id| !samples.contains_key(id))
+                .collect();
+            gaps.entry(key.2.clone())
+                .or_default()
+                .insert((key.0.clone(), key.1.clone()), missing);
+        }
+        result.insert(key, samples);
+    }
+    for (env, missing) in gaps {
+        let ids = missing.values().flatten().collect::<BTreeSet<_>>();
+        let mut prices = sparse::references(db, &env, &serde_json::to_string(&ids)?)?;
+        for key in missing.keys() {
+            prices.entry(key.clone()).or_default();
+        }
+        sparse::estimate(db, &env, &mut prices)?;
+        for ((host, profile), ids) in missing {
+            let items = prices.get_mut(&(host.clone(), profile.clone())).unwrap();
+            let target = result.get_mut(&(host, profile, env.clone())).unwrap();
+            for id in ids {
+                if let Some(value) = items.remove(&id) {
+                    target.insert(id, value);
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
 /// Estimate the whole interval from a bound grant through its durable result.
 pub(super) fn durable_cost(
     db: &Connection,
@@ -307,7 +352,12 @@ impl Agenda {
                 slots.push((slot, profile));
             }
         }
-        sparse::estimate(db, &env, &mut histories)?;
+        if histories
+            .values()
+            .any(|samples| samples.len() < unique.len())
+        {
+            sparse::estimate(db, &env, &mut histories)?;
+        }
         sparse::targets(db, &env, &all, &mut histories)?;
         let mut cold = BTreeSet::new();
         let mut remaining = BTreeMap::new();

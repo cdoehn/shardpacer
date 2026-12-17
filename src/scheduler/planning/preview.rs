@@ -123,18 +123,9 @@ impl Prices {
     pub(super) fn prepare(&mut self, rows: &mut [greedy::Row], active: &BTreeMap<HostId, usize>) {
         for (host, h) in &mut self.hosts {
             h.buffered = active.get(host).copied();
-            for (i, row) in rows.iter_mut().enumerate() {
-                let setup = if h.buffered == Some(i) {
-                    h.lookup
-                } else {
-                    h.direct
-                };
-                for &lane in &h.lanes {
-                    if let Some(cost) = &mut row.cost[lane] {
-                        *cost = cost.saturating_add(setup);
-                    }
-                }
-            }
+        }
+        for (i, row) in rows.iter_mut().enumerate() {
+            self.setup(i, &mut row.cost);
         }
     }
 

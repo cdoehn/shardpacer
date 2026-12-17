@@ -1,6 +1,6 @@
 //! Price missing hosts in memory. Estimates never enter the measurement table,
 //! count towards a host factor or authorize a learning timeout.
-use super::{BTreeMap, Connection, HostId, Measured, Result, params};
+use super::{Agenda, BTreeMap, Connection, HostId, Measured, Result, Slot, TestId, params};
 use crate::learning::stops::{self, Reference};
 
 pub(super) type Class = (HostId, String);
@@ -20,6 +20,33 @@ impl Source {
             _ => nanos,
         }
     }
+}
+
+pub(super) fn references(db: &Connection, env: &str, ids: &str) -> Result<Histories> {
+    let mut q = db.prepare_cached(crate::learning::identity::inputs!(
+        "SELECT i.id,s.host,s.profile,s.duration_ns,s.measured_ns,s.grant_seq,s.test FROM inputs i
+         JOIN learning_latest s ON s.test=i.series AND s.environment=?2
+         JOIN learning_hosts h USING(host) JOIN runner_hosts r USING(host) WHERE ",
+        stops::active_profile!()
+    ))?;
+    let mut refs = Histories::new();
+    let mut rows = q.query(params![ids, env])?;
+    while let Some(row) = rows.next()? {
+        let key = (row.get::<_, String>(1)?.try_into()?, row.get(2)?);
+        refs.entry(key).or_default().insert(
+            row.get(0)?,
+            Measured {
+                nanos: row.get(3)?,
+                order: (row.get(4)?, row.get(5)?),
+                series: row.get(6)?,
+                overhead: None,
+                source: Source::Local,
+                requested: false,
+                learn: false,
+            },
+        );
+    }
+    Ok(refs)
 }
 
 pub(super) fn estimate(db: &Connection, env: &str, histories: &mut Histories) -> Result<()> {
@@ -127,8 +154,6 @@ pub(super) fn targets(
     }
     Ok(())
 }
-
-use super::{Agenda, Slot, TestId};
 
 pub(super) fn costs(
     slots: &[(Slot, Option<String>)],
