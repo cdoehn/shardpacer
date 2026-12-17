@@ -1,4 +1,4 @@
-"""Erzeugt die lokalen Leseansichten aus einem SpecRoad-Dokument- und einem Planexport."""
+"""Erzeugt die Leseansichten aus dem SpecRoad-Dokument und beiden Planexporten."""
 import argparse
 from collections import defaultdict
 from hashlib import sha256
@@ -226,8 +226,13 @@ def review_anchor(req, test):
 
 
 def show_review(parent, record, reviews):
-    for req, test, evidence, current, history in reviews.get(record['id'], ()):
-        paragraph = node(parent, 'p', **{'class': 'trace'})
+    entries = reviews.get(record['id'], ())
+    older_count = sum(not entry[3] for entry in entries)
+    if older_count:
+        archive = node(parent, 'details')
+        node(archive, 'summary', f'KI-Fachreviews früherer Fassungen ({older_count})')
+    for req, test, evidence, current, history in entries:
+        paragraph = node(parent if current else archive, 'p', **{'class': 'trace'})
         if record['artifact_type'] == 'test':
             paragraph.set('id', review_anchor(req, test))
         info = evidence['environment']
@@ -263,9 +268,9 @@ def review_overview(main, menu, tests, reviews):
     link(node(menu, 'li'), title, '#fachreviews')
     section = node(main, 'section', id='fachreviews')
     node(section, 'h2', title)
-    node(section, 'p', 'Codex hat geprüft, was die Abnahmefälle für die jeweilige Anforderung belegen. '
-         'Die zugehörigen R-Schritte führen die Produktabnahmen für die jeweilige Version aus. '
-         'Für V1 entscheidet Schritt 15.C über die Veröffentlichung des Kandidaten.')
+    node(section, 'p', 'Fachreviews bewerten die Zuordnung von Anforderungen zu Abnahmefällen. '
+         'Die zugehörigen R-Schritte prüfen das Produkt. Für v1.0.7 folgt die abschließende '
+         'Freigabeprüfung nach 107-16.C.')
     if not groups:
         node(section, 'p', 'Für den aktuellen Stand liegt noch kein bestandenes Fachreview vor.')
         return
@@ -324,18 +329,20 @@ def current_review_evidence(project, records):
     return evidence_ids
 
 
-def review_coverage(main, menu, records, plan, reviews, evidence_ids):
+def review_coverage(main, menu, records, plans, reviews, evidence_ids):
     releases = sorted((r for r in records.values() if r['artifact_type'] == 'release'),
                       key=lambda r: display_order(r.get('display_id', '')))
     for release in releases:
-        match = re.fullmatch(r'SP-V-(\d+)', release.get('display_id', ''))
+        match = re.fullmatch(r'SP-V-(\d+(?:\.\d+)*)', release.get('display_id', ''))
         if match:
-            release_review_coverage(main, menu, records, plan, reviews, evidence_ids, release, int(match[1]))
+            number = match[1]
+            version = number if '.' in number else int(number)
+            release_review_coverage(main, menu, records, plans, reviews, evidence_ids, release, version)
 
 
-def release_review_coverage(main, menu, records, plan, reviews, evidence_ids, release, version):
+def release_review_coverage(main, menu, records, plans, reviews, evidence_ids, release, version):
     title = f'Fachreview-Abdeckung für Version {version}'
-    anchor = f'reviewabdeckung-v{version}'
+    anchor = short_anchor(f'reviewabdeckung-v{version}')
     link(node(menu, 'li'), title, '#' + anchor)
     section = node(main, 'section', id=anchor)
     node(section, 'h2', title)
@@ -350,10 +357,16 @@ def release_review_coverage(main, menu, records, plan, reviews, evidence_ids, re
         r['id']: r for r in records.values()
         if r['artifact_type'] == 'requirement' and links_to(r, 'scheduled_for', release['id'])
     }
-    steps = {r['id'] for r in plan['records'] if r.get('entry_kind') == 'step'
-             and any(links_to(r, kind, release['id']) for kind in ('scheduled_for', 'references'))}
+    # Die Freigabe des Updates umfasst auch die bisherigen V1-Abnahmen.
+    releases = {release['id']}
+    if version == '1.0.7':
+        releases.add(next(r['id'] for r in records.values() if r.get('display_id')=='SP-V-01'))
+    entries = [r for plan in plans.values() for r in plan['records']]
+    steps = {r['id'] for r in entries if r.get('entry_kind') == 'step'
+             and any(e['target'] in releases and e['type'] in ('scheduled_for', 'references')
+                     for e in r['relations'])}
     cases = {
-        e['target'] for r in plan['records'] if r.get('phase') == 'R' and r['parent_id'] in steps
+        e['target'] for r in entries if r.get('phase') == 'R' and r['parent_id'] in steps
         for e in r['relations'] if e['type'] == 'references' and e['target'] in records
         and records[e['target']]['artifact_type'] == 'test'
     }
@@ -410,14 +423,16 @@ def release_review_coverage(main, menu, records, plan, reviews, evidence_ids, re
     link(node(section, 'p'), 'Einzelne Reviewurteile und Nachweise', '#fachreviews')
 
 
-def document_view(root, records, plan, reviews, evidence_ids=None):
+def document_view(root, records, plans, reviews, evidence_ids=None):
     reqs = {k:v for k,v in records.items() if v['artifact_type']=='requirement'}
     tests = {k:v for k,v in records.items() if v['artifact_type']=='test'}
     steps = defaultdict(list)
-    for row in plan['records']:
-        if row.get('entry_kind')=='step':
-            for binding in row['requirement_bindings']:
-                steps[binding['requirement_id']].append(row['display_id'])
+    for filename, plan in plans.items():
+        for row in plan['records']:
+            if row.get('entry_kind')=='step':
+                for binding in row['requirement_bindings']:
+                    label = row['display_id']
+                    steps[binding['requirement_id']].append((label, filename+'#schritt-'+label))
     lookup = {native_anchor(k):v for k,v in records.items()}
     incoming = defaultdict(list)
     trace_labels = {'addresses':'Produktziel', 'mitigates':'Umsetzungsrisiko', 'allocated_to':'Zuständigkeit'}
@@ -429,8 +444,8 @@ def document_view(root, records, plan, reviews, evidence_ids=None):
     nav, main, foot = layout(root, 'ShardPacer – Spezifikation', f'{len(reqs)} Anforderungen · {len(tests)} geplante Abnahmekriterien')
     node(nav, 'h2', 'Inhalt')
     menu = node(nav, 'ol')
-    sep = node(nav, 'p')
-    link(sep, 'W/R/C-Implementierungsplan', 'ShardPacer-Implementierungsplan.html')
+    for filename, plan in plans.items():
+        link(node(nav, 'p'), plan['records'][0]['title'], filename)
     meta = node(foot, 'details')
     node(meta,'summary','SpecRoad-Exportdaten')
     known = {r['display_id'] for r in records.values() if r['artifact_type'] in ('requirement', 'goal')}
@@ -458,6 +473,14 @@ def document_view(root, records, plan, reviews, evidence_ids=None):
         typ = r['artifact_type']
         if typ=='section' and block.find('h2') is not None:
             link(node(menu,'li'), r['title'], '#'+native_anchor(r['id']))
+            if r['title']=='Beschlüsse für v1.0.7':
+                block.set('id','beschluesse-v1-0-7')
+                contents = node(block,'ol')
+                for edge in sorted(r['relations'],key=lambda item:item.get('position',0)):
+                    if edge['type']=='contains':
+                        child = records[edge['target']]
+                        link(node(contents,'li'),child['title'].partition(' · ')[2],
+                             '#'+native_anchor(child['id']))
             for edge in r['relations']:
                 child = records[edge['target']]
                 if child.get('block_kind')=='query' and 'term' in child['payload']['query']['filters'].get('type',[]):
@@ -492,7 +515,7 @@ def document_view(root, records, plan, reviews, evidence_ids=None):
             trace.text='Abnahme '
             links(trace,[(k,'#'+short_anchor(k)) for k in sorted(evidence,key=display_order)])
             step_links=node(block,'p', **{'class':'trace'});step_links.text='Umsetzung '
-            links(step_links,[(s,'ShardPacer-Implementierungsplan.html#schritt-'+s) for s in steps[r['id']]])
+            links(step_links,steps[r['id']])
             for relation, label_text in trace_labels.items():
                 targets = [records[e['target']] for e in r['relations'] if e['type']==relation]
                 if targets:
@@ -524,12 +547,12 @@ def document_view(root, records, plan, reviews, evidence_ids=None):
                     item.text = 'SpecRoad '+url.rsplit('/', 1)[1].removeprefix('v')+' auf GitHub'
         add_key_links(block,known)
     assert cases_seen=={r['display_id'] for r in tests.values()}
-    review_coverage(main, menu, records, plan, reviews, evidence_ids)
+    review_coverage(main, menu, records, plans, reviews, evidence_ids)
     review_overview(main, menu, tests, reviews)
     return root
 
 
-def plan_view(records, data, reviews):
+def plan_view(records, data, reviews, plans):
     root=ET.Element('html');head=node(root,'head');node(head,'meta',charset='utf-8')
     node(head,'meta',**{'http-equiv':'Content-Security-Policy','content':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"})
     node(head,'meta',name='specroad-plan-id',content=data['plan_id'])
@@ -541,9 +564,20 @@ def plan_view(records, data, reviews):
     nav,main,foot=layout(root,title,f'{done} von {len(children)} W/R/C-Teilaufgaben erledigt')
     node(nav,'h2','Inhalt',id='nav-title');menu=node(nav,'ol')
     link(node(nav,'p'),'Produktspezifikation','ShardPacer.html')
+    for filename, other in plans.items():
+        if other is not data:
+            link(node(nav,'p'),other['records'][0]['title'],filename)
+    steps_for=defaultdict(list)
+    for step in byid.values():
+        if step.get('entry_kind')=='step':
+            for binding in step['requirement_bindings']:
+                steps_for[binding['requirement_id']].append(step)
     request_records={r['id']:r for r in records.values() if r['artifact_type']=='requirement'}
-    maps={f: '#'+short_anchor(r['display_id']) for f,r in request_records.items()}
-    maps.update({f:'#'+short_anchor(r['display_id']) for f,r in records.items() if r['artifact_type']=='test'})
+    local = set(steps_for) | {e['target'] for r in byid.values() if r.get('phase')=='R'
+                              for e in r['relations'] if e['type']=='references'}
+    maps={f: ('' if f in local else 'ShardPacer.html')+'#'+short_anchor(r['display_id'])
+          for f,r in records.items() if r['artifact_type'] in ('requirement','test','release')}
+    maps.update({p['plan_id']: filename for filename, p in plans.items()})
     def phase_id(r):
         return ('schritt-'+r['display_id']) if r.get('entry_kind')=='step' else ('phase-'+short_anchor(r['display_id']))
     def href(path):
@@ -609,13 +643,10 @@ def plan_view(records, data, reviews):
     link(node(menu,'li'),'Anforderungen','#anforderungen')
     families=defaultdict(list)
     for r in sorted(request_records.values(),key=lambda v:v['display_id']):
+        if r['id'] not in steps_for:
+            continue
         group=next(records[e['target']]['title'] for e in r['relations'] if e['type']=='refines' and records[e['target']]['artifact_type']=='capability')
         families[group].append(r)
-    steps_for=defaultdict(list)
-    for step in byid.values():
-        if step.get('entry_kind')=='step':
-            for binding in step['requirement_bindings']:
-                steps_for[binding['requirement_id']].append(step)
     for group,items in families.items():
         section=node(registry,'section')
         node(section,'h3',group)
@@ -627,12 +658,15 @@ def plan_view(records, data, reviews):
             dest.extend(('Schritt '+step['display_id'],'#'+phase_id(step)) for step in steps_for[r['id']])
             for e in r['relations']:
                 if e['type']=='verified_by':
-                    ak=records[e['target']]['display_id'];dest.append((ak,'#'+short_anchor(ak)))
+                    ak=records[e['target']]['display_id'];dest.append((ak,maps[e['target']]))
             links(trace,dest)
     appendix=node(main,'section',id='abnahmekriterien');node(appendix,'h2','Abnahmekriterien und verantwortliche Schritte')
     link(node(menu,'li'),'Abnahmekriterien','#abnahmekriterien')
     for test in sorted((r for r in records.values() if r['artifact_type']=='test'),key=lambda x:display_order(x['display_id'])):
-        k=test['display_id'];s=node(appendix,'section',id=short_anchor(k));node(s,'h3',test['title']);node(s,'p',test['oracle'])
+        if test['display_id'] not in owners:
+            continue
+        k=test['display_id'];s=node(appendix,'section',id=short_anchor(k));node(s,'h3',test['title'])
+        inline(node(s,'p'),test['oracle'])
         show_review(s, test, reviews)
         par=node(s,'p',**{'class':'trace'});par.text='Verantwortlich ';link(par,owners[k]['display_id'],'#'+phase_id(owners[k]))
         sources=[r['display_id'] for r in request_records.values() if any(e['type']=='verified_by' and e['target']==test['id'] for e in r['relations'])]
@@ -657,6 +691,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dokumentexport',type=Path,help='HTML aus specroad render')
     parser.add_argument('planexport',type=Path,help='JSON aus specroad render --plan')
+    parser.add_argument('releaseplan',type=Path,help='JSON des Plans für v1.0.7')
     args=parser.parse_args()
     project=Path(__file__).resolve().parent
     records, hashes = {}, {}
@@ -666,14 +701,19 @@ def main():
         hashes[path.stem] = sha256(raw).hexdigest()
     evidence_ids = current_review_evidence(project, records)
     reviews = review_index(records, hashes, selected_evidence=evidence_ids or set())
-    data=json.loads(args.planexport.read_bytes())
-    if sha256((project/data['source']).read_bytes()).hexdigest()!=data['source_sha256']:
-        raise ValueError('Planexport und native Planquelle unterscheiden sich')
-    document=document_view(Page(args.dokumentexport.read_text()).root,records,data,reviews,
+    plans = {
+        'ShardPacer-Implementierungsplan-v1.0.7.html': json.loads(args.releaseplan.read_bytes()),
+        'ShardPacer-Implementierungsplan.html': json.loads(args.planexport.read_bytes()),
+    }
+    for data in plans.values():
+        if sha256((project/data['source']).read_bytes()).hexdigest()!=data['source_sha256']:
+            raise ValueError('Planexport und native Planquelle unterscheiden sich')
+    document=document_view(Page(args.dokumentexport.read_text()).root,records,plans,reviews,
                            evidence_ids)
     dest=project/'generated'
     write_page(document,dest/'ShardPacer.html')
-    write_page(plan_view(records,data,reviews),dest/'ShardPacer-Implementierungsplan.html')
+    for filename, data in plans.items():
+        write_page(plan_view(records,data,reviews,plans),dest/filename)
 
 
 if __name__=='__main__':
