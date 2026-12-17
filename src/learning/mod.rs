@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 pub(crate) mod hardware;
 pub mod history;
+pub(crate) mod identity;
 pub(crate) mod replacement;
 pub(crate) mod stops;
 
@@ -27,6 +28,21 @@ pub(crate) struct Choice {
 }
 
 pub(crate) fn environment(env: &crate::adapter::Environment) -> Result<String> {
+    if let crate::adapter::Environment::Pytest(py) = env
+        && let Some(comparison) = &py.comparison_sha256
+    {
+        if !crate::domain::is_digest(comparison) {
+            return Err(Error::Invalid("invalid comparison fingerprint".into()));
+        }
+        return Ok(digest(&serde_json::to_vec(&(
+            "pytest/runtime-v1",
+            py.python,
+            &py.pytest,
+            &py.abi,
+            &py.platform,
+            comparison,
+        ))?));
+    }
     Ok(digest(&serde_json::to_vec(env)?))
 }
 
@@ -79,8 +95,12 @@ pub(crate) fn choose(
     let ids = json(&ids)?;
     let mut gaps = db.prepare_cached("SELECT x.value, m.requested, s.mean_ns,
            EXISTS(SELECT 1 FROM learning_claims c WHERE c.test=x.value AND c.host=?2 AND c.profile=?3 AND c.environment=?4)
-        FROM json_each(?1) x LEFT JOIN learning_marks m ON m.test=x.value AND m.host=?2 AND m.profile=?3 AND m.environment=?4
-        LEFT JOIN learning_means s ON s.test=x.value AND s.host=?2 AND s.profile=?3 AND s.environment=?4")?;
+           OR EXISTS(SELECT 1 FROM runtime_aliases a JOIN learning_claims c ON c.test=a.test_id
+                     WHERE a.runtime_key=r.runtime_key AND c.host=?2 AND c.profile=?3 AND c.environment=?4)
+           OR (r.test_id IS NOT NULL AND r.runtime_key IS NULL)
+        FROM json_each(?1) x LEFT JOIN runtime_aliases r ON r.test_id=x.value
+        LEFT JOIN learning_marks m ON m.test=CASE WHEN r.test_id IS NULL THEN x.value ELSE r.runtime_key END AND m.host=?2 AND m.profile=?3 AND m.environment=?4
+        LEFT JOIN learning_means s ON s.test=CASE WHEN r.test_id IS NULL THEN x.value ELSE r.runtime_key END AND s.host=?2 AND s.profile=?3 AND s.environment=?4")?;
     let multiple: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM learning_hosts l JOIN runner_hosts r USING(host)
         WHERE r.mode IN ('ready','disk_reserve','draining') LIMIT 1 OFFSET 1)",
@@ -184,7 +204,8 @@ pub(crate) fn block_means(
         .map(|g| g.key.test_id.as_str())
         .collect::<Vec<_>>();
     let mut query = db.prepare_cached(
-        "SELECT s.test,s.mean_ns FROM json_each(?1) i JOIN learning_means s ON s.test=i.value
+        "SELECT i.value,s.mean_ns FROM json_each(?1) i LEFT JOIN runtime_aliases r ON r.test_id=i.value
+         JOIN learning_means s ON s.test=CASE WHEN r.test_id IS NULL THEN i.value ELSE r.runtime_key END
         WHERE s.host=?2 AND s.profile=?3 AND s.environment=?4",
     )?;
     let rows = query.query_map(
@@ -231,7 +252,10 @@ pub(crate) fn bind(db: &Connection, start: &Start, unit: i64, fallback_env: &str
         None => fallback_env.to_owned(),
     };
     if let Some(key) = series {
-        db.prepare_cached("INSERT OR IGNORE INTO learning_context(attempt,test,host,profile,environment) VALUES(?,?,?,?,?)")?
+        db.prepare_cached("INSERT OR IGNORE INTO learning_context(attempt,test,host,profile,environment,runtime_version)
+            SELECT ?1,CASE WHEN r.test_id IS NULL THEN ?2 ELSE r.runtime_key END,?3,?4,?5,1
+            FROM (SELECT 1) LEFT JOIN runtime_aliases r ON r.test_id=?2
+            WHERE r.test_id IS NULL OR r.runtime_key IS NOT NULL")?
             .execute(params![start.key.attempt_id.as_str(),test,start.host_id.as_str(),key,env])?;
     }
     Ok(())
@@ -250,7 +274,7 @@ pub(crate) fn started(db: &Connection, start: &Start, at: &Stamp) -> Result<bool
             .execute([start.key.attempt_id.as_str()])?;
         db.prepare_cached(
             "DELETE FROM learning_marks WHERE requested=1 AND (test,host,profile,environment) IN
-            (SELECT test,host,profile,environment FROM learning_context WHERE attempt=?)",
+            (SELECT test,host,profile,environment FROM learning_context WHERE attempt=? AND runtime_version=1)",
         )?
         .execute([start.key.attempt_id.as_str()])?;
         return Ok(true);
@@ -286,7 +310,7 @@ pub(crate) fn finished(
     let changed = if let Some(nanos) = finish.runtime.measured_sample(finish.outcome) {
         db.prepare_cached(
             "INSERT INTO learning_means(test,host,profile,environment,mean_ns,samples)
-            SELECT test,host,profile,environment,?2,1 FROM learning_context WHERE attempt=?1
+            SELECT test,host,profile,environment,?2,1 FROM learning_context WHERE attempt=?1 AND runtime_version=1
             ON CONFLICT(test,host,profile,environment) DO UPDATE SET
                 mean_ns=mean_ns+(excluded.mean_ns-mean_ns)/(samples+1),samples=samples+1
                 RETURNING profile,environment,mean_ns,samples",

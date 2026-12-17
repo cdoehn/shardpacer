@@ -52,7 +52,10 @@ pub struct Environment {
     pub pytest: String,
     pub abi: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub profile_sha256: Option<String>,
+    pub profile_sha256: Option<Box<str>>,
+    /// A path-independent scheduling hint. Never authorizes execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison_sha256: Option<Box<str>>,
     pub platform: String,
     pub executable: String,
     #[serde(default)]

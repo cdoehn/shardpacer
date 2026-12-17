@@ -25,7 +25,28 @@ pub fn supported(py: Python<'_>, python: (u8, u8, u8), pytest: &str) -> PyResult
 fn hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
-fn distribution_manifest(config: &Bound<'_, PyAny>) -> PyResult<BTreeMap<String, Vec<String>>> {
+type Packages = BTreeMap<String, Vec<String>>;
+
+// RECORD contains path-dependent console launchers and installation receipts.
+// Keep package payload digests, including native extensions. The full RECORD
+// continues to participate in the execution check.
+fn runtime_record(record: &str) -> Vec<&str> {
+    let mut entries: Vec<_> = record
+        .lines()
+        .filter(|row| {
+            let path = row.rsplitn(3, ',').nth(2).unwrap_or(row).trim_matches('"');
+            !path.trim_start_matches("../").starts_with("bin/")
+                && !path.contains("/__pycache__/")
+                && !path.ends_with(".pyc")
+                && !path.contains(".dist-info/")
+        })
+        .collect();
+    entries.sort_unstable();
+    entries
+}
+
+fn distribution_manifest(config: &Bound<'_, PyAny>) -> PyResult<(Packages, Packages)> {
+    let mut comparable = Packages::new();
     let mut result: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for dist in config
         .py()
@@ -48,6 +69,7 @@ fn distribution_manifest(config: &Bound<'_, PyAny>) -> PyResult<BTreeMap<String,
             })
             .unwrap_or_else(|| "<unnamed distribution>".into());
         let mut contents = Sha256::new();
+        let mut payload = Sha256::new();
         for field in ["METADATA", "PKG-INFO", "RECORD", "entry_points.txt"] {
             if let Some(value) = dist
                 .call_method1("read_text", (field,))?
@@ -56,6 +78,16 @@ fn distribution_manifest(config: &Bound<'_, PyAny>) -> PyResult<BTreeMap<String,
                 contents.update(field.as_bytes());
                 contents.update((value.len() as u64).to_le_bytes());
                 contents.update(value.as_bytes());
+                let records = match field {
+                    "RECORD" => runtime_record(&value),
+                    "entry_points.txt" => vec![value.as_str()],
+                    _ => continue,
+                };
+                payload.update(field.as_bytes());
+                for row in records {
+                    payload.update((row.len() as u64).to_le_bytes());
+                    payload.update(row.as_bytes());
+                }
             }
         }
         let version = dist
@@ -63,15 +95,19 @@ fn distribution_manifest(config: &Bound<'_, PyAny>) -> PyResult<BTreeMap<String,
             .call_method1("get", ("Version",))?
             .extract::<Option<String>>()?
             .unwrap_or_default();
+        comparable
+            .entry(name.to_lowercase())
+            .or_default()
+            .push(format!("{version} {:x}", payload.finalize()));
         result
             .entry(name.to_lowercase())
             .or_default()
             .push(format!("{version} {:x}", contents.finalize()));
     }
-    for values in result.values_mut() {
+    for values in result.values_mut().chain(comparable.values_mut()) {
         values.sort();
     }
-    Ok(result)
+    Ok((result, comparable))
 }
 fn file_hash(py: Python<'_>, file: &std::path::Path) -> PyResult<String> {
     let bytes = py
@@ -84,7 +120,10 @@ fn file_hash(py: Python<'_>, file: &std::path::Path) -> PyResult<String> {
         .call_method0("hexdigest")?
         .extract()
 }
-pub fn fingerprint(config: &Bound<'_, PyAny>, sys: &Bound<'_, PyModule>) -> PyResult<String> {
+pub fn fingerprint(
+    config: &Bound<'_, PyAny>,
+    sys: &Bound<'_, PyModule>,
+) -> PyResult<(String, String)> {
     let py = config.py();
     let mut plugins = BTreeMap::new();
     for entry in config
@@ -121,8 +160,14 @@ pub fn fingerprint(config: &Bound<'_, PyAny>, sys: &Bound<'_, PyModule>) -> PyRe
     let settings = json!({"ini":ini,"overrides":overrides});
     let exe: PathBuf = sys.getattr("executable")?.extract()?;
     let interpreter = file_hash(py, &exe)?;
-    let manifest: Value = json!({"schema":1,"interpreter":interpreter,"plugins":plugins,"packages":distribution_manifest(config)?,"configuration":settings});
-    Ok(hex(
-        &serde_json::to_vec(&manifest).map_err(|e| PyValueError::new_err(e.to_string()))?
-    ))
+    let (packages, comparable) = distribution_manifest(config)?;
+    let manifest: Value = json!({"schema":1,"interpreter":interpreter,"plugins":plugins,"packages":packages,"configuration":settings});
+    let timing =
+        json!({"schema":1,"interpreter":interpreter,"plugins":plugins,"packages":comparable});
+    let hash = |data: &Value| {
+        serde_json::to_vec(data)
+            .map(|bytes| hex(&bytes))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    };
+    Ok((hash(&manifest)?, hash(&timing)?))
 }

@@ -387,7 +387,7 @@ impl NativeHook {
                         "pytest-xdist worker scheduling (-n/--numprocesses) cannot run inside a ShardPacer slot",
                     ));
                 }
-                let fingerprint = profile::fingerprint(&config, &sys)?;
+                let (fingerprint, comparison) = profile::fingerprint(&config, &sys)?;
                 let maxfail = failure_limit(&obj.getattr("config")?)?;
                 let native = py.import("_shardpacer_pytest")?;
                 native.setattr("_session", obj)?;
@@ -423,7 +423,7 @@ impl NativeHook {
                 native.setattr("_compatible", PyDict::new(py))?;
                 native.setattr("_last_item", py.None())?;
                 native.setattr("_limit_stop", false)?;
-                let mut environment = json!({"profile_sha256":fingerprint,"maxfail":maxfail,"python":version,"pytest":pytest,"executable":attr(&sys,"executable")?,
+                let mut environment = json!({"profile_sha256":fingerprint,"comparison_sha256":comparison,"maxfail":maxfail,"python":version,"pytest":pytest,"executable":attr(&sys,"executable")?,
                     "platform":attr(&sys,"platform")?,"abi":py.import("sysconfig")?.call_method1("get_config_var",("SOABI",))?.extract::<String>()?});
                 if let Ok(expected) = std::env::var("SHARDPACER_EXPECT_ENV") {
                     let mut expected: Value = serde_json::from_str(&expected)
@@ -432,6 +432,9 @@ impl NativeHook {
                     // Previously admitted sessions stored the original ABI/version fields.
                     if expected.get("profile_sha256").is_none() {
                         expected["profile_sha256"] = environment["profile_sha256"].clone();
+                    }
+                    if expected.get("comparison_sha256").is_none() {
+                        expected["comparison_sha256"] = environment["comparison_sha256"].clone();
                     }
                     if expected != environment {
                         return Err(PyValueError::new_err(

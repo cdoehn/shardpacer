@@ -70,7 +70,7 @@ impl Kind {
     }
 }
 
-// Preserve existing Pytest fingerprints and their persisted learning keys byte for byte.
+// Execution fingerprints stay independent from the scheduling profile.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum Environment {

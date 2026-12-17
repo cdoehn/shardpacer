@@ -314,3 +314,38 @@ fn overlapping_required_runs_reserve_different_missing_hosts_and_keep_separate_r
         2
     );
 }
+
+#[test]
+fn same_node_after_source_change_reuses_a_series_but_executes_again() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("source");
+    std::fs::create_dir(&repo).unwrap();
+    let case = repo.join("test_version.py");
+    let run = |n| {
+        std::fs::write(&case, format!("def test_version(): print({n})\n")).unwrap();
+        run_batch(&f, &repo, "/usr/bin/python3")
+    };
+    let first = run(1);
+    let db = database(&f);
+    let prior:(String,String,i64) = db.query_row(
+        "SELECT a.test_id,c.test,m.samples FROM attempts a JOIN learning_context c ON c.attempt=a.attempt_id
+         JOIN learning_means m USING(test,host,profile,environment) WHERE a.batch_id=?", [&first],
+        |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert_eq!(prior.2, 1);
+    let second = run(2);
+    assert_ne!(first, second);
+    let (id,series,count):(String,String,i64) = db.query_row(
+        "SELECT a.test_id,c.test,m.samples FROM attempts a JOIN learning_context c ON c.attempt=a.attempt_id
+         JOIN learning_means m USING(test,host,profile,environment) WHERE a.batch_id=?", [&second],
+        |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert_ne!(id, prior.0);
+    assert_eq!(series, prior.1);
+    assert_eq!(count, 2);
+    let results: i64 = db
+        .query_row("SELECT count(DISTINCT attempt_id) FROM winners", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(results, 2);
+}

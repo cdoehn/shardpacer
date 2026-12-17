@@ -143,10 +143,10 @@ fn authorize(db: &Connection, start: &Start, now: &Stamp, free: &[super::Slot]) 
     if start.purpose != crate::domain::Purpose::Learning {
         return Err(Error::Conflict("not a learning attempt".into()));
     }
-    let bound:Option<(String,String,String,u64)> = db.prepare_cached("SELECT c.profile,c.environment,c.started,p.tolerance_minutes FROM learning_context c
-        CROSS JOIN learning_policy p WHERE c.attempt=? AND c.started IS NOT NULL AND NOT EXISTS(SELECT 1 FROM results WHERE attempt_id=c.attempt)")?
-        .query_row([a],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?;
-    let (profile, env, raw, tolerance) =
+    let bound:Option<(String,String,String,u64,String)> = db.prepare_cached("SELECT c.profile,c.environment,c.started,p.tolerance_minutes,c.test FROM learning_context c
+        CROSS JOIN learning_policy p WHERE c.attempt=? AND c.runtime_version=1 AND c.started IS NOT NULL AND NOT EXISTS(SELECT 1 FROM results WHERE attempt_id=c.attempt)")?
+        .query_row([a],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
+    let (profile, env, raw, tolerance, runtime_test) =
         bound.ok_or_else(|| Error::Conflict("no active confirmed learning attempt".into()))?;
     let winner: bool = db
         .prepare_cached("SELECT EXISTS(SELECT 1 FROM winners WHERE batch_id=? AND test_id=?)")?
@@ -181,7 +181,7 @@ fn authorize(db: &Connection, start: &Start, now: &Stamp, free: &[super::Slot]) 
         return Err(Error::Conflict("learning cutoff conditions changed".into()));
     }
     super::replacement::discard_unissued(db, a)?;
-    let mut reference = reference(db, start.key.test_id.as_str(), start.host_id.as_str(), &env)?
+    let mut reference = reference(db, &runtime_test, start.host_id.as_str(), &env)?
         .ok_or_else(|| Error::Conflict("no comparable measured reference".into()))?;
     if since.domain != now.domain || !due(reference.nanos, tolerance, elapsed) {
         return Err(Error::Conflict(
@@ -207,7 +207,7 @@ fn authorize(db: &Connection, start: &Start, now: &Stamp, free: &[super::Slot]) 
     };
     let (factor, samples) = factor(
         db,
-        start.key.test_id.as_str(),
+        &runtime_test,
         (start.host_id.as_str(), &profile),
         &env,
         &reference,
@@ -249,7 +249,7 @@ pub(super) fn confirm(db: &Connection, finish: &Finish) -> Result<()> {
         .execute(params![json(&quality)?, attempt])?;
     db.prepare_cached("UPDATE learning_stops SET confirmed=1 WHERE attempt=?")?
         .execute([attempt])?;
-    db.prepare_cached("INSERT INTO learning_marks SELECT test,host,profile,environment,0 FROM learning_context WHERE attempt=?
+    db.prepare_cached("INSERT INTO learning_marks SELECT test,host,profile,environment,0 FROM learning_context WHERE attempt=? AND runtime_version=1
         ON CONFLICT(test,host,profile,environment) DO UPDATE SET requested=0")?.execute([attempt])?;
     Ok(())
 }

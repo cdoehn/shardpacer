@@ -273,7 +273,7 @@ mod tests {
                 tx.execute("INSERT INTO test_proofs VALUES(?,'{}')",[id])?;
                 tx.execute("INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready) VALUES(?1,?1,?1,'{}',?2,?2)",params![id,raw])?;
                 tx.execute("INSERT INTO runner_bookings VALUES(?1,?1,'worker-1',?1,'{}',1)",[id])?;
-                tx.execute("INSERT INTO learning_context VALUES(?1,?1,?1,'model/','env',?2)",params![id,raw])?;
+                tx.execute("INSERT INTO learning_context VALUES(?1,?1,?1,'model/','env',?2,1)",params![id,raw])?;
                 tx.execute("INSERT INTO learning_means VALUES(?1,?1,'model/','env',?2,1)",params![id,minutes as f64*60_000_000_000.0])?;
             }
             Ok(tx.commit()?)

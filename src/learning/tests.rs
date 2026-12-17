@@ -168,7 +168,7 @@ fn replay_confirmed_cutoff(factor: Option<u64>) -> (Vec<String>, u128, Vec<Runti
             INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready) VALUES('slow-a','active','t','{}','{}','{}'),('fast-old','prior','t','{}','{}','{}'),('copy','active','t','{}','{}','{}');
             INSERT INTO results(attempt_id,delivery,binding) VALUES('fast-old','{}','old');
             INSERT INTO winners VALUES('prior','t','fast-old');
-            INSERT INTO learning_context VALUES('slow-a','t','slow','cpu1/','env','{\"domain\":\"clock\",\"nanos\":0}');")?;
+            INSERT INTO learning_context VALUES('slow-a','t','slow','cpu1/','env','{\"domain\":\"clock\",\"nanos\":0}',1);")?;
         db.execute("INSERT INTO learning_means VALUES('t','fast','cpu1/','env',?,1)",[120*MIN])?;
         db.execute("UPDATE attempts SET start=? WHERE attempt_id='slow-a'",[saved_start])?;
         if let Some(value) = factor {
@@ -327,7 +327,7 @@ fn replay_confirmed_cutoff(factor: Option<u64>) -> (Vec<String>, u128, Vec<Runti
         let tx=db.transaction()?;
         tx.execute("INSERT INTO batches(batch_id,source,requested,snapshot,selection,priority,received) VALUES('followup','repo',json_object('header',json_object('environment','env','single_session',0,'groups',json_array())),'snap','[]',0,'{}')",[])?;
         tx.execute("INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready) VALUES('later','followup','t',?,'{}','{}')",[crate::store::json(&later)?])?;
-        tx.execute("INSERT INTO learning_context VALUES('later','t','slow','cpu1/','env',NULL)",[])?;
+        tx.execute("INSERT INTO learning_context VALUES('later','t','slow','cpu1/','env',NULL,1)",[])?;
         let finish=Finish{key:later.key.clone(),outcome:Outcome::Passed,reason:None,
             runtime:Runtime::Measured{nanos:200*MIN},artifacts:Default::default(),optional_artifacts:Default::default(),phases:vec![],phase:None,adapter_report:None};
         tx.execute("INSERT INTO results(attempt_id,delivery,binding) VALUES('later',?,'complete')",[crate::store::json(&finish)?])?;
@@ -415,7 +415,7 @@ fn arithmetic_host_factor_uses_full_observations_and_gives_each_test_one_vote() 
         db.execute("INSERT INTO attempts VALUES(?)", [attempt])
             .unwrap();
         db.execute(
-            "INSERT INTO learning_context VALUES(?,?,?,'class','python',NULL)",
+            "INSERT INTO learning_context VALUES(?,?,?,'class','python',NULL,1)",
             params![attempt, id, host],
         )
         .unwrap();
@@ -476,7 +476,7 @@ fn existing_issued_stops_survive_the_upgrade_without_promoting_new_pending_inten
         store.write(|db| {
             db.execute_batch("INSERT INTO test_proofs VALUES('t','{}');
                 INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready) VALUES('legacy','batch','t','{}','{}','{}');
-                INSERT INTO learning_context VALUES('legacy','t','h','p','env','{}');
+                INSERT INTO learning_context VALUES('legacy','t','h','p','env','{}',1);
                 INSERT INTO learning_stops(attempt,reference_host,reference_profile,reference_ns,samples,elapsed_ns,reason)
                     VALUES('legacy','other','p',5,0,10,'durable_batch_result');
                 DROP TABLE learning_issued")?;
@@ -494,7 +494,7 @@ fn existing_issued_stops_survive_the_upgrade_without_promoting_new_pending_inten
         );
         store.write(|db|{
             db.execute_batch("INSERT INTO attempts(attempt_id,batch_id,test_id,start,received,ready) VALUES('pending','batch','t','{}','{}','{}');
-                INSERT INTO learning_context VALUES('pending','t','h','p','env','{}');
+                INSERT INTO learning_context VALUES('pending','t','h','p','env','{}',1);
                 INSERT INTO learning_stops(attempt,reference_host,reference_profile,reference_ns,samples,elapsed_ns,reason)
                     VALUES('pending','other','p',5,0,10,'durable_batch_result')")?;
             Ok(())

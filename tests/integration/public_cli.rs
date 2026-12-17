@@ -689,7 +689,7 @@ fn scoped_timing_cleanup_rebuilds_the_remaining_mean_and_keeps_history_separate(
     order(&f, &selected);
     let remaining: (u64, u64) = db
         .query_row(
-            "SELECT cast(mean_ns as integer),samples FROM learning_means WHERE test=?",
+            "SELECT cast(mean_ns as integer),samples FROM learning_means WHERE test=(SELECT runtime_key FROM runtime_aliases WHERE test_id=?)",
             [&id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )

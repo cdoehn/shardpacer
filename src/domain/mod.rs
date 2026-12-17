@@ -41,6 +41,20 @@ id!(OccupancyId);
 pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
+/// The v1 runtime key hashes exactly three length-delimited UTF-8 fields.
+/// Its version tag is independent of the exact execution ID and snapshot.
+pub fn runtime_key(source: &str, adapter: &str, node_id: &str) -> Result<String> {
+    let mut hash = Sha256::new();
+    for field in [source, adapter, node_id] {
+        if field.trim().is_empty() {
+            return Err(Error::Invalid("incomplete runtime identity".into()));
+        }
+        hash.update((field.len() as u64).to_be_bytes());
+        hash.update(field.as_bytes());
+    }
+    Ok(format!("v1:{:x}", hash.finalize()))
+}
+
 pub fn is_digest(s: &str) -> bool {
     s.len() == 64
         && s.bytes()

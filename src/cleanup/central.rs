@@ -25,9 +25,9 @@ pub(super) fn select(db: &Connection, root: &Path, s: &Scope) -> Result<Items> {
             AND {eligible} ORDER BY a.attempt_id"),filter)?;
     }
     if matches!(s.kind, Kind::Timings | Kind::Reset) {
-        items.marks=text_rows(db,"SELECT m.token FROM clean_mark_version m JOIN test_proofs p ON p.test_id=m.test
-            WHERE (?1 IS NULL OR EXISTS(SELECT 1 FROM attempts a WHERE a.test_id=m.test AND a.batch_id=?1))
-              AND (?2 IS NULL OR m.test=?2) AND (?3 IS NULL OR json_extract(p.identity,'$.source')=?3)
+        items.marks=text_rows(db,"SELECT DISTINCT m.token FROM clean_mark_version m LEFT JOIN runtime_aliases l ON l.runtime_key=m.test JOIN test_proofs p ON p.test_id=coalesce(l.test_id,m.test)
+            WHERE (?1 IS NULL OR EXISTS(SELECT 1 FROM attempts a WHERE a.test_id=p.test_id AND a.batch_id=?1))
+              AND (?2 IS NULL OR p.test_id=?2) AND (?3 IS NULL OR json_extract(p.identity,'$.source')=?3)
               AND (?4 IS NULL OR m.host=?4) AND (?5 IS NULL OR (m.created>0 AND m.created<CAST(?5 AS INTEGER))) ORDER BY m.token",filter)?;
     }
     if s.runner.is_none() && matches!(s.kind, Kind::Cache | Kind::Reset) {
@@ -106,7 +106,7 @@ fn rebuild_means(db: &Connection, ids: &str) -> Result<()> {
     db.execute("INSERT INTO learning_means SELECT c.test,c.host,c.profile,c.environment,avg(json_extract(t.runtime,'$.nanos')),count(*)
         FROM timings t JOIN results r USING(attempt_id) JOIN learning_context c ON c.attempt=t.attempt_id
         JOIN clean_series s USING(test,host,profile,environment)
-        WHERE json_extract(t.runtime,'$.quality')='measured' AND json_extract(r.delivery,'$.outcome') IN ('passed','failed')
+        WHERE c.runtime_version=1 AND json_extract(t.runtime,'$.quality')='measured' AND json_extract(r.delivery,'$.outcome') IN ('passed','failed')
         GROUP BY c.test,c.host,c.profile,c.environment",[])?;
     Ok(())
 }

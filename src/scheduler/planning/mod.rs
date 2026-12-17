@@ -65,7 +65,8 @@ pub(super) fn history(
     env: &str,
 ) -> Result<BTreeMap<String, Measured>> {
     let mut query=db.prepare_cached("SELECT i.value,m.mean_ns,coalesce(k.requested,0),m.samples FROM json_each(?1) i
-        JOIN learning_means m ON m.test=i.value AND m.host=?2 AND m.profile=?3 AND m.environment=?4
+        LEFT JOIN runtime_aliases r ON r.test_id=i.value
+        JOIN learning_means m ON m.test=CASE WHEN r.test_id IS NULL THEN i.value ELSE r.runtime_key END AND m.host=?2 AND m.profile=?3 AND m.environment=?4
         LEFT JOIN learning_marks k ON k.test=m.test AND k.host=m.host AND k.profile=m.profile AND k.environment=m.environment")?;
     let mut result = BTreeMap::new();
     for row in query.query_map(params![ids, host.as_str(), profile, env], |r| {
@@ -91,8 +92,9 @@ pub(super) fn history(
     // grant-to-result interval also contains its predecessors' runtimes.
     // Subtract the complete session's measured work exactly once.
     let mut elapsed=db.prepare_cached("WITH matched(test,leader) AS MATERIALIZED (
-        SELECT c.test,coalesce(p.leader,c.attempt) FROM json_each(?1) i
-        JOIN learning_context c ON c.test=i.value AND c.host=?2 AND c.profile=?3 AND c.environment=?4
+        SELECT i.value,coalesce(p.leader,c.attempt) FROM json_each(?1) i
+        LEFT JOIN runtime_aliases r ON r.test_id=i.value
+        JOIN learning_context c ON c.test=CASE WHEN r.test_id IS NULL THEN i.value ELSE r.runtime_key END AND c.runtime_version=1 AND c.host=?2 AND c.profile=?3 AND c.environment=?4
         LEFT JOIN runner_parts p ON p.attempt=c.attempt),
       leaders AS MATERIALIZED (SELECT DISTINCT leader FROM matched),
       members(leader,attempt) AS (
@@ -149,7 +151,7 @@ fn fixed(db: &Connection, slot: &Slot, clock: &crate::clock::Stamp) -> Result<u6
             "SELECT sum(m.mean_ns),a.ready FROM runner_bookings b
         JOIN runner_parts p ON p.leader=b.attempt JOIN attempts a ON a.attempt_id=p.attempt
         LEFT JOIN learning_context c ON c.attempt=p.attempt LEFT JOIN learning_means m
-        ON m.test=c.test AND m.host=c.host AND m.profile=c.profile AND m.environment=c.environment
+        ON c.runtime_version=1 AND m.test=c.test AND m.host=c.host AND m.profile=c.profile AND m.environment=c.environment
         WHERE b.active AND b.host=?1 AND b.slot=?2 GROUP BY b.attempt",
         )?
         .query_row(params![slot.0.as_str(), slot.1], |r| {
@@ -613,6 +615,7 @@ mod tests {
                 platform: "linux".into(),
                 executable: "python".into(),
                 profile_sha256: None,
+                comparison_sha256: None,
                 maxfail: 0,
             }
             .into(),
@@ -699,7 +702,7 @@ mod tests {
             )
             .unwrap();
             db.execute(
-                "INSERT INTO learning_context VALUES(?1,?1,'runner','class','env',NULL)",
+                "INSERT INTO learning_context VALUES(?1,?1,'runner','class','env',NULL,1)",
                 [key],
             )
             .unwrap();

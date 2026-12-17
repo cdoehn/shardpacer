@@ -142,6 +142,7 @@ impl Store {
             |row| row.get(0),
         )?;
         tx.execute_batch(crate::learning::SCHEMA)?;
+        crate::learning::identity::upgrade(&tx)?;
         tx.execute_batch(crate::clean::SCHEMA)?;
         tx.execute_batch(crate::flow::planning::SCHEMA)?;
         if upgrade_cutoffs {

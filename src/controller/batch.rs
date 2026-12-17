@@ -313,6 +313,7 @@ impl Store {
             }) = prepared
             {
                 tx.execute("INSERT INTO batch_identities SELECT ?1,json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?2)",params![id,json(&identities)?])?;
+                crate::learning::identity::register(&tx,&header.source,program.fingerprint.adapter(),&identities,&units)?;
                 if let Some(binding) = calibration {
                     binding.admit(&tx, &id)?;
                 }

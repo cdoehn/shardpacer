@@ -74,7 +74,7 @@ pub(super) fn page(db: &Connection, q: &PageRequest) -> Result<DetailPage> {
         UNION SELECT h.host,h.hardware||'/'||h.base FROM classes h
             WHERE h.slots>(SELECT count(*) FROM overrides o WHERE o.host=h.host)
     ) SELECT DISTINCT m.host FROM learning_context c JOIN learning_means m ON m.test=c.test AND m.environment=c.environment
-      JOIN usable u ON u.host=m.host AND u.profile=m.profile WHERE c.attempt=? AND m.samples>0 ORDER BY m.host")?;
+      JOIN usable u ON u.host=m.host AND u.profile=m.profile WHERE c.attempt=? AND c.runtime_version=1 AND m.samples>0 ORDER BY m.host")?;
     let mut tests = Vec::with_capacity(selectors.len());
     for selector in selectors {
         let attempts = by_test.remove(&selector).unwrap_or_default();
@@ -82,7 +82,7 @@ pub(super) fn page(db: &Connection, q: &PageRequest) -> Result<DetailPage> {
         let bound = attempts.iter().find_map(|r| r.attempt_id.as_deref());
         let coverage_known = if let Some(attempt) = bound {
             db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM learning_context WHERE attempt=?)",
+                "SELECT EXISTS(SELECT 1 FROM learning_context WHERE attempt=? AND runtime_version=1)",
                 [attempt],
                 |r| r.get(0),
             )?

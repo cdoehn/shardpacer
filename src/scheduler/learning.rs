@@ -225,7 +225,7 @@ impl Engine {
         let mut query = db.prepare_cached(
             "SELECT c.attempt,c.started,c.test,c.host,c.environment,
                 EXISTS(SELECT 1 FROM learning_stops s WHERE s.attempt=c.attempt)
-            FROM learning_active x JOIN learning_context c USING(attempt) ORDER BY c.attempt",
+            FROM learning_active x JOIN learning_context c USING(attempt) WHERE c.runtime_version=1 ORDER BY c.attempt",
         )?;
         let mut rows = query.query([])?;
         let mut active = BTreeSet::new();

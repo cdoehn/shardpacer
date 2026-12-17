@@ -67,7 +67,7 @@ impl Store {
                 json_extract(a.start,'$.purpose'),json_extract(a.start,'$.environment'),c.environment,c.profile,t.runtime,
                 s.reference_host,s.reference_profile,s.reference_ns,s.factor,s.samples,s.elapsed_ns,s.reason,
                 CASE WHEN s.attempt IS NOT NULL THEN json_extract(r.delivery,'$.runtime') END,route.host,route.slot,
-                r.observed_at_ms,CAST(unixepoch('subsec')*1000 AS INTEGER)-r.observed_at_ms,json_extract(r.delivery,'$.outcome')
+                r.observed_at_ms,CAST(unixepoch('subsec')*1000 AS INTEGER)-r.observed_at_ms,json_extract(r.delivery,'$.outcome'),coalesce(c.runtime_version,0)
             FROM attempts a JOIN timings t USING(attempt_id) JOIN results r USING(attempt_id) JOIN batches b USING(batch_id)
             LEFT JOIN learning_context c ON c.attempt=a.attempt_id
             LEFT JOIN learning_stops s ON s.attempt=a.attempt_id AND s.confirmed=1 LEFT JOIN learning_stop_routes route ON route.attempt=s.attempt WHERE b.source=?1
@@ -99,8 +99,10 @@ impl Store {
                 .get::<_, Option<String>>(22)?
                 .map(|s| serde_json::from_value(serde_json::Value::String(s)))
                 .transpose()?;
+            let current = r.get::<_, u32>(23)? == 1;
             let measured_series_sample = outcome.map(|o| {
-                performance.is_some()
+                current
+                    && performance.is_some()
                     && fingerprint.is_some()
                     && runtime.measured_sample(o).is_some()
             });
@@ -152,12 +154,12 @@ impl Store {
                 "worker-1".into()
             };
             let key=profile(&tx,&(host.clone(),slot))?.ok_or_else(||Error::Conflict("runner performance has not been observed".into()))?;
-            let fingerprint=tx.query_row("SELECT c.environment FROM learning_context c JOIN attempts a ON a.attempt_id=c.attempt JOIN batches b USING(batch_id)
-                WHERE b.source=? AND c.test=? AND json_extract(a.start,'$.environment')=? ORDER BY b.seq DESC,a.rowid DESC LIMIT 1",
-                params![source,test.as_str(),environment],|r|r.get::<_,String>(0)).optional()?
+            let (runtime_test,fingerprint)=tx.query_row("SELECT c.test,c.environment FROM learning_context c JOIN attempts a ON a.attempt_id=c.attempt JOIN batches b USING(batch_id)
+                WHERE b.source=? AND a.test_id=? AND c.runtime_version=1 AND json_extract(a.start,'$.environment')=? ORDER BY b.seq DESC,a.rowid DESC LIMIT 1",
+                params![source,test.as_str(),environment],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?
                 .ok_or_else(||Error::Missing("test and environment have no recorded execution in this repository".into()))?;
             tx.execute("INSERT INTO learning_marks VALUES(?,?,?,?,1) ON CONFLICT(test,host,profile,environment) DO UPDATE SET requested=1",
-                params![test.as_str(),host.as_str(),key,fingerprint])?;
+                params![runtime_test,host.as_str(),key,fingerprint])?;
             tx.commit()?;Ok(MeasurementRequest{test,runner:host,performance:key,fingerprint})
         })
     }

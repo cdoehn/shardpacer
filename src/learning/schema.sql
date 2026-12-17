@@ -1,9 +1,18 @@
 CREATE TABLE IF NOT EXISTS learning_hosts(host TEXT PRIMARY KEY, hardware TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS learning_classes(
     host TEXT NOT NULL, worker TEXT NOT NULL, class TEXT NOT NULL, PRIMARY KEY(host,worker));
+-- Keys are proved at admission only. Old test proofs never populate this map.
+CREATE TABLE IF NOT EXISTS runtime_keys(
+    runtime_key TEXT PRIMARY KEY, source TEXT NOT NULL, adapter TEXT NOT NULL,
+    nodeid TEXT NOT NULL, parameters TEXT NOT NULL, blocked INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS runtime_aliases(
+    test_id TEXT PRIMARY KEY, runtime_key TEXT REFERENCES runtime_keys
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS by_runtime_key ON runtime_aliases(runtime_key);
 CREATE TABLE IF NOT EXISTS learning_context(
     attempt TEXT PRIMARY KEY REFERENCES attempts(attempt_id), test TEXT NOT NULL, host TEXT NOT NULL,
-    profile TEXT NOT NULL, environment TEXT NOT NULL, started TEXT);
+    profile TEXT NOT NULL, environment TEXT NOT NULL, started TEXT, runtime_version INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS learning_means(
     test TEXT NOT NULL, host TEXT NOT NULL, profile TEXT NOT NULL, environment TEXT NOT NULL,
     mean_ns REAL NOT NULL, samples INTEGER NOT NULL, PRIMARY KEY(test,host,profile,environment));
