@@ -60,16 +60,13 @@ fn timing(b: &BatchView) -> String {
     }
 }
 fn batch_line(b: &BatchView) -> String {
+    let complete = b.total_tests.saturating_sub(b.remaining_tests);
     format!(
-        "{} · Priority {} · {}/{} complete ({}) · {} attempts · {} slots",
+        "{} · Priority {} · {complete}/{} complete ({}) · {} attempts · {} slots",
         b.batch_id.as_str(),
         b.priority,
-        b.total_tests.saturating_sub(b.remaining_tests),
         b.total_tests,
-        percent(
-            b.total_tests.saturating_sub(b.remaining_tests),
-            b.total_tests
-        ),
+        percent(complete, b.total_tests),
         b.running_attempts,
         b.occupied_slots
     )
@@ -208,7 +205,7 @@ impl Screen {
                 area,
             );
         } else if self.tab == Tab::History {
-            let lines = v
+            let mut lines = v
                 .events
                 .iter()
                 .map(|e| {
@@ -221,8 +218,16 @@ impl Screen {
                     ))
                 })
                 .collect::<Vec<_>>();
+            if lines.is_empty() {
+                lines.push(Line::from("No focus changes yet"));
+            }
             frame.render_widget(
                 Paragraph::new(lines).block(Block::bordered().title("Focus history")),
+                area,
+            );
+        } else if v.batches.is_empty() {
+            frame.render_widget(
+                Paragraph::new("No batches").block(Block::bordered().title("Batches")),
                 area,
             );
         } else {
@@ -270,7 +275,12 @@ impl Screen {
             format!("Priority for {id}  {value}   Enter confirm · Esc cancel")
         } else {
             format!(
-                "↑↓ Select · p Priority · Tab View · t Tests · r Runners · x Raw values · q Quit\n{}",
+                "↑↓ Select · p Priority · Tab View · t Tests · r Runners · x {} · q Quit\n{}",
+                if self.raw {
+                    "Formatted values"
+                } else {
+                    "Raw values"
+                },
                 self.message
             )
         };
@@ -571,6 +581,38 @@ mod tests {
     use chrono::TimeZone;
     use ratatui::backend::TestBackend;
     use serde_json::json;
+
+    #[test]
+    fn empty_views_explain_why_no_rows_are_visible() {
+        let value: Status = serde_json::from_value(json!({
+            "version":1,"instance":"instance","server_pid":12,"observed_unix_ms":0,
+            "focus":{"batch_id":null,"generation":0},"events":[],"hosts":[],"batches":[],
+            "transfers":{"limit":4,"active":0,"waiting":0}
+        }))
+        .unwrap();
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(120, 24)).unwrap();
+        for (tab, expected) in [
+            (Tab::Batches, "No batches"),
+            (Tab::History, "No focus changes yet"),
+            (Tab::Hosts, "No runners registered"),
+            (Tab::Tests, "No batches"),
+        ] {
+            let mut view = Screen {
+                tab,
+                ..Default::default()
+            };
+            terminal.draw(|f| view.draw(f, &value)).unwrap();
+            let text: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect();
+            assert!(text.contains(expected), "{tab:?} {text}");
+            assert!(!text.contains("Estimated finish"));
+        }
+    }
 
     #[test]
     fn replay_renders_the_same_durable_projection_in_terminal_and_json() {

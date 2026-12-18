@@ -167,10 +167,10 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
     page.heading("Prerequisites, effects and results");
     let contract = match path {
         "shardpacer monitor" => {
-            "Use Tab for focus history, b for batches, t for tests and r for runners. In test or runner details, press x for raw values. Press q to quit."
+            "Use Tab to cycle views, b for batches, t for tests and r for runners. In test or runner details, press x to toggle raw values. Press q to quit. Use status --json for automation."
         }
         "shardpacer status" => {
-            "Read a snapshot with local estimates. Disk space uses decimal units and memory uses binary units. Use --json for exact values."
+            "Read a snapshot with one local finish estimate per batch. Disk space uses decimal units and memory uses binary units. Use --json for exact values."
         }
         "shardpacer runner check" => {
             "Check the registered runner and shared SSH capacity. Runtime and probe rejections are counted separately. Warnings leave SSH settings and worker limits unchanged."
@@ -205,6 +205,9 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
         | "shardpacer config set" => {
             "Use --runner HOST to address the registered host's slots or min_free_bytes setting."
         }
+        "shardpacer server stop" => {
+            "Save pending SSH statistics before shutdown. If a database write fails, resolve the error and retry while the controller is still running."
+        }
         "shardpacer server start" => {
             "Start the controller in the background using the selected local socket and state directory."
         }
@@ -214,7 +217,6 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
         _ => "This command uses the selected local controller.",
     };
     page.line(contract, NOTE);
-    page.line("Use --server PATH or SHARDPACER_SERVER to select the controller. --json produces machine-readable output.",NOTE);
     page.line("0  Success    1  Test failure    2  Invalid or rejected request    3  Infrastructure or connection failure    4  Confirmed batch cancellation",LITERAL);
     page.heading("Examples");
     page.line(&example(path), LITERAL);

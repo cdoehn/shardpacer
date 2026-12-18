@@ -1,4 +1,10 @@
 use crate::presentation::{disk, factor, local_date_time, memory, micros, millis, nanos};
+use shardpacer::{
+    domain::Runtime,
+    monitor::{DetailPage, TestDetail},
+    runner::transport::RunnerView,
+};
+
 pub(super) fn raw<T: serde::Serialize>(value: &T) -> Vec<String> {
     serde_json::to_string_pretty(value)
         .unwrap_or_else(|_| "Raw values unavailable".into())
@@ -6,11 +12,6 @@ pub(super) fn raw<T: serde::Serialize>(value: &T) -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
-use shardpacer::{
-    domain::Runtime,
-    monitor::{DetailPage, TestDetail},
-    runner::transport::RunnerView,
-};
 
 pub(super) fn host_lines(h: &RunnerView) -> Vec<String> {
     let mut lines = vec![
@@ -38,6 +39,10 @@ pub(super) fn host_lines(h: &RunnerView) -> Vec<String> {
     lines.extend(h.ssh_rejections.lines());
     if let Some(observation) = &h.resources {
         let r = &observation.resources;
+        lines.push(format!(
+            "Metrics at {}",
+            local_date_time(observation.observed_unix_ms)
+        ));
         let c = &r.code_cache;
         let b = &r.bytecode;
         lines.push(format!(
@@ -95,12 +100,12 @@ pub(super) fn host_lines(h: &RunnerView) -> Vec<String> {
 }
 fn measurement(t: &Runtime) -> String {
     match t {
-        Runtime::Measured { nanos } => format!("Measured {}", crate::presentation::nanos(*nanos)),
+        Runtime::Measured { nanos: elapsed } => format!("Measured {}", nanos(*elapsed)),
         Runtime::Incomplete { lower_bound_nanos } => {
             format!("Partial · lower bound {}", nanos(*lower_bound_nanos))
         }
         Runtime::Estimated {
-            nanos,
+            nanos: elapsed,
             reference_host,
             reference_nanos,
             host_factor,
@@ -108,11 +113,11 @@ fn measurement(t: &Runtime) -> String {
             lower_bound_nanos,
         } => format!(
             "Estimated {} · reference {} {} · factor {} from {sample_size} tests · lower bound {}",
-            crate::presentation::nanos(*nanos),
+            nanos(*elapsed),
             reference_host.as_str(),
-            crate::presentation::nanos(*reference_nanos),
+            nanos(*reference_nanos),
             factor(*host_factor),
-            crate::presentation::nanos(*lower_bound_nanos)
+            nanos(*lower_bound_nanos)
         ),
     }
 }

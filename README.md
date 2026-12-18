@@ -134,7 +134,7 @@ A retry replaces an interrupted attempt. A parallel copy is an explicit opt-in f
 ### Scheduling, measurements and stored results
 
 - **Focus.** Higher priorities win. At equal priority the current batch keeps focus, then arrival order breaks ties. Priority also applies to collecting a submission. A standalone `test list` uses spare capacity. Once the final work of a batch has started, free slots can serve the next batch before the last result arrives.
-- **Learning.** ShardPacer can reuse a measured runtime across commits when the repository, adapter and full pytest node ID match. It checks the parameter evidence, Python environment, runner and performance class. A relocated but equivalent environment can reuse the same measurements. A changed snapshot gets a new execution ID and every batch runs its own tests. A worker slot is shared across batches and includes learning attempts and copies. Use `calibration run` to compare worker counts with a fixed pytest selection.
+- **Learning.** ShardPacer can reuse a measured runtime across commits when the repository, adapter and full pytest node ID match. It checks the parameter evidence, Python environment, runner and performance class. A relocated but equivalent environment can reuse the same measurements. Each runner contributes its latest valid runtime for the test. A changed snapshot gets a new execution ID and every batch runs its own tests. A worker slot is shared across batches and includes learning attempts and copies. Use `calibration run` to compare worker counts with a fixed pytest selection.
 - **Automatic pytest sessions.** ShardPacer schedules tests individually. Just before dispatch it groups consecutive measured tests assigned to the same worker, using predicted test time on that host. Fixture use, plugins and parameters are allowed. Unknown tests run alone. Use a single-member `--group` for a test that requires its own process. Tests marked `forked` also run separately. The forecast counts shared startup costs once per predicted invocation. Explicit groups and `--single-session` keep their required boundaries.
 - **Results.** A logical test can have several attempts. Use `batch results` for the confirmed result and `batch attempts` for the history. The controller checks artifact lengths and SHA-256 hashes, then commits the outcome, references and timing in SQLite before confirming delivery. A repeated identical delivery can recover its acknowledgement.
 - **Filesystem visibility.** Each attempt gets private directories for `HOME`, `XDG_CACHE_HOME`, `/tmp` and `/var/tmp`. The runner creates them with mode `0700` regardless of the host umask and verifies their permissions before starting the tests. The host’s `/tmp` stays unchanged. Offline service checks can write to a private `/run/systemd` on disk. POSIX shared memory at `/dev/shm` is private to the sandbox and disappears when it exits. No host service sockets or shared memory are exposed. Each regular file in the shared checkout has a single directory entry. ShardPacer uses reflinks when available and copies files once per snapshot otherwise. Logical cache size includes both objects and checkout files. Physical disk usage may be lower.
@@ -238,8 +238,8 @@ shardpacer --help
 | Switch | Meaning |
 | --- | --- |
 | `--no-color` | Disable terminal colors in output and help. |
-| `--server <SERVER>` | Use the given path to the local Unix socket instead of the configured default. |
-| `--json` | Request machine-readable output. For attempt logs, return hashes instead of writing the streams. |
+| `--server <SERVER>` | Select the local Unix socket. A command-line path takes precedence over `SHARDPACER_SERVER`. |
+| `--json` | Request machine-readable output. For attempt logs, return hashes instead of writing the streams. For monitor data, use `status --json`. |
 | `-h, --help` | Print help at the selected level and exit without contacting the controller. |
 | `-V, --version` | Print the program version and exit. Use this at the top level. |
 
@@ -289,7 +289,7 @@ shardpacer server status
 <a id="cmd-server-stop"></a>
 #### `shardpacer server stop`
 
-Request a clean shutdown and wait for the service to exit. Stored results remain in the state directory.
+Request a clean shutdown and wait for the service to exit. If pending SSH statistics cannot be saved, fix the database write error and retry while the controller remains available. Stored results remain in the state directory.
 
 **Usage** `shardpacer server stop [OPTIONS]`
 
@@ -651,7 +651,7 @@ shardpacer status --batch "$batch" --offset 0 --limit 16
 <a id="cmd-monitor"></a>
 #### `shardpacer monitor`
 
-Open the live terminal. Use `b` for batches, `t` for tests and `r` for runners. Navigate with arrow keys or Page Up and Page Down. Press `p` to edit an open batch priority, Enter to apply or Escape to cancel editing. Use Tab to reach focus history. In Tests and Runners, press `x` to switch between the formatted view and exact values. Use the left and right arrows to scroll the details. Press `q` to exit the monitor.
+Open the live terminal. Use `b` for batches, `t` for tests and `r` for runners. Navigate with arrow keys or Page Up and Page Down. Press `p` to edit an open batch priority, Enter to apply or Escape to cancel editing. Press Tab to cycle through batches, focus history, runners and tests. In Tests and Runners, press `x` to switch between the formatted view and exact values. Use the left and right arrows to scroll the details. Press `q` to exit the monitor.
 
 Read disk space, database files, caches and transfers in decimal units such as `3.31 GB`. RAM and prefetch buffers use binary units such as `7.56 GiB`. Durations range from nanoseconds to days. Values have at most two decimal places. For example, `59.999 s` displays as `1 min`. A disk warning compares the exact byte counts even if the rounded values look identical.
 
