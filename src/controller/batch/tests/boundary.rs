@@ -228,3 +228,74 @@ fn full_and_compact_decisions_match_across_restart_failfast_and_cancellation() -
     }
     Ok(())
 }
+#[test]
+fn bundle_boundaries_are_inclusive_and_replay_stable_after_restart() -> Result<()> {
+    for (elapsed, urgent, cancel, allow, deferred) in [
+        (29_999_999_999, false, false, true, false),
+        (30_000_000_000, false, false, false, true),
+        (u64::MAX, false, false, false, true),
+        (1, true, false, false, true),
+        (30_000_000_000, false, true, false, false),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let store = Store::open(dir.path())?;
+        let starts = prepare(&store, false)?;
+        let leader = starts[0].key.attempt_id.clone();
+        let batch = starts[0].key.batch_id.clone();
+        store.write(|db| {
+            db.execute("UPDATE runner_parts SET leader='a0',unit_no=0 WHERE attempt='a1'",[])?;
+            db.execute("INSERT INTO optional_sessions SELECT batch_id,unit_no FROM runner_parts WHERE attempt='a0'",[])?;
+            Ok(())
+        })?;
+        let event = |index: usize, number, completed_test_ns| Event {
+            number,
+            completed_test_ns,
+            key: starts[index].key.clone(),
+            notice: Notice::Start {
+                nodeid: starts[index].selector.clone().unwrap(),
+            },
+        };
+        let first = event(0, 1, None);
+        assert!(
+            serde_json::to_value(&first)?
+                .get("completed_test_ns")
+                .is_none()
+        );
+        assert!(store.boundary(leader.clone(), first.clone())?.allow());
+        if urgent {
+            let other = submit(&store, vec!["urgent".into()], Default::default())?;
+            store.set_priority(other, 20)?;
+        }
+        if cancel {
+            store.cancel_batch(batch)?;
+        }
+        let next = event(1, 2, Some(elapsed));
+        let answer = store.boundary(leader.clone(), next.clone())?;
+        assert_eq!(answer.allow(), allow, "{elapsed} {urgent} {cancel}");
+        assert_eq!(
+            serde_json::to_value(&answer)?["deferred"]
+                .as_bool()
+                .unwrap_or(false),
+            deferred
+        );
+        drop(store);
+        let store = Store::open(dir.path())?;
+        store.transfer_settings(Some("bundle_target_seconds"), Some("60"))?;
+        assert!(store.boundary(leader.clone(), first)?.allow());
+        assert_eq!(
+            serde_json::to_value(store.boundary(leader.clone(), next)?)?,
+            serde_json::to_value(answer)?
+        );
+        assert!(matches!(
+            store.boundary(leader, event(1, 2, Some(elapsed - 1))),
+            Err(Error::Conflict(_))
+        ));
+        let counts: (usize, usize) = store.read()?.query_row(
+            "SELECT (SELECT count(*) FROM permitted_tests),count(*) FROM boundary_decisions",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(counts, (1 + usize::from(allow), 2));
+    }
+    Ok(())
+}

@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: db7bd648d074aa31053f13c7c1ff31a61e3575c0642af22f04330b5591cabe42
+model\_root\_sha256: 4e6ed31ad7c35cb6c762e44e5bcc37b1c5a1b7c346c4f1215ff320a669b7d480
 
 tool\_version: 1\.0\.0
 
@@ -2696,7 +2696,7 @@ Beim Erreichen des Zeitrichtwerts durch die tatsächliche reine Testzeit endet e
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 text\_direction: auto
 

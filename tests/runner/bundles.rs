@@ -226,3 +226,99 @@ fn actual_runtime_returns_only_unstarted_members_after_eighteen_and_fourteen_sec
     assert!(cut >= 32_000_000_000, "{cut}");
     eprintln!("AK-142 pure_ns={cut} sessions={sizes:?} grants=6 deferred=4 durable=6");
 }
+
+#[test]
+fn an_overlong_call_finishes_and_only_automatic_sessions_yield() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("overlong");
+    fs::create_dir(&repo).unwrap();
+    let module = repo.join("test_jobs.py");
+    checked(config(&f, &["set", "bundle_target_seconds", "1"]));
+    checked(config(&f, &["set", "test_block_max_tests", "1"]));
+    fs::write(&module, "def test_a(): pass\ndef test_b(): pass\n").unwrap();
+    assert_eq!(run(&f, &repo, &["--single-session"]), [2]);
+    fs::write(
+        &module,
+        "import time\ndef test_a(): time.sleep(1.05)\ndef test_b(): pass\n",
+    )
+    .unwrap();
+    assert_eq!(run(&f, &repo, &[]), [1, 1]);
+    let db = database(&f);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM deferred_attempts", [], |r| r
+            .get::<_, usize>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(run(&f, &repo, &["--single-session"]), [2]);
+    assert_eq!(
+        run(
+            &f,
+            &repo,
+            &["--group", "test_jobs.py::test_a", "test_jobs.py::test_b"]
+        ),
+        [2]
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM deferred_attempts", [], |r| r
+            .get::<_, usize>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn urgent_discovery_preempts_only_the_unstarted_suffix_of_a_warm_bundle() {
+    use std::{io::Write, net::TcpListener};
+    let f = Fixture::new(1);
+    f.add();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let normal = f.root.join("normal");
+    let urgent = f.root.join("urgent");
+    for path in [&normal, &urgent] {
+        fs::create_dir(path).unwrap();
+    }
+    let file = normal.join("test_main.py");
+    fs::write(&file, "def test_a():pass\ndef test_c():pass\n").unwrap();
+    assert_eq!(run(&f, &normal, &["--single-session"]), [2]);
+    let setup = format!(
+        "import socket\ndef tick(tag):\n    with socket.create_connection(('127.0.0.1',{port}),timeout=30) as s:\n        s.sendall(tag); assert s.recv(1)==b'1'\n"
+    );
+    fs::write(
+        &file,
+        format!("{setup}def test_a():tick(b'A')\ndef test_c():tick(b'C')\n"),
+    )
+    .unwrap();
+    fs::write(
+        urgent.join("test_other.py"),
+        format!("{setup}def test_b():tick(b'B')\n"),
+    )
+    .unwrap();
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| run(&f, &normal, &[]));
+        let mut a = crate::planning::step(&listener, b'A');
+        let second = scope.spawn(|| run(&f, &urgent, &["--priority", "99"]));
+        await_value(
+            &f,
+            "SELECT count(*) FROM collection_queue WHERE priority=99",
+            1,
+        );
+        a.write_all(b"1").unwrap();
+        for tag in *b"BC" {
+            crate::planning::step(&listener, tag)
+                .write_all(b"1")
+                .unwrap();
+        }
+        assert_eq!(first.join().unwrap(), [1, 1]);
+        assert_eq!(second.join().unwrap(), [1]);
+    });
+    let counts:(usize,usize,usize)=database(&f).query_row(
+        "SELECT (SELECT count(*) FROM deferred_attempts),(SELECT count(*) FROM permitted_tests),count(*) FROM winners",
+        [],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    // The warm pair and A require the boundary channel. B and the requeued
+    // C are standalone invocations, proven by the socket and their winners.
+    assert_eq!(counts, (1, 3, 5));
+}

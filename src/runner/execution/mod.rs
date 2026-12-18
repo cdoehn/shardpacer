@@ -226,18 +226,23 @@ impl Gate {
                 if grants.len() > 1 && matches!(notice, Notice::Start { .. }) {
                     if let Some(prior) = previous {
                         let member = &grants[prior];
+                        let selector = member.selector.as_deref().expect("bound member");
                         if journal.is_none() {
                             journal = Some(crate::pytest::MemberJournal::open(&log)?);
                         }
                         let state = journal
                             .as_mut()
                             .expect("opened event reader")
-                            .completed(member.selector.as_deref().expect("bound member"))?;
+                            .completed(selector)?;
                         if let Some(state) = state
                             && super::control::reason(&db, &member.key)?.is_none()
                         {
                             // Use the journal delta even if early artifact delivery fails.
-                            for report in state.reports.iter().filter(|r| r.subtest.is_none()) {
+                            for report in state
+                                .reports
+                                .iter()
+                                .filter(|r| r.nodeid == selector && r.subtest.is_none())
+                            {
                                 elapsed = elapsed.saturating_add(report.duration_ns()?);
                             }
                             // Failures in optional early delivery leave normal session completion available.
