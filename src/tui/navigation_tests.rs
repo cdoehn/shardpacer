@@ -1,0 +1,239 @@
+use super::*;
+use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::{
+    Terminal,
+    backend::TestBackend,
+    buffer::Buffer,
+    style::{Color, Modifier},
+};
+use serde_json::json;
+use theme::Depth;
+
+fn fixture() -> Status {
+    let batches:Vec<_>=(0..60).map(|i|json!({
+        "batch_id":format!("batch-{i:02}"),"priority":i,"open":true,"total_tests":60,"remaining_tests":4,
+        "running_attempts":0,"occupied_slots":0,"cleanup_slots":0,"wait_reason":"disk_reserve"
+    })).collect();
+    let hosts:Vec<_>=(0..60).map(|i|json!({
+        "host":format!("host-{i:02}"),"slots":3,"occupied":1,"free_slots":2,"status":"offline",
+        "min_free_disk_bytes":10_000_000_000_u64,"packet_limit_bytes":4096,"prefetch_ram_budget_bytes":1048576
+    })).collect();
+    let events:Vec<_>=(0..60).map(|i|json!({
+        "generation":i,"batch_id":format!("next-{i:02}"),"previous":"last","cause":"priority","at_unix_ms":0
+    })).collect();
+    let rows: Vec<_> = (0..60)
+        .map(|i| json!({"selector":format!("test-{i:02}"),"attempts":[],"measured_hosts":[]}))
+        .collect();
+    serde_json::from_value(json!({
+        "version":3,"instance":"instance","server_pid":12,"observed_unix_ms":0,
+        "focus":{"batch_id":"batch-00","generation":1},"events":events,"hosts":hosts,"batches":batches,
+        "detail":{"batch":"batch-00","tests":rows,"offset":0,"total":60,"more_attempts":false},
+        "transfers":{"limit":4,"active":0,"waiting":0}
+    })).unwrap()
+}
+fn render(s: &mut Screen, v: &Status, w: u16, h: u16) -> Buffer {
+    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+    term.draw(|f| s.draw(f, v)).unwrap();
+    term.backend().buffer().clone()
+}
+fn row(buf: &Buffer, y: u16) -> String {
+    (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect()
+}
+fn key(s: &mut Screen, v: &Status, code: KeyCode) {
+    assert!(
+        s.key(
+            KeyEvent::new(code, KeyModifiers::NONE),
+            v,
+            Path::new("/unused")
+        )
+        .unwrap()
+    );
+}
+fn click(s: &mut Screen, v: &Status, x: u16, y: u16) {
+    s.mouse(
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        },
+        v,
+    );
+}
+
+#[test]
+fn four_views_fit_single_line_rows_and_keep_selection_across_click_tab_escape_and_resize() {
+    for (width, height) in [(80, 24), (140, 40)] {
+        let v = fixture();
+        let mut s = Screen::default();
+        for (tab, prefix) in Tab::ALL
+            .into_iter()
+            .zip(["batch-", "test-", "host-", "next-"])
+        {
+            let b = render(&mut s, &v, width, height);
+            assert_eq!(s.tab, tab);
+            for i in 0..16 {
+                let text = row(&b, views::TOP + i);
+                assert!(text.contains(&format!("{prefix}{i:02}")), "{tab:?} {text}");
+            }
+            assert!(
+                b.content()
+                    .iter()
+                    .all(|cell| !("─│┌┐└┘╭╮╰╯".contains(cell.symbol())))
+            );
+            let x = s.tabs[tab as usize].0 + 1;
+            assert!(
+                b[(x, 0)]
+                    .modifier
+                    .contains(Modifier::BOLD | Modifier::UNDERLINED)
+            );
+            click(&mut s, &v, 5, views::TOP + 4);
+            assert!(s.pos().detail);
+            assert!(row(&render(&mut s, &v, width, height), views::TOP - 1).contains("›"));
+            key(&mut s, &v, KeyCode::Esc);
+            assert_eq!(s.pos().index, 4);
+            key(&mut s, &v, KeyCode::PageDown);
+            let before = (s.pos().index, s.pos().first, s.pos().id.clone());
+            assert!(before.1 > 0);
+            key(&mut s, &v, KeyCode::Enter);
+            render(&mut s, &v, width, height);
+            key(&mut s, &v, KeyCode::Esc);
+            key(&mut s, &v, KeyCode::Tab);
+            click(&mut s, &v, x, 0);
+            assert_eq!((s.pos().index, s.pos().first, s.pos().id.clone()), before);
+            key(&mut s, &v, KeyCode::Tab);
+        }
+        for (c, tab) in [
+            ('t', Tab::Tests),
+            ('r', Tab::Hosts),
+            ('h', Tab::History),
+            ('b', Tab::Batches),
+        ] {
+            key(&mut s, &v, KeyCode::Char(c));
+            assert_eq!(s.tab, tab);
+            let id = s.pos().id.clone();
+            for size in [(45, 12), (1, 1), (80, 24), (140, 40)] {
+                render(&mut s, &v, size.0, size.1);
+                assert_eq!(s.pos().id, id);
+            }
+        }
+    }
+}
+
+#[test]
+fn live_reordering_preserves_batch_host_history_and_test_identity() {
+    let mut v = fixture();
+    let mut s = Screen::default();
+    for tab in Tab::ALL {
+        s.tab = tab;
+        render(&mut s, &v, 80, 24);
+        let id = s.pos().id.clone();
+        match tab {
+            Tab::Batches => v.batches.reverse(),
+            Tab::Hosts => v.hosts.reverse(),
+            Tab::History => v.events.reverse(),
+            Tab::Tests => v.detail.as_mut().unwrap().tests.reverse(),
+        }
+        render(&mut s, &v, 80, 24);
+        assert_eq!(s.pos().id, id);
+        assert_eq!(s.pos().index, 59);
+        assert_eq!(s.batch(), Some("batch-00"));
+    }
+}
+
+fn luminance(color: Color) -> f64 {
+    let Color::Rgb(r, g, b) = color else {
+        panic!("expected true color")
+    };
+    let linear = |x: u8| {
+        let c = f64::from(x) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+#[test]
+fn exact_palettes_contrast_status_text_and_selected_rows_work_with_or_without_color() {
+    use Role::*;
+    let v = fixture();
+    for light in [false, true] {
+        let palette = Theme {
+            light,
+            depth: Depth::Rgb,
+        };
+        for (role, dark, bright) in [
+            (Error, 0xff8585u32, 0xab2137u32),
+            (Ready, 0x65dfa1, 0x14663d),
+            (Active, 0x57d9ee, 0x006374),
+            (Future, 0xc4a2ff, 0x6938aa),
+            (Warning, 0xffcb68, 0x885000),
+            (Stopped, 0xffa571, 0x9c4300),
+            (Key, 0x94c5ff, 0x174e96),
+            (Text, 0xe5edf7, 0x182536),
+            (Muted, 0xa7b5c9, 0x4f6075),
+            (Surface, 0x101824, 0xf8fafd),
+            (Selected, 0x183453, 0xe1eeff),
+        ] {
+            let [_, r, g, b] = (if light { bright } else { dark }).to_be_bytes();
+            assert_eq!(palette.color(role), Color::Rgb(r, g, b));
+            if !matches!(role, Surface | Selected) {
+                for bg in [Surface, Selected] {
+                    let a = luminance(palette.color(role));
+                    let b = luminance(palette.color(bg));
+                    assert!(
+                        (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
+                        "{role:?} {bg:?}"
+                    );
+                }
+            }
+        }
+        let bg = if light { "0;15" } else { "15;0" };
+        for (disabled, no_color, term, hint, depth) in [
+            (true, false, "xterm-256color", "truecolor", Depth::Plain),
+            (false, true, "xterm-256color", "truecolor", Depth::Plain),
+            (false, false, "dumb", "", Depth::Plain),
+            (false, false, "xterm", "", Depth::Basic),
+            (false, false, "xterm-256color", "", Depth::Indexed),
+            (false, false, "xterm-256color", "truecolor", Depth::Rgb),
+        ] {
+            let theme = Theme::choose(disabled, no_color, term, hint, bg);
+            assert_eq!(theme.depth, depth);
+            assert_eq!(theme.light, light);
+            let mut s = Screen {
+                theme,
+                tab: Tab::Hosts,
+                ..Default::default()
+            };
+            let b = render(&mut s, &v, 80, 24);
+            let y = views::TOP;
+            let name = row(&b, y);
+            assert!(name.starts_with("› host-00") && name.contains("× offline"));
+            let x = name.chars().position(|c| c == '×').unwrap() as u16;
+            assert_eq!(b[(x, y)].fg, theme.color(Error));
+            assert_eq!(b[(x, y)].fg, b[(x, y + 1)].fg);
+            assert_eq!(b[(79, y)].bg, theme.color(Selected));
+            assert!(b[(3, y)].modifier.contains(Modifier::BOLD));
+            assert!(b.content().iter().all(|cell| {
+                !cell
+                    .modifier
+                    .intersects(Modifier::SLOW_BLINK | Modifier::RAPID_BLINK)
+            }));
+            if depth == Depth::Plain {
+                assert!(
+                    b.content()
+                        .iter()
+                        .all(|c| c.fg == Color::Reset && c.bg == Color::Reset)
+                );
+            }
+            key(&mut s, &v, KeyCode::Char('p'));
+            key(&mut s, &v, KeyCode::Enter);
+            let error = render(&mut s, &v, 80, 24);
+            assert!(row(&error, 22).contains("× Enter an integer"));
+            assert_eq!(error[(1, 22)].fg, theme.color(Error));
+            assert!(row(&error, 23).contains("Priority for batch-00"));
+        }
+    }
+}
