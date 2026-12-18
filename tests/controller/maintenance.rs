@@ -360,13 +360,33 @@ fn documented_public_commands_offer_offline_help_and_examples() {
     let mut pending = vec![String::new()];
     let mut actual = BTreeSet::new();
     while let Some(path) = pending.pop() {
-        let output = Command::new(test_binary())
-            .env("SHARDPACER_STATE_DIR", empty.path())
-            .env("CI", "1")
-            .args(path.split_whitespace())
-            .arg("--help")
-            .output()
-            .unwrap();
+        let invoke = |locale: &str, flag: &str| {
+            Command::new(test_binary())
+                .env("SHARDPACER_STATE_DIR", empty.path())
+                .env("CI", "1")
+                .env("LC_ALL", locale)
+                .args(path.split_whitespace())
+                .arg(flag)
+                .output()
+                .unwrap()
+        };
+        let output = invoke("de_DE.UTF-8", "--help");
+        let english = invoke("C", "-h");
+        assert_eq!(output.stdout, english.stdout, "{path}");
+        assert_eq!(output.status.code(), english.status.code());
+        let invalid = invoke("de_DE.UTF-8", "--invalid-option");
+        assert_eq!(invalid.status.code(), Some(2), "{path}");
+        assert!(invalid.stdout.is_empty());
+        assert_eq!(
+            invalid.stderr,
+            invoke("C", "--invalid-option").stderr,
+            "{path}"
+        );
+        let error = String::from_utf8(invalid.stderr).unwrap();
+        assert!(
+            error.contains("unexpected argument") && error.contains("--invalid-option"),
+            "{path} {error}"
+        );
         assert!(
             output.status.success() && output.stderr.is_empty(),
             "{path}"

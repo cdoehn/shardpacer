@@ -246,4 +246,31 @@ mod tests {
         batch.cleanup_slots = 1;
         assert!(timing(&batch).contains("cleanup"));
     }
+
+    #[test]
+    fn disk_reserve_uses_bytes_and_missing_ram_remains_distinct_from_zero() {
+        let mut metrics =
+            serde_json::to_value(shardpacer::runner::resources::Resources::default()).unwrap();
+        metrics["free_disk_bytes"] = 9_999_999_999_u64.into();
+        metrics["observed_unix_ms"] = 0.into();
+        let mut runner: RunnerView = serde_json::from_value(serde_json::json!({
+            "host":"sample","slots":3,"occupied":1,"free_slots":2,"status":"ready",
+            "min_free_disk_bytes":10_000_000_000_u64,"packet_limit_bytes":4096,
+            "prefetch_ram_budget_bytes":1048576,"resources":metrics
+        }))
+        .unwrap();
+        let before = serde_json::to_value(&runner).unwrap();
+        let text = host_lines(&runner).join("\n");
+        assert!(
+            text.contains("Disk reserve 10 GB") && text.contains("Free disk 10 GB · below reserve")
+        );
+        assert!(text.contains("Available RAM unknown") && text.contains("Prefetch budget 1 MiB"));
+        assert!(raw(&runner).join("\n").contains("9999999999"));
+        assert_eq!(before, serde_json::to_value(&runner).unwrap());
+        let r = &mut runner.resources.as_mut().unwrap().resources;
+        r.available_ram_bytes = Some(0);
+        r.free_disk_bytes += 1;
+        let text = host_lines(&runner).join("\n");
+        assert!(!text.contains("below reserve") && text.contains("Available RAM 0 B"));
+    }
 }

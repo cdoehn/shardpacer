@@ -32,8 +32,10 @@ enum Action {
         /// Include one page of tests and their measurements for this batch.
         #[arg(long)]
         batch: Option<String>,
+        /// Skip this many tests of the selected batch. Requires --batch. Defaults to 0.
         #[arg(long, default_value_t = 0, requires = "batch")]
         offset: u64,
+        /// Show 1 to 64 tests for the selected batch. Requires --batch. Defaults to 16.
         #[arg(long,default_value_t=16,value_parser=clap::value_parser!(u16).range(1..=64),requires="batch")]
         limit: u16,
     },
@@ -137,12 +139,14 @@ enum Timing {
     Remeasure {
         #[arg(long)]
         repo: PathBuf,
+        /// Use an exact test ID from the batch records.
         #[arg(long)]
         test_id: String,
         #[arg(long)]
         runner: String,
         #[arg(long)]
         worker: Option<String>,
+        /// Choose the remote interpreter, virtual environment or registered environment name.
         #[arg(long)]
         env: String,
     },
@@ -175,12 +179,14 @@ enum Runner {
         host: String,
         #[arg(long)]
         worker: Option<String>,
+        /// Assign a performance class. Omit this option to clear the override.
         #[arg(long)]
         profile: Option<String>,
     },
     /// Register a runner with a trusted SSH key and a slot limit.
     Add {
         host: String,
+        /// SSH destination for public-key authentication, for example ci@worker-a.
         #[arg(long)]
         ssh: String,
         #[arg(long)]
@@ -191,8 +197,10 @@ enum Runner {
         /// Installed ShardPacer executable on the runner.
         #[arg(long, default_value = "shardpacer")]
         binary: String,
+        /// Store runner state in this remote directory.
         #[arg(long)]
         state_dir: Option<PathBuf>,
+        /// Keep this many bytes free on the runner disk. Defaults to 10000000000 (10 GB).
         #[arg(long, default_value_t=shardpacer::runner::DEFAULT_RESERVE)]
         min_free_bytes: u64,
     },
@@ -269,6 +277,7 @@ enum Artifact {
     /// Download the verified bytes of a stored artifact to a local file.
     Get {
         artifact: String,
+        /// Write the verified artifact to this local file.
         #[arg(long)]
         output: PathBuf,
     },

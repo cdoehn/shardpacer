@@ -118,4 +118,119 @@ mod tests {
         assert_eq!(percent(1, 3), "33.33 %");
         assert_eq!(factor(1.50), "1.5");
     }
+
+    #[test]
+    fn raw_limits_and_order_are_distinct_even_if_the_display_strings_match() {
+        let reserve = 10_000_000_000_u64;
+        let below = reserve - 1;
+        assert_eq!(disk(reserve), disk(below));
+        assert!(below < reserve);
+        let mut raw = [1_000_002, 1_000_001];
+        assert_eq!(nanos(raw[0]), nanos(raw[1]));
+        raw.sort_unstable();
+        assert_eq!(raw, [1_000_001, 1_000_002]);
+        assert_eq!(nanos(0), "0 s");
+        assert_eq!(disk(0), "0 B");
+        assert_eq!(memory(0), "0 B");
+        assert_eq!(percent(0, 0), "—");
+        assert_eq!(percent(0, 1), "0 %");
+        assert_eq!(percent(u64::MAX, u64::MAX), "100 %");
+        assert_eq!(percent(1, 8), "12.5 %");
+        assert_eq!(factor(f64::NAN), "—");
+        assert_eq!(factor(10.0), "10");
+        assert_eq!(factor(1.256), "1.26");
+        assert_eq!(disk(u64::MAX), "18446744.07 TB");
+        assert_eq!(memory(u64::MAX), "16777216 TiB");
+        assert_eq!(millis(u64::MAX), "213503982334.6 d");
+    }
+    #[test]
+    fn every_boundary_uses_original_units_for_rounding() {
+        for (fmt, base, labels) in [
+            (
+                disk as fn(u64) -> String,
+                1000,
+                ["B", "kB", "MB", "GB", "TB"],
+            ),
+            (
+                memory as fn(u64) -> String,
+                1024,
+                ["B", "KiB", "MiB", "GiB", "TiB"],
+            ),
+        ] {
+            let mut unit = 1;
+            for i in 1..labels.len() {
+                let limit = unit * base;
+                assert_eq!(fmt(limit), format!("1 {}", labels[i]));
+                assert_eq!(fmt(limit + 1), format!("1 {}", labels[i]));
+                assert_eq!(
+                    fmt(limit - 1),
+                    if unit == 1 {
+                        format!("{} B", base - 1)
+                    } else {
+                        format!("1 {}", labels[i])
+                    }
+                );
+                assert_eq!(fmt(limit - unit), format!("{} {}", base - 1, labels[i - 1]));
+                unit = limit;
+            }
+        }
+        for (ns, below, next) in [
+            (1_000, "999 ns", "1 µs"),
+            (1_000_000, "999.99 µs", "1 ms"),
+            (1_000_000_000, "999.99 ms", "1 s"),
+            (60_000_000_000, "59.99 s", "1 min"),
+            (3_600_000_000_000, "59.99 min", "1 h"),
+            (86_400_000_000_000, "23.99 h", "1 d"),
+        ] {
+            let prev = match ns {
+                1_000 => 1,
+                1_000_000 => 1_000,
+                1_000_000_000 => 1_000_000,
+                60_000_000_000 => 1_000_000_000,
+                3_600_000_000_000 => 60_000_000_000,
+                _ => 3_600_000_000_000,
+            };
+            let edge = ns - prev / 200;
+            assert_eq!(nanos(edge - 1), below);
+            for v in [edge, ns, ns + 1] {
+                assert_eq!(nanos(v), next);
+            }
+        }
+    }
+
+    #[test]
+    fn local_clock_uses_english_months_and_observes_dst_in_each_process() {
+        const CHILD: &str = "SP_TEST_LOCAL_CLOCK";
+        if let Ok(expected) = std::env::var(CHILD) {
+            assert_eq!(local_date_time(1_783_036_800_000), expected);
+            assert_eq!(local_date_time(u64::MAX), "—");
+            return;
+        }
+        for (zone, expected) in [
+            ("Europe/Berlin", "03 Jul 2026 02:00:00"),
+            ("America/New_York", "02 Jul 2026 20:00:00"),
+            ("UTC", "03 Jul 2026 00:00:00"),
+        ] {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    &format!(
+                        "presentation::tests::{}",
+                        stringify!(
+                            local_clock_uses_english_months_and_observes_dst_in_each_process
+                        )
+                    ),
+                ])
+                .env(CHILD, expected)
+                .env("TZ", zone)
+                .env("LC_ALL", "de_DE.UTF-8")
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success()
+                    && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+                "{zone} {child:?}"
+            );
+        }
+    }
 }

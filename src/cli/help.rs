@@ -75,6 +75,35 @@ fn example(path: &str) -> String {
     format!("{path} {args}").trim_end().to_owned()
 }
 
+// Keep common positional names and repeated filters consistent across pages.
+// A description on a specific command always takes precedence.
+fn description(path: &str, arg: &clap::Arg) -> String {
+    if let Some(text) = arg.get_help() {
+        return text.to_string();
+    }
+    match (path, arg.get_id().as_str()) {
+        ("shardpacer runner add", "host") => "Choose a unique runner name.",
+        ("shardpacer clean status", "id") => "Use the cleanup ID returned by --apply.",
+        (_, "id") => "Use the calibration ID from calibration list.",
+        (_, "host") => "Name of a registered runner.",
+        (_, "batch") => "Batch ID returned by batch submit.",
+        (_, "attempt") => "Attempt ID from batch attempts.",
+        (_, "artifact") => "SHA-256 digest from attempt artifacts.",
+        (_, "priority") => {
+            "Signed integer priority. Higher values receive the next available slots first."
+        }
+        (_, "slots") => "Positive limit on concurrent workers on this runner.",
+        (_, "key") => "Setting name from config list.",
+        (_, "value") => "New value for the selected setting.",
+        (_, "repo") => "Identify the code source by its local repository path.",
+        (_, "runner") => "Select a registered runner by name.",
+        (_, "test") => "Match one exact test ID or adapter selector.",
+        (_, "worker") => "Restrict the change to a worker ID on this runner.",
+        _ => return String::new(),
+    }
+    .to_owned()
+}
+
 fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
     let mut page = Page {
         content: String::new(),
@@ -132,13 +161,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
                 &format!("{short}{a}"),
                 if positional { COMMAND } else { OPTION },
             );
-            page.line(
-                &format!(
-                    "  {}",
-                    a.get_help().map(ToString::to_string).unwrap_or_default()
-                ),
-                NOTE,
-            );
+            page.line(&format!("  {}", description(path, a)), NOTE);
         }
     }
     page.heading("Prerequisites, effects and results");
@@ -237,6 +260,44 @@ mod tests {
         root.build();
         let mut pending = vec![(String::from("shardpacer"), &root)];
         while let Some((path, cmd)) = pending.pop() {
+            let readme = include_str!("../../README.md");
+            let heading = format!("#### `{path}`\n");
+            let section = readme
+                .split_once(&heading)
+                .unwrap_or_else(|| panic!("missing {path}"))
+                .1
+                .split("\n#### ")
+                .next()
+                .unwrap();
+            let examples = section
+                .split_once("```sh\n")
+                .unwrap()
+                .1
+                .split("\n```")
+                .next()
+                .unwrap();
+            for line in examples.lines() {
+                assert!(line.starts_with(&path), "{line}");
+                let result = root
+                    .clone()
+                    .try_get_matches_from(line.split_whitespace().map(|arg| arg.trim_matches('"')));
+                if line.ends_with(" --help") {
+                    let display = result.unwrap_err();
+                    assert_eq!(
+                        display.kind(),
+                        clap::error::ErrorKind::DisplayHelp,
+                        "{line}"
+                    );
+                } else {
+                    result.unwrap_or_else(|e| panic!("{line}: {e}"));
+                }
+            }
+            for arg in cmd.get_arguments().filter(|a| !a.is_hide_set()) {
+                assert!(
+                    !description(&path, arg).trim().is_empty(),
+                    "missing {path} {arg}"
+                );
+            }
             let invocation = example(&path);
             root.clone()
                 .try_get_matches_from(invocation.split_whitespace())
