@@ -145,6 +145,7 @@ fn exercise(full: bool, cancel: bool) -> Result<Vec<serde_json::Value>> {
     let event = |index: usize, number| {
         let s = &starts[index];
         Event {
+            completed_test_ns: None,
             key: s.key.clone(),
             number,
             notice: Notice::Start {

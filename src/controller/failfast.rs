@@ -43,10 +43,13 @@ fn stop_pending(db: &Connection, id: &str) -> Result<()> {
     db.execute("UPDATE prepared_units SET state='not_run',reason=?2 WHERE batch_id=?1 AND (state='ready' OR (state='dispatching' AND NOT EXISTS(SELECT 1 FROM runner_parts p WHERE p.batch_id=?1 AND p.unit_no=prepared_units.unit_no)))",params![id,REASON])?;
     batch::complete_count(db, id, count)
 }
-fn yield_slot(db: &Connection, start: &Start) -> Result<bool> {
-    let optional:Option<(bool,bool)>=db.prepare_cached("SELECT q.batch_id IS b.batch_id,(EXISTS(SELECT 1 FROM collection_queue WHERE priority>b.priority) OR EXISTS(SELECT 1 FROM calibrations s JOIN runner_bookings k ON k.host=s.host WHERE k.attempt=p.leader AND s.active))
-        FROM runner_parts p JOIN optional_sessions u USING(batch_id,unit_no) JOIN batches b ON b.batch_id=p.batch_id CROSS JOIN queue_focus q WHERE p.attempt=?")?
-        .query_row([start.key.attempt_id.as_str()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+fn yield_slot(db: &Connection, start: &Start, completed_ns: Option<u64>) -> Result<bool> {
+    // The limit is a whole number of seconds. Divide once to preserve an
+    // exact inclusive cut without multiplying a possibly large SQL integer.
+    let seconds = completed_ns.unwrap_or_default() / 1_000_000_000;
+    let optional:Option<(bool,bool)>=db.prepare_cached("SELECT q.batch_id IS b.batch_id,(policy.target_seconds<=?2 OR EXISTS(SELECT 1 FROM collection_queue WHERE priority>b.priority) OR EXISTS(SELECT 1 FROM calibrations s JOIN runner_bookings k ON k.host=s.host WHERE k.attempt=p.leader AND s.active))
+        FROM runner_parts p JOIN optional_sessions u USING(batch_id,unit_no) JOIN batches b ON b.batch_id=p.batch_id CROSS JOIN queue_focus q JOIN bundle_policy policy ON policy.id=1 WHERE p.attempt=?1")?
+        .query_row(params![start.key.attempt_id.as_str(),seconds],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
     match optional {
         Some((_, true)) => Ok(true),
         Some((false, false)) => Ok(!crate::flow::frontier::reachable(
@@ -266,7 +269,7 @@ impl Store {
                     let stopped=stopped(&tx,id)?;
                     deferred=if start.purpose==crate::domain::Purpose::Copy {
                         stopped || !origin_executing || !crate::flow::copies::may_enter(&tx,&start,&clock.now())?
-                    } else { !stopped && yield_slot(&tx,&start)? };
+                    } else { !stopped && yield_slot(&tx,&start,event.completed_test_ns)? };
                     if deferred {
                         tx.execute("INSERT INTO deferred_boundaries VALUES(?,?)",params![leader.as_str(),event.number])?;
                     } else if !stopped && tx.execute("INSERT OR IGNORE INTO permitted_tests VALUES(?)",[start.key.attempt_id.as_str()])? != 0 {

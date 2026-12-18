@@ -177,3 +177,52 @@ fn two_free_workers_bundle_only_their_own_share() {
         .unwrap();
     assert_eq!(slots, 2);
 }
+
+#[test]
+fn actual_runtime_returns_only_unstarted_members_after_eighteen_and_fourteen_seconds() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("timed");
+    fs::create_dir(&repo).unwrap();
+    let module = repo.join("test_jobs.py");
+    let jobs = "import time, pytest\n@pytest.mark.parametrize('i', range(6))\ndef test_job(i): ";
+    fs::write(&module, format!("{jobs}pass\n")).unwrap();
+    assert_eq!(run(&f, &repo, &["--single-session"]), [6]);
+    let db = database(&f);
+    // Only the forecast is seeded. The runner must measure the two actual
+    // calls and signal a cut before setup of the third member.
+    assert_eq!(
+        db.execute("UPDATE learning_latest SET duration_ns=5000000000", [])
+            .unwrap(),
+        6
+    );
+    fs::write(&module, format!("{jobs}time.sleep([18,14,0,0,0,0][i])\n")).unwrap();
+    let sizes = run(&f, &repo, &[]);
+    assert_eq!(sizes.first(), Some(&2), "{sizes:?}");
+    assert_eq!(sizes.iter().sum::<usize>(), 6);
+    let batch: String = db
+        .query_row(
+            "SELECT batch_id FROM batches ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let counts: (usize,usize,usize,usize) = db.query_row(
+        "SELECT count(*),count(p.attempt),count(d.attempt),count(r.durable)
+         FROM attempts a LEFT JOIN permitted_tests p ON p.attempt=a.attempt_id
+         LEFT JOIN deferred_attempts d ON d.attempt=a.attempt_id LEFT JOIN results r USING(attempt_id)
+         WHERE a.batch_id=?", [&batch], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
+    ).unwrap();
+    assert_eq!(counts, (10, 6, 4, 6));
+    let cut: u64 = db
+        .query_row(
+            "SELECT json_extract(b.request,'$.completed_test_ns') FROM boundary_decisions b
+         JOIN deferred_boundaries d USING(leader,number) JOIN attempts a ON a.attempt_id=b.leader
+         WHERE a.batch_id=? AND NOT b.allow",
+            [&batch],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(cut >= 32_000_000_000, "{cut}");
+    eprintln!("AK-142 pure_ns={cut} sessions={sizes:?} grants=6 deferred=4 durable=6");
+}

@@ -712,10 +712,7 @@ impl Session {
         let mut total = 0u64;
         let mut ordinals = BTreeMap::new();
         for report in reports.iter().filter(|r| r.subtest.is_none()) {
-            let nanos = std::time::Duration::try_from_secs_f64(report.duration)
-                .map_err(|_| Error::Invalid("invalid pytest duration".into()))?
-                .as_nanos()
-                .min(u64::MAX as u128) as u64;
+            let nanos = report.duration_ns()?;
             let ordinal = ordinals.entry(&report.when).or_insert(0usize);
             // Historical reports carry only the report timestamp and pytest's duration.
             // A profiled run observes the hook itself, including on failure.
@@ -750,6 +747,15 @@ impl Session {
         ))
     }
 }
+impl Report {
+    pub(crate) fn duration_ns(&self) -> Result<u64> {
+        Ok(std::time::Duration::try_from_secs_f64(self.duration)
+            .map_err(|_| Error::Invalid("invalid pytest duration".into()))?
+            .as_nanos()
+            .min(u64::MAX as u128) as u64)
+    }
+}
+
 fn outcome(reports: &[Report]) -> &'static str {
     if reports
         .iter()

@@ -130,6 +130,7 @@ fn dispatch_reads_only_selected_members_and_boundary_uses_compact_starts() -> Re
     store.write(forbid_full_reads)?;
     for start in starts {
         let event = Event {
+            completed_test_ns: None,
             number: 1,
             key: start.key.clone(),
             notice: Notice::Start {

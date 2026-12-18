@@ -62,6 +62,10 @@ pub struct Event {
     pub number: u64,
     pub key: AttemptKey,
     pub notice: Notice,
+    /// Sum of finished Pytest phases before this start, excluding nested reports.
+    /// Older journals and the first start have no accumulated time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_test_ns: Option<u64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -202,6 +206,7 @@ impl Gate {
             let db = agent::database(&root)?;
             let mut previous: Option<usize> = None;
             let mut journal = None;
+            let mut elapsed = 0u64;
             loop {
                 let (mut client, _) = listener.accept()?;
                 if base.join("done").exists() {
@@ -217,6 +222,7 @@ impl Gate {
                     .ok_or_else(|| Error::Conflict("unknown session selector".into()))?;
                 let key = grants[index].key.clone();
                 let mut ready = None;
+                let mut completed_test_ns = None;
                 if grants.len() > 1 && matches!(notice, Notice::Start { .. }) {
                     if let Some(prior) = previous {
                         let member = &grants[prior];
@@ -230,6 +236,10 @@ impl Gate {
                         if let Some(state) = state
                             && super::control::reason(&db, &member.key)?.is_none()
                         {
+                            // Use the journal delta even if early artifact delivery fails.
+                            for report in state.reports.iter().filter(|r| r.subtest.is_none()) {
+                                elapsed = elapsed.saturating_add(report.duration_ns()?);
+                            }
                             // Failures in optional early delivery leave normal session completion available.
                             match agent::save_member(
                                 &root,
@@ -243,6 +253,7 @@ impl Gate {
                                 Err(error) => eprintln!("deferred member outcome: {error}"),
                             }
                         }
+                        completed_test_ns = Some(elapsed);
                     }
                     previous = Some(index);
                 }
@@ -252,6 +263,7 @@ impl Gate {
                         number,
                         key,
                         notice,
+                        completed_test_ns,
                     },
                     ready,
                 })?;

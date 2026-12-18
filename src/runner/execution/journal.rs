@@ -109,6 +109,7 @@ mod tests {
     fn event(number: u64, notice: Notice) -> StoredEvent {
         StoredEvent {
             event: Event {
+                completed_test_ns: None,
                 number,
                 notice,
                 key: serde_json::from_str(
