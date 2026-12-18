@@ -112,7 +112,13 @@ impl Runners {
     }
     fn send_optional(&self, job: &Delivery) -> Result<()> {
         let key = &job.start.key;
-        let mut data = self.channel(&job.start.host_id, false)?.1;
+        let mut data = self
+            .channel(
+                &job.start.host_id,
+                false,
+                Some(job.start.key.batch_id.as_str()),
+            )?
+            .1;
         let object = match &job.stored {
             Some(object) if self.store.objects().require(object).is_ok() => object.clone(),
             _ => {

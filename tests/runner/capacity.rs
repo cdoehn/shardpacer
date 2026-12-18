@@ -71,7 +71,10 @@ fn manual_check_measures_the_control_session_and_nine_mux_sessions() {
         if let Some(result) = &host.ssh_capacity
             && result.measured_unix_ms == second.measured_unix_ms
         {
-            assert_eq!(note.trim(), result.message(&host.host));
+            assert_eq!(note.lines().next().unwrap(), result.message(&host.host));
+            for line in host.ssh_rejections.lines() {
+                assert!(note.contains(&line), "{note}");
+            }
             break;
         }
         assert!(
@@ -286,4 +289,67 @@ exec sh -c "$SSH_ORIGINAL_COMMAND"
     let measurement = observed(&f);
     assert_eq!(measurement.status, CapacityStatus::Ok, "{measurement:?}");
     assert_eq!(measurement.observed, 6);
+}
+
+#[test]
+fn seven_successful_fallbacks_and_one_probe_are_counted_separately() {
+    let f = Fixture::ssh_fixture(1, binary(), 1, None);
+    f.add();
+    let capacity = observed(&f);
+    assert_eq!(
+        (capacity.status, capacity.observed),
+        (CapacityStatus::Warning, 1)
+    );
+    let accepted = || {
+        std::fs::read_to_string(f.root.join("sshd.log"))
+            .unwrap()
+            .matches("Accepted publickey")
+            .count()
+    };
+    let base = accepted();
+    let report = || {
+        let Reply::Runner(host) = f.call(&Request::RunnerShow {
+            host: f.registration.host.clone(),
+        }) else {
+            panic!("runner not available")
+        };
+        host.ssh_rejections
+    };
+    assert_eq!(report().runtime.count, 0);
+    for index in 1..=7 {
+        let reply = f.call(&Request::Config {
+            key: Some("profiling_enabled".into()),
+            value: Some((index % 2).to_string()),
+        });
+        assert!(matches!(reply, Reply::Settings { .. }), "{reply:?}");
+        assert_eq!(accepted() - base, index);
+        let counts = report();
+        assert_eq!(counts.runtime.count, index as u64, "{counts:?}");
+        assert_eq!(counts.unassigned, counts.runtime);
+        assert_eq!(counts.probe.count, 1);
+    }
+    let before = report();
+    let end = Instant::now() + Duration::from_secs(5);
+    while report().pending > 0 {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let db = rusqlite::Connection::open_with_flags(
+        f.root.join("controller/shardpacer.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    for (origin, count) in [("runtime", before.runtime), ("probe", before.probe)] {
+        let row:(u64,i64,i64)=db.query_row("SELECT count,first_utc_ms,last_utc_ms FROM ssh_rejections WHERE host='fixture' AND origin=? AND batch_id='' ",[origin],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(
+            row,
+            (
+                count.count,
+                count.first_utc_ms.unwrap(),
+                count.last_utc_ms.unwrap()
+            )
+        );
+        assert!(row.1 > 0 && row.1 <= row.2);
+        eprintln!("AK-146 {origin} {row:?}");
+    }
 }

@@ -1,6 +1,7 @@
 //! A disposable SSH master measures the number of sessions that can coexist.
 //! It owns no worker slot and never borrows a runner-agent channel.
 use super::{HostId, Registration, ssh_command};
+use crate::storage::ssh::Recorder;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{self, Read};
@@ -149,6 +150,52 @@ fn diagnostic(log: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
+// Only the SSH client writes here. Its diagnostics never enter a runner
+// response or a persistent log. The descriptor stays in the controller.
+struct Diagnostic(std::fs::File);
+impl Diagnostic {
+    fn new() -> io::Result<Self> {
+        Ok(Self(
+            rustix::fs::memfd_create("sp-ssh", rustix::fs::MemfdFlags::CLOEXEC)?.into(),
+        ))
+    }
+    fn path(&self) -> PathBuf {
+        use std::os::fd::AsRawFd;
+        PathBuf::from(format!(
+            "/proc/{}/fd/{}",
+            std::process::id(),
+            self.0.as_raw_fd()
+        ))
+    }
+}
+pub(super) struct Session {
+    log: Diagnostic,
+    host: HostId,
+    batch: Option<String>,
+    counts: Recorder,
+}
+impl Session {
+    pub(super) fn new(host: &HostId, batch: Option<&str>, counts: &Recorder) -> io::Result<Self> {
+        Ok(Self {
+            log: Diagnostic::new()?,
+            host: host.clone(),
+            batch: batch.map(str::to_owned),
+            counts: counts.clone(),
+        })
+    }
+    pub(super) fn path(&self) -> PathBuf {
+        self.log.path()
+    }
+    pub(super) fn finish(self) {
+        if self.log.0.metadata().is_ok_and(|m| m.len() > 0)
+            && matches!(diagnostic(&self.path()), Err(Failure::Refused))
+        {
+            self.counts
+                .runtime(self.host.as_str(), self.batch.as_deref());
+        }
+    }
+}
+
 fn probe(
     owner: &Cell,
     reg: &Registration,
@@ -159,7 +206,8 @@ fn probe(
     let dir = tempfile::Builder::new()
         .prefix("sp-capacity-")
         .tempdir_in("/tmp")?;
-    let log = dir.path().join("client.log");
+    let memory = Diagnostic::new()?;
+    let log = memory.path();
     let mut sessions = Sessions::default();
     let mut first = None;
     while out.observed < out.target {
@@ -223,20 +271,25 @@ fn pending(reg: &Registration) -> SshCapacity {
     }
 }
 
-fn measure(owner: &Cell, reg: &Registration, pins: &Path) -> SshCapacity {
+fn measure(owner: &Cell, reg: &Registration, pins: &Path, counts: &Recorder) -> SshCapacity {
     let mut out = pending(reg);
     match probe(owner, reg, pins, &mut out, Instant::now() + LIMIT) {
         Ok(()) => out.status = CapacityStatus::Ok,
-        Err(Failure::Refused) if out.observed > 0 => out.status = CapacityStatus::Warning,
-        Err(Failure::Refused) => out.reason = Some("SSH control session unavailable".to_owned()),
+        Err(Failure::Refused) => {
+            counts.probe(reg.host.as_str());
+            if out.observed > 0 {
+                out.status = CapacityStatus::Warning;
+            } else {
+                out.reason = Some("SSH control session unavailable".to_owned());
+            }
+        }
         Err(Failure::Unclear(message)) => out.reason = Some(message.to_owned()),
     }
     out.measured_unix_ms = now_ms();
     out
 }
 
-#[derive(Default)]
-pub(super) struct Checks(Mutex<Registry>);
+pub(super) struct Checks(Mutex<Registry>, Recorder);
 #[derive(Default)]
 struct Registry {
     closed: bool,
@@ -258,6 +311,9 @@ struct State {
 }
 
 impl Checks {
+    pub(super) fn new(counts: Recorder) -> Self {
+        Self(Mutex::default(), counts)
+    }
     pub(super) fn request(&self, reg: &Registration, pins: PathBuf) -> Arc<Cell> {
         let mut registry = self.0.lock().unwrap();
         if registry.closed {
@@ -283,9 +339,10 @@ impl Checks {
         if !state.running {
             state.running = true;
             let worker = cell.clone();
+            let counts = self.1.clone();
             if std::thread::Builder::new()
                 .name("sp-capacity".into())
-                .spawn(move || worker.run(pins))
+                .spawn(move || worker.run(pins, counts))
                 .is_err()
             {
                 let mut failed = pending(reg);
@@ -322,6 +379,7 @@ impl Checks {
     }
 
     pub(super) fn attach(&self, mut host: super::HostStatus) -> super::HostStatus {
+        host.ssh_rejections = self.1.summary(host.host.as_str());
         if !matches!(host.status.as_str(), "removed" | "draining")
             && let Some(cell) = self.0.lock().unwrap().runners.get(&host.host)
             && let Some(result) = &cell.state.lock().unwrap().latest
@@ -344,7 +402,7 @@ impl Cell {
         }
     }
 
-    fn run(&self, pins: PathBuf) {
+    fn run(&self, pins: PathBuf, counts: Recorder) {
         loop {
             let mut state = self.state.lock().unwrap();
             let Some(reg) = state.requested.clone() else {
@@ -354,7 +412,7 @@ impl Cell {
             };
             let generation = state.generation;
             drop(state);
-            let result = measure(self, &reg, &pins);
+            let result = measure(self, &reg, &pins, &counts);
             let mut state = self.state.lock().unwrap();
             state.reader = None;
             if state.generation != generation {

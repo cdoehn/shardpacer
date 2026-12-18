@@ -1,6 +1,7 @@
 pub(crate) mod compact;
 pub mod health;
 pub(crate) mod maintenance;
+pub mod ssh;
 mod wal;
 use crate::artifacts::Objects;
 use crate::clock::{Clock, Stamp};
@@ -17,6 +18,7 @@ mod delivery;
 pub(crate) use delivery::PendingReceipt;
 
 enum Job {
+    Ssh,
     Write(Box<dyn FnOnce(&mut Connection) + Send>),
     Ready(Box<delivery::Delivery>),
 }
@@ -34,6 +36,7 @@ pub struct Store {
     pub(crate) status_publisher: std::sync::Arc<std::sync::OnceLock<()>>,
     db: PathBuf,
     writer: mpsc::SyncSender<Job>,
+    pub(crate) ssh: ssh::Recorder,
     metrics: std::sync::Arc<health::Metrics>,
     objects: Objects,
     pub(crate) clock: Clock,
@@ -151,6 +154,7 @@ impl Store {
             tx.execute("INSERT INTO learning_issued SELECT attempt FROM learning_stops WHERE reason='durable_batch_result'", [])?;
         }
         tx.execute_batch(crate::runner::transport::SCHEMA)?;
+        let rejections = ssh::Ledger::load(&tx)?;
         let transfers = crate::transfer::Transfers::load(&tx)?;
         let clock = Clock::linux()?;
         let profile = crate::profile::load(&tx, &clock)?.into();
@@ -160,6 +164,7 @@ impl Store {
         let (writer, jobs) = mpsc::sync_channel::<Job>(4096);
         let metrics = std::sync::Arc::new(health::Metrics::default());
         let observer = metrics.clone();
+        let ssh = ssh::Recorder::new(rejections.clone(), writer.clone());
         let mut idle = wal::Idle::watch(&mut conn, &db, &observer)?;
         thread::Builder::new()
             .name("sqlite-writer".into())
@@ -167,9 +172,17 @@ impl Store {
                 health::activate(&observer);
                 idle.poll(&conn, &observer);
                 let mut deferred = None;
-                while let Some(job) = deferred.take().or_else(|| jobs.recv().ok()) {
+                let mut deadline = None;
+                while let Some(job) = deferred
+                    .take()
+                    .or_else(|| rejections.next(&mut conn, &jobs, &mut deadline))
+                {
+                    if matches!(job, Job::Ssh) {
+                        continue;
+                    }
                     let now = observer.start();
                     match job {
+                        Job::Ssh => unreachable!(),
                         Job::Write(write) => write(&mut conn),
                         Job::Ready(first) => {
                             deferred = delivery::drain(&mut conn, *first, &jobs);
@@ -185,6 +198,7 @@ impl Store {
             scheduler: Default::default(),
             db,
             writer,
+            ssh,
             metrics,
             objects,
             clock,
@@ -198,6 +212,10 @@ impl Store {
         self.ingress
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             + 1
+    }
+    pub(crate) fn flush_ssh(&self) -> Result<()> {
+        let recorder = self.ssh.clone();
+        self.write(move |db| recorder.finish(db))
     }
     pub fn database_stats(&self) -> health::DatabaseStats {
         self.metrics.snapshot(&self.db)

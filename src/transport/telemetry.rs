@@ -88,6 +88,7 @@ impl Runners {
                             row.next = Instant::now() + crate::monitor::INTERVAL;
                             let old = row.channel.take();
                             let weak = Arc::downgrade(self);
+                            let refusals = self.store.ssh.clone();
                             let pins = self.key_path(&h.host);
                             let reg = reg.clone();
                             let mux = mux.clone();
@@ -95,7 +96,13 @@ impl Runners {
                                 let observation = (|| -> Result<_> {
                                     let mut c = match old {
                                         Some(c) => c,
-                                        None => Channel::open(&reg, &pins, Some(mux.clone()))?,
+                                        None => Channel::open(
+                                            &reg,
+                                            &pins,
+                                            Some(mux.clone()),
+                                            &refusals,
+                                            None,
+                                        )?,
                                     };
                                     match c.exchange(&Operation::Resources)? {
                                         AgentReply::Resources(v) => Ok((c, *v)),

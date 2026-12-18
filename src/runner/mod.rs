@@ -340,6 +340,8 @@ pub struct Registration {
 pub struct HostStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_capacity: Option<transport::SshCapacity>,
+    #[serde(default)]
+    pub ssh_rejections: crate::storage::ssh::Summary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_calibration: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

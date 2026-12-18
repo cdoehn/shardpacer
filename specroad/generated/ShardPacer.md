@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: dcc9aa23a6a948517c7d078bc810c5eaf9b1fc47a4d323ff4ea074be6d5f17d1
+model\_root\_sha256: f53ed7bc40e3d1ee89892650d43f7f81af4a0a3d62810ac81730b2eac5c2f23a
 
 tool\_version: 1\.0\.0
 
@@ -1431,7 +1431,7 @@ Jede bestätigte Ablehnung zählt genau einmal, auch bei erfolgreicher Ausweicha
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d3751414e303732464141393046395a3231425450593137524535"></a>
 
@@ -1449,7 +1449,7 @@ Der Controller speichert in SQLite Anzahl, erste und letzte Ablehnung in UTC je 
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d3230594b30434756354639585139505636563941314647353058"></a>
 
@@ -1467,7 +1467,7 @@ Der vorhandene Schreibthread sichert zusammengefasste Zähler wiederholbar ohne 
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 text\_direction: auto
 
@@ -2040,7 +2040,7 @@ Runner\-Details und runner check zeigen Prüf\- und Betriebsablehnungen getrennt
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d30464a394d3841384e353853443944524d41304b363548593335"></a>
 

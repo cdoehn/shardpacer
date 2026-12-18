@@ -515,6 +515,7 @@ fn serve_generation(
         Ok(())
     });
     drop(status);
+    service.store.flush_ssh()?;
     drop(listener);
     fs::remove_file(socket)?;
     let replies = service.stops.lock().unwrap().drain(..).collect::<Vec<_>>();

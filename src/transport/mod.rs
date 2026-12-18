@@ -140,6 +140,7 @@ impl Confirmations {
 }
 
 struct Channel {
+    observation: Option<capacity::Session>,
     resource_observation: bool,
     live_profile: bool,
     start_observation: bool,
@@ -166,6 +167,7 @@ impl Drop for Channel {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        self.observed();
     }
 }
 fn ssh_command(
@@ -234,10 +236,17 @@ fn ssh_command(
     cmd
 }
 impl Channel {
+    fn observed(&mut self) {
+        if let Some(session) = self.observation.take() {
+            session.finish();
+        }
+    }
     fn open(
         reg: &Registration,
         pins: &Path,
         existing: Option<Arc<tempfile::TempDir>>,
+        counts: &crate::storage::ssh::Recorder,
+        batch: Option<&str>,
     ) -> Result<Self> {
         let master = existing.is_none();
         let mux = match existing {
@@ -249,7 +258,13 @@ impl Channel {
             ),
         };
 
-        let mut cmd = ssh_command(reg, pins, mux.path(), master, None);
+        let observation = if master {
+            None
+        } else {
+            Some(capacity::Session::new(&reg.host, batch, counts)?)
+        };
+        let log = observation.as_ref().map(capacity::Session::path);
+        let mut cmd = ssh_command(reg, pins, mux.path(), master, log.as_deref());
         let mut remote = format!("exec {} runner-agent", remote_arg(&reg.binary));
         if let Some(state) = &reg.state {
             remote.push_str(" --state ");
@@ -266,6 +281,7 @@ impl Channel {
             .stderr(Stdio::inherit())
             .spawn()?;
         Ok(Self {
+            observation,
             resource_observation: false,
             live_profile: false,
             start_observation: false,
@@ -308,6 +324,7 @@ impl Channel {
                 "SSH channel closed before runner reply",
             )
         })?;
+        self.observed();
         if let AgentReply::Capacity {
             resource_observation,
             block_delivery,
@@ -370,7 +387,7 @@ impl Link {
             if self.retry_at.is_some_and(|t| t > Instant::now()) {
                 return Err(Error::SshRetry("waiting to reconnect".into()));
             }
-            let mut channel = Channel::open(reg, pins, None)?;
+            let mut channel = Channel::open(reg, pins, None, &self.store.ssh, None)?;
             // A new connection negotiates capabilities before its first operation body.
             let capacity = match channel.exchange(&Operation::Check) {
                 Ok(AgentReply::Capacity {
@@ -463,13 +480,14 @@ impl Runners {
             Ok(())
         })?;
         Ok(Self {
+            capacity: capacity::Checks::new(store.ssh.clone()),
             store,
             pins,
             links: Mutex::default(),
             previews: Mutex::default(),
             recent_sources: Default::default(),
             probes: Default::default(),
-            capacity: Default::default(),
+
             optional: Default::default(),
         })
     }
@@ -492,7 +510,12 @@ impl Runners {
                 }),
         )
     }
-    fn channel(&self, id: &HostId, needs_isolation: bool) -> Result<(Registration, Channel)> {
+    fn channel(
+        &self,
+        id: &HostId,
+        needs_isolation: bool,
+        batch: Option<&str>,
+    ) -> Result<(Registration, Channel)> {
         let holder = self.link(id);
         let mut link = holder.lock().unwrap();
         let (reg, _, _) = self.config(id)?;
@@ -504,7 +527,13 @@ impl Runners {
             })?;
         }
         let master = link.channel.as_ref().unwrap();
-        let mut channel = Channel::open(&reg, &path, Some(master.mux.clone()))?;
+        let mut channel = Channel::open(
+            &reg,
+            &path,
+            Some(master.mux.clone()),
+            &self.store.ssh,
+            batch,
+        )?;
         channel.block_delivery = master.block_delivery;
         channel.live_profile = master.live_profile;
         channel.start_observation = master.start_observation;
@@ -512,7 +541,8 @@ impl Runners {
         Ok((reg, channel))
     }
     pub(crate) fn member_executing(&self, start: &Start) -> Result<bool> {
-        let (_, mut channel) = self.channel(&start.host_id, false)?;
+        let (_, mut channel) =
+            self.channel(&start.host_id, false, Some(start.key.batch_id.as_str()))?;
         if !channel.member_observation {
             return Ok(false);
         }
@@ -525,7 +555,8 @@ impl Runners {
         }
     }
     pub(crate) fn observe_unit_start(&self, start: &Start, indivisible: bool) -> Result<bool> {
-        let (_, mut channel) = self.channel(&start.host_id, false)?;
+        let (_, mut channel) =
+            self.channel(&start.host_id, false, Some(start.key.batch_id.as_str()))?;
         if !channel.start_observation {
             return Ok(false);
         }
@@ -586,7 +617,7 @@ impl Runners {
         target: Option<crate::profile::Target<'_>>,
     ) -> Result<PreparedSource> {
         let began = Instant::now();
-        let (_, mut channel) = self.channel(host, true)?;
+        let (_, mut channel) = self.channel(host, true, target.as_ref().map(|t| t.batch))?;
         let dir = root.join(source.id.as_str());
         let mut raw = std::fs::File::open(dir.join("manifest"))?;
         let mut bytes = std::fs::File::open(dir.join("bytes"))?;
@@ -727,11 +758,11 @@ impl Runners {
         self.collect_on(host, job, collection_id, snapshot, selectors, false)
     }
     pub(crate) fn clean_call(&self, host: &HostId, op: &Operation) -> Result<AgentReply> {
-        let (_, mut channel) = self.channel(host, false)?;
+        let (_, mut channel) = self.channel(host, false, None)?;
         channel.exchange(op)
     }
     pub(crate) fn fence_collection(&self, host: &HostId, id: String) -> Result<()> {
-        let (_, mut channel) = self.channel(host, false)?;
+        let (_, mut channel) = self.channel(host, false, None)?;
         match channel.exchange(&Operation::FenceCollection {
             collection_id: id.clone(),
         })? {
@@ -751,7 +782,7 @@ impl Runners {
         selectors: Vec<String>,
         calibration: bool,
     ) -> Result<crate::pytest::Collected> {
-        let (reg, mut channel) = self.channel(host, true)?;
+        let (reg, mut channel) = self.channel(host, true, None)?;
         if calibration {
             let observed = channel.exchange(&Operation::Check)?;
             if !matches!(
@@ -846,7 +877,8 @@ impl Runners {
             };
             Ok((binding, bytes))
         };
-        let (_, mut channel) = self.channel(&grant.host_id, false)?;
+        let (_, mut channel) =
+            self.channel(&grant.host_id, false, Some(grant.key.batch_id.as_str()))?;
         protocol::write(
             &mut channel.input,
             &Operation::Boundaries {
@@ -929,7 +961,8 @@ impl Runners {
         if grants.len() == 1 {
             return accept(leader, self.wait_result(leader)?);
         }
-        let (_, mut channel) = self.channel(&leader.host_id, false)?;
+        let (_, mut channel) =
+            self.channel(&leader.host_id, false, Some(leader.key.batch_id.as_str()))?;
         protocol::write(
             &mut channel.input,
             &Operation::UnitResults {
@@ -981,7 +1014,8 @@ impl Runners {
         }
     }
     pub fn wait_result(&self, grant: &Start) -> Result<AgentReply> {
-        let (_, mut channel) = self.channel(&grant.host_id, false)?;
+        let (_, mut channel) =
+            self.channel(&grant.host_id, false, Some(grant.key.batch_id.as_str()))?;
         match channel.exchange(&Operation::Inspect {
             key: grant.key.clone(),
             wait: true,
@@ -1200,6 +1234,7 @@ impl Runners {
             let occupied: u32 = row.get(3)?;
             hosts.push(HostStatus {
                 ssh_capacity: None,
+                ssh_rejections: Default::default(),
                 selected_calibration: row.get(8)?,
                 calibration,
                 host: host.try_into()?,
@@ -1585,7 +1620,13 @@ impl Runners {
                 .then_some(data)
             }) {
                 Some(data) => data,
-                _ => Channel::open(&reg, &path, mux)?,
+                _ => Channel::open(
+                    &reg,
+                    &path,
+                    mux,
+                    &self.store.ssh,
+                    Some(grant.key.batch_id.as_str()),
+                )?,
             };
             let reply = if !block_delivery {
                 // Older v1 agents already implement the session, member receipts and boundary grants.
@@ -1785,7 +1826,10 @@ impl Runners {
                 continue;
             }
             if channel.is_none() {
-                *channel = Some(self.channel(&grant.host_id, false)?.1);
+                *channel = Some(
+                    self.channel(&grant.host_id, false, Some(grant.key.batch_id.as_str()))?
+                        .1,
+                );
             }
             let data = channel.as_mut().unwrap();
             let response = data.exchange(&Operation::Fetch {
@@ -1926,7 +1970,10 @@ impl Runners {
         let released = (|| {
             let mut channel = match channel {
                 Some(channel) => channel,
-                None => self.channel(&host, false)?.1,
+                None => {
+                    self.channel(&host, false, Some(ack.key.batch_id.as_str()))?
+                        .1
+                }
             };
             match channel.exchange(&Operation::Confirm {
                 ack,

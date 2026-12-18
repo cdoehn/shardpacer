@@ -132,7 +132,7 @@ impl Runners {
         source: Option<&Snapshot>,
         root: &Path,
     ) -> Result<Option<Channel>> {
-        let (_, mut channel) = self.channel(&binding.host, true)?;
+        let (_, mut channel) = self.channel(&binding.host, true, Some(binding.batch.as_str()))?;
         if !channel.block_delivery {
             return Ok(None);
         }
@@ -243,7 +243,7 @@ impl Runners {
 
     fn collect_buffer_receipt(&self, binding: &Binding, token: &str) -> Result<()> {
         let owner = self.store.profile.policy().controller;
-        let (_, mut channel) = self.channel(&binding.host, false)?;
+        let (_, mut channel) = self.channel(&binding.host, false, Some(binding.batch.as_str()))?;
         if !channel.live_profile {
             return Ok(());
         }
@@ -327,7 +327,9 @@ impl Runners {
             .map(|h| h.host)
             .collect();
         self.notify_hosts(hosts, |host| {
-            self.channel(host, false)?.1.set_profile(policy.clone())
+            self.channel(host, false, None)?
+                .1
+                .set_profile(policy.clone())
         })
     }
 
@@ -356,7 +358,7 @@ impl Runners {
     }
 
     fn apply_host_policy(&self, host: &HostId, policy: Policy) -> Result<()> {
-        let response = self.channel(host, false).and_then(|(_, mut c)| {
+        let response = self.channel(host, false, None).and_then(|(_, mut c)| {
             if !c.block_delivery {
                 return Ok(());
             }

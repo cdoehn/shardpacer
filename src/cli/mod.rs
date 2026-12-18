@@ -713,6 +713,9 @@ fn run(cli: Cli) -> Result<i32> {
                 println!("{}", serde_json::to_string_pretty(&reply)?);
                 if let Some(measurement) = &host.ssh_capacity {
                     eprintln!("{}", measurement.message(&host.host));
+                    for line in host.ssh_rejections.lines() {
+                        eprintln!("{line}");
+                    }
                 }
             }
             Reply::Stopped => println!("stopped"),
