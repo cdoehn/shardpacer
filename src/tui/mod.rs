@@ -1,5 +1,5 @@
 mod details;
-use chrono::{DateTime, Local};
+use crate::presentation::{local_date_time, local_time, millis, percent};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute, terminal,
@@ -25,68 +25,51 @@ use std::sync::{
     mpsc,
 };
 
-fn duration(ms: u64) -> String {
-    if ms < 1000 {
-        return format!("{ms} ms");
-    }
-    let s = ms.div_ceil(1000);
-    if s < 60 {
-        return format!("{s} s");
-    }
-    if s.is_multiple_of(60) {
-        format!("{} Minuten", s / 60)
-    } else {
-        format!("{} min {:02} s", s / 60, s % 60)
-    }
-}
-fn local_time(ms: u64) -> String {
-    i64::try_from(ms)
-        .ok()
-        .and_then(DateTime::from_timestamp_millis)
-        .map(|t| t.with_timezone(&Local).format("%H:%M").to_string())
-        .unwrap_or_else(|| "—".into())
-}
 fn timing(b: &BatchView) -> String {
     if !b.open {
         return if b.cleanup_slots > 0 {
-            format!("abgeschlossen · Nachlauf {} Slots", b.cleanup_slots)
+            format!("Completed · cleanup on {} slots", b.cleanup_slots)
         } else {
-            "abgeschlossen".into()
+            "Completed".into()
         };
     }
     if let (Some(at), Some(left)) = (b.estimated_finish_unix_ms, b.remaining_ms) {
         format!(
-            "voraussichtlich gegen {} Uhr · noch {}",
+            "Estimated finish {} · {} remaining",
             local_time(at),
-            duration(left)
+            millis(left)
         )
     } else {
         format!(
-            "Wartet · {}",
+            "Waiting · {}",
             match b.wait_reason.as_deref() {
                 Some("missing_comparable_history" | "running_time_unknown") =>
-                    "vergleichbare Laufzeit fehlt",
-                Some("higher_priority_work") => "höher priorisierter Auftrag",
-                Some("disk_reserve") => "Mindestfreiraum unterschritten",
-                Some("no_ready_runner") => "kein startbereiter Runner",
-                Some("awaiting_snapshot") => "Snapshot wird bereitgestellt",
-                Some("awaiting_dispatch") => "Zuteilung ausstehend",
-                Some("shared_fixture_teardown") => "gemeinsamer Fixture-Abbau",
-                Some("required_artifacts") => "Pflichtartefakte ausstehend",
-                Some("slot_release_unknown") => "Slotfreigabe ungewiss",
+                    "no comparable runtime",
+                Some("higher_priority_work") => "higher priority batch",
+                Some("disk_reserve") => "disk space below reserve",
+                Some("no_ready_runner") => "no runner ready",
+                Some("awaiting_snapshot") => "preparing snapshot",
+                Some("awaiting_dispatch") => "awaiting dispatch",
+                Some("shared_fixture_teardown") => "shared fixture teardown",
+                Some("required_artifacts") => "required artifacts pending",
+                Some("slot_release_unknown") => "slot release time unknown",
                 Some(v) => v,
-                None => "Prognose ausstehend",
+                None => "estimate pending",
             }
         )
     }
 }
 fn batch_line(b: &BatchView) -> String {
     format!(
-        "{} · Prio {} · {}/{} erledigt · {} Versuche · {} Slots",
+        "{} · Priority {} · {}/{} complete ({}) · {} attempts · {} slots",
         b.batch_id.as_str(),
         b.priority,
         b.total_tests.saturating_sub(b.remaining_tests),
         b.total_tests,
+        percent(
+            b.total_tests.saturating_sub(b.remaining_tests),
+            b.total_tests
+        ),
         b.running_attempts,
         b.occupied_slots
     )
@@ -102,7 +85,7 @@ pub(super) fn status(socket: &Path, json: bool, query: Option<&PageRequest>) -> 
         println!("{}", serde_json::to_string(&v)?);
     } else {
         println!(
-            "Fokus {}",
+            "Focus {}",
             v.focus.batch_id.as_ref().map_or("—", |id| id.as_str())
         );
         for b in &v.batches {
@@ -129,6 +112,7 @@ struct Screen {
     test_index: usize,
     host_index: usize,
     detail_scroll: u16,
+    raw: bool,
 }
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -164,8 +148,9 @@ impl Screen {
         let focus = v.focus.batch_id.as_ref().map_or("—", |x| x.as_str());
         frame.render_widget(
             Paragraph::new(format!(
-                "ShardPacer   ·   Fokus {focus}   ·   Stand {}\n{}",
+                "ShardPacer   ·   Focus {focus}   ·   Update {}   ·   {}\n{}",
                 v.version,
+                local_date_time(v.observed_unix_ms),
                 details::database_line(&v.database)
             )),
             title,
@@ -180,15 +165,19 @@ impl Screen {
                     .checked_sub(p.offset as usize)
                     .and_then(|i| p.tests.get(i))
             });
-            let mut lines = actual
-                .map(details::test_lines)
-                .unwrap_or_else(|| vec!["Testdetails werden geladen".into()]);
+            let mut lines = match actual {
+                Some(t) if self.raw => details::raw(t),
+                Some(t) => details::test_lines(t),
+                None if v.batches.is_empty() => vec!["No batches".into()],
+                None if page.is_some_and(|p| p.total == 0) => vec!["No tests in this batch".into()],
+                None => vec!["Loading test details".into()],
+            };
             if page.is_some_and(|p| p.more_attempts) {
-                lines.push("Weitere Versuche mit batch attempts abrufbar".into());
+                lines.push("Use batch attempts for more attempts".into());
             }
             let title = format!(
                 "Tests · {} / {}",
-                self.test_index + 1,
+                page.map_or(0, |p| (self.test_index as u64 + 1).min(p.total)),
                 page.map_or(0, |p| p.total)
             );
             frame.render_widget(
@@ -203,13 +192,19 @@ impl Screen {
             let lines = v
                 .hosts
                 .get(self.host_index)
-                .map(details::host_lines)
-                .unwrap_or_else(|| vec!["Kein registrierter Runner".into()]);
+                .map(|h| {
+                    if self.raw {
+                        details::raw(h)
+                    } else {
+                        details::host_lines(h)
+                    }
+                })
+                .unwrap_or_else(|| vec!["No runners registered".into()]);
             frame.render_widget(
                 Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
                     .wrap(Wrap { trim: false })
                     .scroll((self.detail_scroll, 0))
-                    .block(Block::bordered().title("Runner-Ressourcen")),
+                    .block(Block::bordered().title("Runner resources")),
                 area,
             );
         } else if self.tab == Tab::History {
@@ -219,7 +214,7 @@ impl Screen {
                 .map(|e| {
                     Line::from(format!(
                         "{}  {} → {}  ({})",
-                        local_time(e.at_unix_ms),
+                        local_date_time(e.at_unix_ms),
                         e.previous.as_deref().unwrap_or("—"),
                         e.batch_id.as_deref().unwrap_or("—"),
                         e.cause
@@ -227,7 +222,7 @@ impl Screen {
                 })
                 .collect::<Vec<_>>();
             frame.render_widget(
-                Paragraph::new(lines).block(Block::bordered().title("Fokuswechsel")),
+                Paragraph::new(lines).block(Block::bordered().title("Focus history")),
                 area,
             );
         } else {
@@ -237,7 +232,7 @@ impl Screen {
                 .map(|b| ListItem::new(vec![Line::from(batch_line(b)), Line::from(timing(b))]));
             frame.render_stateful_widget(
                 List::new(entries)
-                    .block(Block::bordered().title("Testaufträge"))
+                    .block(Block::bordered().title("Batches"))
                     .highlight_symbol("› ")
                     .highlight_style(Style::new().add_modifier(Modifier::REVERSED)),
                 area,
@@ -249,8 +244,8 @@ impl Screen {
             .selected()
             .and_then(|i| v.batches.get(i))
             .and_then(|b| b.waiting_without_focus_ms)
-            .map(duration)
-            .unwrap_or_else(|| "unbekannt".into());
+            .map(millis)
+            .unwrap_or_else(|| "unknown".into());
         let hosts = v
             .hosts
             .iter()
@@ -266,16 +261,16 @@ impl Screen {
             .collect::<Vec<_>>()
             .join("   ");
         frame.render_widget(
-            Paragraph::new(format!("Wartezeit ohne Fokus  {wait}\n{hosts}"))
+            Paragraph::new(format!("Time without focus  {wait}\n{hosts}"))
                 .wrap(Wrap { trim: false })
-                .block(Block::bordered().title("Belegung")),
+                .block(Block::bordered().title("Occupancy")),
             detail,
         );
         let hint = if let Some((id, value)) = &self.edit {
-            format!("Priorität für {id}  {value}   Eingabe bestätigen · Esc zurück")
+            format!("Priority for {id}  {value}   Enter confirm · Esc cancel")
         } else {
             format!(
-                "↑↓ Auswahl · p Priorität · Tab Ansicht · t Tests · r Runner · q Ende\n{}",
+                "↑↓ Select · p Priority · Tab View · t Tests · r Runners · x Raw values · q Quit\n{}",
                 self.message
             )
         };
@@ -344,15 +339,15 @@ impl Screen {
                         };
                         self.message = match service::request(socket, &req) {
                             Ok(Reply::PrioritySet { .. }) => {
-                                format!("{id} · Priorität {priority} bestätigt")
+                                format!("{id} · Priority {priority} confirmed")
                             }
                             Ok(Reply::Error { message, .. }) => message,
-                            Ok(_) => "Unerwartete Dienstantwort".into(),
+                            Ok(_) => "Unexpected response from controller".into(),
                             Err(e) => e.to_string(),
                         };
                         self.edit = None;
                     }
-                    Err(_) => self.message = "Ganze Zahl eingeben".into(),
+                    Err(_) => self.message = "Enter an integer".into(),
                 },
                 _ => {}
             }
@@ -371,6 +366,10 @@ impl Screen {
                         Tab::Hosts => Tab::Tests,
                         Tab::Tests => Tab::Batches,
                     };
+                }
+                KeyCode::Char('x') if matches!(self.tab, Tab::Tests | Tab::Hosts) => {
+                    self.raw = !self.raw;
+                    self.detail_scroll = 0;
                 }
                 KeyCode::Char('t') => self.tab = Tab::Tests,
                 KeyCode::Char('r') => self.tab = Tab::Hosts,
@@ -568,6 +567,7 @@ impl Drop for Restore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Local;
     use chrono::TimeZone;
     use ratatui::backend::TestBackend;
     use serde_json::json;
@@ -602,27 +602,26 @@ mod tests {
             assert_eq!(served["focus"], frame["focus"]);
             assert_eq!(served["batches"], frame["batches"]);
             assert!(
-                text.contains(&format!("Fokus {focus}"))
-                    && text.contains(&format!("Stand {generation}"))
+                text.contains(&format!("Focus {focus}"))
+                    && text.contains(&format!("Update {generation}"))
             );
             assert!(text.contains(&format!(
-                "{focus} · Prio 11 · 11/15 erledigt · {slots} Versuche · {slots} Slots"
+                "{focus} · Priority 11 · 11/15 complete (73.33 %) · {slots} attempts · {slots} slots"
             )));
             if let Some(ms) = remaining {
                 let (at, left) = if ms == 720_000 {
-                    ("15:10", "12 Minuten")
+                    ("15:10", "12 min")
                 } else {
-                    ("15:02", "4 Minuten")
+                    ("15:02", "4 min")
                 };
-                assert!(text.contains(&format!("voraussichtlich gegen {at} Uhr · noch {left}")));
+                assert!(text.contains(&format!("Estimated finish {at} · {left} remaining")));
                 assert_eq!(
                     served["batches"][0]["estimated_finish_unix_ms"],
                     json!(wall + ms)
                 );
             } else {
                 assert!(
-                    text.contains("Mindestfreiraum unterschritten")
-                        && !text.contains("voraussichtlich gegen")
+                    text.contains("disk space below reserve") && !text.contains("Estimated finish")
                 );
                 assert!(
                     served["batches"][0]["remaining_ms"].is_null()

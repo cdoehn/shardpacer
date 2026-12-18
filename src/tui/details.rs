@@ -1,3 +1,11 @@
+use crate::presentation::{disk, factor, local_date_time, memory, micros, millis, nanos};
+pub(super) fn raw<T: serde::Serialize>(value: &T) -> Vec<String> {
+    serde_json::to_string_pretty(value)
+        .unwrap_or_else(|_| "Raw values unavailable".into())
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
 use shardpacer::{
     domain::Runtime,
     monitor::{DetailPage, TestDetail},
@@ -7,19 +15,25 @@ use shardpacer::{
 pub(super) fn host_lines(h: &RunnerView) -> Vec<String> {
     let mut lines = vec![
         format!(
-            "{} · {}/{} Slots · {}",
+            "{} · {}/{} slots · {}",
             h.host.as_str(),
             h.occupied,
             h.slots,
             h.reason.as_deref().unwrap_or(&h.status)
         ),
         format!(
-            "Mindestfreiraum {} B · Paketgrenze {} B · Vorpufferbudget {} B",
-            h.min_free_disk_bytes, h.packet_limit_bytes, h.prefetch_ram_budget_bytes
+            "Disk reserve {} · Packet limit {} · Prefetch budget {}",
+            disk(h.min_free_disk_bytes),
+            disk(h.packet_limit_bytes),
+            memory(h.prefetch_ram_budget_bytes)
         ),
     ];
     if let Some(result) = &h.ssh_capacity {
-        lines.push(result.message(&h.host));
+        lines.push(format!(
+            "{} · checked {}",
+            result.message(&h.host),
+            local_date_time(result.measured_unix_ms)
+        ));
     }
     lines.extend(h.ssh_rejections.lines());
     if let Some(observation) = &h.resources {
@@ -27,43 +41,53 @@ pub(super) fn host_lines(h: &RunnerView) -> Vec<String> {
         let c = &r.code_cache;
         let b = &r.bytecode;
         lines.push(format!(
-            "Disk frei {} B · RAM verfügbar {} · Arbeit {} B",
-            r.free_disk_bytes,
+            "Free disk {}{} · Available RAM {} · Workspace {}",
+            disk(r.free_disk_bytes),
+            if r.free_disk_bytes < h.min_free_disk_bytes {
+                " · below reserve"
+            } else {
+                ""
+            },
             r.available_ram_bytes
-                .map_or_else(|| "unbekannt".into(), |n| format!("{n} B")),
-            r.workspace_bytes
+                .map_or_else(|| "unknown".into(), memory),
+            disk(r.workspace_bytes)
         ));
-        lines.push(format!("Code-Cache {} B · {} Treffer / {} Misses · {} B per SSH · {} B gespart · {} Verdrängungen · {} gepinnt",c.bytes,c.hits,c.misses,c.transferred_bytes,c.saved_ssh_bytes,c.evictions,c.pinned_snapshots));
+        lines.push(format!("Code cache {} · {} hits / {} misses · {} via SSH · {} saved · {} evictions · {} pinned",disk(c.bytes),c.hits,c.misses,disk(c.transferred_bytes),disk(c.saved_ssh_bytes),c.evictions,c.pinned_snapshots));
         lines.push(format!(
-            "Bytecode {} B · {} Treffer / {} Misses · {} Neukompilierungen",
-            b.bytes, b.hits, b.misses, b.recompilations
+            "Bytecode {} · {} hits / {} misses · {} recompilations",
+            disk(b.bytes),
+            b.hits,
+            b.misses,
+            b.recompilations
         ));
         let buffer = r.prefetch.as_ref().map_or_else(
-            || "frei".into(),
+            || "idle".into(),
             |p| {
                 format!(
-                    "{} B · {} · {}",
-                    p.bytes,
+                    "{} · {} · {}",
+                    memory(p.bytes),
                     if p.buffered {
-                        "vollständig"
+                        "buffered"
                     } else {
-                        "in Übertragung"
+                        "transferring"
                     },
                     p.binding.batch.as_str()
                 )
             },
         );
         lines.push(database_line(&r.database));
-        lines.push(format!("SSH-Vorpuffer {buffer}"));
+        lines.push(format!("SSH prefetch {buffer}"));
         lines.push(format!(
-            "Ohne Pflicht-ACK {} Ergebnisse · {} B · optionale Ablage {} B",
-            r.unacknowledged_results, r.unacknowledged_required_bytes, r.optional_spool_bytes
+            "Awaiting required ACK · {} results · {} · optional spool {}",
+            r.unacknowledged_results,
+            disk(r.unacknowledged_required_bytes),
+            disk(r.optional_spool_bytes)
         ));
     } else {
         lines.push(
             h.observation_error
                 .as_deref()
-                .unwrap_or("Runner-Messwerte ausstehend")
+                .unwrap_or("Runner metrics pending")
                 .to_owned(),
         );
     }
@@ -71,9 +95,9 @@ pub(super) fn host_lines(h: &RunnerView) -> Vec<String> {
 }
 fn measurement(t: &Runtime) -> String {
     match t {
-        Runtime::Measured { nanos } => format!("gemessen {nanos} ns"),
+        Runtime::Measured { nanos } => format!("Measured {}", crate::presentation::nanos(*nanos)),
         Runtime::Incomplete { lower_bound_nanos } => {
-            format!("Teilbeobachtung · Untergrenze {lower_bound_nanos} ns")
+            format!("Partial · lower bound {}", nanos(*lower_bound_nanos))
         }
         Runtime::Estimated {
             nanos,
@@ -83,8 +107,12 @@ fn measurement(t: &Runtime) -> String {
             sample_size,
             lower_bound_nanos,
         } => format!(
-            "geschätzt {nanos} ns · Referenz {} {reference_nanos} ns · Faktor {host_factor} aus {sample_size} Tests · Untergrenze {lower_bound_nanos} ns",
-            reference_host.as_str()
+            "Estimated {} · reference {} {} · factor {} from {sample_size} tests · lower bound {}",
+            crate::presentation::nanos(*nanos),
+            reference_host.as_str(),
+            crate::presentation::nanos(*reference_nanos),
+            factor(*host_factor),
+            crate::presentation::nanos(*lower_bound_nanos)
         ),
     }
 }
@@ -92,9 +120,9 @@ pub(super) fn test_lines(test: &TestDetail) -> Vec<String> {
     let mut lines = vec![
         test.selector.clone(),
         format!(
-            "Gemessene Runner  {}",
+            "Measured on  {}",
             if !test.coverage_known {
-                "Vergleichsidentität ausstehend".into()
+                "identity pending".into()
             } else if test.measured_hosts.is_empty() {
                 "—".into()
             } else {
@@ -106,22 +134,24 @@ pub(super) fn test_lines(test: &TestDetail) -> Vec<String> {
         lines.push(format!(
             "{} / {} · {} · {} · {}",
             a.host_id,
-            a.worker_id.as_deref().unwrap_or("Slot ausstehend"),
+            a.worker_id.as_deref().unwrap_or("slot pending"),
             a.purpose,
             a.state,
-            a.attempt_id.as_deref().unwrap_or("Vorbereitung")
+            a.attempt_id.as_deref().unwrap_or("preparing")
         ));
         if let Some(t) = &a.runtime {
             lines.push(measurement(t));
         }
         if let (Some(original), Some(copy)) = (a.original_remaining_ns, a.copy_ns) {
             lines.push(format!(
-                "Endkopie · Ursprung {} · Rest {original} ns · Ziel {copy} ns",
-                a.origin_attempt_id.as_deref().unwrap_or("—")
+                "Tail copy · original {} · remaining {} · target {}",
+                a.origin_attempt_id.as_deref().unwrap_or("—"),
+                nanos(original),
+                nanos(copy)
             ));
         }
         if let Some(w) = &a.winning_attempt_id {
-            lines.push(format!("Übernommener Versuch {w}"));
+            lines.push(format!("Winning attempt {w}"));
         }
     }
     lines
@@ -133,28 +163,28 @@ pub(super) fn plain_page(page: &DetailPage) {
         }
     }
     if page.more_attempts {
-        println!("Weitere Versuche über batch attempts abrufbar");
+        println!("Use batch attempts for more attempts");
     }
 }
 
 pub(super) fn database_line(db: &shardpacer::storage::health::DatabaseStats) -> String {
     format!(
-        "DB {} B + WAL {} B · {} · {} wartend · Ø {} / max {} µs · {} Sperren / {} Wiederholungen · {} ms",
-        db.bytes,
-        db.wal_bytes,
+        "DB {} + WAL {} · {} · {} queued · avg {} / max {} · {} locks / {} retries · wait {}",
+        disk(db.bytes),
+        disk(db.wal_bytes),
         if db.paused {
-            "pausiert"
+            "paused"
         } else if db.connected {
-            "aktiv"
+            "active"
         } else {
-            "inaktiv"
+            "inactive"
         },
         db.queued,
-        db.average_us,
-        db.max_us,
+        micros(db.average_us),
+        micros(db.max_us),
         db.contentions,
         db.retries,
-        db.waiting_ms
+        millis(db.waiting_ms)
     )
 }
 
@@ -176,17 +206,17 @@ mod tests {
         };
         assert_eq!(
             measurement(&reference),
-            "geschätzt 12 ns · Referenz r1 8 ns · Faktor 1.25 aus 2 Tests · Untergrenze 12 ns"
+            "Estimated 12 ns · reference r1 8 ns · factor 1.25 from 2 tests · lower bound 12 ns"
         );
         assert_eq!(
             measurement(&Runtime::Measured { nanos: 12 }),
-            "gemessen 12 ns"
+            "Measured 12 ns"
         );
         assert_eq!(
             measurement(&Runtime::Incomplete {
                 lower_bound_nanos: 12
             }),
-            "Teilbeobachtung · Untergrenze 12 ns"
+            "Partial · lower bound 12 ns"
         );
         let wall = Local
             .with_ymd_and_hms(2026, 1, 1, 14, 58, 0)
@@ -207,16 +237,13 @@ mod tests {
             estimated_finish_unix_ms: Some(wall + 720_000),
             wait_reason: None,
         };
-        assert_eq!(
-            timing(&batch),
-            "voraussichtlich gegen 15:10 Uhr · noch 12 Minuten"
-        );
+        assert_eq!(timing(&batch), "Estimated finish 15:10 · 12 min remaining");
         batch.remaining_ms = None;
         batch.estimated_finish_unix_ms = None;
         batch.wait_reason = Some("required_artifacts".into());
-        assert_eq!(timing(&batch), "Wartet · Pflichtartefakte ausstehend");
+        assert_eq!(timing(&batch), "Waiting · required artifacts pending");
         batch.open = false;
         batch.cleanup_slots = 1;
-        assert!(timing(&batch).contains("Nachlauf"));
+        assert!(timing(&batch).contains("cleanup"));
     }
 }

@@ -1091,13 +1091,35 @@ pid, master = pty.fork()
 if pid == 0:
     os.environ['TERM'] = 'xterm-256color'
     os.execl(binary, binary, '--server', ctl, 'monitor')
+# Ratatui emits cursor moves and only the cells that changed. Reconstruct
+# this fixed-size test screen, including bytes split across PTY reads.
+import re
+stream = b''
+def screen():
+    rows = [[' ']*140 for _ in range(32)]
+    y = x = 0
+    for m in re.finditer(r'\x1b\[([0-?]*)([ -/]*)([@-~])|([^\x1b]+)', stream.decode('utf-8','ignore')):
+        params,_,op,text=m.groups()
+        if op in ('H','f'):
+            pos=(params+';').split(';')
+            y,x=[max(0,int(n or 1)-1) for n in pos[:2]]
+        elif op=='J' and params=='2':
+            rows=[[' ']*140 for _ in range(32)]
+        elif text:
+            for c in text:
+                if c=='\r': x=0
+                elif c=='\n': y+=1
+                elif c>=' ':
+                    if y<32 and x<140: rows[y][x]=c
+                    x+=1
+    return '\n'.join(''.join(row) for row in rows)
 def until(needle):
-    seen = b''
+    global stream
     end = time.monotonic() + 8
-    while needle not in seen:
+    while needle.decode() not in screen():
         if not select.select([master], [], [], max(0, end-time.monotonic()))[0]:
-            raise RuntimeError((needle,seen[-1600:]))
-        seen += os.read(master,65536)
+            raise RuntimeError((needle,screen()))
+        stream += os.read(master,65536)
 try:
     fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH',32,140,0,0))
     until(second.encode())
@@ -1114,7 +1136,7 @@ try:
     tick=next_frame()
     begin=time.time_ns()//1_000_000
     os.write(master,b'\x1b[B')
-    until(b'SECOND')
+    until(b'bbbb_SECOND')
     visible=time.time_ns()//1_000_000
     following=next_frame()
     assert visible<following['observed_unix_ms'],(tick['version'],begin,visible,following)
@@ -1122,15 +1144,15 @@ try:
     frames.close()
     tap.close()
     os.write(master,b'r')
-    until(b'Runner-Ressourcen')
+    until(b'Runner resources')
     os.write(master,b'b')
     until(second.encode())
     os.write(master,b'\x1b[Bp')
-    until(b'Priorit')
+    until(b'Priority for ')
     os.write(master,b'12\r')
-    until(b'best')
+    until(b'confirmed')
     os.write(master,b'\t')
-    until(b'Fokuswechsel')
+    until(b'Focus history')
     os.write(master,b'q')
     end=time.monotonic()+5
     while True:

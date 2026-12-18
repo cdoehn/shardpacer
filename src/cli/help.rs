@@ -143,6 +143,15 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
     }
     page.heading("Prerequisites, effects and results");
     let contract = match path {
+        "shardpacer monitor" => {
+            "Use Tab for focus history, b for batches, t for tests and r for runners. In test or runner details, press x for raw values. Press q to quit."
+        }
+        "shardpacer status" => {
+            "Read a snapshot with local estimates. Disk space uses decimal units and memory uses binary units. Use --json for exact values."
+        }
+        "shardpacer runner check" => {
+            "Check the registered runner and shared SSH capacity. Runtime and probe rejections are counted separately. Warnings leave SSH settings and worker limits unchanged."
+        }
         "shardpacer clean status" => {
             "Read the accepted order ID and each location's durable progress. An unreachable runner can resume later."
         }

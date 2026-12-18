@@ -337,7 +337,7 @@ fn print_calibration(run: &shardpacer::calibration::Report) {
     for candidate in &run.candidates {
         let duration = candidate
             .duration_ns
-            .map(|n| format!("{n} ns"))
+            .map(crate::presentation::nanos)
             .unwrap_or_else(|| "—".into());
         println!(
             "{} workers  {}  {}",

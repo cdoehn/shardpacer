@@ -24,7 +24,7 @@ for name in specroad.json profiles spec rules mappings attachments archive sourc
   esac
   mounts+=("$mode" "$path" "$path")
 done
-for name in src crates tests benches tools Cargo.toml Cargo.lock rust-toolchain.toml; do
+for name in src crates tests benches tools Cargo.toml Cargo.lock rust-toolchain.toml README.md; do
   mounts+=(--ro-bind "$root/$name" "$project/$name")
 done
 exec bwrap --die-with-parent "${mounts[@]}" --chdir "$project" \

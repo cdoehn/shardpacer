@@ -138,7 +138,7 @@ A retry replaces an interrupted attempt. A parallel copy is an explicit opt-in f
 - **Automatic pytest sessions.** ShardPacer schedules tests individually. Just before dispatch it groups consecutive measured tests assigned to the same worker, using predicted test time on that host. Fixture use, plugins and parameters are allowed. Unknown tests run alone. Use a single-member `--group` for a test that requires its own process. Tests marked `forked` also run separately. The forecast counts shared startup costs once per predicted invocation. Explicit groups and `--single-session` keep their required boundaries.
 - **Results.** A logical test can have several attempts. Use `batch results` for the confirmed result and `batch attempts` for the history. The controller checks artifact lengths and SHA-256 hashes, then commits the outcome, references and timing in SQLite before confirming delivery. A repeated identical delivery can recover its acknowledgement.
 - **Filesystem visibility.** Each attempt gets private directories for `HOME`, `XDG_CACHE_HOME`, `/tmp` and `/var/tmp`. The runner creates them with mode `0700` regardless of the host umask and verifies their permissions before starting the tests. The host’s `/tmp` stays unchanged. Offline service checks can write to a private `/run/systemd` on disk. POSIX shared memory at `/dev/shm` is private to the sandbox and disappears when it exits. No host service sockets or shared memory are exposed. Each regular file in the shared checkout has a single directory entry. ShardPacer uses reflinks when available and copies files once per snapshot otherwise. Logical cache size includes both objects and checkout files. Physical disk usage may be lower.
-- **Database health.** The controller coalesces requests for live runner metrics. The batch overview refreshes from the controller every 500 ms. Switching to the Hosts tab requests live resource probes over SSH. A stalled reader does not keep triggering probes. Each update reads the overview and requested detail pages from one snapshot. The monitor releases its SQLite read transaction before sending the in-memory update, so slow readers allow WAL recycling. The status stream shows SQLite and WAL bytes, free disk space, queue depth, average and maximum write time, lock waits and retries. A runner with a prolonged lock pauses new work until writes resume. Results are staged on disk before the runner commits them. Keep the controller and all runners on the same release. Stop work and back up the databases before upgrading from v1.0.1. The first open upgrades each database. Restore the backup before downgrading.
+- **Database health.** The controller coalesces requests for live runner metrics. The batch overview refreshes from the controller every 500 ms. Switching to the Runners tab requests live resource probes over SSH. A stalled reader does not keep triggering probes. Each update reads the overview and requested detail pages from one snapshot. The monitor releases its SQLite read transaction before sending the in-memory update, so slow readers allow WAL recycling. The status stream shows SQLite and WAL bytes, free disk space, queue depth, average and maximum write time, lock waits and retries. A runner with a prolonged lock pauses new work until writes resume. Results are staged on disk before the runner commits them. Keep the controller and all runners on the same release. Stop work and back up the databases before upgrading from v1.0.1. The first open upgrades each database. Restore the backup before downgrading.
 - **Maintenance.** Preview any cleanup first. Read the protected and unreachable entries. Add `--apply` to submit the operation and use `clean status` with its ID to follow work on each host. Reset requires an idle installation.
 
 <a id="cargo-preview"></a>
@@ -341,7 +341,9 @@ shardpacer runner add worker-a --ssh ci@worker-a.example.org --slots 2 --binary 
 <a id="cmd-runner-check"></a>
 #### `shardpacer runner check`
 
-Use the configured SSH endpoint for `HOST` and check the remote executable and runner capabilities.
+Use the configured SSH endpoint for `HOST` and check the remote executable and runner capabilities. The check measures how many SSH sessions can share one connection. It targets twice the worker count plus four. If the measured capacity falls short, the warning suggests a `MaxSessions` setting. The controller leaves the SSH configuration and worker limit unchanged.
+
+Runtime and probe rejections have separate counts and UTC timestamps. A successful fallback login still counts as a rejection of the original session. A pending count means the controller has yet to save the latest observations. If a database problem prevents a clean stop, resolve the write error and retry `server stop`.
 
 **Usage** `shardpacer runner check [OPTIONS] <HOST>`
 
@@ -649,7 +651,11 @@ shardpacer status --batch "$batch" --offset 0 --limit 16
 <a id="cmd-monitor"></a>
 #### `shardpacer monitor`
 
-Open the live terminal. Use `b` for batches, `t` for tests and `r` for runners. Navigate with arrow keys or Page Up and Page Down. Press `p` to edit an open batch priority, Enter to apply or Escape to cancel editing. Press `q` to exit the monitor.
+Open the live terminal. Use `b` for batches, `t` for tests and `r` for runners. Navigate with arrow keys or Page Up and Page Down. Press `p` to edit an open batch priority, Enter to apply or Escape to cancel editing. Use Tab to reach focus history. In Tests and Runners, press `x` to switch between the formatted view and exact values. Use the left and right arrows to scroll the details. Press `q` to exit the monitor.
+
+Read disk space, database files, caches and transfers in decimal units such as `3.31 GB`. RAM and prefetch buffers use binary units such as `7.56 GiB`. Durations range from nanoseconds to days. Values have at most two decimal places. For example, `59.999 s` displays as `1 min`. A disk warning compares the exact byte counts even if the rounded values look identical.
+
+The monitor shows local time and one estimated finish time with the remaining duration. When an estimate is unavailable, the monitor shows the reason for the wait. Use `shardpacer status --json` to read the original numeric values. A missing measurement differs from a measured zero.
 
 **Usage** `shardpacer monitor [OPTIONS]`
 
