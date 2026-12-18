@@ -335,6 +335,7 @@ fn changed_host_key_blocks_transfers_and_pinned_key_restores_reuse() {
     f.stop_controller();
     f.replace_host_key(true);
     f.start_controller();
+    crate::runner::capacity::observed(&f);
     f.start_attempt(&b, &jb);
     f.until_released(&b);
     let (c, jc) = f.grant("def test_case(): pass", "pin-c", "slot");
@@ -346,7 +347,7 @@ fn changed_host_key_blocks_transfers_and_pinned_key_restores_reuse() {
             .unwrap()
             .matches("Accepted publickey")
             .count(),
-        3
+        4
     );
 }
 

@@ -60,6 +60,14 @@ impl Fixture {
         Self::with_binary(slots, binary())
     }
     pub(crate) fn with_binary(slots: u32, program: &str) -> Self {
+        Self::ssh_fixture(slots, program, 10, None)
+    }
+    pub(crate) fn ssh_fixture(
+        slots: u32,
+        program: &str,
+        session_limit: u32,
+        hook: Option<&str>,
+    ) -> Self {
         let state = std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
@@ -112,6 +120,21 @@ impl Fixture {
             .port();
         let conf = root.join("sshd.conf");
         fs::write(&conf,format!("Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile {}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nAllowTcpForwarding no\nX11Forwarding no\n",hostkey.display(),root.join("sshd.pid").display(),client.with_extension("pub").display())).unwrap();
+        {
+            use std::io::Write;
+            use std::os::unix::fs::PermissionsExt;
+            let mut config = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&conf)
+                .unwrap();
+            writeln!(config, "MaxSessions {session_limit}").unwrap();
+            if let Some(script) = hook {
+                let path = root.join("ssh-test.sh");
+                fs::write(&path, script).unwrap();
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+                writeln!(config, "ForceCommand {}", path.display()).unwrap();
+            }
+        }
         let mut sshd = Background(
             Command::new("/usr/sbin/sshd")
                 .args(["-D", "-e", "-f"])

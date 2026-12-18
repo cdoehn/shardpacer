@@ -216,6 +216,7 @@ pub(super) struct Cell {
 }
 #[derive(Default)]
 struct State {
+    generation: u64,
     running: bool,
     requested: Option<Registration>,
     latest: Option<SshCapacity>,
@@ -231,7 +232,10 @@ impl Checks {
             .or_default()
             .clone();
         let mut state = cell.state.lock().unwrap();
-        state.requested = Some(reg.clone());
+        if state.requested.as_ref() != Some(reg) {
+            state.generation = state.generation.wrapping_add(1);
+            state.requested = Some(reg.clone());
+        }
         state.latest = None;
         if !state.running {
             state.running = true;
@@ -240,6 +244,15 @@ impl Checks {
         }
         drop(state);
         cell
+    }
+
+    pub(super) fn invalidate(&self, id: &HostId) {
+        if let Some(cell) = self.0.lock().unwrap().get(id) {
+            let mut state = cell.state.lock().unwrap();
+            state.generation = state.generation.wrapping_add(1);
+            state.requested = None;
+            state.latest = None;
+        }
     }
 
     pub(super) fn attach(&self, mut host: super::HostStatus) -> super::HostStatus {
@@ -257,16 +270,17 @@ impl Checks {
 impl Cell {
     fn run(&self, pins: PathBuf) {
         loop {
-            let reg = self
-                .state
-                .lock()
-                .unwrap()
-                .requested
-                .clone()
-                .expect("pending probe");
+            let mut state = self.state.lock().unwrap();
+            let Some(reg) = state.requested.clone() else {
+                state.running = false;
+                self.complete.notify_all();
+                return;
+            };
+            let generation = state.generation;
+            drop(state);
             let result = measure(&reg, &pins);
             let mut state = self.state.lock().unwrap();
-            if state.requested.as_ref() != Some(&reg) {
+            if state.generation != generation {
                 continue;
             }
             eprintln!("{}", result.message(&reg.host));

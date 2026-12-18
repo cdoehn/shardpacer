@@ -64,3 +64,153 @@ fn manual_check_measures_the_control_session_and_nine_mux_sessions() {
     assert_eq!(h.status, "ready");
     assert_eq!((h.slots, h.free_slots), (16, 16));
 }
+
+fn slots(f: &Fixture, n: u32) {
+    let reply = f.call(&Request::RunnerSlots {
+        host: f.registration.host.clone(),
+        slots: n,
+    });
+    assert!(
+        matches!(reply,Reply::Runner(ref host) if host.slots==n),
+        "{reply:?}"
+    );
+}
+
+#[test]
+fn active_registration_limit_and_restart_replace_the_previous_diagnosis() {
+    let f = Fixture::ssh_fixture(16, binary(), 36, None);
+    f.add();
+    let first = observed(&f);
+    assert_eq!(first.status, CapacityStatus::Ok, "{first:?}");
+    assert_eq!((first.observed, first.target), (36, 36));
+    slots(&f, 17);
+    let next = observed(&f);
+    assert_eq!(next.status, CapacityStatus::Warning);
+    assert_eq!((next.observed, next.target), (36, 38));
+    slots(&f, 16);
+    let Reply::Runner(reduced) = f.call(&Request::RunnerShow {
+        host: f.registration.host.clone(),
+    }) else {
+        panic!()
+    };
+    assert!(reduced.ssh_capacity.is_none());
+    f.stop_controller();
+    f.start_controller();
+    let after = observed(&f);
+    assert_eq!(after.status, CapacityStatus::Ok);
+    assert_eq!((after.workers, after.observed), (16, 36));
+    assert!(after.measured_unix_ms > next.measured_unix_ms);
+    let logs = std::fs::read_to_string(f.root.join("controller/service.log")).unwrap();
+    assert!(
+        logs.contains("Warning fixture: 36 shared SSH sessions"),
+        "{logs}"
+    );
+    assert!(logs.contains("OK fixture: At least 36"), "{logs}");
+    eprintln!("AK-145 36/36 OK, 36/38 Warning, restart 36/36 OK");
+}
+
+#[test]
+fn connection_fallback_is_not_counted_as_an_additional_mux_session() {
+    // Successful commands with a different connection tuple are not proof
+    // of either a refusal or a second usable channel on the first master.
+    let f = Fixture::ssh_fixture(
+        3,
+        binary(),
+        10,
+        Some(
+            r#"#!/bin/sh
+case "$SSH_ORIGINAL_COMMAND" in
+  *sp-capacity*)
+     if ! mkdir "$(dirname "$0")/first" 2>/dev/null; then
+         export SSH_CONNECTION='127.0.0.1 22 127.0.0.1 22'
+     fi ;;
+esac
+exec sh -c "$SSH_ORIGINAL_COMMAND"
+"#,
+        ),
+    );
+    f.add();
+    let r = observed(&f);
+    assert_eq!(r.status, CapacityStatus::Unknown, "{r:?}");
+    assert_eq!(r.observed, 1);
+    assert!(r.reason.unwrap().contains("separate connection"));
+}
+
+#[test]
+fn stalled_diagnosis_neither_blocks_real_work_nor_publishes_an_obsolete_result() {
+    use std::{io::Write, net::TcpListener};
+    let barrier = TcpListener::bind("127.0.0.1:0").unwrap();
+    barrier.set_nonblocking(true).unwrap();
+    let hook=r#"#!/bin/sh
+case "$SSH_ORIGINAL_COMMAND" in
+  *sp-capacity*)
+     root=$(dirname "$0")
+     printf '%s\n' "$SSH_CONNECTION" >> "$root/probes"
+     if mkdir "$root/first" 2>/dev/null; then
+        python3 -c 'import socket; c=socket.create_connection(("127.0.0.1",PORT),timeout=14); c.sendall(b"A"); c.recv(1)'
+     fi ;;
+esac
+exec sh -c "$SSH_ORIGINAL_COMMAND"
+"#.replace("PORT",&barrier.local_addr().unwrap().port().to_string());
+    let f = Fixture::ssh_fixture(1, binary(), 10, Some(&hook));
+    f.add();
+    let mut gate = crate::planning::step(&barrier, b'A');
+    slots(&f, 2);
+    slots(&f, 3);
+    let (a, job) = f.grant("def test_case(): pass", "while-checking", "slot");
+    f.start_attempt(&a, &job);
+    f.until_released(&a);
+    f.verify_pass(&a);
+    let trace = || std::fs::read_to_string(f.root.join("probes")).unwrap();
+    assert_eq!(trace().lines().count(), 1, "overlapping probes");
+    gate.write_all(b"1").unwrap();
+    let latest = observed(&f);
+    assert_eq!(
+        (latest.workers, latest.target, latest.status),
+        (3, 10, CapacityStatus::Ok)
+    );
+    assert_eq!(
+        trace()
+            .lines()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        2
+    );
+    let log = std::fs::read_to_string(f.root.join("controller/service.log")).unwrap();
+    assert!(
+        !log.contains("target 6)") && !log.contains("target 8)"),
+        "{log}"
+    );
+    eprintln!("AK-144 live work completed before first reply, only latest target 10 published");
+}
+
+#[test]
+fn silent_authenticated_session_times_out_as_unknown_and_is_closed() {
+    let f = Fixture::ssh_fixture(
+        1,
+        binary(),
+        10,
+        Some(
+            r#"#!/bin/sh
+case "$SSH_ORIGINAL_COMMAND" in
+  *sp-capacity*)
+     root=$(dirname "$0")
+     trap 'touch "$root/closed"' EXIT
+     IFS= read -r line
+     exit 0 ;;
+esac
+exec sh -c "$SSH_ORIGINAL_COMMAND"
+"#,
+        ),
+    );
+    f.add();
+    let r = observed(&f);
+    assert_eq!(r.status, CapacityStatus::Unknown, "{r:?}");
+    assert_eq!(r.observed, 0);
+    assert!(r.reason.unwrap().contains("timed out"));
+    let end = Instant::now() + Duration::from_secs(3);
+    while !f.root.join("closed").exists() {
+        assert!(Instant::now() < end, "dangling remote diagnostic session");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

@@ -1093,6 +1093,20 @@ impl Runners {
         }
         self.show(&reg.host)
     }
+    // Called after committing a permanent limit or in the startup observer.
+    // The scheduler never waits for a network operation here.
+    pub(crate) fn refresh_capacity(&self, id: &HostId, old: Option<u32>) -> Result<()> {
+        let (reg, mode, _) = self.config(id)?;
+        if matches!(mode.as_str(), "ready" | "disk_reserve" | "checking") {
+            if old.is_none_or(|slots| reg.slots > slots) {
+                self.capacity.request(&reg, self.key_path(id));
+            } else if old != Some(reg.slots) {
+                self.capacity.invalidate(id);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn observe_performance(&self, host: &HostId) -> Result<()> {
         let (reg, mode, _) = self.config(host)?;
         if mode == "ready" || mode == "disk_reserve" {
@@ -1239,7 +1253,7 @@ impl Runners {
         }
         let holder = self.link(id);
         let _guard = holder.lock().unwrap();
-        self.config(id)?;
+        let previous = self.config(id)?.0.slots;
         let host = id.as_str().to_owned();
         self.store.write(move |db| {
             let tx=db.transaction()?;
@@ -1248,6 +1262,7 @@ impl Runners {
             tx.execute("DELETE FROM runner_calibration_limits WHERE host=?",[host])?;
             Ok(tx.commit()?)
         })?;
+        self.refresh_capacity(id, Some(previous))?;
         self.show(id)
     }
     fn fence(&self, link: &mut Link, reg: &Registration, grant: &Start) -> Result<bool> {
@@ -1334,6 +1349,7 @@ impl Runners {
         let (reg, mode, _) = self.config(id)?;
         if mode != "removed" {
             self.recorded(id, "draining", None)?;
+            self.capacity.invalidate(id);
             // The local durable gate closes before contacting the runner.
             let reply = link.call(&reg, &self.key_path(id), &Operation::Drain, |r, _| Ok(r))?;
             let pending = {

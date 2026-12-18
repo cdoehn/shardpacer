@@ -51,10 +51,10 @@ impl Engine {
                 .query_row([&series],|r|Ok((r.get::<_,usize>(0)?,r.get::<_,u32>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?))).optional()?;
             let Some((position, workers, phase, batch)) = next else {
                 if used.is_empty() {
-                    let draining: bool = db.query_row(
-                        "SELECT mode='draining' FROM runner_hosts WHERE host=?",
+                    let (draining,previous): (bool,u32) = db.query_row(
+                        "SELECT mode='draining',json_extract(registration,'$.slots') FROM runner_hosts WHERE host=?",
                         [host.as_str()],
-                        |r| r.get(0),
+                        |r| Ok((r.get(0)?,r.get(1)?)),
                     )?;
                     if draining {
                         if !q.delays.contains_key(&host) {
@@ -69,6 +69,9 @@ impl Engine {
                         crate::calibration::finish_series(&tx, &series)?;
                         Ok(tx.commit()?)
                     })?;
+                    if let Err(e) = self.runners.refresh_capacity(&host, Some(previous)) {
+                        eprintln!("SSH capacity after calibration: {e}");
+                    }
                     q.epoch = q.epoch.wrapping_add(1);
                 }
                 continue;

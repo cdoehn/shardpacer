@@ -463,6 +463,9 @@ fn serve_generation(
         {
             let engine = engine.clone();
             scope.spawn(move || {
+                if let Err(e) = engine.runners.refresh_capacity(&host.host, None) {
+                    eprintln!("SSH capacity check: {e}");
+                }
                 if let Err(e) = engine.runners.observe_performance(&host.host) {
                     eprintln!("runner performance check: {e}");
                 }
