@@ -1101,3 +1101,77 @@ fn private_artifact_paths_for_long_parameters() {
 fn thousand_private_artifact_paths_for_long_parameters() {
     artifact_map_session(1000);
 }
+#[test]
+fn artifact_mapping_rejects_missing_swapped_duplicate_or_truncated_destinations_before_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let bin = Path::new(binary()).parent().unwrap();
+    let library = [
+        "deps/libshardpacer_pytest.so",
+        "libshardpacer_pytest.so",
+        "../lib/shardpacer/_shardpacer_pytest.so",
+    ]
+    .into_iter()
+    .map(|name| bin.join(name))
+    .find(|p| p.is_file())
+    .unwrap();
+    std::os::unix::fs::symlink(library, root.join("_shardpacer_pytest.so")).unwrap();
+    let python =
+        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    fs::write(root.join("test_map.py"), "from pathlib import Path\ndef test_a(): Path('ran').touch()\ndef test_b(): Path('ran').touch()\n").unwrap();
+    let a = "test_map.py::test_a";
+    let b = "test_map.py::test_b";
+    let one = "/run/shardpacer/member-0";
+    let two = "/run/shardpacer/member-1";
+    fs::write(
+        root.join("expected"),
+        serde_json::json!({
+            (a):{"logical_path":a,"parameters":{},"artifact_dir":one},
+            (b):{"logical_path":b,"parameters":{},"artifact_dir":two}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(root.join("events"), "").unwrap();
+    let valid = serde_json::json!({(a):one,(b):two}).to_string();
+    for data in [
+        None,
+        Some("{".into()),
+        Some(serde_json::json!({(a):one}).to_string()),
+        Some(serde_json::json!({(a):two,(b):one}).to_string()),
+        Some(serde_json::json!({(a):one,(b):one}).to_string()),
+        Some(format!(r#"{{"{a}":"{two}","{a}":"{one}","{b}":"{two}"}}"#)),
+        Some(valid.clone()),
+    ] {
+        let mut cmd = Command::new(&python);
+        if let Some(raw) = &data {
+            fs::write(root.join("map"), raw).unwrap();
+            cmd.env("SHARDPACER_ARTIFACT_MAP_FILE", root.join("map"));
+        }
+        let output = cmd
+            .current_dir(root)
+            .env("SHARDPACER_EVENT_FILE", root.join("events"))
+            .env("SHARDPACER_EXPECT_TESTS", root.join("expected"))
+            .env("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+            .args([
+                "-B",
+                "-m",
+                "pytest",
+                "-p",
+                "_shardpacer_pytest",
+                "-q",
+                "test_map.py",
+            ])
+            .output()
+            .unwrap();
+        let ok = data.as_ref() == Some(&valid);
+        assert_eq!(
+            output.status.success(),
+            ok,
+            "{data:?}: {} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(root.join("ran").exists(), ok);
+    }
+}

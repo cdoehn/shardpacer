@@ -8,6 +8,8 @@ type Files = BTreeMap<String, String>;
 #[derive(Default)]
 struct Evidence {
     files: Files,
+    #[cfg(test)]
+    preparations: std::sync::atomic::AtomicUsize,
     prefix: OnceLock<(String, String, Option<IdentityPrefix>)>,
 }
 
@@ -17,6 +19,10 @@ pub struct IdentityManifest(Arc<Evidence>);
 impl IdentityManifest {
     pub(super) fn prefix(&self, source: &str, adapter: &str) -> Result<IdentityPrefix> {
         let (origin, kind, prepared) = self.0.prefix.get_or_init(|| {
+            #[cfg(test)]
+            self.0
+                .preparations
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             (
                 source.to_owned(),
                 adapter.to_owned(),
@@ -32,6 +38,13 @@ impl IdentityManifest {
             return Ok(prefix.clone());
         }
         IdentityPrefix::build(source, self, adapter)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn preparations(&self) -> usize {
+        self.0
+            .preparations
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn shares_files_with(&self, other: &Self) -> bool {
@@ -81,5 +94,46 @@ impl Serialize for IdentityManifest {
 impl<'de> Deserialize<'de> for IdentityManifest {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         Files::deserialize(d).map(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{TestIdentity, digest};
+
+    #[test]
+    fn sharing_files_never_substitutes_a_different_source_or_adapter() -> Result<()> {
+        let item = TestIdentity {
+            source: "repo".into(),
+            adapter: "pytest".into(),
+            manifest: [("a.py".into(), digest(b"x"))].into(),
+            logical_path: "a.py::f".into(),
+            parameters: Default::default(),
+        };
+        let expected = item.id()?;
+        for (src, kind) in [("repo", "other"), ("another", "pytest")] {
+            let other = TestIdentity {
+                source: src.into(),
+                adapter: kind.into(),
+                ..item.clone()
+            };
+            assert_ne!(other.id()?, expected);
+            assert_eq!(
+                other.id()?.as_str(),
+                format!("t1-{}", digest(&serde_json::to_vec(&(1, &other))?))
+            );
+        }
+        assert!(
+            TestIdentity {
+                source: String::new(),
+                ..item.clone()
+            }
+            .id()
+            .is_err()
+        );
+        assert_eq!(item.id()?, expected);
+        assert_eq!(item.manifest.preparations(), 1);
+        Ok(())
     }
 }

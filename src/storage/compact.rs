@@ -110,12 +110,12 @@ pub(crate) enum Session {
 pub(crate) fn session(db: &Connection, leader: &str, side: Session) -> Result<Vec<Start>> {
     let sql = match side {
         Session::Controller => {
-            "SELECT a.start,p.identity
+            "SELECT a.start,CASE WHEN json_type(p.identity,'$.manifest')='integer' THEN p.identity END
             FROM runner_parts m JOIN attempts a ON a.attempt_id=m.attempt
             LEFT JOIN test_proofs p ON p.test_id=a.test_id WHERE m.leader=? ORDER BY a.rowid"
         }
         Session::Runner => {
-            "SELECT j.grant,p.identity FROM jobs j
+            "SELECT j.grant,CASE WHEN json_type(p.identity,'$.manifest')='integer' THEN p.identity END FROM jobs j
             LEFT JOIN test_proofs p ON p.test_id=json_extract(j.grant,'$.test_id')
             WHERE j.attempt=?1 OR j.leader=?1 ORDER BY j.ordinal"
         }
@@ -152,6 +152,9 @@ pub(crate) fn session(db: &Connection, leader: &str, side: Session) -> Result<Ve
                 parameters: proof.parameters,
                 manifest: files.clone(),
             };
+        }
+        if grant.key.test_id != grant.identity.id()? {
+            return Err(Error::Conflict("session identity evidence".into()));
         }
         grants.push(grant);
     }
@@ -350,3 +353,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod measure;

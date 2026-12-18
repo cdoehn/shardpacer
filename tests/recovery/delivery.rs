@@ -341,6 +341,13 @@ fn explicit_pytest_exit_at_a_test_boundary_only_aborts_outstanding_work() {
             Some(batch_code)
         );
         await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active=1", 0);
+        assert!(
+            !f.root.join("runner").read_dir().unwrap().any(|e| e
+                .unwrap()
+                .path()
+                .join("artifact-paths.json")
+                .exists())
+        );
         let tests: Value =
             serde_json::from_str(&checked(cli(&f, &["--json", "batch", "tests", &id]))).unwrap();
         let rows = tests["tests"].as_array().unwrap();

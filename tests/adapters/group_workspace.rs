@@ -102,6 +102,16 @@ def test_second(location):
         fs::read_to_string(area.join("session-artifacts/uebergabe")).unwrap(),
         "gemeinsam"
     );
+    let mapping = area.join("artifact-paths.json");
+    let paths: serde_json::Value = serde_json::from_slice(&fs::read(&mapping).unwrap()).unwrap();
+    assert_eq!(
+        paths["test_group.py::test_first"],
+        "/run/shardpacer/member-0"
+    );
+    assert_eq!(
+        paths["test_group.py::test_second"],
+        "/run/shardpacer/member-1"
+    );
     f.stop_controller();
     f.start_controller();
     second.write_all(b"p").unwrap();
@@ -122,6 +132,7 @@ def test_second(location):
         ))
         .unwrap()
     );
+    assert!(!mapping.exists());
     assert!(!area.exists());
     assert!(!runner.read_dir().unwrap().any(|e| {
         e.unwrap()
