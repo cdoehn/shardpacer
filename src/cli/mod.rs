@@ -709,6 +709,12 @@ fn run(cli: Cli) -> Result<i32> {
                 diagnosis,
                 ..
             } => eprintln!("{collection_id:?} [{snapshot:?}] {origin}: {diagnosis}"),
+            Reply::Runner(host) if host.ssh_capacity.is_some() => {
+                println!("{}", serde_json::to_string_pretty(&reply)?);
+                if let Some(measurement) = &host.ssh_capacity {
+                    eprintln!("{}", measurement.message(&host.host));
+                }
+            }
             Reply::Stopped => println!("stopped"),
             Reply::Error { message, .. } => eprintln!("{message}"),
             _ => println!("{}", serde_json::to_string_pretty(&reply)?),

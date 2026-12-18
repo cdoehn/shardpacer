@@ -1,5 +1,7 @@
 use crate::store::RunnerReceipt;
+mod capacity;
 mod optional;
+pub use capacity::{CapacityStatus, SshCapacity};
 pub(crate) mod packets;
 mod preloading;
 pub(crate) use preloading::{
@@ -166,6 +168,59 @@ impl Drop for Channel {
         let _ = self.child.wait();
     }
 }
+fn ssh_command(reg: &Registration, pins: &Path, mux: &Path, master: bool) -> Command {
+    let mut cmd = Command::new("ssh");
+    cmd.args([
+        "-T",
+        "-a",
+        "-x",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "PreferredAuthentications=publickey",
+        "-o",
+        "PasswordAuthentication=no",
+        "-o",
+        "KbdInteractiveAuthentication=no",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "UpdateHostKeys=no",
+        "-o",
+        "GlobalKnownHostsFile=/dev/null",
+        "-o",
+        "KnownHostsCommand=none",
+        "-o",
+        "VerifyHostKeyDNS=no",
+        "-o",
+        "ConnectTimeout=5",
+        "-o",
+        "ServerAliveInterval=5",
+        "-o",
+        "ServerAliveCountMax=2",
+        "-o",
+        "ClearAllForwardings=yes",
+        "-o",
+        "PermitLocalCommand=no",
+        "-o",
+    ])
+    .arg(format!("UserKnownHostsFile=\"{}\"", pins.display()))
+    .arg("-S")
+    .arg(mux.join("ctl"))
+    .args([
+        "-o",
+        if master {
+            "ControlMaster=yes"
+        } else {
+            "ControlMaster=no"
+        },
+        "-o",
+        "ControlPersist=no",
+    ])
+    .arg("--")
+    .arg(&reg.ssh);
+    cmd
+}
 impl Channel {
     fn open(
         reg: &Registration,
@@ -182,56 +237,7 @@ impl Channel {
             ),
         };
 
-        let mut cmd = Command::new("ssh");
-        cmd.args([
-            "-T",
-            "-a",
-            "-x",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "PreferredAuthentications=publickey",
-            "-o",
-            "PasswordAuthentication=no",
-            "-o",
-            "KbdInteractiveAuthentication=no",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "UpdateHostKeys=no",
-            "-o",
-            "GlobalKnownHostsFile=/dev/null",
-            "-o",
-            "KnownHostsCommand=none",
-            "-o",
-            "VerifyHostKeyDNS=no",
-            "-o",
-            "ConnectTimeout=5",
-            "-o",
-            "ServerAliveInterval=5",
-            "-o",
-            "ServerAliveCountMax=2",
-            "-o",
-            "ClearAllForwardings=yes",
-            "-o",
-            "PermitLocalCommand=no",
-            "-o",
-        ])
-        .arg(format!("UserKnownHostsFile=\"{}\"", pins.display()))
-        .arg("-S")
-        .arg(mux.path().join("ctl"))
-        .args([
-            "-o",
-            if master {
-                "ControlMaster=yes"
-            } else {
-                "ControlMaster=no"
-            },
-            "-o",
-            "ControlPersist=no",
-        ])
-        .arg("--")
-        .arg(&reg.ssh);
+        let mut cmd = ssh_command(reg, pins, mux.path(), master);
         let mut remote = format!("exec {} runner-agent", remote_arg(&reg.binary));
         if let Some(state) = &reg.state {
             remote.push_str(" --state ");
@@ -423,6 +429,7 @@ struct Preparation {
 
 pub struct Runners {
     probes: telemetry::Probes,
+    capacity: capacity::Checks,
     optional: optional::Wake,
     store: Store,
     pins: PathBuf,
@@ -450,6 +457,7 @@ impl Runners {
             previews: Mutex::default(),
             recent_sources: Default::default(),
             probes: Default::default(),
+            capacity: Default::default(),
             optional: Default::default(),
         })
     }
@@ -1001,6 +1009,9 @@ impl Runners {
         })
     }
     pub fn add(&self, reg: Registration) -> Result<HostStatus> {
+        self.register(reg, false)
+    }
+    fn register(&self, reg: Registration, manual: bool) -> Result<HostStatus> {
         if reg.slots == 0
             || reg.binary.is_empty()
             || reg.binary.bytes().any(|b| b.is_ascii_control())
@@ -1075,6 +1086,11 @@ impl Runners {
                 ));
             }
         }
+        let measurement = self.capacity.request(&reg, path);
+        drop(held);
+        if manual {
+            measurement.wait();
+        }
         self.show(&reg.host)
     }
     pub(crate) fn observe_performance(&self, host: &HostId) -> Result<()> {
@@ -1102,17 +1118,22 @@ impl Runners {
         }
         if crate::calibration::reservation(&self.store.read()?, id.as_str())?.is_some() {
             self.observe_performance(id)?;
+            self.capacity.request(&reg, self.key_path(id)).wait();
             return self.show(id);
         }
-        self.add(reg)
+        self.register(reg, true)
     }
     pub fn show(&self, id: &HostId) -> Result<HostStatus> {
         Self::inventory(&self.store.read()?, Some(id))?
             .pop()
+            .map(|h| self.capacity.attach(h))
             .ok_or_else(|| Error::Missing("runner".into()))
     }
     pub fn list(&self) -> Result<Vec<HostStatus>> {
-        Self::inventory(&self.store.read()?, None)
+        Ok(Self::inventory(&self.store.read()?, None)?
+            .into_iter()
+            .map(|h| self.capacity.attach(h))
+            .collect())
     }
 
     /// The CLI and scheduler see the same coherent registration, occupancy and
@@ -1149,6 +1170,7 @@ impl Runners {
             let slots: u32 = row.get(1)?;
             let occupied: u32 = row.get(3)?;
             hosts.push(HostStatus {
+                ssh_capacity: None,
                 selected_calibration: row.get(8)?,
                 calibration,
                 host: host.try_into()?,

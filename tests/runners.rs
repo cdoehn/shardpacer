@@ -26,6 +26,7 @@ mod runner {
     mod bytecode;
     mod cache;
     mod calibration;
+    pub(crate) mod capacity;
     mod database;
     mod prefetch;
     mod profiles;
@@ -97,7 +98,16 @@ def test_case():
         "each distinct attempt must execute exactly once"
     );
     let log = std::fs::read_to_string(f.root.join("sshd.log")).unwrap();
-    assert_eq!(log.matches("Accepted publickey").count(), 1, "{log}");
+    // One persistent work connection and one separate capacity check.
+    crate::runner::capacity::observed(&f);
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("sshd.log"))
+            .unwrap()
+            .matches("Accepted publickey")
+            .count(),
+        2,
+        "{log}"
+    );
 }
 
 #[test]
@@ -294,6 +304,7 @@ def test_case():
 fn changed_host_key_blocks_transfers_and_pinned_key_restores_reuse() {
     let mut f = Fixture::new(1);
     f.add();
+    crate::runner::capacity::observed(&f);
     let (a, ja) = f.grant("def test_case(): pass", "pin-a", "slot");
     f.start_attempt(&a, &ja);
     f.until_released(&a);
@@ -312,7 +323,7 @@ fn changed_host_key_blocks_transfers_and_pinned_key_restores_reuse() {
             .matches("Accepted publickey")
             .count()
     };
-    assert_eq!(count(), 1);
+    assert_eq!(count(), 2);
     let remote = rusqlite::Connection::open(f.root.join("runner/runner.sqlite3")).unwrap();
     assert_eq!(
         remote
@@ -335,7 +346,7 @@ fn changed_host_key_blocks_transfers_and_pinned_key_restores_reuse() {
             .unwrap()
             .matches("Accepted publickey")
             .count(),
-        2
+        3
     );
 }
 

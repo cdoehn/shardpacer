@@ -18,6 +18,9 @@ pub(super) fn host_lines(h: &RunnerView) -> Vec<String> {
             h.min_free_disk_bytes, h.packet_limit_bytes, h.prefetch_ram_budget_bytes
         ),
     ];
+    if let Some(result) = &h.ssh_capacity {
+        lines.push(result.message(&h.host));
+    }
     if let Some(observation) = &h.resources {
         let r = &observation.resources;
         let c = &r.code_cache;

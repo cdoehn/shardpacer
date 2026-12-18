@@ -140,7 +140,7 @@ impl Runners {
             let p = probes.get(&h.host);
             let resources = p.and_then(|p| p.sample.clone());
             views.push(RunnerView {
-                capacity: h.clone(),
+                capacity: self.capacity.attach(h.clone()),
                 min_free_disk_bytes: reg.min_free_bytes,
                 packet_limit_bytes: limits.max_bytes,
                 prefetch_ram_budget_bytes: limits.ram_bytes,
