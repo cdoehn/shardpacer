@@ -454,3 +454,33 @@ def test_case():
     f.until_released(&c);
     f.verify_pass(&c);
 }
+
+fn test_window(f: &Fixture, batch: &str, selector: Option<&str>) -> shardpacer::monitor::Status {
+    use shardpacer::monitor::{Column, Reader, TestQuery};
+    let mut r = Reader::connect(&f.socket).unwrap();
+    r.set_read_timeout(Some(std::time::Duration::from_secs(8)))
+        .unwrap();
+    let mut query = TestQuery {
+        batch: batch.to_owned().try_into().unwrap(),
+        column: Column::Total,
+        ascending: false,
+        filters: Default::default(),
+        offset: 0,
+        limit: 64,
+        anchor: None,
+        inspect: false,
+    };
+    let mut view = r.tests(&query).unwrap();
+    if let Some(name) = selector {
+        let page = view.tests.as_ref().unwrap();
+        let row = page
+            .rows
+            .iter()
+            .find(|r| r.selector == name)
+            .expect("requested test");
+        query.anchor = Some(row.id.clone());
+        query.inspect = true;
+        view = r.tests(&query).unwrap();
+    }
+    view
+}

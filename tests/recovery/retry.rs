@@ -497,6 +497,33 @@ fn a_confirmed_member_is_never_replayed_to_replace_its_partner() {
             )
             .unwrap();
         assert_eq!(counts, (1 + retry_count, retry_count, u32::from(required)));
+        let view = crate::test_window(&f, &batch, None);
+        let actual = view
+            .batches
+            .iter()
+            .find(|b| b.batch_id.as_str() == batch)
+            .unwrap()
+            .pytest
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            (actual.invocations, actual.retries, actual.single_session),
+            (
+                u64::from(counts.0),
+                u64::from(counts.1),
+                u64::from(counts.2)
+            )
+        );
+        // The warm-up, when present, is a different batch.
+        let page = view.tests.unwrap();
+        assert_eq!((page.total, page.matches), (2, 2));
+        assert_eq!(
+            page.rows
+                .iter()
+                .filter(|r| r.selector.ends_with("::test_a"))
+                .count(),
+            1
+        );
         assert_eq!(
             db.query_row(
                 "SELECT count(*) FROM attempts WHERE json_extract(start,'$.purpose')='retry'",

@@ -191,6 +191,28 @@ def test_last(shared): pass
             .to_string()
             .contains("shared teardown failed")
     );
+    let view = crate::test_window(&f, &batch, Some("test_group.py::test_last"));
+    let p = view.tests.unwrap();
+    let info = p.info.unwrap();
+    assert!(info.group.starts_with("Required group"));
+    assert!(
+        info.evidence
+            .iter()
+            .flat_map(|e| &e.errors)
+            .any(|s| s.contains("teardown") && s.contains("shared teardown failed")),
+        "{:?}",
+        info.evidence
+    );
+    let counts = view
+        .batches
+        .iter()
+        .find(|b| b.batch_id.as_str() == batch)
+        .unwrap()
+        .pytest
+        .as_ref()
+        .unwrap();
+    assert_eq!(counts.required, 1);
+    assert_eq!(counts.avoided, 0);
     f.stop_controller();
     runner
         .execute_batch("DROP TRIGGER withhold_cleanup")

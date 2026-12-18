@@ -64,6 +64,46 @@ fn independent_measured_items_share_one_real_process_until_disabled() {
     checked(config(&f, &["set", "bundle_max_tests", "1"]));
     assert_eq!(run(&f, &repo, &[]), [1, 1, 1, 1]);
     assert_eq!(run(&f, &repo, &["--single-session"]), [4]);
+    let db = database(&f);
+    let mut query = db
+        .prepare("SELECT batch_id FROM batches ORDER BY seq")
+        .unwrap();
+    let ids = query
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(ids.len(), 4);
+    for (batch, (starts, saved, single)) in
+        ids.iter().zip([(4, 0, 0), (1, 3, 0), (4, 0, 0), (1, 0, 1)])
+    {
+        let view = crate::test_window(&f, batch, None);
+        let counts = view
+            .batches
+            .iter()
+            .find(|b| b.batch_id.as_str() == batch)
+            .unwrap()
+            .pytest
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            (
+                counts.invocations,
+                counts.avoided,
+                counts.single_session,
+                counts.discoveries
+            ),
+            (starts, saved, single, 1)
+        );
+        let p = view.tests.unwrap();
+        assert_eq!((p.total, p.matches), (4, 4));
+        for row in p.rows {
+            assert_eq!(row.status, "Passed");
+            assert!(row.phases.iter().all(Option::is_some));
+            assert_eq!(row.total, Some(row.phases.into_iter().flatten().sum()));
+            assert!(row.start.is_some() && row.end >= row.start);
+        }
+    }
 }
 
 #[test]

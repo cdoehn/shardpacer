@@ -246,7 +246,7 @@ impl TestRow {
             .copied()
             .reduce(u64::saturating_add);
         self.partial = self.total.is_some()
-            && (self.phases[2].is_none() || v["runtime"]["quality"] == "incomplete");
+            && (self.phases[2].is_none() || v["runtime"]["quality"] == "incomplete/censored");
         self.end = report["measured_end_unix_ns"].as_u64();
         if let (Some(first), Some(last)) = (phases.first(), phases.last())
             && first.start.domain == last.end.domain

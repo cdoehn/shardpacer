@@ -263,3 +263,54 @@ fn wrapped_detail_scroll_stops_at_content_and_back_returns_to_same_row() {
     assert_eq!(s.pos().index, 0);
     assert!(!s.pos().detail);
 }
+
+#[test]
+fn sort_menu_filter_prompts_and_phase_headers_work_without_color() {
+    use shardpacer::monitor::Column;
+    let v = fixture();
+    let mut s = Screen {
+        tab: Tab::Tests,
+        ..Default::default()
+    };
+    let b = render(&mut s, &v, 140, 40);
+    let header = row(&b, 3);
+    for c in Column::ALL {
+        assert!(header.contains(&format!("{c:?}")), "{header}");
+    }
+    assert!(header.contains("Total↓"));
+    let x = header.chars().position(|ch| ch == 'T').unwrap();
+    click(&mut s, &v, x as u16, 3);
+    assert_eq!(s.query().unwrap().column, Column::Test);
+    key(&mut s, &v, KeyCode::Char('s'));
+    let menu = render(&mut s, &v, 80, 24);
+    assert!(row(&menu, 23).contains("› Test↑"));
+    key(&mut s, &v, KeyCode::Enter);
+    assert!(!s.query().unwrap().ascending);
+    for input in ["/test[x]", "fFailed", "uwork-1", "m0.000000017"] {
+        for ch in input.chars() {
+            key(&mut s, &v, KeyCode::Char(ch));
+        }
+        key(&mut s, &v, KeyCode::Enter);
+    }
+    let before = s.query().unwrap();
+    assert_eq!(before.filters.text, "test[x]");
+    assert_eq!(before.filters.status, "Failed");
+    assert_eq!(before.filters.runner, "work-1");
+    assert_eq!(before.filters.minimum_ns, Some(17));
+    key(&mut s, &v, KeyCode::Enter);
+    key(&mut s, &v, KeyCode::Esc);
+    key(&mut s, &v, KeyCode::Char('r'));
+    key(&mut s, &v, KeyCode::Char('t'));
+    assert_eq!(s.query().unwrap(), before);
+    for (c, status) in [('1', "Running"), ('2', "Failed"), ('0', "")] {
+        key(&mut s, &v, KeyCode::Char(c));
+        assert_eq!(s.query().unwrap().filters.status, status);
+    }
+    assert_eq!(s.query().unwrap().filters, Default::default());
+    key(&mut s, &v, KeyCode::Char('v'));
+    let total = row(&render(&mut s, &v, 140, 40), 3);
+    assert!(total.contains("Total") && !total.contains("Setup"));
+    key(&mut s, &v, KeyCode::Char('v'));
+    let phases = row(&render(&mut s, &v, 80, 24), 3);
+    assert!(phases.contains("Setup") && phases.contains("Teardown") && !phases.contains("Total"));
+}

@@ -107,6 +107,22 @@ fn recurring_unchanged_tests_fill_three_ssh_runner_series_without_extra_attempts
             assert!(hosts.contains(host));
             assert_eq!(purpose, "regular");
         }
+        let detail = crate::test_window(&f, &batch, Some("test_series.py::test_identity"))
+            .tests
+            .unwrap()
+            .info
+            .unwrap();
+        assert_eq!(
+            detail
+                .test
+                .measured_hosts
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>(),
+            hosts
+        );
+        assert_eq!(detail.missing.len(), 3 - hosts.len());
+        assert!(detail.unresolved.is_empty());
         test_ids.insert(id.clone());
         eprintln!("learned batch={batch} runner={host} purpose={purpose} starts={starts}");
     }
@@ -345,6 +361,16 @@ fn same_node_after_source_change_reuses_a_series_but_executes_again() {
         |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
     assert_ne!(id, prior.0);
     assert_eq!(series, prior.1);
+    for (batch, exact, reused) in [(&first, 0, 1), (&second, 1, 0)] {
+        let view = crate::test_window(&f, batch, Some("test_version.py::test_version"));
+        let p = view.tests.unwrap();
+        assert_eq!((p.total, p.exact, p.reused), (1, exact, reused));
+        let detail = p.info.unwrap();
+        assert!(detail.test.coverage_known);
+        assert_eq!(detail.test.measured_hosts.len(), 1);
+        assert_eq!(detail.measurements[0].exact, exact == 1);
+        assert!(detail.missing.is_empty() && detail.unresolved.is_empty());
+    }
     assert_eq!(count, 2);
     let results: i64 = db
         .query_row("SELECT count(DISTINCT attempt_id) FROM winners", [], |r| {
