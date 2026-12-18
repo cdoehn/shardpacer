@@ -3,7 +3,6 @@ use crate::flow::Program;
 use crate::runner::{Job, transport::Runners};
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::collections::BTreeMap;
 /// Evaluate the submitted retry policy for the current pytest selection before reserving a replacement.
 pub(crate) fn can_repeat_active_unit(db: &Connection, start: &Start) -> Result<bool> {
     let Some(selector) = start.selector.as_deref() else {
@@ -32,7 +31,7 @@ pub(crate) fn check_replacement(
     host: &HostId,
     checkout: &std::path::Path,
     program: &Program,
-    manifest: &BTreeMap<String, String>,
+    manifest: &crate::domain::IdentityManifest,
     original: &Start,
 ) -> Result<()> {
     let selector = original

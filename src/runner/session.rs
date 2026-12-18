@@ -44,10 +44,7 @@ pub fn upgrade(db: &mut Connection) -> Result<()> {
     Ok(())
 }
 pub fn grants(db: &Connection, leader: &str) -> Result<Vec<Start>> {
-    let mut stmt = db
-        .prepare("SELECT original FROM full_jobs WHERE attempt=?1 OR leader=?1 ORDER BY ordinal")?;
-    let rows = stmt.query_map([leader], |r| r.get::<_, String>(0))?;
-    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    crate::storage::compact::session(db, leader, crate::storage::compact::Session::Runner)
 }
 /// One complete JSON line per durable member. Acknowledgements use independent channels.
 pub(super) fn write_results(

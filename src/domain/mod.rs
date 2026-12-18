@@ -67,22 +67,29 @@ pub struct Parameter {
     pub kind: String,
     pub value: serde_json::Value,
 }
+mod manifest;
+pub use manifest::IdentityManifest;
+
 /// Canonical source evidence. Checkout paths and submission IDs never enter the digest.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TestIdentity {
     pub source: String,
-    pub manifest: BTreeMap<String, String>,
+    pub manifest: IdentityManifest,
     pub adapter: String,
     pub logical_path: String,
     pub parameters: BTreeMap<String, Parameter>,
 }
 /// SHA-256 state after the common part of the v1 JSON identity. A large
 /// repository manifest is validated, encoded and hashed once per plan.
+#[derive(Clone)]
 pub(crate) struct IdentityPrefix(Sha256);
 
 impl IdentityPrefix {
-    pub fn new(source: &str, manifest: &BTreeMap<String, String>, adapter: &str) -> Result<Self> {
+    pub fn new(source: &str, manifest: &IdentityManifest, adapter: &str) -> Result<Self> {
+        manifest.prefix(source, adapter)
+    }
+    fn build(source: &str, manifest: &BTreeMap<String, String>, adapter: &str) -> Result<Self> {
         if source.is_empty()
             || adapter.is_empty()
             || manifest.is_empty()

@@ -24,7 +24,7 @@ pub struct AssignedUnit<'a> {
     pub runners: &'a std::sync::Arc<Runners>,
     pub after_start: &'a dyn Fn(&[Start]),
     pub claimed: Option<(String, String)>,
-    pub manifest: &'a BTreeMap<String, String>,
+    pub manifest: &'a IdentityManifest,
 }
 impl TestAdapter for AssignedUnit<'_> {
     fn resolve(&self, selectors: &[String]) -> Result<Vec<ExecutionUnit>> {

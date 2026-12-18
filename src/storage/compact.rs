@@ -100,6 +100,64 @@ pub(crate) fn store(db: &Connection, s: &Start, manifest: i64) -> Result<String>
     }
     Ok(raw)
 }
+/// Restore an occupancy without asking SQLite to expand the entire snapshot
+/// into each JSON row. Legacy rows still carry their own complete proof.
+pub(crate) enum Session {
+    Controller,
+    Runner,
+}
+
+pub(crate) fn session(db: &Connection, leader: &str, side: Session) -> Result<Vec<Start>> {
+    let sql = match side {
+        Session::Controller => {
+            "SELECT a.start,p.identity
+            FROM runner_parts m JOIN attempts a ON a.attempt_id=m.attempt
+            LEFT JOIN test_proofs p ON p.test_id=a.test_id WHERE m.leader=? ORDER BY a.rowid"
+        }
+        Session::Runner => {
+            "SELECT j.grant,p.identity FROM jobs j
+            LEFT JOIN test_proofs p ON p.test_id=json_extract(j.grant,'$.test_id')
+            WHERE j.attempt=?1 OR j.leader=?1 ORDER BY j.ordinal"
+        }
+    };
+    #[derive(Deserialize)]
+    struct Proof {
+        source: String,
+        adapter: String,
+        logical_path: String,
+        parameters: std::collections::BTreeMap<String, crate::domain::Parameter>,
+        manifest: i64,
+    }
+    let mut q = db.prepare_cached(sql)?;
+    let mut rows = q.query([leader])?;
+    let mut evidence = std::collections::BTreeMap::<i64, crate::domain::IdentityManifest>::new();
+    let mut grants = Vec::new();
+    while let Some(row) = rows.next()? {
+        let mut grant: Start = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        if let Some(raw) = row.get::<_, Option<String>>(1)? {
+            let proof: Proof = serde_json::from_str(&raw)?;
+            let files = match evidence.entry(proof.manifest) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    let body: String = db
+                        .prepare_cached("SELECT payload FROM evidence_pool WHERE id=?")?
+                        .query_row([proof.manifest], |r| r.get(0))?;
+                    e.insert(serde_json::from_str(&body)?)
+                }
+            };
+            grant.identity = TestIdentity {
+                source: proof.source,
+                adapter: proof.adapter,
+                logical_path: proof.logical_path,
+                parameters: proof.parameters,
+                manifest: files.clone(),
+            };
+        }
+        grants.push(grant);
+    }
+    Ok(grants)
+}
+
 /// Versioned, transactional conversion of v1.0.1 rows. Page through row IDs
 /// to avoid retaining all old manifests in memory at once.
 pub(crate) fn install(db: &Connection, runner: bool) -> Result<()> {
@@ -198,7 +256,7 @@ mod tests {
             adapter: "pytest/v1".into(),
             logical_path: "tests/unit.py::a".into(),
             parameters: Default::default(),
-            manifest,
+            manifest: manifest.into(),
         };
         let original: Start = serde_json::from_value(
             json!({"batch_id":"b","test_id":identity.id()?,"attempt_id":"a","identity":identity,"snapshot_id":"s","environment":"env","host_id":"h","worker_id":"w","block_id":"q","occupancy_id":"o","purpose":"regular","required":["report"]}),

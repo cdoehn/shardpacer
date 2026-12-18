@@ -1049,3 +1049,55 @@ fn relocated_venvs_ignore_launcher_and_install_receipts_but_detect_code_and_plug
     assert_ne!(changed.1, plugin.1);
     assert_eq!(first, run(&a));
 }
+
+fn artifact_map_session(n: usize) {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("long-parameters");
+    fs::create_dir(&repo).unwrap();
+    let python =
+        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    fs::write(
+        repo.join("test_paths.py"),
+        r#"import os, json, pytest
+from pathlib import Path
+N = NUMBER
+@pytest.fixture(scope="session")
+def paths():
+    p = Path(os.environ["SHARDPACER_ARTIFACT_MAP_FILE"])
+    assert "SHARDPACER_ARTIFACT_MAP" not in os.environ
+    assert p.stat().st_mode & 0o777 == 0o400
+    if N == 1000:
+        assert p.stat().st_size > 131072
+    with pytest.raises(OSError):
+        p.open("wb")
+    data = json.loads(p.read_bytes())
+    assert len(set(data.values())) == len(data) == N
+    return data
+@pytest.mark.parametrize("i", range(N), ids=lambda i: str(i)+"x"*148)
+def test_paths(i, request, paths):
+    d = Path(os.environ["SHARDPACER_ARTIFACTS"])
+    assert str(d) == paths[request.node.nodeid] == f"/run/shardpacer/member-{i}"
+    assert not (d/"proof").exists()
+    (d/"proof").write_text(str(i))
+"#
+        .replace("NUMBER", &n.to_string()),
+    )
+    .unwrap();
+    let id = complete(&f, &repo, &python, &["--single-session"]);
+    let db = database(&f);
+    let observed: (usize,usize,usize)=db.query_row("SELECT count(*), count(DISTINCT a.test_id), count(DISTINCT json_extract(a.start,'$.occupancy_id')) FROM attempts a JOIN winners w USING(attempt_id) JOIN results r USING(attempt_id) WHERE a.batch_id=? AND json_extract(r.delivery,'$.outcome')='passed'",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert_eq!(observed, (n, n, 1));
+    crate::collection::await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+}
+
+#[test]
+fn private_artifact_paths_for_long_parameters() {
+    artifact_map_session(4);
+}
+
+#[test]
+#[ignore = "AK-138 full 1000-member pytest session, run explicitly for changes to large invocations"]
+fn thousand_private_artifact_paths_for_long_parameters() {
+    artifact_map_session(1000);
+}

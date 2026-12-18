@@ -226,10 +226,15 @@ fn identity_follows_code_and_typed_parameters_across_submissions() {
     let mut second = first.clone();
     second.key.batch_id = "another".to_owned().try_into().unwrap();
     assert_eq!(first.identity.id().unwrap(), second.identity.id().unwrap());
-    second
-        .identity
-        .manifest
-        .insert("lib.py".into(), digest(b"new implementation"));
+    assert!(
+        first
+            .identity
+            .manifest
+            .shares_files_with(&second.identity.manifest)
+    );
+    let mut files = (*second.identity.manifest).clone();
+    files.insert("lib.py".into(), digest(b"new implementation"));
+    second.identity.manifest = files.into();
     assert_ne!(first.identity.id().unwrap(), second.identity.id().unwrap());
     let mut string = first.identity.clone();
     string.parameters.insert(

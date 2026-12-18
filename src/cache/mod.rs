@@ -95,7 +95,7 @@ impl Snapshot {
             .ok_or_else(|| error("source length overflow"))
     }
 
-    pub fn identity_manifest(&self) -> BTreeMap<String, String> {
+    pub fn identity_manifest(&self) -> crate::domain::IdentityManifest {
         self.manifest
             .files
             .iter()

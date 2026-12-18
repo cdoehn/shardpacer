@@ -50,7 +50,7 @@ fn submit_with_groups(
 fn grant(store: &Store, batch: &BatchId, selector: &Item, attempt: &str) -> Result<Start> {
     let identity = selector.identity(
         "repo",
-        &BTreeMap::from([("test.py".to_owned(), digest(b"source"))]),
+        &BTreeMap::from([("test.py".to_owned(), digest(b"source"))]).into(),
         "",
     );
     Ok(Start {

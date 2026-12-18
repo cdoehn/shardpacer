@@ -185,7 +185,7 @@ mod tests {
     fn manifest_preserves_an_opaque_adapter_selector_on_the_wire() {
         let identity = TestIdentity {
             source: "repo".into(),
-            manifest: BTreeMap::from([("source".into(), digest(b"data"))]),
+            manifest: [("source".into(), digest(b"data"))].into(),
             adapter: "example/v1".into(),
             logical_path: "task-1".into(),
             parameters: BTreeMap::new(),

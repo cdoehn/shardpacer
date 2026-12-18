@@ -70,7 +70,7 @@ pub(crate) fn file_artifact(path: &Path) -> Result<Artifact> {
 fn prepare_source(checkout: &Path, destination: &Path, identity: &TestIdentity) -> Result<()> {
     let source = fs::canonicalize(checkout)?;
     fs::create_dir(destination)?;
-    for (name, expected) in &identity.manifest {
+    for (name, expected) in identity.manifest.iter() {
         let rel = Path::new(name);
         if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
             return Err(Error::Invalid("invalid path in snapshot".into()));
@@ -900,14 +900,15 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
     writer::client();
     rustix::process::setsid().map_err(std::io::Error::from)?;
     let db = database(root)?;
-    let (raw, job, profile): (String, String, bool) = db.query_row(
-        "SELECT original,job,p.controller IS NOT NULL FROM full_jobs j LEFT JOIN trace_sessions p ON p.leader=j.attempt WHERE j.attempt=? AND phase='accepted'",
-        [attempt],
-        |r| Ok((r.get(0)?, r.get(1)?,r.get(2)?)),
-    )?;
-    let grant: Start = serde_json::from_str(&raw)?;
+    let (job,profile):(String,bool)=db.query_row("SELECT job,p.controller IS NOT NULL FROM jobs j LEFT JOIN trace_sessions p ON p.leader=j.attempt WHERE j.attempt=? AND phase='accepted'",
+        [attempt], |r|Ok((r.get(0)?,r.get(1)?)))?;
     let job: Job = serde_json::from_str(&crate::storage::compact::text(&db, job)?)?;
     let grants = std::sync::Arc::new(super::session::grants(&db, attempt)?);
+    let grant = grants
+        .first()
+        .filter(|g| g.key.attempt_id.as_str() == attempt)
+        .cloned()
+        .ok_or_else(|| Error::Conflict("missing session leader".into()))?;
     let expected = super::session::environment(&db, attempt)?;
     let dir = area(root, &grant.key);
     let materializing = profile.then(crate::clock::monotonic_nanos);
@@ -992,18 +993,13 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             cmd.args(["--setenv", "SHARDPACER_EXPECT_ENV"])
                 .arg(serde_json::to_string(env)?);
         }
+        crate::pytest::bind_artifacts(&mut cmd, &dir, &grants)?;
         if grants.len() > 1 {
-            let mut paths = std::collections::BTreeMap::new();
             for (index, g) in grants.iter().enumerate() {
-                let key = g.selector.as_ref().unwrap();
-                let path = format!("/run/shardpacer/member-{index}");
                 cmd.arg("--bind")
                     .arg(area(root, &g.key).join("artifacts"))
-                    .arg(&path);
-                paths.insert(key, path);
+                    .arg(crate::pytest::artifact_path(grants.len(), index));
             }
-            cmd.args(["--setenv", "SHARDPACER_ARTIFACT_MAP"])
-                .arg(serde_json::to_string(&paths)?);
         }
         let arguments = crate::pytest::selector_file(&mut cmd, &dir, &selectors)?;
         let marker = dir.join("entered");

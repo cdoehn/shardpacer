@@ -37,7 +37,7 @@ fn prepare(store: &Store, full: bool) -> Result<Vec<Start>> {
     let mut starts = Vec::new();
     for (n, name) in names.iter().chain([&names[0]]).enumerate() {
         let mut start = grant(store, &batch, &item(name), &format!("a{n}"))?;
-        start.identity.manifest = manifest.clone();
+        start.identity.manifest = manifest.clone().into();
         if n == 1 {
             start.identity.parameters.insert(
                 "index".into(),
@@ -111,7 +111,7 @@ fn large_manifest_keeps_every_binding_and_is_faster_to_read() -> Result<()> {
         assert_eq!(&full, original);
         let compact = read_start(&db, BOUNDARY_START, leader, id)?;
         let mut expected = full.clone();
-        expected.identity.manifest.clear();
+        expected.identity.manifest = Default::default();
         expected.identity.parameters.clear();
         assert_eq!(compact, expected);
         let mut times = [Vec::new(), Vec::new()];

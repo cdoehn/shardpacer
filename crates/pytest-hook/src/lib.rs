@@ -398,15 +398,25 @@ impl NativeHook {
                     )?;
                 }
                 let paths = PyDict::new(py);
-                if let Ok(raw) = std::env::var("SHARDPACER_ARTIFACT_MAP") {
+                if let Some(file) = std::env::var_os("SHARDPACER_ARTIFACT_MAP_FILE") {
+                    let bytes = std::fs::read(file)?;
                     let entries: std::collections::BTreeMap<String, String> =
-                        serde_json::from_str(&raw)
+                        serde_json::from_slice(&bytes)
                             .map_err(|e| PyValueError::new_err(e.to_string()))?;
+                    if entries.is_empty()
+                        || serde_json::to_vec(&entries)
+                            .map_err(|e| PyValueError::new_err(e.to_string()))?
+                            != bytes
+                    {
+                        return Err(PyValueError::new_err(
+                            "invalid or duplicate artifact mapping",
+                        ));
+                    }
                     for (node, path) in entries {
                         paths.set_item(node, path)?;
                     }
                 }
-                let uncaptured_group = !paths.is_empty()
+                let uncaptured_group = paths.len() > 1
                     && config
                         .call_method1("getoption", ("capture",))?
                         .extract::<String>()?
@@ -517,13 +527,23 @@ impl NativeHook {
                             .map_err(|e| PyValueError::new_err(e.to_string()))
                     })
                     .transpose()?;
+                let native = args.py().import("_shardpacer_pytest")?;
+                let mapping = native.getattr("_artifact_paths")?;
+                let paths = mapping.cast::<PyDict>()?;
+                if expected.as_ref().is_some_and(|e| e.len() != paths.len()) {
+                    return Err(PyValueError::new_err("incomplete artifact mapping"));
+                }
                 let mut selected = std::collections::BTreeSet::new();
                 for item in obj.getattr("items")?.try_iter()? {
                     let item = item?;
                     let event = item_event(&item)?;
                     if let Some(expected) = expected.as_ref() {
                         let node = attr(&item, "nodeid")?;
-                        let mut identity = json!({"logical_path":event["logical_path"],"parameters":event["parameters"]});
+                        let destination = paths
+                            .get_item(&node)?
+                            .ok_or_else(|| PyValueError::new_err("missing artifact destination"))?
+                            .extract::<String>()?;
+                        let mut identity = json!({"logical_path":event["logical_path"],"parameters":event["parameters"],"artifact_dir":destination});
                         // Previously admitted items have no pytest invocation indices.
                         if let Some(old) = expected
                             .get(&node)

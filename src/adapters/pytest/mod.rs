@@ -430,9 +430,51 @@ pub fn mount_hook(command: &mut Command, area: &Path) -> Result<()> {
         ]);
     Ok(())
 }
+pub(crate) fn artifact_path(count: usize, index: usize) -> String {
+    if count == 1 {
+        "/artifacts".into()
+    } else {
+        format!("/run/shardpacer/member-{index}")
+    }
+}
+pub(crate) fn bind_artifacts(command: &mut Command, area: &Path, grants: &[Start]) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut members = BTreeMap::new();
+    for (index, g) in grants.iter().enumerate() {
+        let selector = g
+            .selector
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::Invalid("missing artifact selector".into()))?;
+        if members
+            .insert(selector, artifact_path(grants.len(), index))
+            .is_some()
+        {
+            return Err(Error::Conflict("duplicate artifact selector".into()));
+        }
+    }
+    if members.is_empty() {
+        return Err(Error::Invalid("empty artifact selection".into()));
+    }
+    let path = area.join("artifact-paths.json");
+    let file = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o400)
+        .open(&path)?;
+    serde_json::to_writer(file, &members)?;
+    let inside = "/run/shardpacer/artifact-paths.json";
+    command.arg("--ro-bind").arg(path).arg(inside).args([
+        "--setenv",
+        "SHARDPACER_ARTIFACT_MAP_FILE",
+        inside,
+    ]);
+    Ok(())
+}
+
 pub fn bind_selection(command: &mut Command, area: &Path, grants: &[Start]) -> Result<()> {
     let mut members = BTreeMap::new();
-    for grant in grants {
+    for (index, grant) in grants.iter().enumerate() {
         let selector = grant
             .selector
             .as_deref()
@@ -445,7 +487,7 @@ pub fn bind_selection(command: &mut Command, area: &Path, grants: &[Start]) -> R
         }
         members.insert(
             selector,
-            serde_json::json!({"logical_path":grant.identity.logical_path,"parameters":parameters}),
+            serde_json::json!({"logical_path":grant.identity.logical_path,"parameters":parameters,"artifact_dir":artifact_path(grants.len(),index)}),
         );
     }
     let file = area.join("expected-tests.json");

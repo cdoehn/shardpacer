@@ -123,7 +123,7 @@ impl Item {
     pub fn identity(
         &self,
         source: &str,
-        manifest: &BTreeMap<String, String>,
+        manifest: &crate::domain::IdentityManifest,
         occurrence: &str,
     ) -> TestIdentity {
         self.identity_for(Kind::Pytest, source, manifest, occurrence)
@@ -132,7 +132,7 @@ impl Item {
         &self,
         adapter: Kind,
         source: &str,
-        manifest: &BTreeMap<String, String>,
+        manifest: &crate::domain::IdentityManifest,
         occurrence: &str,
     ) -> TestIdentity {
         let parameters = self.identity_parameters(occurrence).into_owned();

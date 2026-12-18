@@ -103,7 +103,7 @@ struct Queue {
 struct VerifiedSource {
     snapshot: Arc<Snapshot>,
     distinct_bytes: u64,
-    identity: BTreeMap<String, String>,
+    identity: crate::domain::IdentityManifest,
 }
 pub struct Engine {
     pub runners: Arc<Runners>,
@@ -407,11 +407,11 @@ impl Engine {
             {
                 continue;
             }
-            let mut query=db.prepare("SELECT a.original FROM runner_parts m JOIN full_attempts a ON a.attempt_id=m.attempt WHERE m.leader=? ORDER BY a.rowid")?;
-            let saved = query
-                .query_map([leader], |r| r.get::<_, String>(0))?
-                .map(|s| Ok(serde_json::from_str(&s?)?))
-                .collect::<Result<Vec<Start>>>()?;
+            let saved = crate::storage::compact::session(
+                &db,
+                &leader,
+                crate::storage::compact::Session::Controller,
+            )?;
             let program = serde_json::from_str(&raw)?;
             self.store.write(move|db|{db.execute("UPDATE prepared_units SET state='dispatching' WHERE batch_id=? AND unit_no=? AND state='resume'",params![id,unit])?;Ok(())})?;
             q.busy.insert(slot.clone());
