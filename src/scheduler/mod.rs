@@ -161,6 +161,7 @@ impl Engine {
             tx.execute_batch("INSERT OR IGNORE INTO learning_active SELECT c.attempt FROM runner_bookings k
                 JOIN runner_parts p ON p.leader=k.attempt JOIN learning_context c ON c.attempt=p.attempt
                 WHERE k.active AND c.started IS NOT NULL AND NOT EXISTS(SELECT 1 FROM results r WHERE r.attempt_id=c.attempt)")?;
+            planning::bundle::restore_unstarted(&tx,None)?;
             copies::discard_drafts(&tx,None)?;
             retry::restore(&tx)?;
             Ok(tx.commit()?)
@@ -803,6 +804,9 @@ impl Engine {
                         "UPDATE prepared_units SET state=?,reason=? WHERE batch_id=? AND unit_no=? AND state='dispatching'",
                         params![status, reason, b, unit],
                     )?;
+                    if status=="ready" && purpose==Purpose::Regular {
+                        planning::bundle::restore_unstarted(&tx,Some((&b,unit)))?;
+                    }
                     if purpose == Purpose::Copy && status != "resume" {
                         copies::discard_drafts(&tx,Some((&b,unit)))?;
                     }
@@ -812,6 +816,9 @@ impl Engine {
                     eprintln!("unit state: {e}")
                 };
                 let mut q = self.queue.lock().unwrap();
+                if status == "ready" {
+                    q.agenda = None;
+                }
                 q.observing.retain(|(b, u, _), _| b != &batch || *u != unit);
                 q.units.remove(&(batch, unit));
             }

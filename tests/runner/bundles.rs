@@ -65,3 +65,115 @@ fn independent_measured_items_share_one_real_process_until_disabled() {
     assert_eq!(run(&f, &repo, &[]), [1, 1, 1, 1]);
     assert_eq!(run(&f, &repo, &["--single-session"]), [4]);
 }
+
+#[test]
+fn live_limits_validate_independently_and_survive_a_restart() {
+    fn values(f: &Fixture) -> serde_json::Value {
+        let text = checked(
+            Command::new(binary())
+                .arg("--server")
+                .arg(&f.socket)
+                .args(["--json", "config", "list"])
+                .output()
+                .unwrap(),
+        );
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()["values"].clone()
+    }
+    let f = Fixture::new(1);
+    let initial = values(&f);
+    assert_eq!(initial["bundle_max_tests"], 1000);
+    assert_eq!(initial["bundle_target_seconds"], 30);
+    checked(config(&f, &["set", "bundle_max_tests", "175"]));
+    assert_eq!(values(&f)["bundle_target_seconds"], 30);
+    checked(config(&f, &["set", "bundle_target_seconds", "60"]));
+    let before = values(&f);
+    assert_eq!(before["bundle_max_tests"], 175);
+    assert_eq!(before["bundle_target_seconds"], 60);
+    for (name, input) in [
+        ("bundle_max_tests", "0"),
+        ("bundle_max_tests", "-1"),
+        ("bundle_max_tests", "1001"),
+        ("bundle_max_tests", "2.5"),
+        ("bundle_target_seconds", "0"),
+        ("bundle_target_seconds", "-2"),
+        ("bundle_target_seconds", "nan"),
+        ("bundle_target_seconds", "18446744073709551616"),
+    ] {
+        assert!(!config(&f, &["set", name, input]).status.success());
+    }
+    f.stop_controller();
+    f.start_controller();
+    let after = values(&f);
+    for key in [
+        "bundle_max_tests",
+        "bundle_target_seconds",
+        "test_block_max_tests",
+        "test_block_target_duration",
+    ] {
+        assert_eq!(before[key], after[key]);
+    }
+}
+
+#[test]
+fn marked_isolation_required_groups_and_transport_windows_preserve_their_own_boundaries() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    fs::write(
+        repo.join("pytest.ini"),
+        "[pytest]\nmarkers = forked: requires an isolated process\n",
+    )
+    .unwrap();
+    fs::write(repo.join("conftest.py"),"import pytest\n@pytest.fixture\ndef n():return 3\ndef pytest_collection_finish(session): pass\n").unwrap();
+    fs::write(
+        repo.join("test_group.py"),
+        r#"import pytest
+def test_a(n): assert n==3
+def test_b(): pass
+@pytest.mark.forked
+def test_c(): pass
+@pytest.mark.parametrize('i',range(4))
+def test_item(i,n): assert i<=n
+def test_z(): pass
+"#,
+    )
+    .unwrap();
+    checked(config(&f, &["set", "test_block_max_tests", "1"]));
+    checked(config(&f, &["set", "test_block_target_duration", "1"]));
+    assert_eq!(run(&f, &repo, &[]), [1; 8]);
+    assert_eq!(run(&f, &repo, &[]), [2, 1, 5]);
+    checked(config(&f, &["set", "bundle_max_tests", "2"]));
+    let args = [
+        "--group",
+        "test_group.py::test_item[0]",
+        "test_group.py::test_item[1]",
+        "test_group.py::test_item[2]",
+    ];
+    assert_eq!(run(&f, &repo, &args), [2, 1, 3, 2]);
+    checked(config(&f, &["set", "bundle_max_tests", "1"]));
+    assert_eq!(run(&f, &repo, &args), [1, 1, 1, 3, 1, 1]);
+}
+
+#[test]
+fn two_free_workers_bundle_only_their_own_share() {
+    let f = Fixture::new(2);
+    f.add();
+    let repo = f.root.join("parallel");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("test_jobs.py"),"import time,pytest\n@pytest.mark.parametrize('i',range(12))\ndef test_job(i): time.sleep(0.03)\n").unwrap();
+    assert_eq!(run(&f, &repo, &["--single-session"]), [12]);
+    let sizes = run(&f, &repo, &[]);
+    assert_eq!(sizes.len(), 2, "{sizes:?}");
+    assert!(sizes.iter().all(|n| *n > 1));
+    assert_eq!(sizes.iter().sum::<usize>(), 12);
+    let slots = database(&f)
+        .query_row(
+            "SELECT count(DISTINCT json_extract(start,'$.worker_id')) FROM attempts
+        WHERE batch_id=(SELECT batch_id FROM batches ORDER BY seq DESC LIMIT 1)",
+            [],
+            |r| r.get::<_, usize>(0),
+        )
+        .unwrap();
+    assert_eq!(slots, 2);
+}

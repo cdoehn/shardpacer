@@ -1,6 +1,6 @@
 //! Prepare a batch's comparable host costs once and consume its assigned queues on slot events.
 use super::optimization as greedy;
-mod bundle;
+pub(super) mod bundle;
 mod preview;
 mod sparse;
 use super::{Engine, Program, Queue, Slot};
@@ -284,6 +284,7 @@ impl Agenda {
             let automatic = program.fingerprint.adapter().is_pytest()
                 && !retry
                 && independent
+                && module.is_some()
                 && items.len() == 1;
             members.push((unit, ids, module, retry, items, automatic));
         }

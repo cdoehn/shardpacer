@@ -160,7 +160,7 @@
     "runners": [
       "restarted_controller_uses_the_same_release_for_success_failure_and_abort",
       "recovery::delivery::second_client_recovers_durable_binary_artifact_and_detects_same_length_corruption",
-      "integration::public_cli::scoped_timing_cleanup_rebuilds_the_remaining_mean_and_keeps_history_separate"
+      "integration::public_cli::scoped_timing_cleanup_rebuilds_the_latest_sample_and_keeps_history_separate"
     ]
   },
   "AK-18": {
@@ -234,7 +234,7 @@
       "transport::packets::tests::payload_larger_than_one_packet_crosses_arbitrary_read_boundaries"
     ],
     "runners": [
-      "adapters::collection::short_tests_share_one_slot_only_with_positive_compatibility_and_individual_grants",
+      "adapters::collection::short_tests_start_cold_then_share_a_session_with_individual_grants",
       "runner::profiles::explicit_group_keeps_pytest_state_and_member_receipts_across_transport_blocks",
       "runner::profiles::twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries"
     ]
@@ -841,7 +841,7 @@
   },
   "AK-85": {
     "runners": [
-      "adapters::collection::short_tests_share_one_slot_only_with_positive_compatibility_and_individual_grants",
+      "adapters::collection::short_tests_start_cold_then_share_a_session_with_individual_grants",
       "scheduler::planning::cli_dispatches_reference_assignment_using_comparable_runner_series",
       "runner::profiles::explicit_group_keeps_pytest_state_and_member_receipts_across_transport_blocks",
       "runner::profiles::twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries",
@@ -873,7 +873,7 @@
   },
   "AK-88": {
     "runners": [
-      "adapters::collection::short_tests_share_one_slot_only_with_positive_compatibility_and_individual_grants",
+      "adapters::collection::short_tests_start_cold_then_share_a_session_with_individual_grants",
       "runner::profiles::explicit_group_keeps_pytest_state_and_member_receipts_across_transport_blocks",
       "runner::profiles::twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries"
     ]
@@ -1161,7 +1161,7 @@
       "maintenance::selective_cleanup_preserves_shared_bytes_and_replay_cannot_restore_cleaned_rows"
     ],
     "runners": [
-      "integration::public_cli::scoped_timing_cleanup_rebuilds_the_remaining_mean_and_keeps_history_separate"
+      "integration::public_cli::scoped_timing_cleanup_rebuilds_the_latest_sample_and_keeps_history_separate"
     ]
   },
   "AK-123": {
@@ -1171,7 +1171,7 @@
     ],
     "runners": [
       "integration::public_cli::offline_cleanup_resumes_on_the_pinned_runner_without_touching_a_later_batch",
-      "integration::public_cli::scoped_timing_cleanup_rebuilds_the_remaining_mean_and_keeps_history_separate",
+      "integration::public_cli::scoped_timing_cleanup_rebuilds_the_latest_sample_and_keeps_history_separate",
       "integration::public_cli::database_maintenance_reclaims_only_the_selected_idle_databases"
     ]
   },

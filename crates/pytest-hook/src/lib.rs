@@ -430,7 +430,6 @@ impl NativeHook {
                 native.setattr("_deferred", false)?;
                 native.setattr("_withheld", false)?;
                 native.setattr("_maxfail", maxfail)?;
-                native.setattr("_compatible", PyDict::new(py))?;
                 native.setattr("_last_item", py.None())?;
                 native.setattr("_limit_stop", false)?;
                 let mut environment = json!({"profile_sha256":fingerprint,"comparison_sha256":comparison,"maxfail":maxfail,"python":version,"pytest":pytest,"executable":attr(&sys,"executable")?,

@@ -79,6 +79,59 @@ impl Pick {
     }
 }
 
+/// A start refused before a reservation has no execution boundary to keep.
+/// Restore those members individually, including after a controller crash.
+/// Existing attempts and retry groups follow normal acknowledgement recovery.
+pub(in crate::scheduler) fn restore_unstarted(
+    db: &rusqlite::Transaction<'_>,
+    only: Option<(&str, i64)>,
+) -> Result<()> {
+    let drafts = {
+        let mut query=db.prepare_cached("SELECT u.batch_id,u.unit_no,u.items FROM optional_sessions o JOIN prepared_units u USING(batch_id,unit_no)
+            WHERE u.state='ready' AND (?1 IS NULL OR (u.batch_id=?1 AND u.unit_no=?2))
+            AND NOT EXISTS(SELECT 1 FROM pytest_retries t WHERE t.batch_id=u.batch_id AND t.unit_no=u.unit_no)
+            AND NOT EXISTS(SELECT 1 FROM runner_parts p WHERE p.batch_id=u.batch_id AND p.unit_no=u.unit_no)")?;
+        query
+            .query_map(params![only.map(|o| o.0), only.map(|o| o.1)], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (batch, unit, json) in drafts {
+        let items: Vec<Item> = serde_json::from_str(&json)?;
+        let Some((first, rest)) = items.split_first() else {
+            return Err(crate::Error::Conflict("empty pending bundle".into()));
+        };
+        db.execute(
+            "UPDATE prepared_units SET items=? WHERE batch_id=? AND unit_no=?",
+            params![serde_json::to_string(&[first])?, batch, unit],
+        )?;
+        db.execute(
+            "DELETE FROM optional_sessions WHERE batch_id=? AND unit_no=?",
+            params![batch, unit],
+        )?;
+        let last: i64 = db.query_row(
+            "SELECT max(unit_no) FROM prepared_units WHERE batch_id=?",
+            [&batch],
+            |r| r.get(0),
+        )?;
+        let mut insert =
+            db.prepare_cached("INSERT INTO prepared_units(batch_id,unit_no,items) VALUES(?,?,?)")?;
+        for (i, item) in rest.iter().enumerate() {
+            insert.execute(params![
+                batch,
+                last + i as i64 + 1,
+                serde_json::to_string(&[item])?
+            ])?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,5 +148,112 @@ mod tests {
             );
             assert_eq!(result, (0..n).collect::<Vec<_>>());
         }
+    }
+    #[test]
+    fn exact_boundaries_and_host_specific_costs() {
+        let second = 1_000_000_000;
+        for (secs, cap, nanos, count) in [
+            (30, 1000, 10 * second, 3),
+            (30, 1000, 100_000_000, 300),
+            (30, 1000, 20_000_000, 1000),
+            (30, 175, 100_000_000, 175),
+            (60, 1000, 100_000_000, 600),
+            (30, 1, 1, 1),
+        ] {
+            let result = prefix(
+                0..1000,
+                BundleLimits {
+                    tests: cap,
+                    nanos: secs * 1_000_000_000,
+                },
+                |_| Some(nanos),
+            );
+            assert_eq!(result, (0..count).collect::<Vec<_>>());
+        }
+        let limits = BundleLimits {
+            tests: 1000,
+            nanos: 30_000_000_000,
+        };
+        let lengths = |times: &[Option<u64>]| prefix(0..times.len(), limits, |i| times[i]);
+        assert!(lengths(&[]).is_empty());
+        assert_eq!(lengths(&[None, Some(1)]), [0]);
+        assert_eq!(lengths(&[Some(0), None, Some(0)]), [0]);
+        assert_eq!(lengths(&[Some(u64::MAX), Some(0)]), [0]);
+        assert_eq!(
+            lengths(&[Some(25 * second), Some(6 * second), Some(1)]),
+            [0]
+        );
+        assert_eq!(
+            lengths(&[Some(25 * second), Some(5 * second), Some(1)]),
+            [0, 1]
+        );
+        // Same order but different predictions on the two target hosts.
+        let hosts = [
+            [10 * second, 10 * second, 10 * second],
+            [20 * second, 20 * second, 20 * second],
+        ];
+        assert_eq!(
+            hosts.map(|h| prefix([2, 0, 1].into_iter(), limits, |i| Some(h[i]))),
+            [vec![2, 0, 1], vec![2]]
+        );
+    }
+
+    #[test]
+    fn stale_member_rolls_back_and_unstarted_bundle_splits_after_recovery() -> Result<()> {
+        let mut db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch(crate::scheduler::SCHEMA)?;
+        db.execute_batch("CREATE TABLE optional_sessions(batch_id TEXT,unit_no INTEGER,PRIMARY KEY(batch_id,unit_no));")?;
+        let pick = Pick {
+            unit: 2,
+            additional: vec![0, 1],
+            ids: vec![],
+            known: None,
+            estimates: None,
+        };
+        for batch in ["one", "other"] {
+            for i in 0..3 {
+                let raw=serde_json::json!([{"nodeid":format!("test_{i}"),"logical_path":"f","parameters":{}}]).to_string();
+                db.execute(
+                    "INSERT INTO prepared_units(batch_id,unit_no,items) VALUES(?,?,?)",
+                    params![batch, i, raw],
+                )?;
+            }
+        }
+        db.execute(
+            "UPDATE prepared_units SET state='blocked' WHERE batch_id='one' AND unit_no=1",
+            [],
+        )?;
+        assert!(pick.reserve(&db.transaction()?, "one")?.is_none());
+        let count = |db: &rusqlite::Connection, b: &str| {
+            db.query_row(
+                "SELECT count(*) FROM prepared_units WHERE batch_id=?",
+                [b],
+                |r| r.get::<_, usize>(0),
+            )
+        };
+        assert_eq!(count(&db, "one")?, 3);
+        db.execute("UPDATE prepared_units SET state='ready'", [])?;
+        let tx = db.transaction()?;
+        let (items, retry) = pick.reserve(&tx, "one")?.unwrap();
+        assert!(!retry);
+        assert_eq!(
+            items.iter().map(|i| i.nodeid.as_str()).collect::<Vec<_>>(),
+            ["test_2", "test_0", "test_1"]
+        );
+        assert_eq!(count(&tx, "one")?, 1);
+        assert_eq!(count(&tx, "other")?, 3);
+        tx.execute(
+            "UPDATE prepared_units SET state='ready' WHERE batch_id='one'",
+            [],
+        )?;
+        restore_unstarted(&tx, None)?;
+        assert_eq!(count(&tx, "one")?, 3);
+        assert_eq!(
+            tx.query_row("SELECT count(*) FROM optional_sessions", [], |r| r
+                .get::<_, u32>(0))?,
+            0
+        );
+        tx.commit()?;
+        Ok(())
     }
 }
