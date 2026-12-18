@@ -132,9 +132,10 @@ fn tuple(stream: &mut UnixStream, deadline: Instant) -> Result<String, Failure> 
 
 // Only local OpenSSH diagnostics can establish a rejected channel. A banner,
 // remote stderr or a marker emitted by a remote command is not such evidence.
-fn diagnostic(log: &Path) -> Result<(), Failure> {
+fn diagnostic(log: &Diagnostic) -> Result<(), Failure> {
+    use std::os::unix::fs::FileExt;
     let mut bytes = [0; 8192];
-    let len = std::fs::File::open(log)?.read(&mut bytes)?;
+    let len = log.0.read_at(&mut bytes, 0)?;
     let message = String::from_utf8_lossy(&bytes[..len]);
     // A real mux refusal can be followed by a failed fallback login.
     if message.contains("session request failed: Session open refused by peer") {
@@ -188,9 +189,7 @@ impl Session {
         self.log.path()
     }
     pub(super) fn finish(self) {
-        if self.log.0.metadata().is_ok_and(|m| m.len() > 0)
-            && matches!(diagnostic(&self.path()), Err(Failure::Refused))
-        {
+        if matches!(diagnostic(&self.log), Err(Failure::Refused)) {
             self.counts
                 .runtime(self.host.as_str(), self.batch.as_deref());
         }
@@ -235,7 +234,7 @@ fn probe(
         sessions.0.push(child);
         let outcome = tuple(&mut input, deadline);
         owner.state.lock().unwrap().reader = None;
-        diagnostic(&log)?;
+        diagnostic(&memory)?;
         let connection = outcome?;
         if connection != *first.get_or_insert_with(|| connection.clone()) {
             return Err(Failure::Unclear("SSH opened a separate connection"));
@@ -309,6 +308,7 @@ struct State {
     running: bool,
     requested: Option<Registration>,
     latest: Option<SshCapacity>,
+    repeated: u64,
 }
 
 impl Checks {
@@ -336,6 +336,7 @@ impl Checks {
             .is_some_and(|last| last.workers != reg.slots)
         {
             state.latest = None;
+            state.repeated = 0;
         }
         if !state.running {
             state.running = true;
@@ -371,7 +372,14 @@ impl Checks {
             registry.closed = true;
             std::mem::take(&mut registry.runners)
         };
-        for cell in cells.values() {
+        for (host, cell) in &cells {
+            let repeated = cell.state.lock().unwrap().repeated;
+            if repeated > 0 {
+                eprintln!(
+                    "SSH capacity {}: repeated warnings {repeated}",
+                    host.as_str()
+                );
+            }
             cell.cancel();
         }
         for cell in cells.values() {
@@ -398,6 +406,7 @@ impl Cell {
         state.generation = state.generation.wrapping_add(1);
         state.requested = None;
         state.latest = None;
+        state.repeated = 0;
         if let Some(socket) = state.reader.take() {
             let _ = socket.shutdown(std::net::Shutdown::Both);
         }
@@ -419,7 +428,25 @@ impl Cell {
             if state.generation != generation {
                 continue;
             }
-            eprintln!("{}", result.message(&reg.host));
+            let message = result.message(&reg.host);
+            if result.status != CapacityStatus::Ok
+                && state
+                    .latest
+                    .as_ref()
+                    .is_some_and(|last| last.message(&reg.host) == message)
+            {
+                state.repeated += 1;
+            } else {
+                if state.repeated > 0 {
+                    eprintln!(
+                        "SSH capacity {}: repeated warnings {}",
+                        reg.host.as_str(),
+                        state.repeated
+                    );
+                }
+                state.repeated = 0;
+                eprintln!("{message}");
+            }
             state.latest = Some(result);
             state.running = false;
             state.requested = None;

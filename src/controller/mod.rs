@@ -133,6 +133,17 @@ impl Service {
                     return Ok(());
                 }
                 Request::Stop => {
+                    // Leave the service available for retries if known observations
+                    // cannot be saved. Drain the final arrivals again after shutdown.
+                    if self.store.ssh.pending() && self.store.flush_ssh().is_err() {
+                        protocol::write(
+                            &mut output,
+                            &Reply::from(Error::Conflict(
+                                "SSH statistics pending. Retry stop after database recovery".into(),
+                            )),
+                        )?;
+                        return Ok(());
+                    }
                     self.engine.stop();
                     self.stops.lock().unwrap().push(output.try_clone()?);
                     self.closing.store(true, Ordering::Release);

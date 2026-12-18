@@ -89,6 +89,19 @@ fn manual_check_measures_the_control_session_and_nine_mux_sessions() {
     };
     assert_eq!(h.status, "ready");
     assert_eq!((h.slots, h.free_slots), (16, 16));
+    assert_eq!(h.ssh_rejections.probe.count, 2);
+    f.stop_controller();
+    let logs = std::fs::read_to_string(f.root.join("controller/service.log")).unwrap();
+    assert_eq!(
+        logs.matches("Warning fixture: 10 shared SSH sessions")
+            .count(),
+        1,
+        "{logs}"
+    );
+    assert!(
+        logs.contains("SSH capacity fixture: repeated warnings 1"),
+        "{logs}"
+    );
 }
 
 fn slots(f: &Fixture, n: u32) {
@@ -357,6 +370,13 @@ fn seven_successful_fallbacks_and_one_probe_are_counted_separately() {
     f.stop_controller();
     // Healthy after restart, so neither the new manual check nor a resources
     // poll should add a real refusal to the seven-plus-one fixture.
+    let logs = std::fs::read_to_string(f.root.join("controller/service.log")).unwrap();
+    assert_eq!(logs.matches("SSH runtime session rejected").count(), 1);
+    assert_eq!(
+        logs.matches("7 runtime session rejections in total")
+            .count(),
+        1
+    );
     f.increase_session_limit();
     f.start_controller();
     assert_eq!(observed(&f).status, CapacityStatus::Ok);
@@ -425,8 +445,17 @@ fn start_and_ack_finish_while_statistics_fail_for_two_batches() {
             .unwrap(),
         0
     );
+    let refused = f.call(&Request::Stop);
+    assert!(
+        matches!(refused,Reply::Error{ref message,..} if message.contains("SSH statistics pending")),
+        "{refused:?}"
+    );
+    assert_eq!(report(), counts);
     db.execute_batch("DROP TRIGGER reject_statistics").unwrap();
     f.stop_controller();
+    let log = std::fs::read_to_string(f.root.join("controller/service.log")).unwrap();
+    assert_eq!(log.matches("SSH statistics write delayed").count(), 1);
+    assert_eq!(log.matches("SSH statistics writes resumed").count(), 1);
     let mut sum = 0;
     for id in batches {
         let n:u64=db.query_row("SELECT count FROM ssh_rejections WHERE host='fixture' AND origin='runtime' AND batch_id=?",[id.as_str()],|r|r.get(0)).unwrap();

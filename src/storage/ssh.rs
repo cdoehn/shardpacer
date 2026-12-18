@@ -53,6 +53,8 @@ struct State {
     rows: BTreeMap<Key, Count>,
     hosts: BTreeMap<String, Summary>,
     dirty: BTreeMap<Key, u64>,
+    runtime_reports: BTreeMap<String, u64>,
+    write_delayed: bool,
 }
 impl State {
     fn add(&mut self, key: &Key, n: u64, first: i64, last: i64) {
@@ -103,11 +105,24 @@ impl Recorder {
         };
         let mut state = self.data.state.lock().unwrap();
         state.add(&key, 1, now, now);
+        let first = if origin == "runtime" {
+            let count = state.runtime_reports.entry(host.to_owned()).or_default();
+            *count += 1;
+            *count == 1
+        } else {
+            false
+        };
         state.hosts.get_mut(host).unwrap().pending += 1;
         *state.dirty.entry(key).or_default() += 1;
         if !self.data.dirty.swap(true, Ordering::AcqRel) {
             // A full queue already guarantees that the writer will wake up.
             let _ = self.wake.try_send(Job::Ssh);
+        }
+        drop(state);
+        if first {
+            eprintln!(
+                "Warning {host}: SSH runtime session rejected. Further rejections are counted in runner details"
+            );
         }
     }
     pub(crate) fn summary(&self, host: &str) -> Summary {
@@ -121,7 +136,17 @@ impl Recorder {
             .unwrap_or_default()
     }
     pub(super) fn finish(&self, db: &mut Connection) -> Result<()> {
-        self.data.flush(db)
+        self.data.flush(db)?;
+        let reports = std::mem::take(&mut self.data.state.lock().unwrap().runtime_reports);
+        for (host, n) in reports {
+            if n > 1 {
+                eprintln!("SSH {host}: {n} runtime session rejections in total");
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn pending(&self) -> bool {
+        self.data.dirty.load(Ordering::Acquire)
     }
 }
 
@@ -204,6 +229,8 @@ impl Ledger {
         }
         let result = self.save(db, &rows);
         let mut state = self.state.lock().unwrap();
+        let changed = state.write_delayed != result.is_err();
+        state.write_delayed = result.is_err();
         for row in rows {
             let host = state.hosts.get_mut(&row.key.host).unwrap();
             host.write_delayed = result.is_err();
@@ -217,6 +244,14 @@ impl Ledger {
             }
         }
         self.dirty.store(!state.dirty.is_empty(), Ordering::Release);
+        drop(state);
+        if changed {
+            if result.is_err() {
+                eprintln!("Warning: SSH statistics write delayed. Pending counts retained");
+            } else {
+                eprintln!("SSH statistics writes resumed");
+            }
+        }
         result
     }
     pub(super) fn next(

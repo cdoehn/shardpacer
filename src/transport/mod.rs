@@ -886,7 +886,9 @@ impl Runners {
             },
         )?;
         loop {
-            match protocol::read::<AgentReply>(&mut channel.output)?.ok_or(Error::Closed)? {
+            let frame = protocol::read::<AgentReply>(&mut channel.output)?.ok_or(Error::Closed)?;
+            channel.observed();
+            match frame {
                 AgentReply::Boundary { event, completed } => {
                     let entering =
                         if matches!(event.notice, crate::runner::boundary::Notice::Start { .. }) {
@@ -972,6 +974,7 @@ impl Runners {
         let mut received = 0;
         loop {
             let frame = protocol::read::<AgentReply>(&mut channel.output)?.ok_or(Error::Closed)?;
+            channel.observed();
             match frame {
                 AgentReply::UnitResultsEnd { count }
                     if count == received && count == grants.len() =>
