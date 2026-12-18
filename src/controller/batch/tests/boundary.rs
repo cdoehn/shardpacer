@@ -296,6 +296,10 @@ fn bundle_boundaries_are_inclusive_and_replay_stable_after_restart() -> Result<(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         assert_eq!(counts, (1 + usize::from(allow), 2));
+        if deferred {
+            let stale = store.boundary(starts[0].key.attempt_id.clone(), event(1, 3, Some(0)))?;
+            assert!(!stale.allow());
+        }
     }
     Ok(())
 }

@@ -129,6 +129,7 @@ impl Store {
         tx.execute_batch(crate::batch::SCHEMA)?;
         tx.execute_batch(crate::calibration::SCHEMA)?;
         tx.execute_batch(crate::monitor::SCHEMA)?;
+        tx.execute_batch(crate::monitor::invocations::SCHEMA)?;
         tx.execute_batch(crate::failfast::SCHEMA)?;
         tx.execute_batch(crate::flow::SCHEMA)?;
         if upgrade_ids {

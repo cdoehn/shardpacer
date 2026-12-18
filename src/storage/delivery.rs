@@ -94,6 +94,7 @@ impl CheckedDelivery {
         };
         tx.prepare_cached("INSERT INTO timing_values VALUES(?,?)")?
             .execute(params![a, runtime])?;
+        crate::monitor::invocations::delivered(tx, start, finish)?;
         let changed = crate::learning::finished(tx, start, finish)?;
         if finish.outcome.is_test_result() {
             let newly_completed = tx

@@ -29,6 +29,8 @@ pub struct Status {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BatchView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pytest: Option<super::PytestCounts>,
     pub batch_id: BatchId,
     pub priority: i64,
     pub open: bool,
@@ -190,8 +192,10 @@ impl Status {
           ) SELECT b.batch_id,b.priority,b.open,
             (SELECT count(*) FROM batch_members m WHERE m.batch_id=b.batch_id),
             max(0,coalesce(c.closed_ms,?1)-c.admitted_ms-c.focus_ms-
-                  coalesce(max(0,coalesce(c.closed_ms,?1)-c.focused_since_ms),0))
+                  coalesce(max(0,coalesce(c.closed_ms,?1)-c.focused_since_ms),0)),
+            n.discoveries,n.invocations,n.retries,n.required,n.single_session,n.automatic,n.bundled_members,n.avoided
             FROM visible v JOIN batches b USING(batch_id) LEFT JOIN monitor_clock c USING(batch_id)
+            LEFT JOIN pytest_counts n USING(batch_id)
             ORDER BY b.open DESC,b.priority DESC,b.batch_id IS ?2 DESC,b.seq")?;
         let mut rows = q.query(rusqlite::params![
             observed_unix_ms,
@@ -204,6 +208,7 @@ impl Status {
             let (occupied_slots, running_attempts) = uses.remove(id.as_str()).unwrap_or_default();
             let completion = forecast.project(&id, store.completion(db, &id, observed_unix_ms)?)?;
             batches.push(BatchView {
+                pytest: super::PytestCounts::read(row)?,
                 batch_id: id,
                 priority: row.get(1)?,
                 open,

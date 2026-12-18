@@ -189,6 +189,7 @@ mod tests {
             .unwrap()
             .timestamp_millis() as u64;
         let mut batch = BatchView {
+            pytest: None,
             batch_id: "A".to_owned().try_into().unwrap(),
             priority: 3,
             open: true,

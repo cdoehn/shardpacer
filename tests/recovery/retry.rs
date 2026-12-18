@@ -489,6 +489,14 @@ fn a_confirmed_member_is_never_replayed_to_replace_its_partner() {
         let db = database(&f);
         assert_eq!(db.query_row("SELECT count(*) FROM attempts WHERE batch_id=? AND json_extract(start,'$.selector')='test_example.py::test_a'",[&batch],|r|r.get::<_,u32>(0)).unwrap(),1);
         let retry_count = u32::from(!required);
+        let counts: (u32, u32, u32) = db
+            .query_row(
+                "SELECT invocations,retries,single_session FROM pytest_counts WHERE batch_id=?",
+                [&batch],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(counts, (1 + retry_count, retry_count, u32::from(required)));
         assert_eq!(
             db.query_row(
                 "SELECT count(*) FROM attempts WHERE json_extract(start,'$.purpose')='retry'",

@@ -1,6 +1,8 @@
 //! A read-only local status stream. The controller publishes one immutable frame
 //! for all readers. A client requests the next version after consuming its frame.
 mod details;
+pub(crate) mod invocations;
+pub use invocations::PytestCounts;
 mod projection;
 use crate::{Error, Result, flow::Engine, store::Store};
 pub use details::{DetailPage, PageRequest, TestDetail};

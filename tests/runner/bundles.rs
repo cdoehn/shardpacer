@@ -214,6 +214,8 @@ fn actual_runtime_returns_only_unstarted_members_after_eighteen_and_fourteen_sec
          WHERE a.batch_id=?", [&batch], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
     ).unwrap();
     assert_eq!(counts, (10, 6, 4, 6));
+    let counter:(u32,u32,u32,u32) = db.query_row("SELECT invocations,automatic,bundled_members,avoided FROM pytest_counts WHERE batch_id=?", [&batch],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+    assert_eq!(counter, (2, 2, 6, 4));
     let cut: u64 = db
         .query_row(
             "SELECT json_extract(b.request,'$.completed_test_ns') FROM boundary_decisions b
@@ -321,4 +323,24 @@ fn urgent_discovery_preempts_only_the_unstarted_suffix_of_a_warm_bundle() {
     // The warm pair and A require the boundary channel. B and the requeued
     // C are standalone invocations, proven by the socket and their winners.
     assert_eq!(counts, (1, 3, 5));
+    let db = database(&f);
+    let mut statement=db.prepare("SELECT discoveries,invocations,automatic,bundled_members,avoided,single_session FROM batches JOIN pytest_counts USING(batch_id) ORDER BY seq").unwrap();
+    let counters: Vec<[u32; 6]> = statement
+        .query_map([], |r| {
+            Ok([
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ])
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        counters,
+        [[1, 1, 0, 0, 0, 1], [1, 2, 1, 1, 0, 0], [1, 1, 0, 0, 0, 0]]
+    );
 }

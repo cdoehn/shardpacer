@@ -10,7 +10,7 @@ end_copy_members end_copy_omissions end_copy_orders execution_starts fixture_wai
 learning_claims learning_classes learning_clocks learning_context learning_hosts learning_issued learning_marks learning_latest learning_policy
 learning_replacements learning_stop_routes learning_stops monitor_clock monitor_focus optimizer_policy optional_deliveries
 optional_sessions pending_deliveries permitted_tests prepared_batches prepared_units profile_events profile_owner profile_windows
-profiling pytest_retries queue_focus reported_failures reservations results runner_bookings runner_calibration_limits
+profiling pytest_counts pytest_retries queue_focus reported_failures reservations results runner_bookings runner_calibration_limits
 runner_hosts runner_parts runner_source_offers runner_waits runtime_aliases runtime_keys test_proofs evidence_pool timing_values transfer_policy winners";
 
 pub(super) fn controller(db: &Connection, root: &Path, id: &str) -> Result<()> {
