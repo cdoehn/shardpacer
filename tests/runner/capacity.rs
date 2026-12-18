@@ -293,7 +293,7 @@ exec sh -c "$SSH_ORIGINAL_COMMAND"
 
 #[test]
 fn seven_successful_fallbacks_and_one_probe_are_counted_separately() {
-    let f = Fixture::ssh_fixture(1, binary(), 1, None);
+    let mut f = Fixture::ssh_fixture(1, binary(), 1, None);
     f.add();
     let capacity = observed(&f);
     assert_eq!(
@@ -328,18 +328,18 @@ fn seven_successful_fallbacks_and_one_probe_are_counted_separately() {
         assert_eq!(counts.unassigned, counts.runtime);
         assert_eq!(counts.probe.count, 1);
     }
-    let before = report();
     let end = Instant::now() + Duration::from_secs(5);
     while report().pending > 0 {
         assert!(Instant::now() < end);
         std::thread::sleep(Duration::from_millis(10));
     }
+    let before = report();
     let db = rusqlite::Connection::open_with_flags(
         f.root.join("controller/shardpacer.sqlite3"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .unwrap();
-    for (origin, count) in [("runtime", before.runtime), ("probe", before.probe)] {
+    for (origin, count) in [("runtime", &before.runtime), ("probe", &before.probe)] {
         let row:(u64,i64,i64)=db.query_row("SELECT count,first_utc_ms,last_utc_ms FROM ssh_rejections WHERE host='fixture' AND origin=? AND batch_id='' ",[origin],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
         assert_eq!(
             row,
@@ -352,4 +352,99 @@ fn seven_successful_fallbacks_and_one_probe_are_counted_separately() {
         assert!(row.1 > 0 && row.1 <= row.2);
         eprintln!("AK-146 {origin} {row:?}");
     }
+
+    drop(db);
+    f.stop_controller();
+    // Healthy after restart, so neither the new manual check nor a resources
+    // poll should add a real refusal to the seven-plus-one fixture.
+    f.increase_session_limit();
+    f.start_controller();
+    assert_eq!(observed(&f).status, CapacityStatus::Ok);
+    let output = Command::new(binary())
+        .arg("--server")
+        .arg(&f.socket)
+        .args(["runner", "check", "fixture"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let Reply::Runner(host) = serde_json::from_slice::<Reply>(&output.stdout).unwrap() else {
+        panic!("runner reply")
+    };
+    assert_eq!(host.ssh_rejections, before);
+    let text = String::from_utf8_lossy(&output.stderr);
+    for line in before.lines() {
+        assert!(text.contains(&line), "{text}");
+    }
+    let mut reader = shardpacer::monitor::Reader::connect(&f.socket).unwrap();
+    reader
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        let view = reader.overview().unwrap();
+        if let Some(host) = view.hosts.iter().find(|h| h.host == f.registration.host) {
+            assert_eq!(host.ssh_rejections, before);
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+}
+
+#[test]
+fn start_and_ack_finish_while_statistics_fail_for_two_batches() {
+    let f = Fixture::ssh_fixture(1, binary(), 1, None);
+    let db = rusqlite::Connection::open(f.root.join("controller/shardpacer.sqlite3")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_statistics BEFORE INSERT ON ssh_rejections BEGIN SELECT RAISE(ABORT,'statistics unavailable'); END;").unwrap();
+    f.add();
+    assert_eq!(observed(&f).status, CapacityStatus::Warning);
+    let mut batches = Vec::new();
+    for attempt in ["first", "second"] {
+        let (grant, job) = f.grant("def test_case(): pass", attempt, "slot-1");
+        f.start_attempt(&grant, &job);
+        f.until_released(&grant);
+        f.verify_pass(&grant);
+        batches.push(grant.key.batch_id);
+    }
+    let report = || {
+        let Reply::Runner(host) = f.call(&Request::RunnerShow {
+            host: f.registration.host.clone(),
+        }) else {
+            panic!("runner missing")
+        };
+        host.ssh_rejections
+    };
+    let counts = report();
+    assert!(
+        counts.write_delayed && counts.runtime.count >= 2,
+        "{counts:?}"
+    );
+    assert_eq!(counts.runtime.count + 1, counts.pending);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM ssh_rejections", [], |r| r
+            .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+    db.execute_batch("DROP TRIGGER reject_statistics").unwrap();
+    f.stop_controller();
+    let mut sum = 0;
+    for id in batches {
+        let n:u64=db.query_row("SELECT count FROM ssh_rejections WHERE host='fixture' AND origin='runtime' AND batch_id=?",[id.as_str()],|r|r.get(0)).unwrap();
+        assert!(n > 0);
+        sum += n;
+    }
+    assert_eq!(sum + counts.unassigned.count, counts.runtime.count);
+    assert_eq!(
+        db.query_row(
+            "SELECT count FROM ssh_rejections WHERE origin='probe'",
+            [],
+            |r| r.get::<_, u64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    eprintln!(
+        "AK-147 both grants, durable ACKs and releases completed during statistics failure. Drained {} events on stop",
+        counts.pending
+    );
 }

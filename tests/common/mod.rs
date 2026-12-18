@@ -238,6 +238,20 @@ impl Fixture {
             .unwrap();
             generate_key(&hostkey);
         }
+        self.launch_sshd();
+    }
+
+    pub(crate) fn increase_session_limit(&mut self) {
+        self._sshd.0.kill().unwrap();
+        self._sshd.0.wait().unwrap();
+        let conf = self.root.join("sshd.conf");
+        let text = fs::read_to_string(&conf).unwrap();
+        assert!(text.contains("MaxSessions 1\n"));
+        fs::write(&conf, text.replace("MaxSessions 1\n", "MaxSessions 10\n")).unwrap();
+        self.launch_sshd();
+    }
+
+    fn launch_sshd(&mut self) {
         let conf = self.root.join("sshd.conf");
         let log = fs::OpenOptions::new()
             .append(true)

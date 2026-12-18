@@ -279,3 +279,110 @@ impl Summary {
         ]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::Store;
+
+    #[test]
+    fn one_wake_per_burst_and_idempotent_replay_after_later_commits() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE clean_generation(generation TEXT);INSERT INTO clean_generation VALUES ('first');").unwrap();
+        let data = Ledger::load(&db).unwrap();
+        let (wake, jobs) = mpsc::sync_channel(4096);
+        let counts = Recorder::new(data.clone(), wake);
+        let events = [
+            ("alpha", Some("batch-a")),
+            ("alpha", Some("batch-b")),
+            ("beta", Some("batch-a")),
+            ("alpha", None),
+        ];
+        let mut expected = BTreeMap::new();
+        for index in 0..10_003 {
+            let (host, batch) = events[index % events.len()];
+            counts.runtime(host, batch);
+            *expected.entry((host, batch)).or_insert(0_u64) += 1;
+        }
+        counts.probe("beta");
+        assert!(matches!(jobs.try_recv(), Ok(Job::Ssh)));
+        assert!(matches!(jobs.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        let old = data.snapshot();
+        assert_eq!(old.len(), 5);
+        data.save(&mut db, &old).unwrap();
+        counts.runtime("alpha", Some("batch-b"));
+        *expected.get_mut(&("alpha", Some("batch-b"))).unwrap() += 1;
+        data.flush(&mut db).unwrap();
+        data.save(&mut db, &old).unwrap();
+        for ((host, batch), n) in expected {
+            let value:u64=db.query_row("SELECT count FROM ssh_rejections WHERE host=? AND batch_id=? AND origin='runtime'",params![host,batch.unwrap_or_default()],|r|r.get(0)).unwrap();
+            assert_eq!(value, n);
+        }
+        let restarted = Recorder::new(Ledger::load(&db).unwrap(), counts.wake.clone());
+        for host in ["alpha", "beta"] {
+            assert_eq!(restarted.summary(host), counts.summary(host));
+            assert_eq!(restarted.summary(host).pending, 0);
+        }
+        assert_eq!(restarted.summary("beta").probe.count, 1);
+        assert_eq!(restarted.summary("alpha").unassigned.count, 2500);
+        db.execute_batch(
+            "DELETE FROM ssh_rejections;UPDATE clean_generation SET generation='reset'",
+        )
+        .unwrap();
+        data.save(&mut db, &old).unwrap();
+        assert_eq!(
+            db.query_row("SELECT COUNT(*) FROM ssh_rejections", [], |r| r
+                .get::<_, usize>(0))
+                .unwrap(),
+            0
+        );
+        eprintln!(
+            "AK-147 10004 observations, one wake, five rows and no duplicates after stale replay"
+        );
+    }
+
+    #[test]
+    fn locked_database_keeps_counts_visible_and_the_writer_available() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let db = Connection::open(&store.db).unwrap();
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        for _ in 0..256 {
+            store.ssh.runtime("alpha", Some("batch-a"));
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !store.ssh.summary("alpha").write_delayed {
+            assert!(Instant::now() < deadline, "dirty data not reported");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(store.ssh.summary("alpha").pending, 256);
+        let (done, receiver) = mpsc::channel();
+        let writer = store.clone();
+        let check = std::thread::spawn(move || {
+            writer
+                .write(|db| Ok(db.query_row("SELECT 1", [], |_| Ok(()))?))
+                .unwrap();
+            let _ = done.send(());
+        });
+        let live = receiver.recv_timeout(Duration::from_secs(2));
+        db.execute_batch("ROLLBACK").unwrap();
+        check.join().unwrap();
+        live.expect("a statistics retry blocked the writer");
+        store.ssh.runtime("alpha", Some("batch-a"));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while store.ssh.summary("alpha").pending > 0 {
+            assert!(Instant::now() < deadline, "automatic retry missing");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!store.ssh.summary("alpha").write_delayed);
+        store.ssh.runtime("alpha", None);
+        store.flush_ssh().unwrap();
+        let final_counts = store.ssh.summary("alpha");
+        assert_eq!(final_counts.runtime.count, 258);
+        assert_eq!(final_counts.unassigned.count, 1);
+        drop(store);
+        let restarted = Store::open(root.path()).unwrap();
+        assert_eq!(restarted.ssh.summary("alpha"), final_counts);
+        eprintln!("AK-147 retry after lock and flush on stop {final_counts:?}");
+    }
+}

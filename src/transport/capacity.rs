@@ -136,6 +136,10 @@ fn diagnostic(log: &Path) -> Result<(), Failure> {
     let mut bytes = [0; 8192];
     let len = std::fs::File::open(log)?.read(&mut bytes)?;
     let message = String::from_utf8_lossy(&bytes[..len]);
+    // A real mux refusal can be followed by a failed fallback login.
+    if message.contains("session request failed: Session open refused by peer") {
+        return Err(Failure::Refused);
+    }
     if message.contains("Host key verification failed")
         || message.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
     {
@@ -143,9 +147,6 @@ fn diagnostic(log: &Path) -> Result<(), Failure> {
     }
     if message.contains("Permission denied") {
         return Err(Failure::Unclear("SSH authentication failed"));
-    }
-    if message.contains("session request failed: Session open refused by peer") {
-        return Err(Failure::Refused);
     }
     Ok(())
 }
@@ -432,5 +433,63 @@ impl Cell {
             .complete
             .wait_while(self.state.lock().unwrap(), |s| s.running)
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    #[test]
+    fn one_refusal_per_request_even_with_duplicate_diagnostics_and_a_failed_fallback() {
+        let root = tempfile::tempdir().unwrap();
+        let store = crate::storage::Store::open(root.path()).unwrap();
+        let id: HostId = "runner".to_owned().try_into().unwrap();
+        let denied =
+            "mux_client_request_session: session request failed: Session open refused by peer";
+        let auth = "user@192.0.2.1: Permission denied (publickey)";
+        for (text, expected) in [
+            (auth.to_string(), 0),
+            ("Connection timed out".into(), 0),
+            ("Connection reset by peer".into(), 0),
+            ("Host key verification failed".into(), 0),
+            (format!("{denied}\n{denied}\n{auth}"), 1),
+            (denied.to_owned(), 2),
+        ] {
+            let mut session = Session::new(&id, Some("batch"), &store.ssh).unwrap();
+            writeln!(session.log.0, "{text}").unwrap();
+            session.finish();
+            assert_eq!(store.ssh.summary("runner").runtime.count, expected);
+        }
+        store.flush_ssh().unwrap();
+        let db = store.read().unwrap();
+        let fields = db.prepare("SELECT * FROM ssh_rejections").unwrap();
+        assert_eq!(
+            fields.column_names().collect::<Vec<_>>(),
+            [
+                "host",
+                "origin",
+                "batch_id",
+                "count",
+                "first_utc_ms",
+                "last_utc_ms"
+            ]
+        );
+        let row: (String, String, String, u64) = db
+            .query_row(
+                "SELECT host,origin,batch_id,count FROM ssh_rejections",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                "runner".to_owned(),
+                "runtime".to_owned(),
+                "batch".to_owned(),
+                2
+            )
+        );
     }
 }
