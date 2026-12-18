@@ -25,6 +25,8 @@ pub struct Status {
     pub events: Vec<FocusChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<super::DetailPage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests: Option<super::TestWindow>,
     pub transfers: crate::transfer::TransferStatus,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -245,6 +247,7 @@ impl Status {
             hosts: engine.runners.observed_hosts(db, &forecast.hosts, poll)?,
             events,
             detail: None,
+            tests: None,
             transfers: store.transfers.status(),
             database: store.database_stats(),
         })

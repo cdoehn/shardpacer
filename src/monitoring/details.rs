@@ -61,20 +61,8 @@ pub(super) fn page(db: &Connection, q: &PageRequest) -> Result<DetailPage> {
         }
     }
     // Keep historical observations, but only count classes of currently configured slots.
-    let mut coverage=db.prepare_cached("WITH classes AS (
-        SELECT h.host,h.hardware,CAST(json_extract(r.registration,'$.slots') AS INTEGER) slots,
-            coalesce((SELECT class FROM learning_classes c WHERE c.host=h.host AND c.worker=''),'') base
-        FROM learning_hosts h JOIN runner_hosts r USING(host) WHERE r.mode<>'removed'
-    ), overrides AS (
-        SELECT h.host,c.class FROM classes h JOIN learning_classes c ON c.host=h.host
-        WHERE c.worker=printf('worker-%d',CAST(substr(c.worker,8) AS INTEGER))
-            AND CAST(substr(c.worker,8) AS INTEGER) BETWEEN 1 AND h.slots
-    ), usable AS (
-        SELECT h.host,h.hardware||'/'||o.class AS profile FROM classes h JOIN overrides o USING(host)
-        UNION SELECT h.host,h.hardware||'/'||h.base FROM classes h
-            WHERE h.slots>(SELECT count(*) FROM overrides o WHERE o.host=h.host)
-    ) SELECT DISTINCT m.host FROM learning_context c JOIN learning_latest m ON m.test=c.test AND m.environment=c.environment
-      JOIN usable u ON u.host=m.host AND u.profile=m.profile WHERE c.attempt=? AND c.runtime_version=1 AND m.samples>0 ORDER BY m.host")?;
+    let mut coverage=db.prepare_cached(&format!("{USABLE} SELECT DISTINCT m.host FROM learning_context c JOIN learning_latest m ON m.test=c.test AND m.environment=c.environment
+      JOIN usable u ON u.host=m.host AND u.profile=m.profile WHERE c.attempt=? AND c.runtime_version=1 AND m.samples>0 ORDER BY m.host"))?;
     let mut tests = Vec::with_capacity(selectors.len());
     for selector in selectors {
         let attempts = by_test.remove(&selector).unwrap_or_default();
@@ -109,3 +97,17 @@ pub(super) fn page(db: &Connection, q: &PageRequest) -> Result<DetailPage> {
         more_attempts,
     })
 }
+
+pub(super) const USABLE:&str="WITH classes AS (
+        SELECT h.host,h.hardware,CAST(json_extract(r.registration,'$.slots') AS INTEGER) slots,
+            coalesce((SELECT class FROM learning_classes c WHERE c.host=h.host AND c.worker=''),'') base
+        FROM learning_hosts h JOIN runner_hosts r USING(host) WHERE r.mode<>'removed'
+    ), overrides AS (
+        SELECT h.host,c.class FROM classes h JOIN learning_classes c ON c.host=h.host
+        WHERE c.worker=printf('worker-%d',CAST(substr(c.worker,8) AS INTEGER))
+            AND CAST(substr(c.worker,8) AS INTEGER) BETWEEN 1 AND h.slots
+    ), usable AS (
+        SELECT h.host,h.hardware||'/'||o.class AS profile FROM classes h JOIN overrides o USING(host)
+        UNION SELECT h.host,h.hardware||'/'||h.base FROM classes h
+            WHERE h.slots>(SELECT count(*) FROM overrides o WHERE o.host=h.host)
+    )";

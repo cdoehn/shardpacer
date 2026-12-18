@@ -22,12 +22,19 @@ fn fixture() -> Status {
         "generation":i,"batch_id":format!("next-{i:02}"),"previous":"last","cause":"priority","at_unix_ms":0
     })).collect();
     let rows: Vec<_> = (0..60)
-        .map(|i| json!({"selector":format!("test-{i:02}"),"attempts":[],"measured_hosts":[]}))
+        .map(|i| shardpacer::monitor::TestRow {
+            id: format!("id-{i}"),
+            selector: format!("test-{i:02}"),
+            status: "Waiting".into(),
+            ..Default::default()
+        })
         .collect();
+    let request =
+        test_list::TestList::default().query("batch-00", &navigation::Cursor::default(), 60);
     serde_json::from_value(json!({
         "version":3,"instance":"instance","server_pid":12,"observed_unix_ms":0,
         "focus":{"batch_id":"batch-00","generation":1},"events":events,"hosts":hosts,"batches":batches,
-        "detail":{"batch":"batch-00","tests":rows,"offset":0,"total":60,"more_attempts":false},
+        "tests":{"request":request,"rows":rows,"total":60,"matches":60,"running":0,"failed":0,"exact":0,"reused":0,"first":0,"workers":[]},
         "transfers":{"limit":4,"active":0,"waiting":0}
     })).unwrap()
 }
@@ -132,7 +139,7 @@ fn live_reordering_preserves_batch_host_history_and_test_identity() {
             Tab::Batches => v.batches.reverse(),
             Tab::Hosts => v.hosts.reverse(),
             Tab::History => v.events.reverse(),
-            Tab::Tests => v.detail.as_mut().unwrap().tests.reverse(),
+            Tab::Tests => v.tests.as_mut().unwrap().rows.reverse(),
         }
         render(&mut s, &v, 80, 24);
         assert_eq!(s.pos().id, id);

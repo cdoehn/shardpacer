@@ -5,13 +5,14 @@ use crossterm::{
     execute, terminal,
 };
 mod navigation;
+mod test_list;
 mod theme;
 mod views;
 use navigation::{Screen, Tab};
 use ratatui::{DefaultTerminal, Frame};
 use shardpacer::{
     Error, Result,
-    monitor::{BatchView, PageRequest, Reader, Status},
+    monitor::{BatchView, PageRequest, Reader, Status, TestQuery},
     protocol::{Reply, Request},
     service,
 };
@@ -150,7 +151,7 @@ pub(super) fn monitor(socket: &Path, no_color: bool) -> Result<()> {
     )?;
     let mut screen = DefaultTerminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))?;
     screen.hide_cursor()?;
-    let pages = Arc::new(Mutex::new(None::<PageRequest>));
+    let pages = Arc::new(Mutex::new(None::<TestQuery>));
     let result = Arc::new(Mutex::new(None::<Status>));
     let (page_tx, page_rx) = mpsc::sync_channel(1);
     let work = pages.clone();
@@ -172,7 +173,7 @@ pub(super) fn monitor(socket: &Path, no_color: bool) -> Result<()> {
                     reader
                         .as_mut()
                         .expect("connected page reader")
-                        .page(Some(&query))
+                        .tests(&query)
                 })();
                 match fetched {
                     Ok(v) => {
@@ -218,10 +219,16 @@ pub(super) fn monitor(socket: &Path, no_color: bool) -> Result<()> {
         let view = detail
             .as_ref()
             .filter(|v| {
-                query.as_ref().zip(v.detail.as_ref()).is_some_and(|(q, p)| {
-                    q.batch == p.batch
-                        && q.offset == p.offset
-                        && overview.batches.iter().any(|b| b.batch_id == p.batch)
+                query.as_ref().zip(v.tests.as_ref()).is_some_and(|(q, p)| {
+                    q.batch == p.request.batch
+                        && q.column == p.request.column
+                        && q.ascending == p.request.ascending
+                        && q.filters == p.request.filters
+                        && (q.offset == p.first || q.offset == p.request.offset)
+                        && overview
+                            .batches
+                            .iter()
+                            .any(|b| b.batch_id == p.request.batch)
                 })
             })
             .unwrap_or(&overview);
@@ -239,9 +246,8 @@ pub(super) fn monitor(socket: &Path, no_color: bool) -> Result<()> {
             Wake::Page => {
                 if let Some(v) = result.lock().unwrap().take()
                     && v.version >= detail.as_ref().map_or(0, |d| d.version)
-                    && let (Some(p), Some(q)) = (&v.detail, ui.query())
-                    && p.batch == q.batch
-                    && p.offset == q.offset
+                    && let (Some(p), Some(q)) = (&v.tests, ui.query())
+                    && p.request == q
                 {
                     requested = Some((q, overview.version.min(v.version)));
                     detail = Some(v);

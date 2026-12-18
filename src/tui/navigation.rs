@@ -24,7 +24,7 @@ impl Tab {
     pub fn count(self, v: &Status) -> usize {
         match self {
             Self::Batches => v.batches.len(),
-            Self::Tests => v.detail.as_ref().map_or(0, |p| p.total as usize),
+            Self::Tests => v.tests.as_ref().map_or(0, |p| p.matches),
             Self::Hosts => v.hosts.len(),
             Self::History => v.events.len(),
         }
@@ -36,13 +36,8 @@ impl Tab {
             Self::Hosts => Some(v.hosts.get(i)?.host.as_str().into()),
             Self::History => Some(v.events.get(i)?.generation.to_string()),
             Self::Tests => {
-                let p = v.detail.as_ref()?;
-                Some(
-                    p.tests
-                        .get(i.checked_sub(p.offset as usize)?)?
-                        .selector
-                        .clone(),
-                )
+                let p = v.tests.as_ref()?;
+                Some(p.rows.get(i.checked_sub(p.first)?)?.id.clone())
             }
         }
     }
@@ -76,6 +71,7 @@ pub(super) struct Screen {
     pub message: Option<(Role, String)>,
     pub theme: Theme,
     pub rows: usize,
+    pub tests: test_list::TestList,
     pub help: bool,
     pub tabs: Vec<(u16, u16, Tab)>,
 }
@@ -103,6 +99,7 @@ impl Screen {
                 x = next;
             }
         }
+        self.tests.width = usize::from(area.width);
         self.sync(v);
         let mut lines = Vec::new();
         if self.pos().detail {
@@ -115,7 +112,7 @@ impl Screen {
 
     fn sync(&mut self, v: &Status) {
         for tab in [Tab::Batches, self.tab] {
-            if tab == Tab::Tests && v.detail.is_none() {
+            if tab == Tab::Tests && v.tests.is_none() {
                 continue;
             }
             let n = tab.count(v);
@@ -128,17 +125,23 @@ impl Screen {
                         .events
                         .iter()
                         .position(|e| Some(e.generation) == id.parse().ok()),
-                    Tab::Tests => v.detail.as_ref().and_then(|p| {
-                        p.tests
-                            .iter()
-                            .position(|t| &t.selector == id)
-                            .map(|i| i + p.offset as usize)
-                    }),
+                    Tab::Tests => v
+                        .tests
+                        .as_ref()
+                        .and_then(|p| p.rows.iter().position(|t| &t.id == id).map(|i| i + p.first)),
                 };
                 if let Some(i) = found {
                     pos.index = i;
                 } else if n > 0 {
                     pos.detail = false;
+                }
+            }
+            if tab == Tab::Tests
+                && let Some(page) = &v.tests
+            {
+                pos.first = page.first;
+                if !(page.first..page.first + page.rows.len()).contains(&pos.index) {
+                    pos.index = page.first;
                 }
             }
             pos.reveal(n, self.rows);
@@ -155,16 +158,9 @@ impl Screen {
         }
     }
 
-    pub fn query(&self) -> Option<PageRequest> {
+    pub fn query(&self) -> Option<TestQuery> {
         let id = self.batch()?;
-        (self.tab == Tab::Tests).then(|| PageRequest {
-            batch: id
-                .to_owned()
-                .try_into()
-                .expect("displayed batch identifier"),
-            offset: self.pos().first as u64,
-            limit: self.rows.clamp(1, 64) as u16,
-        })
+        (self.tab == Tab::Tests).then(|| self.tests.query(id, self.pos(), self.rows))
     }
 
     fn navigate(&mut self, v: &Status, by: isize) {
@@ -188,6 +184,7 @@ impl Screen {
     }
 
     fn switch(&mut self, tab: Tab) {
+        self.tests.close();
         self.tab = tab;
         self.help = false;
         self.message = None;
@@ -204,10 +201,15 @@ impl Screen {
     }
 
     pub fn mouse(&mut self, m: MouseEvent, v: &Status) {
-        if self.edit.is_some() {
+        if self.edit.is_some() || self.tests.editing() {
             return;
         }
         match m.kind {
+            MouseEventKind::Down(MouseButton::Left)
+                if self.tab == Tab::Tests && !self.pos().detail && m.row == views::TOP - 1 =>
+            {
+                self.tests.click(m.column.into())
+            }
             MouseEventKind::ScrollDown => self.navigate(v, 3),
             MouseEventKind::ScrollUp => self.navigate(v, -3),
             MouseEventKind::Down(MouseButton::Left) if m.row == 0 => {
@@ -275,6 +277,12 @@ impl Screen {
             return Ok(true);
         }
         self.message = None;
+        if self.tab == Tab::Tests
+            && !self.pos().detail
+            && self.tests.key(key.code, &mut self.message)
+        {
+            return Ok(true);
+        }
         let page = self.rows.max(1) as isize;
         match key.code {
             KeyCode::Esc if self.help => self.help = false,

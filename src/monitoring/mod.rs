@@ -1,6 +1,8 @@
 //! A read-only local status stream. The controller publishes one immutable frame
 //! for all readers. A client requests the next version after consuming its frame.
 mod details;
+mod table;
+pub use table::{Bundle, Column, Filters, TestInfo, TestQuery, TestRow, TestWindow};
 pub(crate) mod invocations;
 pub use invocations::PytestCounts;
 mod projection;
@@ -53,10 +55,24 @@ fn socket_call<T>(path: &Path, op: impl FnOnce(&Path) -> Result<T>) -> Result<T>
         .ok_or_else(|| Error::Invalid("missing status socket name".into()))?;
     op(&PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(leaf))
 }
+#[derive(serde::Deserialize, Debug, Clone, PartialOrd, Ord, PartialEq, Eq)]
+#[serde(untagged)]
+enum Selection {
+    Page(PageRequest),
+    Tests(TestQuery),
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum VisiblePage {
+    Detail(DetailPage),
+    Tests(Box<TestWindow>),
+}
+
 struct Frame {
     version: u64,
     bytes: Arc<[u8]>,
-    pages: BTreeMap<PageRequest, Option<DetailPage>>,
+    pages: BTreeMap<Selection, Option<VisiblePage>>,
     status: Status,
     started: Instant,
 }
@@ -67,7 +83,8 @@ impl Frame {
         version: u64,
         poll: bool,
         instance: &str,
-        requests: BTreeSet<PageRequest>,
+        requests: BTreeSet<Selection>,
+        cache: &mut table::Cache,
     ) -> Result<Self> {
         let started = Instant::now();
         let snapshot = store.read()?;
@@ -77,12 +94,19 @@ impl Frame {
         // WAL reuse even with no subscribers. Materialize only pending pages,
         // once per distinct request and from the same snapshot as the overview.
         let mut pages = BTreeMap::new();
+        cache.expire(version);
         for request in requests {
-            let page = details::page(&snapshot, &request)
-                .map_err(|e| {
-                    eprintln!("status detail: {e}");
-                })
-                .ok();
+            let page = match &request {
+                Selection::Page(q) => details::page(&snapshot, q).map(VisiblePage::Detail),
+                Selection::Tests(q) => cache
+                    .window(&snapshot, q, version)
+                    .map(Box::new)
+                    .map(VisiblePage::Tests),
+            }
+            .map_err(|e| {
+                eprintln!("status detail: {e}");
+            })
+            .ok();
             pages.insert(request, page);
         }
         drop(snapshot);
@@ -96,7 +120,7 @@ impl Frame {
             started,
         })
     }
-    fn render(&self, selection: Option<&PageRequest>) -> Result<Arc<[u8]>> {
+    fn render(&self, selection: Option<&Selection>) -> Result<Arc<[u8]>> {
         let Some(request) = selection else {
             return Ok(self.bytes.clone());
         };
@@ -109,7 +133,8 @@ impl Frame {
         struct Visible<'a> {
             #[serde(flatten)]
             status: &'a Status,
-            detail: &'a DetailPage,
+            #[serde(flatten)]
+            detail: &'a VisiblePage,
         }
         let mut bytes = serde_json::to_vec(&Visible {
             status: &self.status,
@@ -123,7 +148,7 @@ impl Frame {
 // never asks the controller to reconstruct the remaining schedule.
 struct Publication {
     latest: Option<Arc<Frame>>,
-    requests: BTreeMap<u64, Option<PageRequest>>,
+    requests: BTreeMap<u64, Option<Selection>>,
     poll: bool,
 }
 struct Shared {
@@ -138,7 +163,7 @@ impl Shared {
         &self,
         id: u64,
         mut seen: u64,
-        selection: Option<&PageRequest>,
+        selection: Option<&Selection>,
         poll: bool,
     ) -> Option<Arc<Frame>> {
         let mut state = self.publication.lock().unwrap();
@@ -167,7 +192,7 @@ impl Shared {
         let mut stream = BufReader::new(stream);
         let mut seen = 0;
         let mut first = true;
-        let mut selection: Option<PageRequest> = None;
+        let mut selection: Option<Selection> = None;
         let mut poll = false;
         loop {
             let Some(frame) = self.frame(id, seen, selection.as_ref(), poll) else {
@@ -197,7 +222,10 @@ impl Shared {
                     if line.len() > 4096 || line.last() != Some(&b'\n') {
                         return Ok(());
                     }
-                    selection = serde_json::from_slice::<Option<PageRequest>>(&line)?;
+                    selection = serde_json::from_slice::<Option<Selection>>(&line)?;
+                    if matches!(selection, Some(Selection::Tests(_))) {
+                        poll = false;
+                    }
                     seen = 0;
                 }
                 // A one-shot status reader consumed its frame and closed
@@ -237,6 +265,7 @@ impl Shared {
     fn publish(&self, store: Store, engine: Arc<Engine>) {
         let mut state = self.publication.lock().unwrap();
         let mut due = Instant::now();
+        let mut cache = table::Cache::default();
         while let Some(frame) = state.latest.as_ref() {
             if state.requests.is_empty() && !state.poll {
                 state = self.demand.wait(state).unwrap();
@@ -254,7 +283,15 @@ impl Shared {
             // Keep the cadence on errors too. No shared lock spans the read
             // transaction, a telemetry request, serialization or a socket write.
             due = Instant::now() + INTERVAL;
-            let result = Frame::build(&store, &engine, version, poll, &self.instance, pages);
+            let result = Frame::build(
+                &store,
+                &engine,
+                version,
+                poll,
+                &self.instance,
+                pages,
+                &mut cache,
+            );
             state = self.publication.lock().unwrap();
             if state.latest.is_none() {
                 break;
@@ -292,7 +329,15 @@ impl Server {
             std::process::id(),
             started.nanos
         );
-        let initial = Frame::build(&store, &engine, 1, false, &instance, BTreeSet::new())?;
+        let initial = Frame::build(
+            &store,
+            &engine,
+            1,
+            false,
+            &instance,
+            BTreeSet::new(),
+            &mut table::Cache::default(),
+        )?;
         let path = socket_path(control);
         let listener = socket_call(&path, crate::service::bind)?;
         let shared = Arc::new(Shared {
@@ -376,6 +421,16 @@ impl Reader {
         }
         self.stream.get_mut().write_all(&[2])?;
         serde_json::to_writer(self.stream.get_mut(), &query)?;
+        self.stream.get_mut().write_all(b"\n")?;
+        self.read_frame()
+    }
+    /// Fetch only the requested window without scheduling SSH probes.
+    pub fn tests(&mut self, query: &TestQuery) -> Result<Status> {
+        if self.first {
+            self.overview()?;
+        }
+        self.stream.get_mut().write_all(&[2])?;
+        serde_json::to_writer(self.stream.get_mut(), query)?;
         self.stream.get_mut().write_all(b"\n")?;
         self.read_frame()
     }

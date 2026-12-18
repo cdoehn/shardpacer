@@ -4,7 +4,7 @@ Arbeite direkt für den Branch `dev` dieses Repositories mit Git und SpecRoad. P
 
 Die fachliche Grundlage bilden die [Produktspezifikation](specroad/sources/SPECIFICATION.md), der [WRC-Plan für v1.0.7](specroad/spec/implementation-plans/SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS.md), der [bisherige Plan für V1 bis V3](specroad/spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md) und die [Anleitung zum SpecRoad-Projekt](specroad/README.md). Unter `phase0/` liegen die gesonderte Machbarkeitsstudie und ihre Ergebnisse.
 
-Für alle Arbeiten an ShardPacer sind ausschließlich `Blade-15`, `ThinkPad-T450s` und `elitedesk` freigegeben. Bis zur ausdrücklichen Freigabe durch den Auftraggeber bleiben `elitedesk1` und `elitedesk2` gesperrt. Das gilt auch für automatische Läufe, SSH-Abfragen, Tests, Installationen, Messungen, Releases, Überwachung und SpecRoad-Prüfungen. Übernimm diese Einschränkung bei jeder Wiederaufnahme und in die Hostlisten der Worker.
+Für alle Arbeiten an ShardPacer sind bis zum Abschluss ausschließlich `Blade-15`, `ThinkPad-T450s`, `elitedesk` und `elitedesk2` freigegeben. Bis zur ausdrücklichen Freigabe durch den Auftraggeber bleibt `elitedesk1` gesperrt. Das gilt auch für automatische Läufe, SSH-Abfragen, Tests, Installationen, Messungen, Releases, Überwachung und SpecRoad-Prüfungen. Übernimm diese Einschränkung bei jeder Wiederaufnahme und in die Hostlisten der Worker.
 
 ## Verzeichnisse und Codereferenzen
 

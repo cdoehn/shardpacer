@@ -17,7 +17,7 @@ fn strip(frame: &mut Frame, y: u16, text: Line<'_>) {
     }
 }
 
-fn compact(s: &str, n: usize) -> String {
+pub(super) fn compact(s: &str, n: usize) -> String {
     let line = Line::from(s);
     if line.width() <= n {
         return s.to_owned();
@@ -75,6 +75,36 @@ impl Screen {
             ));
         }
         strip(frame, 1, info);
+        if self.tab == Tab::Tests
+            && let Some(p) = &v.tests
+        {
+            let mut active = Line::from(Span::styled(
+                format!(" Batch {}  ", p.request.batch.as_str()),
+                theme.style(Text),
+            ));
+            if let Some(n) = v
+                .batches
+                .iter()
+                .find(|b| b.batch_id == p.request.batch)
+                .and_then(|b| b.pytest.as_ref())
+            {
+                active.push_span(Span::styled(
+                    format!("Starts {}  Avoided {}  ", n.invocations, n.avoided),
+                    theme.style(Ready),
+                ));
+            }
+            for b in &p.workers {
+                active.push_span(Span::styled(
+                    format!("{} / {}  {} / {}  ", b.runner, b.worker, b.position, b.size),
+                    theme.style(Active),
+                ));
+                if active.width() > usize::from(w) {
+                    break;
+                }
+            }
+            strip(frame, 2, active);
+            return;
+        }
         let mut hosts = Line::from(Span::styled(" Slots ", theme.style(Muted)));
         for h in &v.hosts {
             let role = Role::status(&h.status);
@@ -106,7 +136,7 @@ impl Screen {
                 if p.raw {
                     details::raw(b)
                 } else {
-                    vec![
+                    let mut lines = vec![
                         batch_line(b),
                         timing(b),
                         format!(
@@ -115,7 +145,11 @@ impl Screen {
                                 .map_or_else(|| "unknown".into(), millis)
                         ),
                         details::database_line(&v.database),
-                    ]
+                    ];
+                    if let Some(n) = &b.pytest {
+                        lines.push(test_list::counts(n));
+                    }
+                    lines
                 }
             }),
             Tab::Hosts => v.hosts.get(i).map(|h| {
@@ -125,15 +159,17 @@ impl Screen {
                     details::host_lines(h)
                 }
             }),
-            Tab::Tests => v.detail.as_ref().and_then(|d| {
-                let t = d.tests.get(i.checked_sub(d.offset as usize)?)?;
-                let mut lines = if p.raw {
-                    details::raw(t)
-                } else {
-                    details::test_lines(t)
-                };
-                if d.more_attempts {
-                    lines.push("Use batch attempts for more attempts".into());
+            Tab::Tests => v.tests.as_ref().and_then(|d| {
+                let r = d.rows.get(i.checked_sub(d.first)?)?;
+                let mut lines = test_list::details(d, r, p.raw);
+                if !p.raw
+                    && let Some(n) = v
+                        .batches
+                        .iter()
+                        .find(|b| b.batch_id == d.request.batch)
+                        .and_then(|b| b.pytest.as_ref())
+                {
+                    lines.push(test_list::counts(n));
                 }
                 Some(lines)
             }),
@@ -157,11 +193,18 @@ impl Screen {
         let pos = self.pos();
         match self.tab {
             Tab::Batches => v.batches.get(pos.index).map(batch_line).unwrap_or_default(),
-            Tab::Tests => format!(
-                "Tests · {} / {}   Batch {}",
-                (pos.index + 1).min(self.tab.count(v)),
-                self.tab.count(v),
-                self.batch().unwrap_or("—")
+            Tab::Tests => v.tests.as_ref().map_or_else(
+                || "Tests".into(),
+                |p| {
+                    format!(
+                        "Tests · {} / {}   All {}  Running {}  Failed {}",
+                        (pos.index + 1).min(p.matches),
+                        p.matches,
+                        p.total,
+                        p.running,
+                        p.failed
+                    )
+                },
             ),
             Tab::Hosts => format!("Runner resources   {} runners", v.hosts.len()),
             Tab::History => format!("Focus history   {} changes", v.events.len()),
@@ -176,6 +219,8 @@ impl Screen {
                 Span::styled(format!(" Priority for {id}  "), t.style(Text)),
                 Span::styled(format!("{s}_   Enter confirm · Esc cancel"), t.style(Key)),
             ])
+        } else if self.tab == Tab::Tests && !self.pos().detail {
+            self.tests.command(t, self.help)
         } else {
             let keys: &[(&str, &str)] = if self.help {
                 &[
@@ -223,6 +268,10 @@ impl Screen {
         );
         let msg = if let Some((r, msg)) = &self.message {
             Line::styled(format!(" {}", r.label(msg)), t.style(*r))
+        } else if self.tab == Tab::Tests
+            && let Some(p) = &v.tests
+        {
+            Line::styled(format!(" {}", self.tests.legend(p)), t.style(Key))
         } else {
             Line::styled(
                 format!(" {}", details::database_line(&v.database)),
@@ -298,18 +347,9 @@ impl Screen {
                 line.push_span(e.cause.clone());
             }
             Tab::Tests => {
-                let d = v.detail.as_ref()?;
-                let test = d.tests.get(i.checked_sub(d.offset as usize)?)?;
-                let state = test
-                    .attempts
-                    .last()
-                    .map_or("waiting", |a| a.outcome.as_ref().unwrap_or(&a.state));
-                let role = Role::status(state);
-                line.push_span(Span::styled(
-                    format!("{} {:<13}  ", role.symbol(), state),
-                    t.style(role),
-                ));
-                line.push_span(test.selector.clone());
+                let d = v.tests.as_ref()?;
+                let r = d.rows.get(i.checked_sub(d.first)?)?;
+                return Some(self.tests.lines(t, Some(r), i == self.pos().index));
             }
         }
         Some(line)
@@ -323,7 +363,15 @@ impl Screen {
         let width = usize::from(area.width);
         let p = self.pos();
         let title = if p.detail {
-            format!(" {} › {}", self.tab.label(), p.id.as_deref().unwrap_or("—"))
+            format!(
+                " {} › {}",
+                self.tab.label(),
+                v.tests
+                    .as_ref()
+                    .filter(|_| self.tab == Tab::Tests)
+                    .and_then(|d| d.rows.get(p.index.checked_sub(d.first)?))
+                    .map_or_else(|| p.id.as_deref().unwrap_or("—"), |r| r.selector.as_str())
+            )
         } else {
             match self.tab {
                 Tab::Batches => format!(
@@ -340,7 +388,7 @@ impl Screen {
                     "Next",
                     n = width.saturating_sub(46).clamp(10, 34)
                 ),
-                Tab::Tests => "  Status           Test".into(),
+                Tab::Tests => String::new(),
                 Tab::Hosts => "  Runner                       Slots      Status".into(),
             }
         };
@@ -348,7 +396,12 @@ impl Screen {
             frame
                 .buffer_mut()
                 .set_style(Rect::new(0, TOP - 1, area.width, 1), t.row(true));
-            strip(frame, TOP - 1, Line::styled(title, t.style(Key)));
+            let head = if self.tab == Tab::Tests && !p.detail {
+                self.tests.lines(t, None, false)
+            } else {
+                Line::styled(title, t.style(Key))
+            };
+            strip(frame, TOP - 1, head);
         }
         if p.detail {
             let panel = Paragraph::new(detail);
@@ -362,7 +415,8 @@ impl Screen {
                 Tab::Hosts => "No runners registered",
                 Tab::History => "No focus changes yet",
                 Tab::Tests if v.batches.is_empty() => "No batches",
-                Tab::Tests if v.detail.is_none() => "Loading tests",
+                Tab::Tests if v.tests.is_none() => "Loading tests",
+                Tab::Tests if v.tests.as_ref().is_some_and(|p| p.total > 0) => "No matching tests",
                 Tab::Tests => "No tests in this batch",
             };
             strip(
