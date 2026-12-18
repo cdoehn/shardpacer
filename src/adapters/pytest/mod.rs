@@ -437,72 +437,95 @@ pub(crate) fn artifact_path(count: usize, index: usize) -> String {
         format!("/run/shardpacer/member-{index}")
     }
 }
-pub(crate) fn bind_artifacts(command: &mut Command, area: &Path, grants: &[Start]) -> Result<()> {
+// All inputs belong to the leader's private attempt area. A partial write
+// never reaches bubblewrap, and cleanup follows the session, not a member ACK.
+fn private_input(path: &Path) -> Result<std::io::BufWriter<File>> {
     use std::os::unix::fs::OpenOptionsExt;
-    let mut members = BTreeMap::new();
-    for (index, g) in grants.iter().enumerate() {
-        let selector = g
-            .selector
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| Error::Invalid("missing artifact selector".into()))?;
-        if members
-            .insert(selector, artifact_path(grants.len(), index))
-            .is_some()
-        {
-            return Err(Error::Conflict("duplicate artifact selector".into()));
-        }
-    }
-    if members.is_empty() {
-        return Err(Error::Invalid("empty artifact selection".into()));
-    }
-    let path = area.join("artifact-paths.json");
     let file = File::options()
         .write(true)
         .create_new(true)
         .mode(0o400)
-        .open(&path)?;
-    serde_json::to_writer(file, &members)?;
-    let inside = "/run/shardpacer/artifact-paths.json";
-    command.arg("--ro-bind").arg(path).arg(inside).args([
-        "--setenv",
-        "SHARDPACER_ARTIFACT_MAP_FILE",
-        inside,
-    ]);
+        .open(path)?;
+    Ok(std::io::BufWriter::new(file))
+}
+
+fn bind_json(
+    cmd: &mut Command,
+    area: &Path,
+    name: &str,
+    key: &str,
+    value: &impl Serialize,
+) -> Result<()> {
+    use std::io::Write;
+    let file = area.join(name);
+    let mut out = private_input(&file)?;
+    serde_json::to_writer(&mut out, value)?;
+    out.flush()?;
+    let inside = format!("/run/shardpacer/{name}");
+    cmd.arg("--ro-bind")
+        .arg(file)
+        .arg(&inside)
+        .args(["--setenv", key, &inside]);
     Ok(())
 }
 
 pub fn bind_selection(command: &mut Command, area: &Path, grants: &[Start]) -> Result<()> {
-    let mut members = BTreeMap::new();
+    bind_inputs(command, area, grants, true)
+}
+
+pub(crate) fn bind_inputs(
+    command: &mut Command,
+    area: &Path,
+    grants: &[Start],
+    bound: bool,
+) -> Result<()> {
+    if grants.is_empty() {
+        return Err(Error::Invalid("empty artifact selection".into()));
+    }
+    let mut paths = BTreeMap::new();
+    let mut expected = BTreeMap::new();
     for (index, grant) in grants.iter().enumerate() {
         let selector = grant
             .selector
             .as_deref()
-            .ok_or_else(|| Error::Invalid("missing bound selector".into()))?;
-        let mut parameters = grant.identity.parameters.clone();
-        for param in parameters.values_mut() {
-            if param.kind == "opaque" {
-                param.value = Value::Null;
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::Invalid("missing artifact selector".into()))?;
+        let path = artifact_path(grants.len(), index);
+        if bound {
+            let mut parameters = grant.identity.parameters.clone();
+            for param in parameters.values_mut() {
+                if param.kind == "opaque" {
+                    param.value = Value::Null;
+                }
             }
+            expected.insert(
+                selector,
+                serde_json::json!({"logical_path":grant.identity.logical_path,
+                "parameters":parameters,"artifact_dir":path}),
+            );
         }
-        members.insert(
-            selector,
-            serde_json::json!({"logical_path":grant.identity.logical_path,"parameters":parameters,"artifact_dir":artifact_path(grants.len(),index)}),
-        );
+        if paths.insert(selector, path).is_some() {
+            return Err(Error::Conflict("duplicate artifact selector".into()));
+        }
     }
-    let file = area.join("expected-tests.json");
-    serde_json::to_writer(File::create(&file)?, &members)?;
-    command
-        .arg("--ro-bind")
-        .arg(file)
-        .arg("/run/shardpacer/expected-tests.json")
-        .args([
-            "--setenv",
+    if bound {
+        bind_json(
+            command,
+            area,
+            "expected-tests.json",
             "SHARDPACER_EXPECT_TESTS",
-            "/run/shardpacer/expected-tests.json",
-        ]);
-    Ok(())
+            &expected,
+        )?;
+    }
+    bind_json(
+        command,
+        area,
+        "artifact-paths.json",
+        "SHARDPACER_ARTIFACT_MAP_FILE",
+        &paths,
+    )
 }
+
 pub fn mount_environment(command: &mut Command, area: &Path, python: &Path) -> Result<()> {
     sandbox::bind_interpreter(command, python)?;
     mount_hook(command, area)
@@ -532,7 +555,7 @@ pub(crate) fn selector_file<'a>(
         ));
     }
     let file = area.join("pytest-arguments");
-    let mut out = std::io::BufWriter::new(File::create(&file)?);
+    let mut out = private_input(&file)?;
     use std::io::Write;
     for arg in selectors {
         writeln!(out, "{arg}")?;
@@ -841,4 +864,25 @@ pub(crate) fn compatible_sessions(
         result.push(first);
     }
     (result, optional)
+}
+
+#[cfg(test)]
+mod private_tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn private_inputs_refuse_replacement_and_symlinks() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let existing = dir.path().join("file");
+        drop(private_input(&existing)?);
+        assert_eq!(existing.metadata()?.permissions().mode() & 0o777, 0o400);
+        assert!(private_input(&existing).is_err());
+        let target = dir.path().join("foreign");
+        let link = dir.path().join("link");
+        symlink(&target, &link)?;
+        assert!(private_input(&link).is_err());
+        assert!(!target.exists());
+        Ok(())
+    }
 }

@@ -136,4 +136,15 @@ mod tests {
         assert_eq!(item.manifest.preparations(), 1);
         Ok(())
     }
+    #[test]
+    fn concurrent_grants_initialize_only_one_prefix() {
+        let files: IdentityManifest = [("src/main.rs".into(), digest(b"fn main(){}"))].into();
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                let shared = files.clone();
+                scope.spawn(move || shared.prefix("repo", "pytest").unwrap());
+            }
+        });
+        assert_eq!(files.preparations(), 1);
+    }
 }

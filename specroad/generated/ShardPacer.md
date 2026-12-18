@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 00d7a0d2ea9907d7c932a940c58d12ca6b9ff312af9da038de299c68d7b855e3
+model\_root\_sha256: 4f8d60798b5f00a5372008563b5dca70d97fc72f969dc4fe6d0ecbc456744d8e
 
 tool\_version: 1\.0\.0
 
@@ -2958,7 +2958,7 @@ Der Runner prüft je Aufruf die Zuordnung aller Testnamen zu ihren Artefaktverze
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 text\_direction: auto
 
@@ -3486,7 +3486,7 @@ Controller und Runner halten das unveränderliche geprüfte Dateimanifest einmal
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 text\_direction: auto
 
