@@ -46,6 +46,10 @@ impl Role {
         }
     }
 
+    pub(super) fn label(self, text: &str) -> String {
+        format!("{} {text}", self.symbol())
+    }
+
     pub(super) fn status(name: &str) -> Self {
         match name {
             "failed" | "error" | "offline" | "blocked" | "lost" | "unavailable" => Error,

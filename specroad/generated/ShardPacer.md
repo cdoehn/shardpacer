@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 4e8e8131802ef91f8f1acb16f7ef3381046bfc8a2c98b7d9d202a207e188c9e5
+model\_root\_sha256: cf2091f4a19e5b61dc744d9f96ac0ca1548ae5ab5dc8c4d71b4c5a849ee7e44b
 
 tool\_version: 1\.0\.0
 
@@ -5196,7 +5196,7 @@ Batches, Tests, Runners und History sind direkt erreichbare Hauptansichten\. Tab
 
 artifact\_type: requirement
 
-revision: 7
+revision: 8
 
 <a id="artifact-53502d424c4f434b2d324156484830524d373439424438584b3559574752315a353853"></a>
 
@@ -5214,7 +5214,7 @@ Kopfzeile, unterstrichener aktiver Reiter, feste Spaltentitel, Ausrichtung, Abst
 
 artifact\_type: requirement
 
-revision: 7
+revision: 8
 
 <a id="artifact-53502d424c4f434b2d3442325756394432435a394151384837383246433648544e4454"></a>
 
@@ -5232,7 +5232,7 @@ Die festgelegte helle und dunkle Palette gilt für Listen, Auswahl, Menüs, Such
 
 artifact\_type: requirement
 
-revision: 7
+revision: 8
 
 <a id="artifact-53502d424c4f434b2d33444b4d344e51304d5a385835524239314a335843484e413244"></a>
 

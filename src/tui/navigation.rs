@@ -90,7 +90,30 @@ impl Screen {
         self.cursors[Tab::Batches as usize].id.as_deref()
     }
 
-    pub fn sync(&mut self, v: &Status) {
+    // Resolve the viewport and row identity before painting. Input hit tests use
+    // the same layout as the last frame, even when a resize is queued.
+    pub fn draw(&mut self, frame: &mut Frame, v: &Status) {
+        let area = frame.area();
+        self.rows = usize::from(area.height.saturating_sub(views::TOP + views::FOOT));
+        if self.tabs.is_empty() {
+            let mut x = views::BRAND.len() as u16;
+            for tab in Tab::ALL {
+                let next = x + tab.label().len() as u16 + 2;
+                self.tabs.push((x, next, tab));
+                x = next;
+            }
+        }
+        self.sync(v);
+        let mut lines = Vec::new();
+        if self.pos().detail {
+            lines = views::wrap(self.detail_lines(v), area.width);
+            let max = lines.len().saturating_sub(self.rows).min(u16::MAX as usize);
+            self.pos_mut().scroll = self.pos().scroll.min(max as u16);
+        }
+        self.paint(frame, v, lines);
+    }
+
+    fn sync(&mut self, v: &Status) {
         for tab in [Tab::Batches, self.tab] {
             if tab == Tab::Tests && v.detail.is_none() {
                 continue;

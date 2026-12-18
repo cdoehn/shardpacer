@@ -8,7 +8,8 @@ use ratatui::{
 };
 
 pub(super) const TOP: u16 = 4;
-const FOOT: u16 = 3;
+pub(super) const BRAND: &str = " ShardPacer ";
+pub(super) const FOOT: u16 = 3;
 
 fn strip(frame: &mut Frame, y: u16, text: Line<'_>) {
     if y < frame.area().height {
@@ -17,26 +18,31 @@ fn strip(frame: &mut Frame, y: u16, text: Line<'_>) {
 }
 
 fn compact(s: &str, n: usize) -> String {
-    if s.len() <= n {
+    let line = Line::from(s);
+    if line.width() <= n {
         return s.to_owned();
     }
-    let mut it = s.chars();
-    let mut part = it.by_ref().take(n.saturating_sub(1)).collect::<String>();
-    if it.next().is_some() {
-        part.push('…');
+    let mut part = String::new();
+    let mut cells = 1;
+    for g in line.styled_graphemes(ratatui::style::Style::default()) {
+        cells += Span::raw(g.symbol).width();
+        if cells > n {
+            break;
+        }
+        part.push_str(g.symbol);
     }
+    part.push('…');
     part
 }
 
 impl Screen {
-    fn header(&mut self, frame: &mut Frame, v: &Status) {
+    fn header(&self, frame: &mut Frame, v: &Status) {
         let w = frame.area().width;
         let theme = self.theme;
         let mut line = Line::from(Span::styled(
-            " ShardPacer ",
+            BRAND,
             theme.style(Text).add_modifier(Modifier::BOLD),
         ));
-        self.tabs.clear();
         for tab in Tab::ALL {
             let style = if tab == self.tab {
                 theme
@@ -45,9 +51,7 @@ impl Screen {
             } else {
                 theme.style(Muted)
             };
-            let x = line.width() as u16;
             line.push_span(Span::styled(format!(" {} ", tab.label()), style));
-            self.tabs.push((x, line.width() as u16, tab));
         }
         let stamp = format!("{}  Update {} ", local_time(v.observed_unix_ms), v.version);
         let gap = usize::from(w).saturating_sub(line.width() + stamp.len());
@@ -94,7 +98,7 @@ impl Screen {
         strip(frame, 2, hosts);
     }
 
-    fn detail_lines(&self, v: &Status) -> Vec<String> {
+    pub(super) fn detail_lines(&self, v: &Status) -> Vec<String> {
         let p = self.pos();
         let i = p.index;
         match self.tab {
@@ -218,7 +222,7 @@ impl Screen {
             Line::styled(format!(" {}", self.summary(v)), t.style(Text)),
         );
         let msg = if let Some((r, msg)) = &self.message {
-            Line::styled(format!(" {} {msg}", r.symbol()), t.style(*r))
+            Line::styled(format!(" {}", r.label(msg)), t.style(*r))
         } else {
             Line::styled(
                 format!(" {}", details::database_line(&v.database)),
@@ -271,15 +275,10 @@ impl Screen {
                     h.occupied,
                     h.slots
                 ));
-                line.push_span(Span::styled(
-                    format!(
-                        "{} {}  {}",
-                        role.symbol(),
-                        h.status,
-                        h.reason.as_deref().unwrap_or("")
-                    ),
-                    t.style(role),
-                ));
+                line.push_span(Span::styled(role.label(&h.status), t.style(role)));
+                if let Some(reason) = &h.reason {
+                    line.push_span(Span::styled(format!("  {reason}"), t.style(role)));
+                }
             }
             Tab::History => {
                 let e = v.events.get(i)?;
@@ -316,10 +315,8 @@ impl Screen {
         Some(line)
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, v: &Status) {
+    pub(super) fn paint(&self, frame: &mut Frame, v: &Status, detail: Vec<Line<'static>>) {
         let area = frame.area();
-        self.rows = usize::from(area.height.saturating_sub(TOP + FOOT));
-        self.sync(v);
         let t = self.theme;
         frame.buffer_mut().set_style(area, t.row(false));
         self.header(frame, v);
@@ -354,31 +351,11 @@ impl Screen {
             strip(frame, TOP - 1, Line::styled(title, t.style(Key)));
         }
         if p.detail {
-            let mut lines = Vec::new();
-            let limit = usize::from(area.width.saturating_sub(1)).max(1);
-            for text in self.detail_lines(v) {
-                let line = Line::from(text);
-                let mut part = String::new();
-                let mut used = 0;
-                for g in line.styled_graphemes(ratatui::style::Style::default()) {
-                    let width = Span::raw(g.symbol).width();
-                    if used > 0 && used + width > limit {
-                        lines.push(Line::from(std::mem::take(&mut part)));
-                        used = 0;
-                    }
-                    part.push_str(g.symbol);
-                    used += width;
-                }
-                lines.push(Line::from(part));
-            }
-            let max = lines.len().saturating_sub(self.rows);
-            let panel = Paragraph::new(lines);
-            let scroll = p.scroll.min(max.min(u16::MAX as usize) as u16);
+            let panel = Paragraph::new(detail);
             frame.render_widget(
-                panel.scroll((scroll, 0)),
+                panel.scroll((p.scroll, 0)),
                 Rect::new(1, TOP, area.width.saturating_sub(1), self.rows as u16),
             );
-            self.pos_mut().scroll = scroll;
         } else if self.tab.count(v) == 0 {
             let empty = match self.tab {
                 Tab::Batches => "No batches",
@@ -408,4 +385,26 @@ impl Screen {
         }
         self.footer(frame, v);
     }
+}
+
+// Wrap at grapheme boundaries. Count the same rows we render, including wide glyphs.
+pub(super) fn wrap(content: Vec<String>, width: u16) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let limit = usize::from(width.saturating_sub(1)).max(1);
+    for text in content {
+        let line = Line::from(text);
+        let mut part = String::new();
+        let mut used = 0;
+        for g in line.styled_graphemes(ratatui::style::Style::default()) {
+            let width = Span::raw(g.symbol).width();
+            if used > 0 && used + width > limit {
+                lines.push(Line::from(std::mem::take(&mut part)));
+                used = 0;
+            }
+            part.push_str(g.symbol);
+            used += width;
+        }
+        lines.push(Line::from(part));
+    }
+    lines
 }

@@ -237,3 +237,22 @@ fn exact_palettes_contrast_status_text_and_selected_rows_work_with_or_without_co
         }
     }
 }
+
+#[test]
+fn wrapped_detail_scroll_stops_at_content_and_back_returns_to_same_row() {
+    let mut s = Screen::default();
+    let mut v = fixture();
+    v.events[0].cause = "界e\u{301}".repeat(120);
+    s.tab = Tab::History;
+    render(&mut s, &v, 80, 24);
+    key(&mut s, &v, KeyCode::Enter);
+    key(&mut s, &v, KeyCode::End);
+    let b = render(&mut s, &v, 40, 12);
+    assert!(s.pos().scroll > 0);
+    assert!(row(&b, 8).contains("界 e\u{301}"), "{:?}", row(&b, 8));
+    render(&mut s, &v, 140, 40);
+    assert_eq!(s.pos().scroll, 0);
+    key(&mut s, &v, KeyCode::Esc);
+    assert_eq!(s.pos().index, 0);
+    assert!(!s.pos().detail);
+}
