@@ -391,7 +391,7 @@ fn run(cli: Cli) -> Result<i32> {
             return Ok(0);
         }
         Action::Monitor => {
-            tui::monitor(&socket)?;
+            tui::monitor(&socket, cli.no_color)?;
             return Ok(0);
         }
         Action::Clean { command } => service::request(&socket, &command.request()?)?,

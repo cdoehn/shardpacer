@@ -1136,7 +1136,7 @@ try:
     tick=next_frame()
     begin=time.time_ns()//1_000_000
     os.write(master,b'\x1b[B')
-    until(b'bbbb_SECOND')
+    until(b'Tests \xc2\xb7 2 /')
     visible=time.time_ns()//1_000_000
     following=next_frame()
     assert visible<following['observed_unix_ms'],(tick['version'],begin,visible,following)
@@ -1155,7 +1155,7 @@ try:
     until(b'Priority for ')
     os.write(master,b'12\r')
     until(b'confirmed')
-    os.write(master,b'\t')
+    os.write(master,b'\t\t\t')
     until(b'Focus history')
     os.write(master,b'q')
     end=time.monotonic()+5

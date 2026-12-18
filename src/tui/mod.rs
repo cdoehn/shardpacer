@@ -4,13 +4,11 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute, terminal,
 };
-use ratatui::{
-    DefaultTerminal, Frame,
-    layout::{Constraint, Layout},
-    style::{Modifier, Style},
-    text::Line,
-    widgets::{Block, List, ListItem, ListState, Paragraph, Wrap},
-};
+mod navigation;
+mod theme;
+mod views;
+use navigation::{Screen, Tab};
+use ratatui::{DefaultTerminal, Frame};
 use shardpacer::{
     Error, Result,
     monitor::{BatchView, PageRequest, Reader, Status},
@@ -24,6 +22,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc,
 };
+use theme::{Role, Theme};
 
 fn timing(b: &BatchView) -> String {
     if !b.open {
@@ -99,316 +98,13 @@ pub(super) fn status(socket: &Path, json: bool, query: Option<&PageRequest>) -> 
     }
     Ok(())
 }
-#[derive(Default)]
-struct Screen {
-    selected: Option<String>,
-    list: ListState,
-    edit: Option<(String, String)>,
-    message: String,
-    tab: Tab,
-    test_index: usize,
-    host_index: usize,
-    detail_scroll: u16,
-    raw: bool,
-}
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    #[default]
-    Batches,
-    History,
-    Hosts,
-    Tests,
-}
-const PAGE: u16 = 16;
-impl Screen {
-    fn select(&mut self, v: &Status, delta: isize) {
-        let index = self
-            .selected
-            .as_deref()
-            .and_then(|id| v.batches.iter().position(|b| b.batch_id.as_str() == id))
-            .unwrap_or_default();
-        let next = index
-            .saturating_add_signed(delta)
-            .min(v.batches.len().saturating_sub(1));
-        self.selected = v.batches.get(next).map(|b| b.batch_id.as_str().into());
-        self.list.select(self.selected.as_ref().map(|_| next));
-    }
-    fn draw(&mut self, frame: &mut Frame, v: &Status) {
-        self.select(v, 0);
-        let [title, area, detail, footer] = Layout::vertical([
-            Constraint::Length(2),
-            Constraint::Min(2),
-            Constraint::Length(5),
-            Constraint::Length(2),
-        ])
-        .areas(frame.area());
-        let focus = v.focus.batch_id.as_ref().map_or("—", |x| x.as_str());
-        frame.render_widget(
-            Paragraph::new(format!(
-                "ShardPacer   ·   Focus {focus}   ·   Update {}   ·   {}\n{}",
-                v.version,
-                local_date_time(v.observed_unix_ms),
-                details::database_line(&v.database)
-            )),
-            title,
-        );
-        if self.tab == Tab::Tests {
-            let page = v
-                .detail
-                .as_ref()
-                .filter(|p| Some(p.batch.as_str()) == self.selected.as_deref());
-            let actual = page.and_then(|p| {
-                self.test_index
-                    .checked_sub(p.offset as usize)
-                    .and_then(|i| p.tests.get(i))
-            });
-            let mut lines = match actual {
-                Some(t) if self.raw => details::raw(t),
-                Some(t) => details::test_lines(t),
-                None if v.batches.is_empty() => vec!["No batches".into()],
-                None if page.is_some_and(|p| p.total == 0) => vec!["No tests in this batch".into()],
-                None => vec!["Loading test details".into()],
-            };
-            if page.is_some_and(|p| p.more_attempts) {
-                lines.push("Use batch attempts for more attempts".into());
-            }
-            let title = format!(
-                "Tests · {} / {}",
-                page.map_or(0, |p| (self.test_index as u64 + 1).min(p.total)),
-                page.map_or(0, |p| p.total)
-            );
-            frame.render_widget(
-                Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
-                    .wrap(Wrap { trim: false })
-                    .scroll((self.detail_scroll, 0))
-                    .block(Block::bordered().title(title)),
-                area,
-            );
-        } else if self.tab == Tab::Hosts {
-            self.host_index = self.host_index.min(v.hosts.len().saturating_sub(1));
-            let lines = v
-                .hosts
-                .get(self.host_index)
-                .map(|h| {
-                    if self.raw {
-                        details::raw(h)
-                    } else {
-                        details::host_lines(h)
-                    }
-                })
-                .unwrap_or_else(|| vec!["No runners registered".into()]);
-            frame.render_widget(
-                Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
-                    .wrap(Wrap { trim: false })
-                    .scroll((self.detail_scroll, 0))
-                    .block(Block::bordered().title("Runner resources")),
-                area,
-            );
-        } else if self.tab == Tab::History {
-            let mut lines = v
-                .events
-                .iter()
-                .map(|e| {
-                    Line::from(format!(
-                        "{}  {} → {}  ({})",
-                        local_date_time(e.at_unix_ms),
-                        e.previous.as_deref().unwrap_or("—"),
-                        e.batch_id.as_deref().unwrap_or("—"),
-                        e.cause
-                    ))
-                })
-                .collect::<Vec<_>>();
-            if lines.is_empty() {
-                lines.push(Line::from("No focus changes yet"));
-            }
-            frame.render_widget(
-                Paragraph::new(lines).block(Block::bordered().title("Focus history")),
-                area,
-            );
-        } else if v.batches.is_empty() {
-            frame.render_widget(
-                Paragraph::new("No batches").block(Block::bordered().title("Batches")),
-                area,
-            );
-        } else {
-            let entries = v
-                .batches
-                .iter()
-                .map(|b| ListItem::new(vec![Line::from(batch_line(b)), Line::from(timing(b))]));
-            frame.render_stateful_widget(
-                List::new(entries)
-                    .block(Block::bordered().title("Batches"))
-                    .highlight_symbol("› ")
-                    .highlight_style(Style::new().add_modifier(Modifier::REVERSED)),
-                area,
-                &mut self.list,
-            );
-        }
-        let wait = self
-            .list
-            .selected()
-            .and_then(|i| v.batches.get(i))
-            .and_then(|b| b.waiting_without_focus_ms)
-            .map(millis)
-            .unwrap_or_else(|| "unknown".into());
-        let hosts = v
-            .hosts
-            .iter()
-            .map(|h| {
-                format!(
-                    "{} {}/{} {}",
-                    h.host.as_str(),
-                    h.occupied,
-                    h.slots,
-                    h.reason.as_deref().unwrap_or(&h.status)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("   ");
-        frame.render_widget(
-            Paragraph::new(format!("Time without focus  {wait}\n{hosts}"))
-                .wrap(Wrap { trim: false })
-                .block(Block::bordered().title("Occupancy")),
-            detail,
-        );
-        let hint = if let Some((id, value)) = &self.edit {
-            format!("Priority for {id}  {value}   Enter confirm · Esc cancel")
-        } else {
-            format!(
-                "↑↓ Select · p Priority · Tab View · t Tests · r Runners · x {} · q Quit\n{}",
-                if self.raw {
-                    "Formatted values"
-                } else {
-                    "Raw values"
-                },
-                self.message
-            )
-        };
-        frame.render_widget(Paragraph::new(hint), footer);
-    }
-    fn query(&self) -> Option<PageRequest> {
-        let id = self.selected.as_deref()?;
-        (self.tab == Tab::Tests).then(|| PageRequest {
-            batch: id
-                .to_owned()
-                .try_into()
-                .expect("displayed batch identifier"),
-            offset: self.test_index as u64 / u64::from(PAGE) * u64::from(PAGE),
-            limit: PAGE,
-        })
-    }
-    fn navigate(&mut self, v: &Status, by: isize) {
-        self.detail_scroll = 0;
-        match self.tab {
-            Tab::Tests => {
-                let count = self
-                    .list
-                    .selected()
-                    .and_then(|i| v.batches.get(i))
-                    .map_or(0, |b| b.total_tests as usize);
-                self.test_index = self
-                    .test_index
-                    .saturating_add_signed(by)
-                    .min(count.saturating_sub(1));
-            }
-            Tab::Hosts => {
-                self.host_index = self
-                    .host_index
-                    .saturating_add_signed(by)
-                    .min(v.hosts.len().saturating_sub(1))
-            }
-            _ => {
-                self.select(v, by);
-                self.test_index = 0;
-            }
-        }
-    }
-    fn key(&mut self, key: event::KeyEvent, v: &Status, socket: &Path) -> Result<bool> {
-        if key.kind == KeyEventKind::Release {
-            return Ok(true);
-        }
-        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            return Ok(false);
-        }
-        if let Some((id, value)) = &mut self.edit {
-            match key.code {
-                KeyCode::Esc => self.edit = None,
-                KeyCode::Char(c) if c.is_ascii_digit() || c == '-' && value.is_empty() => {
-                    if value.len() < 21 {
-                        value.push(c);
-                    }
-                }
-                KeyCode::Backspace => {
-                    value.pop();
-                }
-                KeyCode::Enter => match value.parse::<i64>() {
-                    Ok(priority) => {
-                        let req = Request::BatchSetPriority {
-                            batch_id: id.clone().try_into()?,
-                            priority,
-                        };
-                        self.message = match service::request(socket, &req) {
-                            Ok(Reply::PrioritySet { .. }) => {
-                                format!("{id} · Priority {priority} confirmed")
-                            }
-                            Ok(Reply::Error { message, .. }) => message,
-                            Ok(_) => "Unexpected response from controller".into(),
-                            Err(e) => e.to_string(),
-                        };
-                        self.edit = None;
-                    }
-                    Err(_) => self.message = "Enter an integer".into(),
-                },
-                _ => {}
-            }
-        } else {
-            match key.code {
-                KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
-                KeyCode::Down => self.navigate(v, 1),
-                KeyCode::Up => self.navigate(v, -1),
-                KeyCode::PageDown => self.navigate(v, PAGE as isize),
-                KeyCode::PageUp => self.navigate(v, -(PAGE as isize)),
-                KeyCode::Tab => {
-                    self.detail_scroll = 0;
-                    self.tab = match self.tab {
-                        Tab::Batches => Tab::History,
-                        Tab::History => Tab::Hosts,
-                        Tab::Hosts => Tab::Tests,
-                        Tab::Tests => Tab::Batches,
-                    };
-                }
-                KeyCode::Char('x') if matches!(self.tab, Tab::Tests | Tab::Hosts) => {
-                    self.raw = !self.raw;
-                    self.detail_scroll = 0;
-                }
-                KeyCode::Char('t') => self.tab = Tab::Tests,
-                KeyCode::Char('r') => self.tab = Tab::Hosts,
-                KeyCode::Char('b') => self.tab = Tab::Batches,
-                KeyCode::Right => self.detail_scroll = self.detail_scroll.saturating_add(1),
-                KeyCode::Left => self.detail_scroll = self.detail_scroll.saturating_sub(1),
-                KeyCode::Char('p') => {
-                    if let Some(b) = self
-                        .list
-                        .selected()
-                        .and_then(|i| v.batches.get(i))
-                        .filter(|b| b.open)
-                    {
-                        self.edit = Some((b.batch_id.as_str().into(), String::new()));
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(true)
-    }
-}
 enum Wake {
     Page,
     Input(Event),
     Status,
     Closed(String),
 }
-pub(super) fn monitor(socket: &Path) -> Result<()> {
+pub(super) fn monitor(socket: &Path, no_color: bool) -> Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(Error::Invalid(
             "monitor requires an interactive terminal".into(),
@@ -447,7 +143,11 @@ pub(super) fn monitor(socket: &Path) -> Result<()> {
         })?;
     terminal::enable_raw_mode()?;
     let _restore = Restore;
-    execute!(io::stdout(), terminal::EnterAlternateScreen)?;
+    execute!(
+        io::stdout(),
+        terminal::EnterAlternateScreen,
+        event::EnableMouseCapture
+    )?;
     let mut screen = DefaultTerminal::new(ratatui::backend::CrosstermBackend::new(io::stdout()))?;
     screen.hide_cursor()?;
     let pages = Arc::new(Mutex::new(None::<PageRequest>));
@@ -505,7 +205,10 @@ pub(super) fn monitor(socket: &Path) -> Result<()> {
                 }
             }
         })?;
-    let mut ui = Screen::default();
+    let mut ui = Screen {
+        theme: Theme::detect(no_color),
+        ..Default::default()
+    };
     let mut requested = None;
     let mut detail: Option<Status> = None;
     loop {
@@ -556,6 +259,7 @@ pub(super) fn monitor(socket: &Path) -> Result<()> {
                     break;
                 }
             }
+            Wake::Input(Event::Mouse(mouse)) => ui.mouse(mouse, view),
             Wake::Input(_) => {}
             Wake::Closed(why) => return Err(Error::Invalid(why)),
         }
@@ -567,6 +271,7 @@ impl Drop for Restore {
     fn drop(&mut self) {
         let _ = execute!(
             io::stdout(),
+            event::DisableMouseCapture,
             crossterm::cursor::Show,
             terminal::LeaveAlternateScreen
         );

@@ -213,7 +213,7 @@ Every command below includes an example. Use the exact IDs returned by your cont
 | [`test`](#cmd-test) | [`test list`](#cmd-test-list) |
 | [`batch`](#cmd-batch) | [`batch attempts`](#cmd-batch-attempts) · [`batch cancel`](#cmd-batch-cancel) · [`batch list`](#cmd-batch-list) · [`batch results`](#cmd-batch-results) · [`batch set-priority`](#cmd-batch-set-priority) · [`batch show`](#cmd-batch-show) · [`batch submit`](#cmd-batch-submit) · [`batch tests`](#cmd-batch-tests) · [`batch wait`](#cmd-batch-wait) |
 | [`status`](#cmd-status) | Read a snapshot of focus, running batches, estimated completion and occupied slots. |
-| [`monitor`](#cmd-monitor) | Open the live terminal. |
+| [`monitor`](#cmd-monitor) | Open the live terminal. Press Tab or click a heading to switch between Batches (`b`), Tests (`t`), Runners (`r`) and History (`h`). Select a batch before opening Tests. Use the arrow keys, Home, End, Page Up and Page Down to move. Click a row or press Enter to inspect it. Scroll with the arrows or mouse wheel. Press `x` to toggle exact values and Esc to return to the same selection. Press `p` to edit the selected open batch's priority, Enter to apply or Esc to cancel. Press `?` for shortcuts, `l` to switch between light and dark backgrounds or `q` to quit. Status symbols and text remain visible with `NO_COLOR` or `--no-color`.
 | [`attempt`](#cmd-attempt) | [`attempt artifacts`](#cmd-attempt-artifacts) · [`attempt logs`](#cmd-attempt-logs) · [`attempt show`](#cmd-attempt-show) |
 | [`artifact`](#cmd-artifact) | [`artifact get`](#cmd-artifact-get) |
 | [`timing`](#cmd-timing) | [`timing list`](#cmd-timing-list) · [`timing remeasure`](#cmd-timing-remeasure) |

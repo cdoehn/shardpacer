@@ -1,0 +1,285 @@
+use super::*;
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tab {
+    #[default]
+    Batches,
+    Tests,
+    Hosts,
+    History,
+}
+
+impl Tab {
+    pub const ALL: [Self; 4] = [Self::Batches, Self::Tests, Self::Hosts, Self::History];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Batches => "Batches",
+            Self::Tests => "Tests",
+            Self::Hosts => "Runners",
+            Self::History => "History",
+        }
+    }
+
+    pub fn count(self, v: &Status) -> usize {
+        match self {
+            Self::Batches => v.batches.len(),
+            Self::Tests => v.detail.as_ref().map_or(0, |p| p.total as usize),
+            Self::Hosts => v.hosts.len(),
+            Self::History => v.events.len(),
+        }
+    }
+
+    fn id(self, v: &Status, i: usize) -> Option<String> {
+        match self {
+            Self::Batches => Some(v.batches.get(i)?.batch_id.as_str().into()),
+            Self::Hosts => Some(v.hosts.get(i)?.host.as_str().into()),
+            Self::History => Some(v.events.get(i)?.generation.to_string()),
+            Self::Tests => {
+                let p = v.detail.as_ref()?;
+                Some(
+                    p.tests
+                        .get(i.checked_sub(p.offset as usize)?)?
+                        .selector
+                        .clone(),
+                )
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Cursor {
+    pub index: usize,
+    pub first: usize,
+    pub id: Option<String>,
+    pub detail: bool,
+    pub raw: bool,
+    pub scroll: u16,
+}
+impl Cursor {
+    fn reveal(&mut self, len: usize, rows: usize) {
+        self.index = self.index.min(len.saturating_sub(1));
+        self.first = self
+            .first
+            .min(self.index)
+            .min(len.saturating_sub(rows))
+            .max((self.index + 1).saturating_sub(rows.max(1)));
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Screen {
+    pub tab: Tab,
+    pub cursors: [Cursor; 4],
+    pub edit: Option<(String, String)>,
+    pub message: Option<(Role, String)>,
+    pub theme: Theme,
+    pub rows: usize,
+    pub help: bool,
+    pub tabs: Vec<(u16, u16, Tab)>,
+}
+impl Screen {
+    pub fn pos(&self) -> &Cursor {
+        &self.cursors[self.tab as usize]
+    }
+    pub fn pos_mut(&mut self) -> &mut Cursor {
+        &mut self.cursors[self.tab as usize]
+    }
+    pub fn batch(&self) -> Option<&str> {
+        self.cursors[Tab::Batches as usize].id.as_deref()
+    }
+
+    pub fn sync(&mut self, v: &Status) {
+        for tab in [Tab::Batches, self.tab] {
+            if tab == Tab::Tests && v.detail.is_none() {
+                continue;
+            }
+            let n = tab.count(v);
+            let pos = &mut self.cursors[tab as usize];
+            if let Some(id) = &pos.id {
+                let found = match tab {
+                    Tab::Batches => v.batches.iter().position(|b| b.batch_id.as_str() == id),
+                    Tab::Hosts => v.hosts.iter().position(|h| h.host.as_str() == id),
+                    Tab::History => v
+                        .events
+                        .iter()
+                        .position(|e| Some(e.generation) == id.parse().ok()),
+                    Tab::Tests => v.detail.as_ref().and_then(|p| {
+                        p.tests
+                            .iter()
+                            .position(|t| &t.selector == id)
+                            .map(|i| i + p.offset as usize)
+                    }),
+                };
+                if let Some(i) = found {
+                    pos.index = i;
+                } else if n > 0 {
+                    pos.detail = false;
+                }
+            }
+            pos.reveal(n, self.rows);
+            let id = tab.id(v, pos.index);
+            if pos.id != id {
+                pos.id = id;
+                if tab == Tab::Batches {
+                    self.cursors[Tab::Tests as usize] = Cursor::default();
+                }
+            }
+            if self.tab == Tab::Batches {
+                break;
+            }
+        }
+    }
+
+    pub fn query(&self) -> Option<PageRequest> {
+        let id = self.batch()?;
+        (self.tab == Tab::Tests).then(|| PageRequest {
+            batch: id
+                .to_owned()
+                .try_into()
+                .expect("displayed batch identifier"),
+            offset: self.pos().first as u64,
+            limit: self.rows.clamp(1, 64) as u16,
+        })
+    }
+
+    fn navigate(&mut self, v: &Status, by: isize) {
+        let tab = self.tab;
+        let n = tab.count(v);
+        let rows = self.rows;
+        let p = self.pos_mut();
+        if p.detail {
+            p.scroll = p
+                .scroll
+                .saturating_add_signed(by.clamp(-32767, 32767) as i16);
+        } else if n > 0 {
+            let prev = p.index;
+            p.index = p.index.saturating_add_signed(by);
+            p.reveal(n, rows);
+            p.id = tab.id(v, p.index);
+            if tab == Tab::Batches && prev != p.index {
+                self.cursors[Tab::Tests as usize] = Cursor::default();
+            }
+        }
+    }
+
+    fn switch(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.help = false;
+        self.message = None;
+        self.pos_mut().detail = false;
+    }
+
+    fn open(&mut self, v: &Status, raw: bool) {
+        if self.pos().index < self.tab.count(v) {
+            let pos = self.pos_mut();
+            pos.detail = true;
+            pos.raw = raw;
+            pos.scroll = 0;
+        }
+    }
+
+    pub fn mouse(&mut self, m: MouseEvent, v: &Status) {
+        if self.edit.is_some() {
+            return;
+        }
+        match m.kind {
+            MouseEventKind::ScrollDown => self.navigate(v, 3),
+            MouseEventKind::ScrollUp => self.navigate(v, -3),
+            MouseEventKind::Down(MouseButton::Left) if m.row == 0 => {
+                if let Some(&(_, _, tab)) = self
+                    .tabs
+                    .iter()
+                    .find(|&&(l, r, _)| l <= m.column && m.column < r)
+                {
+                    self.switch(tab);
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left)
+                if m.row >= views::TOP && !self.pos().detail =>
+            {
+                let row = (m.row - views::TOP) as usize;
+                let i = self.pos().first + row;
+                if row < self.rows && i < self.tab.count(v) {
+                    self.navigate(v, i as isize - self.pos().index as isize);
+                    self.open(v, false);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn key(&mut self, key: event::KeyEvent, v: &Status, socket: &Path) -> Result<bool> {
+        if key.kind == KeyEventKind::Release {
+            return Ok(true);
+        }
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return Ok(false);
+        }
+        if let Some((id, value)) = &mut self.edit {
+            self.message = None;
+            match key.code {
+                KeyCode::Esc => self.edit = None,
+                KeyCode::Char(c) if c.is_ascii_digit() || c == '-' && value.is_empty() => {
+                    if value.len() < 21 {
+                        value.push(c);
+                    }
+                }
+                KeyCode::Backspace => {
+                    value.pop();
+                }
+                KeyCode::Enter => match value.parse::<i64>() {
+                    Ok(priority) => {
+                        let req = Request::BatchSetPriority {
+                            batch_id: id.clone().try_into()?,
+                            priority,
+                        };
+                        self.message = Some(match service::request(socket, &req) {
+                            Ok(Reply::PrioritySet { .. }) => {
+                                (Role::Ready, format!("{id} · Priority {priority} confirmed"))
+                            }
+                            Ok(Reply::Error { message, .. }) => (Role::Error, message),
+                            Ok(_) => (Role::Error, "Unexpected response from controller".into()),
+                            Err(e) => (Role::Error, e.to_string()),
+                        });
+                        self.edit = None;
+                    }
+                    Err(_) => self.message = Some((Role::Error, "Enter an integer".into())),
+                },
+                _ => {}
+            }
+            return Ok(true);
+        }
+        self.message = None;
+        let page = self.rows.max(1) as isize;
+        match key.code {
+            KeyCode::Esc if self.help => self.help = false,
+            KeyCode::Esc if self.pos().detail => self.pos_mut().detail = false,
+            KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
+            KeyCode::Enter if !self.pos().detail => self.open(v, false),
+            KeyCode::Char('x') => self.open(v, !self.pos().detail || !self.pos().raw),
+            KeyCode::Down | KeyCode::Right => self.navigate(v, 1),
+            KeyCode::Up | KeyCode::Left => self.navigate(v, -1),
+            KeyCode::PageDown => self.navigate(v, page),
+            KeyCode::PageUp => self.navigate(v, -page),
+            KeyCode::Home => self.navigate(v, isize::MIN),
+            KeyCode::End => self.navigate(v, isize::MAX),
+            KeyCode::Tab => self.switch(Tab::ALL[(self.tab as usize + 1) % 4]),
+            KeyCode::BackTab => self.switch(Tab::ALL[(self.tab as usize + 3) % 4]),
+            KeyCode::Char('t') => self.switch(Tab::Tests),
+            KeyCode::Char('r') => self.switch(Tab::Hosts),
+            KeyCode::Char('b') => self.switch(Tab::Batches),
+            KeyCode::Char('h') => self.switch(Tab::History),
+            KeyCode::Char('?') => self.help = !self.help,
+            KeyCode::Char('l') => self.theme.light = !self.theme.light,
+            KeyCode::Char('p') => {
+                if let Some(b) = v.batches.get(self.cursors[0].index).filter(|b| b.open) {
+                    self.edit = Some((b.batch_id.as_str().into(), String::new()));
+                }
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+}
