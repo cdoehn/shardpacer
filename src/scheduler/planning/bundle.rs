@@ -3,27 +3,74 @@
 use super::{Item, OptionalExtension, Pick, Result, params};
 use crate::transfer::BundleLimits;
 
-/// None is a boundary, not a zero-cost item. Never look beyond the first
-/// incompatible item or wait for more tests to arrive.
+/// The worker, prefetch and completion forecast consume the same ordered
+/// stream. None demands its own invocation, including the following boundary.
+#[derive(Default)]
+struct Window {
+    seats: u32,
+    budget: u128,
+}
+
+impl Window {
+    fn starts_invocation(&mut self, limits: BundleLimits, duration: Option<u64>) -> bool {
+        let Some(nanos) = duration.map(u128::from) else {
+            self.seats = 0;
+            return true;
+        };
+        let first = self.seats == 0 || nanos > self.budget;
+        if first {
+            self.seats = limits.tests;
+            self.budget = limits.nanos;
+        }
+        if nanos > self.budget {
+            // An overlong head starts immediately and runs on its own.
+            self.seats = 0;
+        } else {
+            self.seats -= 1;
+            self.budget -= nanos;
+        }
+        first
+    }
+}
+
 pub(super) fn prefix(
     rows: impl Iterator<Item = usize>,
     limits: BundleLimits,
     duration: impl Fn(usize) -> Option<u64>,
 ) -> Vec<usize> {
-    let mut budget = limits.nanos;
+    let mut window = Window::default();
     let mut selected = Vec::new();
     for row in rows.take(limits.tests as usize) {
-        let next = duration(row).and_then(|n| budget.checked_sub(u128::from(n)));
-        if next.is_none() && !selected.is_empty() {
+        if window.starts_invocation(limits, duration(row)) && !selected.is_empty() {
             break;
         }
         selected.push(row);
-        let Some(left) = next else {
+        if window.seats == 0 {
             break;
-        };
-        budget = left;
+        }
     }
     selected
+}
+
+/// Return total queued time and the cost of the last independently
+/// startable item. A mandatory group is always one indivisible row.
+pub(super) fn forecast(
+    rows: impl Iterator<Item = (u64, Option<u64>)>,
+    limits: BundleLimits,
+) -> Option<(u64, u64)> {
+    let mut window = Window::default();
+    let mut total = 0_u64;
+    let mut last = None;
+    for (with_setup, duration) in rows {
+        let cost = if window.starts_invocation(limits, duration) {
+            with_setup
+        } else {
+            duration.expect("only measured independent items can share an invocation")
+        };
+        total = total.saturating_add(cost);
+        last = Some(cost);
+    }
+    Some((total, last?))
 }
 
 impl Pick {
@@ -255,5 +302,41 @@ mod tests {
         );
         tx.commit()?;
         Ok(())
+    }
+    #[test]
+    fn forecast_matches_dispatch_for_every_allowed_cap_without_charging_setup_per_member() {
+        for n in 1..=1000 {
+            let limits = BundleLimits {
+                tests: n,
+                nanos: 30_000_000_000,
+            };
+            let count = 1001;
+            let order = prefix(0..count, limits, |_| Some(1));
+            assert_eq!(order.len(), n as usize);
+            let expected = count as u64 + 10 * (count as u64).div_ceil(n.into());
+            let (total, last) = forecast((0..count).map(|_| (11, Some(1))), limits).unwrap();
+            assert_eq!(total, expected);
+            assert_eq!(last, if 1000 % n == 0 { 11 } else { 1 });
+        }
+        let limits = BundleLimits {
+            tests: 1000,
+            nanos: 30,
+        };
+        // First two fit exactly, the third starts a new invocation. A
+        // mandatory group is followed by a fresh process, even at zero time.
+        let rows = [
+            (110, Some(10)),
+            (120, Some(20)),
+            (101, Some(1)),
+            (200, None),
+            (100, Some(0)),
+            (100, Some(0)),
+        ];
+        assert_eq!(forecast(rows.into_iter(), limits), Some((531, 0)));
+        assert_eq!(forecast(std::iter::empty(), limits), None);
+        assert_eq!(
+            forecast([(u64::MAX, None), (2, Some(1))].into_iter(), limits),
+            Some((u64::MAX, 2))
+        );
     }
 }

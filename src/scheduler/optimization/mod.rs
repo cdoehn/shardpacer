@@ -94,6 +94,11 @@ impl Plan {
         plan
     }
 
+    pub fn assigned_cost(&self, row: usize, lane: usize) -> u64 {
+        self.rows[row].cost[lane].expect("assigned row requires a target estimate")
+    }
+
+    #[cfg(test)]
     pub fn queued_costs(&self, lane: usize) -> Option<(u64, u64)> {
         let (_, row) = self.lanes[lane].last()?;
         Some((

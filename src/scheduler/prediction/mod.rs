@@ -199,8 +199,9 @@ impl Forecast {
         }
         let mut end = 0;
         let mut last_start = gate;
+        let limits = engine.store.transfers.block_limits().session();
         for (lane, (slot, _)) in agenda.slots.iter().enumerate() {
-            let Some((sum, last)) = agenda.schedule.queued_costs(lane) else {
+            let Some((sum, last)) = agenda.queued_costs(lane, limits) else {
                 continue;
             };
             let Some(from) = self.lanes.get(slot).copied().unwrap_or(Some(0)) else {

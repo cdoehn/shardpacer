@@ -616,7 +616,6 @@ impl Engine {
             let unit = pick.unit;
             let env = crate::learning::environment(&program.fingerprint)?;
             let fallback = slot.clone();
-            let estimates = pick.estimates.clone();
             let choice = self.store.write(move |db| {
                 let tx = db.transaction()?;
                 let Some((items, retry)) = pick.reserve(&tx, &id)? else {
@@ -632,9 +631,9 @@ impl Engine {
                     choice.claim(&tx, &id, unit, &pick.ids, &env)?
                 };
                 tx.commit()?;
-                Ok(Some((chosen, items, retry)))
+                Ok(Some((chosen, items, retry, pick.estimates)))
             })?;
-            let Some((chosen, data, is_retry)) = choice else {
+            let Some((chosen, data, is_retry, estimates)) = choice else {
                 q.agenda = None;
                 q.epoch = q.epoch.wrapping_add(1);
                 return Ok(None);

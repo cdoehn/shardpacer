@@ -31,6 +31,17 @@ pub(super) struct Entry {
     cold: bool,
     learning: bool,
 }
+impl Entry {
+    fn automatic_duration(&self, history: &BTreeMap<String, Measured>) -> Option<u64> {
+        if self.cold || !self.automatic {
+            return None;
+        }
+        let [id] = self.ids.as_slice() else {
+            return None;
+        };
+        Some(history.get(id.as_str())?.nanos)
+    }
+}
 pub(super) struct Agenda {
     batch: BatchId,
     generation: u64,
@@ -525,12 +536,26 @@ impl Agenda {
         let assigned =
             std::iter::once(row).chain(self.schedule.assigned(slot).filter(|&i| i != row));
         bundle::prefix(assigned, limits, |i| {
-            let entry = &self.entries[i];
-            if !entry.automatic || entry.cold {
-                return None;
-            }
-            Some(history.get(entry.ids[0].as_str())?.nanos)
+            self.entries[i].automatic_duration(history)
         })
+    }
+
+    /// The monitor walks the assigned lane once, using the same execution
+    /// boundaries as dispatch. It never consumes or rearranges a live row.
+    pub(super) fn queued_costs(
+        &self,
+        slot: usize,
+        limits: crate::transfer::BundleLimits,
+    ) -> Option<(u64, u64)> {
+        let (worker, series) = &self.slots[slot];
+        let history = self.histories.get(&(worker.0.clone(), series.clone()?))?;
+        let rows = self.schedule.assigned(slot).map(|row| {
+            (
+                self.schedule.assigned_cost(row, slot),
+                self.entries[row].automatic_duration(history),
+            )
+        });
+        bundle::forecast(rows, limits)
     }
 
     /// A preview never reserves work. Dispatch rechecks the plan and the

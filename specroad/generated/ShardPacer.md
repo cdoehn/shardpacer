@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 20460d57cb304c23fb02ac9fefcd2cea11c56a333f0f6a9421137d84cb81ddf8
+model\_root\_sha256: dbad818e8d4810bac0d2ef46f7bae567d63e6fd274621c056500e4517f434e7b
 
 tool\_version: 1\.0\.0
 
@@ -2022,7 +2022,7 @@ Die maximale Testzahl und der Zeitrichtwert sind unabhängig einstellbar\. Stand
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d31353936595251504b3639574d5341353039345645574358424d"></a>
 
@@ -3904,7 +3904,7 @@ Unabhängige Tests mit mindestens einer gültigen Messung werden zunächst einze
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d304852445237524636463851445641335936354758324a363754"></a>
 
@@ -3922,7 +3922,7 @@ Automatisch gebündelt werden nur Tests desselben Batches, Snapshots und einer p
 
 artifact\_type: requirement
 
-revision: 5
+revision: 6
 
 text\_direction: auto
 
