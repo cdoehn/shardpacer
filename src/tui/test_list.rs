@@ -100,7 +100,15 @@ impl TestList {
                 KeyCode::Backspace => {
                     text.pop();
                 }
-                KeyCode::Char(c) if text.len() + c.len_utf8() <= 1024 && !c.is_control() => {
+                KeyCode::Char(c)
+                    if text.len() + c.len_utf8()
+                        <= (if matches!(prompt, Prompt::Name) {
+                            1024
+                        } else {
+                            256
+                        })
+                        && !c.is_control() =>
+                {
                     text.push(c)
                 }
                 KeyCode::Enter => {

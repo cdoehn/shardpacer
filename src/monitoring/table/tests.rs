@@ -263,3 +263,97 @@ fn incomplete_timing_unknown_host_and_unresolved_proof_cannot_invent_measurement
     assert_eq!(i.unresolved, ["north"]);
     assert!(i.missing.is_empty() && i.measurements.is_empty());
 }
+
+#[test]
+fn thirty_thousand_results_match_sql_while_new_samples_and_cleanup_replace_history() {
+    let (_tmp, db) = db_with(30_000);
+    db.execute_batch(r#"BEGIN;
+        INSERT INTO runner_hosts VALUES('north','{"slots":1}','','ready',NULL);
+        INSERT INTO learning_hosts VALUES('north','hardware');
+        INSERT INTO runtime_keys SELECT 'series-'||rowid,'repo','pytest/v1',selector,'{}',0 FROM batch_identities;
+        INSERT INTO runtime_aliases SELECT test_id,'series-'||rowid FROM batch_identities;
+        INSERT INTO attempts SELECT 'attempt-'||rowid,'batch',test_id,
+            json_object('selector',selector,'host_id','north','worker_id','worker-1','purpose','regular',
+                'occupancy_id', (rowid-1)/100),'{}','{}',NULL FROM batch_identities ORDER BY rowid;
+        INSERT INTO results SELECT attempt_id,
+            json_object('outcome','passed','phases',json_array(
+                json_object('phase','pytest_setup','start',json_object('domain','x','nanos',0),'end',json_object('domain','x','nanos',1)),
+                json_object('phase','pytest_call','start',json_object('domain','x','nanos',2),'end',json_object('domain','x','nanos',rowid+2)),
+                json_object('phase','pytest_teardown','start',json_object('domain','x','nanos',rowid+2),'end',json_object('domain','x','nanos',rowid+5))
+            )), 'hash','{"domain":"x","nanos":99999}',1 FROM attempts;
+        INSERT INTO learning_context SELECT attempt_id,'series-'||rowid,'north','hardware/','env',NULL,1 FROM attempts ORDER BY rowid;
+        INSERT INTO learning_latest SELECT test,host,profile,environment,rowid+4,1,rowid,rowid FROM learning_context;
+        INSERT INTO pytest_counts VALUES('batch',1,300,0,0,0,300,30000,29700);
+        COMMIT;"#).unwrap();
+    let mut q = query();
+    let mut cache = Cache::default();
+    cache.0.entry(q.batch.clone()).or_default().environment = Some("env".into());
+    let t = Instant::now();
+    let first = cache.window(&db, &q, 1).unwrap();
+    let initial = t.elapsed();
+    assert_eq!(
+        (first.exact, first.reused, first.matches, first.rows.len()),
+        (30_000, 0, 30_000, 17)
+    );
+    let mut reference=db.prepare("SELECT a.test_id,sum(json_extract(p.value,'$.end.nanos')-json_extract(p.value,'$.start.nanos')) AS ns
+            FROM attempts a JOIN results r USING(attempt_id),json_each(r.delivery,'$.phases') p GROUP BY a.test_id ORDER BY ns DESC").unwrap();
+    let expected = reference
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    let starts = db
+        .query_row(
+            "SELECT count(DISTINCT json_extract(start,'$.occupancy_id')) FROM attempts",
+            [],
+            |r| r.get::<_, u64>(0),
+        )
+        .unwrap();
+    let counts=db.query_row("SELECT 0,0,0,0,0,discoveries,invocations,retries,required,single_session,automatic,bundled_members,avoided FROM pytest_counts",[],crate::monitor::PytestCounts::read).unwrap().unwrap();
+    assert_eq!(
+        (counts.invocations, counts.avoided),
+        (starts, 30_000 - starts)
+    );
+    let at = Instant::now();
+    q.limit = 256;
+    let mut actual = Vec::new();
+    for offset in (0..30_000).step_by(256) {
+        q.offset = offset;
+        let page = cache.window(&db, &q, 2).unwrap();
+        assert!(page.rows.len() <= 256);
+        actual.extend(
+            page.rows
+                .into_iter()
+                .skip(offset - page.first)
+                .map(|r| (r.id, r.total.unwrap())),
+        );
+    }
+    let scan = at.elapsed();
+    assert_eq!(expected.len(), actual.len());
+    assert!(expected.iter().eq(actual.iter()));
+    let at = Instant::now();
+    q.anchor = Some("proof-30000".into());
+    q.offset = 0;
+    q.inspect = true;
+    let refresh = cache.window(&db, &q, 3).unwrap();
+    let detail = at.elapsed();
+    assert_eq!(refresh.info.unwrap().measurements[0].nanos, 30_004);
+    db.execute_batch("INSERT INTO attempts SELECT 'later','other',test_id,start,received,ready,NULL FROM attempts WHERE rowid=30000;
+        INSERT INTO learning_context VALUES('later','series-30000','north','hardware/','env',NULL,1);
+        INSERT INTO results SELECT 'later',delivery,binding,durable,3 FROM results WHERE rowid=30000;
+        UPDATE learning_latest SET duration_ns=9,grant_seq=30001 WHERE test='series-30000';").unwrap();
+    let replaced = cache.window(&db, &q, 4).unwrap();
+    assert_eq!(replaced.info.unwrap().measurements[0].nanos, 9);
+    db.execute_batch(
+        "DELETE FROM learning_latest WHERE test='series-30000';
+        INSERT INTO clean_jobs VALUES('cleanup','nonce','{}',10,1);",
+    )
+    .unwrap();
+    let removed = cache.window(&db, &q, 5).unwrap();
+    assert_eq!(removed.exact, 29_999);
+    assert_eq!(removed.info.unwrap().missing, ["north"]);
+    eprintln!(
+        "30,000 measured tests · initial {initial:?} · all 118 pages {scan:?} · fresh window and details {detail:?} · {starts} starts, {} avoided",
+        counts.avoided
+    );
+}

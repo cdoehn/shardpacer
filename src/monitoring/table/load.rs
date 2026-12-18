@@ -1,12 +1,12 @@
-use super::super::details::USABLE;
 use super::*;
-use crate::{clock::Interval, history};
+use crate::clock::Interval;
 use rusqlite::{OptionalExtension, params};
-use serde_json::Value;
 
 impl Book {
     fn admit(&mut self, db: &Connection, id: &str) -> Result<()> {
-        let fingerprint:Option<String>=db.query_row("SELECT json_extract(program,'$.fingerprint') FROM prepared_batches WHERE batch_id=?",[id],|r|r.get(0)).optional()?.flatten();
+        let fingerprint:Option<String>=db.query_row(
+            "SELECT json_extract(program,'$.fingerprint') FROM prepared_batches WHERE batch_id=?",
+            [id],|r|r.get(0)).optional()?.flatten();
         if let Some(raw) = fingerprint {
             self.environment = Some(crate::learning::environment(&serde_json::from_str(&raw)?)?);
         }
@@ -34,42 +34,8 @@ impl Book {
                 ..Default::default()
             });
         }
+        self.order = None;
         self.initialized = true;
-        Ok(())
-    }
-
-    fn history(&mut self, db: &Connection) -> Result<()> {
-        self.latest.clear();
-        let Some(env) = &self.environment else {
-            return Ok(());
-        };
-        if self.keys.is_empty() {
-            return Ok(());
-        }
-        let mut stmt = db.prepare_cached(&format!(
-            "{USABLE}
-            SELECT m.test,m.host,m.duration_ns,a.test_id
-            FROM usable u JOIN learning_latest m ON m.host=u.host AND m.profile=u.profile
-            JOIN learning_context c ON c.rowid=m.grant_seq AND c.test=m.test AND c.host=m.host
-              AND c.environment=m.environment AND c.profile=m.profile AND c.runtime_version=1
-            JOIN attempts a ON a.attempt_id=c.attempt
-            JOIN runtime_keys k ON k.runtime_key=m.test AND NOT k.blocked
-            WHERE m.environment=? AND m.samples>0 ORDER BY m.host,m.profile"
-        ))?;
-        let mut rows = stmt.query([env])?;
-        while let Some(r) = rows.next()? {
-            if let Some(&i) = self.keys.get(
-                r.get_ref(0)?
-                    .as_str()
-                    .map_err(|_| crate::Error::Invalid("invalid runtime key".into()))?,
-            ) {
-                self.latest.entry(i).or_default().push(Measurement {
-                    runner: r.get(1)?,
-                    nanos: r.get(2)?,
-                    exact: self.members[i].id == r.get::<_, String>(3)?,
-                });
-            }
-        }
         Ok(())
     }
 
@@ -86,12 +52,13 @@ impl Book {
                 ..Default::default()
             };
         }
-        if !self.initialized {
+        if !self.initialized || self.members.is_empty() {
             self.admit(db, id)?;
         }
         self.history(db)?;
         self.workers.clear();
         let now = Instant::now();
+        let mut sizes = HashMap::new();
         // Attempts arrive in append order. Revisit only unsettled grants and
         // new rows; results and their phase clocks are immutable after commit.
         let pending = serde_json::to_string(&self.waiting.keys().collect::<Vec<_>>())?;
@@ -102,8 +69,10 @@ impl Book {
         )
         SELECT a.seq,a.attempt_id,coalesce(json_extract(a.start,'$.selector'),z.selector,json_extract(a.start,'$.identity.logical_path')),
             json_extract(a.start,'$.host_id'),json_extract(a.start,'$.worker_id'),
-            w.attempt_id=a.attempt_id,r.delivery,
-            g.attempt IS NOT NULL OR (e.attempt IS NOT NULL AND p.attempt IS NULL),
+            w.attempt_id=a.attempt_id,
+            json_extract(r.delivery,'$.outcome','$.adapter_report.outcome','$.runtime.quality',
+                '$.adapter_report.measured_end_unix_ns','$.phases'),
+            g.attempt IS NOT NULL OR e.attempt IS NOT NULL,
             p.leader,p.unit_no, o.unit_no IS NOT NULL,
             x.attempt_id IS NOT NULL,r.durable IS NOT NULL
         FROM changes a LEFT JOIN reservations z ON z.attempt_id=a.attempt_id
@@ -138,11 +107,15 @@ impl Book {
                     let pos = self.counts.entry(leader.clone()).or_default();
                     *pos += 1;
                     if delivery.is_none() {
-                        let size = db.query_row(
-                            "SELECT count(*) FROM runner_parts WHERE leader=?",
-                            [&leader],
-                            |r| r.get(0),
-                        )?;
+                        let size = if let Some(size) = sizes.get(&leader) {
+                            *size
+                        } else {
+                            let n = db
+                                .prepare_cached("SELECT count(*) FROM runner_parts WHERE leader=?")?
+                                .query_row([&leader], |r| r.get::<_, usize>(0))?;
+                            sizes.insert(leader.clone(), n);
+                            n
+                        };
                         self.positions.insert(attempt.clone(), (*pos, size));
                     }
                 }
@@ -156,8 +129,7 @@ impl Book {
                 ..Default::default()
             };
             if let Some(raw) = delivery {
-                let value: Value = serde_json::from_str(&raw)?;
-                row.apply(&value)?;
+                row.apply(serde_json::from_str(&raw)?);
                 self.waiting.remove(&attempt);
                 self.positions.remove(&attempt);
                 if !r.get::<_, bool>(12)? {
@@ -192,9 +164,19 @@ impl Book {
             let rank = (winner, seq);
             if self.chosen.get(&idx).is_none_or(|old| *old <= rank) {
                 self.chosen.insert(idx, rank);
-                self.members[idx] = row;
+                if row != self.members[idx] {
+                    self.order = None;
+                    self.members[idx] = row;
+                }
             }
         }
+        // An older bundle member may still be uploading its result. Only the
+        // latest admitted member on a worker is current, independent of copies.
+        self.workers.reverse();
+        let mut current = std::collections::BTreeSet::new();
+        self.workers
+            .retain(|w| current.insert((w.runner.clone(), w.worker.clone())));
+        self.workers.reverse();
         for selector in db
             .prepare_cached("SELECT selector FROM batch_omissions WHERE batch_id=?")?
             .query_map([id], |r| r.get::<_, String>(0))?
@@ -202,6 +184,7 @@ impl Book {
             if let Some(&index) = self.names.get(&selector?)
                 && self.members[index].status == "Waiting"
             {
+                self.order = None;
                 self.members[index].status = "Skipped".into();
             }
         }
@@ -209,23 +192,28 @@ impl Book {
     }
 }
 
+// Projection of the five fields selected above. Large error reports and
+// artifact payloads are read only for the inspected row.
+#[derive(Deserialize)]
+pub(super) struct Reading(
+    pub(super) Option<String>,
+    pub(super) Option<String>,
+    pub(super) Option<String>,
+    pub(super) Option<u64>,
+    pub(super) Option<Vec<Interval>>,
+);
+
 impl TestRow {
-    fn apply(&mut self, v: &Value) -> Result<()> {
-        let report = &v["adapter_report"];
-        let code = report["outcome"].as_str().unwrap_or("");
-        self.status = match v["outcome"].as_str() {
+    pub(super) fn apply(&mut self, Reading(outcome, code, quality, end, intervals): Reading) {
+        self.status = match outcome.as_deref() {
             Some("failed" | "infrastructure_error") => "Failed",
             Some("aborted") => "Cancelled",
-            Some("passed") if matches!(code, "skipped" | "xfailed") => "Skipped",
+            Some("passed") if matches!(code.as_deref(), Some("skipped" | "xfailed")) => "Skipped",
             Some("passed") => "Passed",
             _ => "Unknown",
         }
         .into();
-        let phases: Vec<Interval> = if v["phases"].is_array() {
-            serde_json::from_value(v["phases"].clone())?
-        } else {
-            vec![]
-        };
+        let phases = intervals.unwrap_or_default();
         for phase in &phases {
             let i = match phase.phase.as_str() {
                 "pytest_setup" => 0,
@@ -246,8 +234,8 @@ impl TestRow {
             .copied()
             .reduce(u64::saturating_add);
         self.partial = self.total.is_some()
-            && (self.phases[2].is_none() || v["runtime"]["quality"] == "incomplete/censored");
-        self.end = report["measured_end_unix_ns"].as_u64();
+            && (self.phases[2].is_none() || quality.as_deref() == Some("incomplete/censored"));
+        self.end = end;
         if let (Some(first), Some(last)) = (phases.first(), phases.last())
             && first.start.domain == last.end.domain
         {
@@ -257,105 +245,5 @@ impl TestRow {
                 .zip(self.elapsed)
                 .and_then(|(end, span)| end.checked_sub(span));
         }
-        Ok(())
-    }
-}
-
-impl Book {
-    pub(super) fn info(&self, db: &Connection, batch: &BatchId, row: &TestRow) -> Result<TestInfo> {
-        let id = batch.as_str();
-        let idx = self.names[&row.selector];
-        let attempts = history::attempts(db, batch, history::Filter::Single(Some(&row.selector)))?;
-        let measurements = self.latest.get(&idx).cloned().unwrap_or_default();
-        let coverage_known=self.environment.is_some() && db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM runtime_aliases a JOIN runtime_keys k USING(runtime_key)
-             WHERE a.test_id=? AND NOT k.blocked)",[&row.id],|r|r.get::<_,bool>(0))?;
-        let mut missing = Vec::new();
-        let mut unresolved = Vec::new();
-        let mut measured_hosts = Vec::new();
-        for host in db
-            .prepare_cached(&format!(
-                "{USABLE} SELECT r.host,EXISTS(SELECT 1 FROM usable u WHERE u.host=r.host)
-              FROM runner_hosts r WHERE r.mode<>'removed' ORDER BY r.host"
-            ))?
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?
-        {
-            let (host, configured) = host?;
-            if !coverage_known || !configured {
-                unresolved.push(host);
-            } else if measurements.iter().any(|m| m.runner == host) {
-                measured_hosts.push(host);
-            } else {
-                missing.push(host);
-            }
-        }
-        let mut proof = db.prepare_cached("SELECT delivery FROM results WHERE attempt_id=?")?;
-        let mut evidence = Vec::new();
-        for a in &attempts {
-            let Some(attempt) = &a.attempt_id else {
-                continue;
-            };
-            let Some(raw) = proof
-                .query_row([attempt], |r| r.get::<_, String>(0))
-                .optional()?
-            else {
-                continue;
-            };
-            let value: Value = serde_json::from_str(&raw)?;
-            let mut times = TestRow::default();
-            times.apply(&value)?;
-            let mut errors = Vec::new();
-            if let Some(reports) = value["adapter_report"]["reports"].as_array() {
-                for report in reports.iter().filter(|r| r["outcome"] == "failed") {
-                    let phase = report["when"].as_str().unwrap_or("unknown");
-                    let message = report["details"].as_str().unwrap_or("No adapter message");
-                    let subtest = report
-                        .get("subtest")
-                        .filter(|s| !s.is_null())
-                        .map(|s| format!(" · subtest {s}"))
-                        .unwrap_or_default();
-                    errors.push(format!("{phase}{subtest} · {message}"));
-                }
-            }
-            if let Some(reason) = value["reason"].as_str() {
-                errors.push(reason.into());
-            }
-            let artifacts = value["artifacts"]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .map(|(name, data)| format!("{name}  {}", data["sha256"].as_str().unwrap_or("—")))
-                .collect();
-            evidence.push(Proof {
-                attempt: attempt.clone(),
-                times,
-                errors,
-                artifacts,
-            });
-        }
-        let group:String=db.query_row("SELECT CASE WHEN c.single_session THEN 'Single session'
-            WHEN g.selector IS NOT NULL THEN 'Required group' ELSE 'Independent' END
-            FROM batch_contexts c LEFT JOIN grouped_members g ON c.batch_id=g.batch_id AND g.selector=?2
-            WHERE c.batch_id=?1",params![id,row.selector],|r|r.get(0)).optional()?.unwrap_or_else(||"Independent".into());
-        let group = if group == "Required group" {
-            let unit:Option<i64>=db.query_row("SELECT unit_no FROM prepared_units u,json_each(u.items) j
-                 WHERE batch_id=?1 AND json_extract(j.value,'$.nodeid')=?2 ORDER BY unit_no LIMIT 1",params![id,row.selector],|r|r.get(0)).optional()?;
-            unit.map_or(group.clone(), |n| format!("{group} {n}"))
-        } else {
-            group
-        };
-        Ok(TestInfo {
-            test: TestDetail {
-                selector: row.selector.clone(),
-                attempts,
-                measured_hosts,
-                coverage_known,
-            },
-            group,
-            unresolved,
-            missing,
-            measurements,
-            evidence,
-        })
     }
 }

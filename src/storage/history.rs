@@ -96,6 +96,7 @@ pub(crate) fn closing_attempt(
 pub(crate) enum Filter<'a> {
     Single(Option<&'a str>),
     Page(&'a str),
+    Selector(&'a str),
 }
 pub(crate) fn attempts(
     tx: &rusqlite::Connection,
@@ -114,6 +115,11 @@ pub(crate) fn attempts(
     // a logical path is the final fallback for callers that never used reservations.
     let selector = "coalesce(json_extract(a.start,'$.selector'),(SELECT selector FROM reservations z WHERE z.attempt_id=a.attempt_id),json_extract(a.start,'$.identity.logical_path'))";
     let (regular, copy, value, limit) = match filter {
+        // A monitor selection is a selector, never a request for all tests
+        // or a possibly identical-looking proof. Keep the selector index usable.
+        Filter::Selector(name)=>(
+            format!("(json_extract(a.start,'$.selector')=?2 OR (json_extract(a.start,'$.selector') IS NULL AND {selector}=?2))"),
+            "json_extract(u.items,'$[0].nodeid')=?2",Some(name),-1_i64),
         Filter::Single(value) => (
             format!("(?2 IS NULL OR a.test_id=?2 OR {selector}=?2)"),
             "(?2 IS NULL OR c.test_id=?2 OR json_extract(u.items,'$[0].nodeid')=?2)",

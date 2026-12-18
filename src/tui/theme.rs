@@ -54,7 +54,7 @@ impl Role {
         match name {
             "failed" | "error" | "offline" | "blocked" | "lost" | "unavailable" => Error,
             "passed" | "ready" | "completed" => Ready,
-            "running" | "active" | "starting" | "busy" | "transferring" => Active,
+            "running" | "active" | "starting" | "saving" | "busy" | "transferring" => Active,
             "cancelled" | "paused" | "disabled" | "draining" => Stopped,
             "waiting" | "scheduled" | "queued" | "pending" => Future,
             "skipped" | "unknown" => Muted,

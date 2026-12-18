@@ -1,5 +1,7 @@
 //! A read-only, demand-driven projection for interactive test lists.
 //! A window is always cut after filtering and ordering the whole batch.
+mod evidence;
+mod history;
 mod load;
 use super::TestDetail;
 use crate::{Result, domain::BatchId};
@@ -63,7 +65,7 @@ pub struct TestQuery {
     pub inspect: bool,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TestRow {
     pub id: String,
     pub selector: String,
@@ -127,8 +129,17 @@ pub struct Bundle {
 #[derive(Default)]
 pub(super) struct Cache(BTreeMap<BatchId, Book>);
 
+struct Order {
+    column: Column,
+    ascending: bool,
+    filters: Filters,
+    indices: Vec<usize>,
+    running: usize,
+    failed: usize,
+}
 #[derive(Default)]
 struct Book {
+    order: Option<Order>,
     members: Vec<TestRow>,
     names: HashMap<String, usize>,
     keys: HashMap<String, usize>,
@@ -140,9 +151,12 @@ struct Book {
     waiting: HashMap<String, Instant>,
     chosen: HashMap<usize, (bool, i64)>,
     latest: HashMap<usize, Vec<Measurement>>,
+    exact: usize,
     workers: Vec<Bundle>,
     initialized: bool,
     seen: Option<u64>,
+    scope: Option<history::Scope>,
+    last_result: i64,
 }
 
 impl Cache {
@@ -213,7 +227,7 @@ impl TestRow {
     }
 }
 impl Book {
-    fn window(&self, q: &TestQuery) -> TestWindow {
+    fn order(&self, q: &TestQuery) -> Order {
         let filters = &q.filters;
         let needle = filters.text.to_lowercase();
         let mut running = 0;
@@ -221,7 +235,8 @@ impl Book {
         let mut matches: Vec<_> = self
             .members
             .iter()
-            .filter(|r| {
+            .enumerate()
+            .filter(|(_, r)| {
                 running += usize::from(r.status == "Running");
                 failed += usize::from(r.status == "Failed");
                 (filters.status.is_empty() || r.status.eq_ignore_ascii_case(&filters.status))
@@ -234,12 +249,31 @@ impl Book {
                         .is_none_or(|n| r.total.is_some_and(|t| t >= n))
                     && (needle.is_empty() || r.selector.to_lowercase().contains(&needle))
             })
+            .map(|(i, _)| i)
             .collect();
-        matches.sort_unstable_by(|a, b| a.cmp(b, q));
+        matches.sort_unstable_by(|&a, &b| self.members[a].cmp(&self.members[b], q));
+        Order {
+            column: q.column,
+            ascending: q.ascending,
+            filters: filters.clone(),
+            indices: matches,
+            running,
+            failed,
+        }
+    }
+
+    fn window(&mut self, q: &TestQuery) -> TestWindow {
+        if self.order.as_ref().is_none_or(|o| {
+            o.column != q.column || o.ascending != q.ascending || o.filters != q.filters
+        }) {
+            self.order = Some(self.order(q));
+        }
+        let order = self.order.as_ref().expect("prepared order");
+        let matches = &order.indices;
         let size = usize::from(q.limit.clamp(1, 256));
         let mut first = q.offset.min(matches.len().saturating_sub(size));
         if let Some(id) = &q.anchor
-            && let Some(i) = matches.iter().position(|r| &r.id == id)
+            && let Some(i) = matches.iter().position(|&i| &self.members[i].id == id)
         {
             first = first.min(i).max((i + 1).saturating_sub(size));
         }
@@ -247,19 +281,15 @@ impl Book {
             .iter()
             .skip(first)
             .take(size)
-            .map(|&r| r.clone())
+            .map(|&i| self.members[i].clone())
             .collect();
-        let exact = self
-            .latest
-            .values()
-            .filter(|m| m.iter().any(|e| e.exact))
-            .count();
+        let exact = self.exact;
         TestWindow {
             request: q.clone(),
             total: self.members.len(),
             matches: matches.len(),
-            running,
-            failed,
+            running: order.running,
+            failed: order.failed,
             exact,
             reused: self.latest.len() - exact,
             first,
