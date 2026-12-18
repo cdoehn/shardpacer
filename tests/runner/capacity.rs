@@ -56,6 +56,29 @@ fn manual_check_measures_the_control_session_and_nine_mux_sessions() {
     let second = observed(&f);
     assert!(second.measured_unix_ms > first.measured_unix_ms);
     assert_eq!(second.observed, 10);
+    let mut reader = shardpacer::monitor::Reader::connect(&f.socket).unwrap();
+    reader
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let view = reader.overview().unwrap();
+        let host = view
+            .hosts
+            .iter()
+            .find(|h| h.host == f.registration.host)
+            .unwrap();
+        if let Some(result) = &host.ssh_capacity
+            && result.measured_unix_ms == second.measured_unix_ms
+        {
+            assert_eq!(note.trim(), result.message(&host.host));
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "monitor did not publish the manual measurement"
+        );
+    }
     let Reply::Runner(h) = f.call(&Request::RunnerShow {
         host: f.registration.host.clone(),
     }) else {
@@ -184,9 +207,8 @@ exec sh -c "$SSH_ORIGINAL_COMMAND"
     eprintln!("AK-144 live work completed before first reply, only latest target 10 published");
 }
 
-#[test]
-fn silent_authenticated_session_times_out_as_unknown_and_is_closed() {
-    let f = Fixture::ssh_fixture(
+fn silent() -> Fixture {
+    Fixture::ssh_fixture(
         1,
         binary(),
         10,
@@ -196,21 +218,72 @@ case "$SSH_ORIGINAL_COMMAND" in
   *sp-capacity*)
      root=$(dirname "$0")
      trap 'touch "$root/closed"' EXIT
+     touch "$root/waiting"
      IFS= read -r line
      exit 0 ;;
 esac
 exec sh -c "$SSH_ORIGINAL_COMMAND"
 "#,
         ),
-    );
-    f.add();
-    let r = observed(&f);
-    assert_eq!(r.status, CapacityStatus::Unknown, "{r:?}");
-    assert_eq!(r.observed, 0);
-    assert!(r.reason.unwrap().contains("timed out"));
-    let end = Instant::now() + Duration::from_secs(3);
-    while !f.root.join("closed").exists() {
-        assert!(Instant::now() < end, "dangling remote diagnostic session");
+    )
+}
+
+fn await_marker(f: &Fixture, marker: &str) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while !f.root.join(marker).exists() {
+        assert!(Instant::now() < end, "missing diagnostic marker {marker}");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn silent_authenticated_session_times_out_as_unknown_and_is_closed() {
+    let f = silent();
+    f.add();
+    let result = observed(&f);
+    assert_eq!(result.status, CapacityStatus::Unknown, "{result:?}");
+    assert_eq!(result.observed, 0);
+    assert!(result.reason.unwrap().contains("timed out"));
+    await_marker(&f, "closed");
+}
+
+#[test]
+fn shutdown_interrupts_the_pending_handshake_and_reaps_the_remote_shell() {
+    let f = silent();
+    f.add();
+    await_marker(&f, "waiting");
+    let start = Instant::now();
+    f.stop_controller();
+    await_marker(&f, "closed");
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "waited for the full check timeout"
+    );
+    eprintln!(
+        "AK-144 stopped during check, remote EOF after {:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn only_the_local_client_can_identify_a_refused_session() {
+    let f = Fixture::ssh_fixture(
+        1,
+        binary(),
+        10,
+        Some(
+            r#"#!/bin/sh
+case "$SSH_ORIGINAL_COMMAND" in
+  *sp-capacity*)
+     printf '%s\n' 'mux_client_request_session: session request failed: Session open refused by peer'
+     printf '%s\n' 'Permission denied' >&2 ;;
+esac
+exec sh -c "$SSH_ORIGINAL_COMMAND"
+"#,
+        ),
+    );
+    f.add();
+    let measurement = observed(&f);
+    assert_eq!(measurement.status, CapacityStatus::Ok, "{measurement:?}");
+    assert_eq!(measurement.observed, 6);
 }

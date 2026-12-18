@@ -2,11 +2,13 @@
 //! It owns no worker slot and never borrows a runner-agent channel.
 use super::{HostId, Registration, ssh_command};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -122,23 +124,33 @@ fn tuple(stream: &mut UnixStream, deadline: Instant) -> Result<String, Failure> 
                 }
                 return Err(Failure::Unclear("Invalid SSH_CONNECTION"));
             }
-            if line.contains("session request failed: Session open refused by peer") {
-                return Err(Failure::Refused);
-            }
-            if line.contains("Host key verification failed")
-                || line.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
-            {
-                return Err(Failure::Unclear("SSH host key verification failed"));
-            }
-            if line.contains("Permission denied") {
-                return Err(Failure::Unclear("SSH authentication failed"));
-            }
         }
     }
     Err(Failure::Unclear("No verifiable SSH_CONNECTION"))
 }
 
+// Only local OpenSSH diagnostics can establish a rejected channel. A banner,
+// remote stderr or a marker emitted by a remote command is not such evidence.
+fn diagnostic(log: &Path) -> Result<(), Failure> {
+    let mut bytes = [0; 8192];
+    let len = std::fs::File::open(log)?.read(&mut bytes)?;
+    let message = String::from_utf8_lossy(&bytes[..len]);
+    if message.contains("Host key verification failed")
+        || message.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
+    {
+        return Err(Failure::Unclear("SSH host key verification failed"));
+    }
+    if message.contains("Permission denied") {
+        return Err(Failure::Unclear("SSH authentication failed"));
+    }
+    if message.contains("session request failed: Session open refused by peer") {
+        return Err(Failure::Refused);
+    }
+    Ok(())
+}
+
 fn probe(
+    owner: &Cell,
     reg: &Registration,
     pins: &Path,
     out: &mut SshCapacity,
@@ -147,6 +159,7 @@ fn probe(
     let dir = tempfile::Builder::new()
         .prefix("sp-capacity-")
         .tempdir_in("/tmp")?;
+    let log = dir.path().join("client.log");
     let mut sessions = Sessions::default();
     let mut first = None;
     while out.observed < out.target {
@@ -154,15 +167,27 @@ fn probe(
             return Err(Failure::Unclear("SSH capacity check timed out"));
         }
         let (mut input, output) = UnixStream::pair()?;
-        let child = ssh_command(reg, pins, dir.path(), first.is_none())
-            .env("LC_ALL", "C")
+        {
+            // Publish a cancellation handle before spawning, never hold the
+            // state lock across SSH, a filesystem operation or a blocking read.
+            let cancel = input.try_clone()?;
+            let mut state = owner.state.lock().unwrap();
+            if state.requested.as_ref() != Some(reg) {
+                return Err(Failure::Unclear("Check cancelled"));
+            }
+            state.reader = Some(cancel);
+        }
+        let child = ssh_command(reg, pins, dir.path(), first.is_none(), Some(&log))
             .arg(HOLD)
             .stdin(Stdio::piped())
-            .stdout(OwnedFd::from(output.try_clone()?))
-            .stderr(OwnedFd::from(output))
+            .stdout(OwnedFd::from(output))
+            .stderr(Stdio::null())
             .spawn()?;
         sessions.0.push(child);
-        let connection = tuple(&mut input, deadline)?;
+        let outcome = tuple(&mut input, deadline);
+        owner.state.lock().unwrap().reader = None;
+        diagnostic(&log)?;
+        let connection = outcome?;
         if connection != *first.get_or_insert_with(|| connection.clone()) {
             return Err(Failure::Unclear("SSH opened a separate connection"));
         }
@@ -178,9 +203,16 @@ fn probe(
     Ok(())
 }
 
-pub(super) fn measure(reg: &Registration, pins: &Path) -> SshCapacity {
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn pending(reg: &Registration) -> SshCapacity {
     let target = u64::from(reg.slots) * 2 + 4;
-    let mut out = SshCapacity {
+    SshCapacity {
         workers: reg.slots,
         observed: 0,
         target,
@@ -188,26 +220,28 @@ pub(super) fn measure(reg: &Registration, pins: &Path) -> SshCapacity {
         measured_unix_ms: 0,
         status: CapacityStatus::Unknown,
         reason: None,
-    };
-    match probe(reg, pins, &mut out, Instant::now() + LIMIT) {
+    }
+}
+
+fn measure(owner: &Cell, reg: &Registration, pins: &Path) -> SshCapacity {
+    let mut out = pending(reg);
+    match probe(owner, reg, pins, &mut out, Instant::now() + LIMIT) {
         Ok(()) => out.status = CapacityStatus::Ok,
         Err(Failure::Refused) if out.observed > 0 => out.status = CapacityStatus::Warning,
         Err(Failure::Refused) => out.reason = Some("SSH control session unavailable".to_owned()),
         Err(Failure::Unclear(message)) => out.reason = Some(message.to_owned()),
     }
-    out.measured_unix_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
+    out.measured_unix_ms = now_ms();
     out
 }
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex};
-
 #[derive(Default)]
-pub(super) struct Checks(Mutex<BTreeMap<HostId, Arc<Cell>>>);
+pub(super) struct Checks(Mutex<Registry>);
+#[derive(Default)]
+struct Registry {
+    closed: bool,
+    runners: BTreeMap<HostId, Arc<Cell>>,
+}
 
 #[derive(Default)]
 pub(super) struct Cell {
@@ -216,6 +250,7 @@ pub(super) struct Cell {
 }
 #[derive(Default)]
 struct State {
+    reader: Option<UnixStream>,
     generation: u64,
     running: bool,
     requested: Option<Registration>,
@@ -224,10 +259,12 @@ struct State {
 
 impl Checks {
     pub(super) fn request(&self, reg: &Registration, pins: PathBuf) -> Arc<Cell> {
-        let cell = self
-            .0
-            .lock()
-            .unwrap()
+        let mut registry = self.0.lock().unwrap();
+        if registry.closed {
+            return Arc::default();
+        }
+        let cell = registry
+            .runners
             .entry(reg.host.clone())
             .or_default()
             .clone();
@@ -236,28 +273,57 @@ impl Checks {
             state.generation = state.generation.wrapping_add(1);
             state.requested = Some(reg.clone());
         }
-        state.latest = None;
+        if state
+            .latest
+            .as_ref()
+            .is_some_and(|last| last.workers != reg.slots)
+        {
+            state.latest = None;
+        }
         if !state.running {
             state.running = true;
             let worker = cell.clone();
-            std::thread::spawn(move || worker.run(pins));
+            if std::thread::Builder::new()
+                .name("sp-capacity".into())
+                .spawn(move || worker.run(pins))
+                .is_err()
+            {
+                let mut failed = pending(reg);
+                failed.measured_unix_ms = now_ms();
+                failed.reason = Some("Could not start SSH capacity check".into());
+                eprintln!("{}", failed.message(&reg.host));
+                state.latest = Some(failed);
+                state.running = false;
+                state.requested = None;
+            }
         }
         drop(state);
         cell
     }
 
     pub(super) fn invalidate(&self, id: &HostId) {
-        if let Some(cell) = self.0.lock().unwrap().get(id) {
-            let mut state = cell.state.lock().unwrap();
-            state.generation = state.generation.wrapping_add(1);
-            state.requested = None;
-            state.latest = None;
+        if let Some(cell) = self.0.lock().unwrap().runners.get(id) {
+            cell.cancel();
+        }
+    }
+
+    pub(super) fn stop(&self) {
+        let cells = {
+            let mut registry = self.0.lock().unwrap();
+            registry.closed = true;
+            std::mem::take(&mut registry.runners)
+        };
+        for cell in cells.values() {
+            cell.cancel();
+        }
+        for cell in cells.values() {
+            cell.wait();
         }
     }
 
     pub(super) fn attach(&self, mut host: super::HostStatus) -> super::HostStatus {
         if !matches!(host.status.as_str(), "removed" | "draining")
-            && let Some(cell) = self.0.lock().unwrap().get(&host.host)
+            && let Some(cell) = self.0.lock().unwrap().runners.get(&host.host)
             && let Some(result) = &cell.state.lock().unwrap().latest
             && host.slots == result.workers
         {
@@ -268,6 +334,16 @@ impl Checks {
 }
 
 impl Cell {
+    fn cancel(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.generation = state.generation.wrapping_add(1);
+        state.requested = None;
+        state.latest = None;
+        if let Some(socket) = state.reader.take() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
     fn run(&self, pins: PathBuf) {
         loop {
             let mut state = self.state.lock().unwrap();
@@ -278,8 +354,9 @@ impl Cell {
             };
             let generation = state.generation;
             drop(state);
-            let result = measure(&reg, &pins);
+            let result = measure(self, &reg, &pins);
             let mut state = self.state.lock().unwrap();
+            state.reader = None;
             if state.generation != generation {
                 continue;
             }

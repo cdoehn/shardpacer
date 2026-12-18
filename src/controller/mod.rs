@@ -506,6 +506,7 @@ fn serve_generation(
             });
         }
         service.engine.stop();
+        service.runners.stop_capacity();
         service.runners.stop_optional();
         service.clean.stop();
         for stream in clients.lock().unwrap().values() {

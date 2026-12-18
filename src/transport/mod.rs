@@ -168,8 +168,20 @@ impl Drop for Channel {
         let _ = self.child.wait();
     }
 }
-fn ssh_command(reg: &Registration, pins: &Path, mux: &Path, master: bool) -> Command {
+fn ssh_command(
+    reg: &Registration,
+    pins: &Path,
+    mux: &Path,
+    master: bool,
+    log: Option<&Path>,
+) -> Command {
     let mut cmd = Command::new("ssh");
+    if let Some(log) = log {
+        cmd.arg("-E")
+            .arg(log)
+            .args(["-o", "LogLevel=ERROR"])
+            .env("LC_ALL", "C");
+    }
     cmd.args([
         "-T",
         "-a",
@@ -237,7 +249,7 @@ impl Channel {
             ),
         };
 
-        let mut cmd = ssh_command(reg, pins, mux.path(), master);
+        let mut cmd = ssh_command(reg, pins, mux.path(), master, None);
         let mut remote = format!("exec {} runner-agent", remote_arg(&reg.binary));
         if let Some(state) = &reg.state {
             remote.push_str(" --state ");
@@ -460,6 +472,9 @@ impl Runners {
             capacity: Default::default(),
             optional: Default::default(),
         })
+    }
+    pub(crate) fn stop_capacity(&self) {
+        self.capacity.stop();
     }
     fn link(&self, id: &HostId) -> Arc<Mutex<Link>> {
         Arc::clone(
