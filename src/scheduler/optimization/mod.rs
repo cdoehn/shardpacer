@@ -173,12 +173,26 @@ impl Plan {
             .map(|(_, _, row, slot)| (row, slot))
     }
 
+    pub fn assigned(&self, slot: usize) -> impl Iterator<Item = usize> + '_ {
+        self.lanes[slot].iter().map(|&(_, row)| row)
+    }
+
     pub fn take(&mut self, row: usize, slot: usize, now: u128) {
+        self.remove(row);
+        self.free_at[slot] = now + u128::from(self.rows[row].cost[slot].unwrap());
+    }
+
+    /// The first item already paid the cost of starting the process.
+    pub fn append(&mut self, row: usize, slot: usize, nanos: u64) {
+        self.remove(row);
+        self.free_at[slot] += u128::from(nanos);
+    }
+
+    fn remove(&mut self, row: usize) {
         let source = self.owner[row];
         let key = (self.rank[row], row);
         assert!(self.lanes[source].remove(&key));
         self.queued[source] -= u128::from(self.rows[row].cost[source].unwrap());
-        self.free_at[slot] = now + u128::from(self.rows[row].cost[slot].unwrap());
     }
 
     pub fn sample(&self, now: u128, deadline: Instant) -> Option<Round> {

@@ -199,49 +199,111 @@ fn cancel_and_restart_drain_the_eight_worker_candidate_before_releasing_four_slo
         .unwrap();
     assert_eq!(refused.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&refused.stderr).contains(&id));
-    for mut socket in eight {
-        socket.write_all(b"G").unwrap();
-    }
+    let cold = std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| submit_five(&f, &repo, &listener, "test_unseen"));
+        let queued = "SELECT count(*) FROM collection_queue WHERE priority=37";
+        await_value(&f, queued, 1);
+        let mut draining = eight.into_iter();
+        for mut socket in draining.by_ref().take(6) {
+            socket.write_all(b"G").unwrap();
+        }
+        // Even below the permanent limit, unfinished calibration owns the host.
+        await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 2);
+        assert_eq!(show(&f, &id)["state"], "cancelling");
+        assert_eq!(
+            database(&f)
+                .query_row(queued, [], |r| r.get::<_, usize>(0))
+                .unwrap(),
+            1
+        );
+        for mut socket in draining {
+            socket.write_all(b"G").unwrap();
+        }
+        waiting.join().unwrap()
+    });
     await_value(
         &f,
         "SELECT count(*) FROM calibrations WHERE state='cancelled' AND active=0",
         1,
     );
+    check_restored_slots(&f, &listener, cold.trim(), false);
+    // The calibrated names still have timings after the source edit. Several
+    // attempts may therefore share one sequential Pytest invocation.
+    let known = submit_five(&f, &repo, &listener, "test_slots");
+    check_restored_slots(&f, &listener, known.trim(), true);
     let status: serde_json::Value =
         serde_json::from_str(&cli(&f, &["--json", "runner", "show", "fixture"])).unwrap();
     assert_eq!(status["slots"], 4);
     assert_eq!(status["free_slots"], 4);
+    cli(&f, &["runner", "set-slots", "fixture", "5"]);
+    assert_eq!(show(&f, &id)["state"], "cancelled");
+}
+
+fn submit_five(f: &Fixture, repo: &Path, listener: &TcpListener, name: &str) -> String {
     std::fs::write(
         repo.join("test_slots.py"),
-        gate(&listener, 'O')
-            + "import pytest\n@pytest.mark.parametrize('i',range(5))\ndef test_slots(i): gate()\n",
+        gate(listener, 'O')
+            + &format!(
+                "import pytest\n@pytest.mark.parametrize('i',range(5))\ndef {name}(i): gate()\n"
+            ),
     )
     .unwrap();
-    let ordinary = checked(
-        command(&f, &repo, &python(), &["batch", "submit"])
-            .arg("--all")
+    checked(
+        command(f, repo, &python(), &["batch", "submit"])
+            .args(["--all", "--priority", "37"])
             .output()
             .unwrap(),
-    );
-    let mut group: Vec<_> = (0..4).map(|_| step(&listener, b'O')).collect();
-    assert_eq!(
-        database(&f)
+    )
+}
+
+fn check_restored_slots(f: &Fixture, listener: &TcpListener, batch: &str, known: bool) {
+    let mut group: Vec<_> = (0..4).map(|_| step(listener, b'O')).collect();
+    let db = database(f);
+    let status: serde_json::Value =
+        serde_json::from_str(&cli(f, &["--json", "runner", "show", "fixture"])).unwrap();
+    assert_eq!(status["slots"], 4);
+    assert_eq!(status["occupied"], 4);
+    assert_eq!(status["free_slots"], 0);
+    let slots: usize = db
+        .query_row(
+            "SELECT count(DISTINCT b.slot) FROM runner_bookings b
+         JOIN attempts a ON a.attempt_id=b.attempt
+         WHERE b.active AND b.host='fixture' AND a.batch_id=?",
+            [batch],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(slots, 4);
+    assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+    if known {
+        // Only the invocation holding a queued fifth member can start it.
+        for mut socket in group.drain(..) {
+            socket.write_all(b"G").unwrap();
+        }
+    } else {
+        // Unknown tests start separately. One free slot must suffice.
+        let attempts: usize = db
             .query_row(
                 "SELECT count(*) FROM attempts WHERE batch_id=?",
-                [ordinary.trim()],
-                |r| r.get::<_, usize>(0)
+                [batch],
+                |r| r.get(0),
             )
-            .unwrap(),
-        4
-    );
-    group.pop().unwrap().write_all(b"G").unwrap();
-    group.push(step(&listener, b'O'));
+            .unwrap();
+        assert_eq!(attempts, 4);
+        group.pop().unwrap().write_all(b"G").unwrap();
+    }
+    group.push(step(listener, b'O'));
     for mut socket in group {
         socket.write_all(b"G").unwrap();
     }
-    cli(&f, &["batch", "wait", ordinary.trim()]);
-    cli(&f, &["runner", "set-slots", "fixture", "5"]);
-    assert_eq!(show(&f, &id)["state"], "cancelled");
+    cli(f, &["batch", "wait", batch]);
+    let results: usize = db.query_row(
+        "SELECT count(DISTINCT a.test_id) FROM attempts a JOIN results r USING(attempt_id)
+         WHERE a.batch_id=? AND r.durable IS NOT NULL AND json_extract(r.delivery,'$.outcome')='passed'",
+        [batch], |r| r.get(0)
+    ).unwrap();
+    assert_eq!(results, 5);
+    await_value(f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
 }
 
 #[test]

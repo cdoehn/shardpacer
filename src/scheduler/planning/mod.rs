@@ -1,5 +1,6 @@
 //! Prepare a batch's comparable host costs once and consume its assigned queues on slot events.
 use super::optimization as greedy;
+mod bundle;
 mod preview;
 mod sparse;
 use super::{Engine, Program, Queue, Slot};
@@ -24,6 +25,7 @@ CREATE TABLE IF NOT EXISTS execution_starts(attempt TEXT PRIMARY KEY REFERENCES 
 
 pub(super) type Available = BTreeMap<HostId, BTreeSet<String>>;
 pub(super) struct Entry {
+    automatic: bool,
     unit: i64,
     pub ids: Vec<TestId>,
     cold: bool,
@@ -47,6 +49,7 @@ pub(super) struct Agenda {
     pub(super) schedule: greedy::Plan,
 }
 pub(super) struct Pick {
+    additional: Vec<i64>,
     pub unit: i64,
     pub ids: Vec<TestId>,
     pub known: Option<learning::Choice>,
@@ -244,7 +247,10 @@ impl Agenda {
             program.fingerprint.adapter().id(),
         )?;
         let env = learning::environment(&program.fingerprint)?;
-        let mut query=db.prepare_cached("SELECT u.unit_no,u.items,t.unit_no IS NOT NULL FROM prepared_units u
+        let mut query=db.prepare_cached("SELECT u.unit_no,u.items,t.unit_no IS NOT NULL,
+            NOT c.single_session AND NOT EXISTS(SELECT 1 FROM grouped_members g
+            WHERE g.batch_id=u.batch_id AND g.selector=json_extract(u.items,'$[0].nodeid'))
+            FROM prepared_units u JOIN batch_contexts c USING(batch_id)
             LEFT JOIN pytest_retries t USING(batch_id,unit_no) WHERE u.batch_id=? AND u.state='ready'
             AND (t.available_ms IS NULL OR t.available_ms<=unixepoch('subsec')*1000)
             AND NOT EXISTS(SELECT 1 FROM learning_replacements x JOIN runner_parts p ON p.attempt=x.attempt WHERE p.leader=t.previous_leader)
@@ -257,9 +263,10 @@ impl Agenda {
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, bool>(2)?,
+                r.get::<_, bool>(3)?,
             ))
         })? {
-            let (unit, raw, retry) = row?;
+            let (unit, raw, retry, independent) = row?;
             let items: Vec<Item> = serde_json::from_str(&raw)?;
             let module = items
                 .first()
@@ -274,7 +281,11 @@ impl Agenda {
                 .map(|i| prefix.id(&i.logical_path, &i.identity_parameters(&program.occurrence)))
                 .collect::<Result<Vec<_>>>()?;
             unique.extend(ids.iter().map(|id| id.as_str().to_owned()));
-            members.push((unit, ids, module, retry, items));
+            let automatic = program.fingerprint.adapter().is_pytest()
+                && !retry
+                && independent
+                && items.len() == 1;
+            members.push((unit, ids, module, retry, items, automatic));
         }
         let all = serde_json::to_string(&unique)?;
         let topology = topology(hosts);
@@ -365,7 +376,7 @@ impl Agenda {
         let mut pending = BTreeMap::<TestId, Vec<usize>>::new();
         let mut entries = Vec::with_capacity(members.len());
         let mut rows = Vec::with_capacity(members.len());
-        for (unit, ids, module, retry, items) in members {
+        for (unit, ids, module, retry, items, automatic) in members {
             let (costs, learning) = sparse::costs(&slots, &histories, &ids);
             let missing = retry || costs.iter().all(Option::is_none);
             if missing {
@@ -401,6 +412,7 @@ impl Agenda {
                 module,
             });
             entries.push(Entry {
+                automatic,
                 unit,
                 ids,
                 cold: missing,
@@ -498,7 +510,68 @@ impl Agenda {
         choice
     }
 
-    pub fn pick(&mut self, available: &Available, now: u64) -> Option<Pick> {
+    fn session_rows(
+        &self,
+        row: usize,
+        slot: usize,
+        limits: crate::transfer::BundleLimits,
+    ) -> Vec<usize> {
+        let (worker, series) = &self.slots[slot];
+        let Some(profile) = series else {
+            return vec![row];
+        };
+        let history = &self.histories[&(worker.0.clone(), profile.clone())];
+        let assigned =
+            std::iter::once(row).chain(self.schedule.assigned(slot).filter(|&i| i != row));
+        bundle::prefix(assigned, limits, |i| {
+            let entry = &self.entries[i];
+            if !entry.automatic || entry.cold {
+                return None;
+            }
+            Some(history.get(entry.ids[0].as_str())?.nanos)
+        })
+    }
+
+    /// A preview never reserves work. Dispatch rechecks the plan and the
+    /// transfer layer compares the exact ordered selectors before handoff.
+    pub(super) fn preview_tail(
+        &self,
+        batch: &str,
+        unit: i64,
+        host: &str,
+        limits: crate::transfer::BlockLimits,
+    ) -> Vec<i64> {
+        if self.batch.as_str() != batch {
+            return vec![];
+        }
+        let Some(&row) = self.remaining.get(&unit) else {
+            return vec![];
+        };
+        let Some(slot) = self
+            .slots
+            .iter()
+            .enumerate()
+            .find_map(|(lane, ((h, _), _))| {
+                (h.as_str() == host && self.schedule.assigned(lane).next() == Some(row))
+                    .then_some(lane)
+            })
+        else {
+            return vec![];
+        };
+        self.session_rows(row, slot, limits.session())
+            .into_iter()
+            .take(limits.max_tests as usize)
+            .skip(1)
+            .map(|i| self.entries[i].unit)
+            .collect()
+    }
+
+    pub fn pick(
+        &mut self,
+        available: &Available,
+        now: u64,
+        limits: crate::transfer::BundleLimits,
+    ) -> Option<Pick> {
         let free: Vec<_> = self
             .slots
             .iter()
@@ -530,26 +603,38 @@ impl Agenda {
             } else {
                 slot
             };
-            self.schedule.take(row, slot, u128::from(now));
-            self.remaining.remove(&unit);
             let (worker, series) = &self.slots[slot];
             let profile = series.as_ref().expect("comparable series");
             let history = &self.histories[&(worker.0.clone(), profile.clone())];
+            let rows = self.session_rows(row, slot, limits);
+            let mut ids = Vec::new();
+            let mut additional = Vec::new();
+            for index in rows {
+                let entry = &self.entries[index];
+                if index == row {
+                    self.schedule.take(row, slot, u128::from(now));
+                } else {
+                    self.schedule
+                        .append(index, slot, history[entry.ids[0].as_str()].nanos);
+                    additional.push(entry.unit);
+                }
+                self.remaining.remove(&entry.unit);
+                ids.extend(entry.ids.iter().cloned());
+            }
             let learners = ids
                 .iter()
                 .filter(|id| history[id.as_str()].learn)
                 .cloned()
                 .collect();
-            let estimates = (self.entries[row].ids.len() > 1).then(|| {
-                self.entries[row]
-                    .ids
-                    .iter()
+            let estimates = (ids.len() > 1).then(|| {
+                ids.iter()
                     .map(|id| (id.as_str().to_owned(), history[id.as_str()].nanos))
                     .collect()
             });
             return Some(Pick {
                 unit,
-                ids: self.entries[row].ids.clone(),
+                additional,
+                ids,
                 known: Some(learning::Choice::planned(
                     worker.clone(),
                     profile.clone(),
@@ -564,6 +649,7 @@ impl Agenda {
             return Some(Pick {
                 unit,
                 ids: self.entries[i].ids.clone(),
+                additional: Vec::new(),
                 known: None,
                 estimates: None,
             });

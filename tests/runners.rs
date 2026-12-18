@@ -22,6 +22,7 @@ mod recovery {
     mod teardown;
 }
 mod runner {
+    mod bundles;
     mod bytecode;
     mod cache;
     mod calibration;

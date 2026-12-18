@@ -6,9 +6,17 @@ use std::sync::{Condvar, Mutex};
 const KEY: &str = "transfer_concurrency_limit";
 const DEFAULT: u32 = 4;
 
-// Durations in the CLI are milliseconds. Zero disables the optional target.
+/// Independent execution limits. Transport windows still use milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BundleLimits {
+    pub tests: u32,
+    pub nanos: u128,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BlockLimits {
+    bundle_tests: u32,
+    bundle_seconds: u64,
     pub revision: u64,
     pub plan_generation: u64,
     pub max_tests: u32,
@@ -20,8 +28,26 @@ pub(crate) struct BlockLimits {
 }
 
 impl BlockLimits {
+    pub fn session(self) -> BundleLimits {
+        let mut limits = BundleLimits {
+            tests: self.bundle_tests,
+            nanos: u128::from(self.bundle_seconds) * 1_000_000_000,
+        };
+        // A disabled cross-block session is the one explicit exception:
+        // stop before the transport layer would require another process.
+        if !self.shared {
+            limits.tests = limits.tests.min(self.max_tests);
+            if self.target_ms > 0 {
+                limits.nanos = limits.nanos.min(u128::from(self.target_ms) * 1_000_000);
+            }
+        }
+        limits
+    }
+
     fn settings(self) -> BTreeMap<String, u64> {
         BTreeMap::from([
+            ("bundle_max_tests".into(), u64::from(self.bundle_tests)),
+            ("bundle_target_seconds".into(), self.bundle_seconds),
             ("test_block_max_tests".into(), u64::from(self.max_tests)),
             ("test_block_max_bytes".into(), self.max_bytes),
             ("test_block_target_duration".into(), self.target_ms),
@@ -45,6 +71,14 @@ impl BlockLimits {
         };
         let positive = || n().and_then(|v| if v > 0 { Ok(v) } else { Err(invalid()) });
         match key {
+            "bundle_max_tests" => {
+                let max = positive()?;
+                if max > 1000 {
+                    return Err(invalid());
+                }
+                self.bundle_tests = max as u32;
+            }
+            "bundle_target_seconds" => self.bundle_seconds = positive()?,
             "test_block_max_tests" => {
                 self.max_tests = u32::try_from(positive()?).map_err(|_| invalid())?
             }
@@ -106,13 +140,18 @@ impl Transfers {
             CREATE TABLE IF NOT EXISTS block_plan(id INTEGER PRIMARY KEY CHECK(id=1), plan_gen INTEGER NOT NULL);
             INSERT OR IGNORE INTO block_plan VALUES(1,1);
             CREATE TABLE IF NOT EXISTS block_session_policy(id INTEGER PRIMARY KEY CHECK(id=1), share INTEGER NOT NULL);
-            INSERT OR IGNORE INTO block_session_policy VALUES(1,1);",
+            INSERT OR IGNORE INTO block_session_policy VALUES(1,1);
+            CREATE TABLE IF NOT EXISTS bundle_policy(id INTEGER PRIMARY KEY CHECK(id=1),
+                max_tests INTEGER NOT NULL CHECK(max_tests BETWEEN 1 AND 1000),
+                target_seconds INTEGER NOT NULL CHECK(target_seconds>0));
+            INSERT OR IGNORE INTO bundle_policy VALUES(1,1000,30);",
         )?;
         let limits = tx.query_row(
-            "SELECT tests,bytes,target_ms,prefetch,ram,revision,plan_gen,share FROM block_policy JOIN block_revision USING(id) JOIN block_plan USING(id) JOIN block_session_policy USING(id) WHERE id=1",
+            "SELECT tests,bytes,target_ms,prefetch,ram,revision,plan_gen,share,max_tests,target_seconds FROM block_policy JOIN block_revision USING(id) JOIN block_plan USING(id) JOIN block_session_policy USING(id) JOIN bundle_policy USING(id) WHERE id=1",
             [],
             |row| {
                 Ok(BlockLimits {
+                    bundle_tests:row.get(8)?,bundle_seconds:row.get(9)?,
                     revision: row.get(5)?, plan_generation:row.get(6)?, shared:row.get(7)?, max_tests: row.get(0)?,
                     max_bytes: row.get(1)?,
                     target_ms: row.get(2)?,
@@ -233,6 +272,7 @@ impl Store {
                     tx.execute("UPDATE block_policy SET tests=?,bytes=?,target_ms=?,prefetch=?,ram=? WHERE id=1",
                         params![next.max_tests,next.max_bytes,next.target_ms,next.prefetch,next.ram_bytes])?;
                     tx.execute("UPDATE block_session_policy SET share=? WHERE id=1",[next.shared])?;
+                    tx.execute("UPDATE bundle_policy SET max_tests=?,target_seconds=? WHERE id=1",params![next.bundle_tests,next.bundle_seconds])?;
                     tx.commit()?;
                     *guard = next;
                     Ok(())

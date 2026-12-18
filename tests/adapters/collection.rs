@@ -238,7 +238,7 @@ fn inquiry_priority_selects_the_next_free_slot_and_list_uses_residual_capacity()
 }
 
 #[test]
-fn short_tests_share_one_slot_only_with_positive_compatibility_and_individual_grants() {
+fn short_tests_start_cold_then_share_a_session_with_individual_grants() {
     let f = Fixture::new(1);
     f.add();
     let repo = f.root.join("plain");
@@ -263,6 +263,17 @@ fn short_tests_share_one_slot_only_with_positive_compatibility_and_individual_gr
     }
     submit(&f, &repo);
     await_value(&f, "SELECT count(*) FROM results", 2);
+    await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+    await_value(&f, "SELECT count(DISTINCT leader) FROM runner_parts", 2);
+    assert_eq!(
+        database(&f)
+            .query_row("SELECT count(*) FROM optional_sessions", [], |row| row
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+    submit(&f, &repo);
+    await_value(&f, "SELECT count(*) FROM results", 4);
     let db = database(&f);
     assert_eq!(
         db.query_row("SELECT count(*) FROM optional_sessions", [], |r| r
@@ -274,25 +285,21 @@ fn short_tests_share_one_slot_only_with_positive_compatibility_and_individual_gr
         db.query_row("SELECT count(DISTINCT leader) FROM runner_parts", [], |r| r
             .get::<_, usize>(0))
             .unwrap(),
-        1
+        3
     );
-    assert_eq!(
-        db.query_row("SELECT count(*) FROM permitted_tests", [], |r| r
-            .get::<_, usize>(0))
-            .unwrap(),
-        2
-    );
+    // Only the two members of the optional session need a boundary journal.
+    assert_eq!(db.query_row("SELECT count(*) FROM permitted_tests p JOIN runner_parts r ON r.attempt=p.attempt JOIN optional_sessions o USING(batch_id,unit_no)",[],|r|r.get::<_,usize>(0)).unwrap(),2);
     std::fs::write(
         repo.join("conftest.py"),
         "import pytest\n@pytest.fixture(autouse=True)\ndef clean_slate(): yield\n",
     )
     .unwrap();
     submit(&f, &repo);
-    await_value(&f, "SELECT count(*) FROM results", 4);
+    await_value(&f, "SELECT count(*) FROM results", 6);
     assert_eq!(
         db.query_row("SELECT count(DISTINCT leader) FROM runner_parts", [], |r| r
             .get::<_, usize>(0))
             .unwrap(),
-        3
+        4
     );
 }

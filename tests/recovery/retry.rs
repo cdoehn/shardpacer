@@ -461,13 +461,19 @@ fn a_confirmed_member_is_never_replayed_to_replace_its_partner() {
             "[pytest]\naddopts=--disable-plugin-autoload\n",
         )
         .unwrap();
+        // A separate measured batch makes the automatic pair eligible.
+        if !required {
+            checked(submit(&f, &path, &["--single-session"]));
+            await_value(&f, "SELECT count(*) FROM winners", 2);
+            await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+        }
         let runner = Connection::open(f.root.join("runner/runner.sqlite3")).unwrap();
         // Fail only B's first local result commit. A's result is real and durable.
         runner.execute_batch("CREATE TRIGGER lose_b BEFORE UPDATE OF result ON jobs
             WHEN json_extract(NEW.result,'$.outcome')='passed' AND json_extract(OLD.grant,'$.selector')='test_example.py::test_b'
             AND json_extract(OLD.grant,'$.purpose')='regular' BEGIN SELECT RAISE(FAIL,'result lost before commit'); END;").unwrap();
         let args: &[&str] = if required { &["--single-session"] } else { &[] };
-        checked(submit(&f, &path, args));
+        let batch = checked(submit(&f, &path, args)).trim().to_owned();
         if required {
             await_value(
                 &f,
@@ -475,13 +481,13 @@ fn a_confirmed_member_is_never_replayed_to_replace_its_partner() {
                 1,
             );
         } else {
-            await_value(&f, "SELECT count(*) FROM winners", 2);
+            await_value(&f, "SELECT count(*) FROM winners", 4);
         }
         await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
         f.stop_controller();
         f.start_controller();
         let db = database(&f);
-        assert_eq!(db.query_row("SELECT count(*) FROM attempts WHERE json_extract(start,'$.selector')='test_example.py::test_a'",[],|r|r.get::<_,u32>(0)).unwrap(),1);
+        assert_eq!(db.query_row("SELECT count(*) FROM attempts WHERE batch_id=? AND json_extract(start,'$.selector')='test_example.py::test_a'",[&batch],|r|r.get::<_,u32>(0)).unwrap(),1);
         let retry_count = u32::from(!required);
         assert_eq!(
             db.query_row(
@@ -499,8 +505,12 @@ fn a_confirmed_member_is_never_replayed_to_replace_its_partner() {
             retry_count
         );
         assert_eq!(
-            db.query_row("SELECT count(*) FROM winners", [], |r| r.get::<_, u32>(0))
-                .unwrap(),
+            db.query_row(
+                "SELECT count(*) FROM winners WHERE batch_id=?",
+                [&batch],
+                |r| r.get::<_, u32>(0)
+            )
+            .unwrap(),
             1 + retry_count
         );
     }

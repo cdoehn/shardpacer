@@ -360,7 +360,27 @@ impl Engine {
         })?;
         for (host, row) in busy.into_iter().zip(rows) {
             let (id, unit, raw, program, repo, generation) = row?;
-            let items: Vec<Item> = serde_json::from_str(&raw)?;
+            let mut items: Vec<Item> = serde_json::from_str(&raw)?;
+            let tail = self
+                .queue
+                .lock()
+                .unwrap()
+                .agenda
+                .as_ref()
+                .map(|agenda| agenda.preview_tail(&id, unit, &host, limits))
+                .unwrap_or_default();
+            if !tail.is_empty() {
+                let mut query=db.prepare_cached("SELECT items FROM prepared_units WHERE batch_id=? AND unit_no=? AND state='ready'")?;
+                for next in tail {
+                    let Some(json) = query
+                        .query_row(params![id, next], |r| r.get::<_, String>(0))
+                        .optional()?
+                    else {
+                        break;
+                    };
+                    items.extend(serde_json::from_str::<Vec<Item>>(&json)?);
+                }
+            }
             let program: Program = serde_json::from_str(&program)?;
             let (binding, names) = crate::runner::transport::preview_binding(
                 &host.try_into()?,
@@ -571,11 +591,12 @@ impl Engine {
                 q.plan_version = q.plan_version.wrapping_add(1);
             }
             let selection = self.store.span();
-            let Some(pick) = q
-                .agenda
-                .as_mut()
-                .unwrap()
-                .pick(&available, self.clock.now().nanos)
+            let limits = self.store.transfers.block_limits().session();
+            let Some(pick) =
+                q.agenda
+                    .as_mut()
+                    .unwrap()
+                    .pick(&available, self.clock.now().nanos, limits)
             else {
                 return Ok(None);
             };
@@ -592,29 +613,28 @@ impl Engine {
                 },
             );
             let unit = pick.unit;
-            let ids = pick.ids;
-            let Some((items,is_retry))=db.prepare_cached("SELECT u.items,t.unit_no IS NOT NULL FROM prepared_units u LEFT JOIN pytest_retries t USING(batch_id,unit_no) WHERE u.batch_id=? AND u.unit_no=? AND u.state='ready'")?
-                .query_row(params![id,unit],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?))).optional()? else {
-                    q.agenda=None; q.epoch=q.epoch.wrapping_add(1);return Ok(None)
-                };
-            let data: Vec<Item> = serde_json::from_str(&items)?;
             let env = crate::learning::environment(&program.fingerprint)?;
             let fallback = slot.clone();
-            let chosen=self.store.write(move|db|{
-                let tx=db.transaction()?;
-                if tx.execute("UPDATE prepared_units SET state='dispatching' WHERE batch_id=? AND unit_no=? AND state='ready'",params![id,unit])?==0 {
+            let estimates = pick.estimates.clone();
+            let choice = self.store.write(move |db| {
+                let tx = db.transaction()?;
+                let Some((items, retry)) = pick.reserve(&tx, &id)? else {
                     return Ok(None);
-                }
-                let chosen=if is_retry { fallback } else {
-                    let choice=match pick.known {
-                        Some(choice) => choice,
-                        None=>crate::learning::choose(&tx,candidates,&ids,&env)?,
-                    };
-                    choice.claim(&tx,&id,unit,&ids,&env)?
                 };
-                tx.commit()?;Ok(Some(chosen))
+                let chosen = if retry {
+                    fallback
+                } else {
+                    let choice = match pick.known {
+                        Some(choice) => choice,
+                        None => crate::learning::choose(&tx, candidates, &pick.ids, &env)?,
+                    };
+                    choice.claim(&tx, &id, unit, &pick.ids, &env)?
+                };
+                tx.commit()?;
+                Ok(Some((chosen, items, retry)))
             })?;
-            let Some(chosen) = chosen else {
+            let Some((chosen, data, is_retry)) = choice else {
+                q.agenda = None;
                 q.epoch = q.epoch.wrapping_add(1);
                 return Ok(None);
             };
@@ -628,7 +648,7 @@ impl Engine {
                 data: RunItems {
                     ready: Some(self.clock.at(if is_retry { known } else { eligible })),
                     items: data,
-                    estimates: pick.estimates,
+                    estimates,
                 },
                 program,
                 saved: None,
@@ -897,26 +917,8 @@ impl Engine {
                 });
             };
             let selected = select(&col, q.selection.as_deref())?;
-            let separate = crate::pytest::units(&selected, &q.groups, q.single_session)?;
-            let single_slot = self
-                .runners
-                .list()?
-                .iter()
-                .filter(|h| h.status == "ready")
-                .map(|h| u64::from(h.slots))
-                .sum::<u64>()
-                == 1;
-            let policy = self.store.transfers.block_limits();
-            let maximum = if policy.shared {
-                usize::MAX
-            } else {
-                policy.max_tests as usize
-            };
-            let (units, optional_sessions) = crate::pytest::compatible_sessions(
-                separate,
-                q.adapter.is_pytest() && single_slot && !q.single_session && q.groups.is_empty(),
-                maximum,
-            );
+            // Only mandatory groups have a process boundary at admission.
+            let units = crate::pytest::units(&selected, &q.groups, q.single_session)?;
             let resolved = selected.iter().map(|i| i.nodeid.clone()).collect();
             let upload = Upload {
                 sequence: seq,
@@ -956,7 +958,7 @@ impl Engine {
                     identities,
                     program,
                     units,
-                    optional_sessions,
+                    optional_sessions: Default::default(),
                 }),
             )?;
             let admitted = self.store.span();

@@ -366,12 +366,14 @@ mod tests {
             slots: vec![((host.clone(), "worker-1".into()), Some("cpu".into()))],
             entries: vec![
                 Entry {
+                    automatic: true,
                     unit: 1,
                     ids: vec!["unknown".to_owned().try_into().unwrap()],
                     cold: true,
                     learning: false,
                 },
                 Entry {
+                    automatic: true,
                     unit: 2,
                     ids: vec![id.clone()],
                     cold: true,
@@ -424,9 +426,43 @@ mod tests {
             Some((60_000_000_000, 60_000_000_000))
         );
         let free = [(host, Default::default())].into();
-        assert_eq!(plan.pick(&free, 0).unwrap().unit, 2);
+        assert_eq!(
+            plan.pick(
+                &free,
+                0,
+                crate::transfer::BundleLimits {
+                    tests: 1000,
+                    nanos: 30_000_000_000
+                }
+            )
+            .unwrap()
+            .unit,
+            2
+        );
         assert!(!plan.update_timing(&change, 0));
-        assert_eq!(plan.pick(&free, 0).unwrap().unit, 1);
-        assert!(plan.pick(&free, 0).is_none());
+        assert_eq!(
+            plan.pick(
+                &free,
+                0,
+                crate::transfer::BundleLimits {
+                    tests: 1000,
+                    nanos: 30_000_000_000
+                }
+            )
+            .unwrap()
+            .unit,
+            1
+        );
+        assert!(
+            plan.pick(
+                &free,
+                0,
+                crate::transfer::BundleLimits {
+                    tests: 1000,
+                    nanos: 30_000_000_000
+                }
+            )
+            .is_none()
+        );
     }
 }

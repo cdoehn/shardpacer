@@ -588,7 +588,7 @@ fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
         repo.join("test_00_gate.py"),
         format!("import os, socket\ndef test_00():\n    if 'SP_TEST_DIRECT_BASELINE' not in os.environ:\n        with socket.create_connection(('127.0.0.1',{}), timeout=40) as c:\n            assert c.recv(1)==b'G'\n", gate.local_addr().unwrap().port()),
     ).unwrap();
-    // Independent inert tests keep their normal compatibility classification.
+    // The gate is explicitly isolated from the measured work.
     fs::write(
         repo.join("test_quick.py"),
         (0..12)
@@ -618,6 +618,49 @@ fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
             .unwrap(),
     );
     assert!(direct.contains("13 passed"), "{direct}");
+    let mut warm = command(&f, &repo, &python, &["batch", "submit"]);
+    warm.arg("--single-session");
+    for i in 0..12 {
+        warm.arg("--test")
+            .arg(format!("test_quick.py::test_{i:02}"));
+    }
+    let warmup = checked(warm.output().unwrap());
+    checked(
+        Command::new(binary())
+            .arg("--server")
+            .arg(&f.socket)
+            .args(["batch", "wait", warmup.trim()])
+            .output()
+            .unwrap(),
+    );
+    // Train the gate as well so it retains its first position in the known queue.
+    let gate_id = checked(
+        command(&f, &repo, &python, &["batch", "submit"])
+            .args(["--test", "test_00_gate.py::test_00"])
+            .output()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match gate.accept() {
+            Ok((mut peer, _)) => {
+                peer.write_all(b"G").unwrap();
+                break;
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
+            Err(e) => panic!("training gate failed: {e}"),
+        }
+    }
+    checked(
+        Command::new(binary())
+            .arg("--server")
+            .arg(&f.socket)
+            .args(["batch", "wait", gate_id.trim()])
+            .output()
+            .unwrap(),
+    );
     cfg("profiling_enabled", "1");
     for (mode, n, prefetch) in [
         ("0", 3usize, "0"),
@@ -629,7 +672,7 @@ fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
         cfg("prefetch_enabled", prefetch);
         let id = checked(
             command(&f, &repo, &python, &["batch", "submit"])
-                .arg("--all")
+                .args(["--all", "--group", "test_00_gate.py::test_00"])
                 .output()
                 .unwrap(),
         )
