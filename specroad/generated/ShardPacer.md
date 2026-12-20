@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: f8eabc10f3b97bcee2640ac8a60c13577a78696348172c4678cbab79a9afe84a
+model\_root\_sha256: f01d09d23bbae93d3002c61641846881a1aad2625fcb648817410e03bdafbd87
 
 tool\_version: 1\.1\.0
 
@@ -981,7 +981,7 @@ Für v1\.0\.7 werden alle bisherigen V1\-Abnahmen in ihrer aktuellen Fassung, di
 
 artifact\_type: requirement
 
-revision: 11
+revision: 12
 
 text\_direction: auto
 

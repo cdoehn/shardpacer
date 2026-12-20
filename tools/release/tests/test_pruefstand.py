@@ -240,6 +240,39 @@ class AcceptanceRegister(unittest.TestCase):
         ):
             execution.registration(self.cases)
 
+    def test_recovery_receipts_require_the_registered_scenarios(self):
+        required = {
+            "runner::calibration::abandoned_calibration_grant_keeps_host_exclusive_until_four_slots_are_restored": (
+                "AK-09",
+                "AK-97",
+            ),
+            "recovery::handoff::abandoned_end_copy_cannot_start_or_revoke_a_new_occupancy": (
+                "AK-66",
+            ),
+            "runner::bundles::lost_individual_ack_during_an_automatic_bundle_replays_once_and_preserves_a_new_occupancy": (
+                "AK-92",
+                "AK-110",
+            ),
+            "recovery::handoff::abandoned_group_withdraws_all_members_before_reentrant_cleanup_and_drain": (
+                "AK-95",
+                "AK-120",
+            ),
+            "scheduler::planning::abandoned_admission_is_revoked_before_one_replacement_on_another_host": (
+                "AK-120",
+            ),
+        }
+        names = execution.names_in(self.plan, "runners")
+        for name, cases in required.items():
+            with self.subTest(scenario=name):
+                for case in cases:
+                    self.assertIn(name, self.plan[case]["runners"])
+                # Keep the total and the passing summary intact while replacing one result.
+                substituted = (names - {name}) | {"unrelated_passing_test"}
+                (self.run / "runners.log").write_bytes(log(substituted))
+                with self.assertRaisesRegex(ValueError, "Rust test names differ"):
+                    self.record()
+                self.assertFalse((self.run / "laeufe").exists())
+
     def test_unavailable_check_cannot_generate_success(self):
         self.extra.pop("ssh")
         with self.assertRaisesRegex(ValueError, "Missing mandatory"):
