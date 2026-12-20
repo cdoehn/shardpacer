@@ -44,8 +44,8 @@ fn timing(b: &BatchView) -> String {
         format!(
             "Waiting · {}",
             match b.wait_reason.as_deref() {
-                Some("missing_comparable_history" | "running_time_unknown") =>
-                    "no comparable runtime",
+                Some("missing_comparable_history") => "no comparable runtime",
+                Some("running_time_unknown") => "running time unknown",
                 Some("higher_priority_work") => "higher priority batch",
                 Some("disk_reserve") => "disk space below reserve",
                 Some("no_ready_runner") => "no runner ready",

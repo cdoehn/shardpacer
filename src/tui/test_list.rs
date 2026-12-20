@@ -354,6 +354,9 @@ pub(super) fn details(p: &TestWindow, r: &TestRow, raw: bool) -> Vec<String> {
         return details::raw(info);
     }
     let mut lines = details::test_lines(&info.test);
+    if !info.test.attempts.is_empty() {
+        lines.push("Use batch attempts for the complete attempt history".into());
+    }
     lines.push(format!("Test ID      {}", r.id));
     lines.push(format!("Group        {}", info.group));
     lines.push(format!("Status       {}", cell(r, Status).0));

@@ -59,6 +59,7 @@ impl Book {
         self.workers.clear();
         let now = Instant::now();
         let mut sizes = HashMap::new();
+        let mut current = HashMap::new();
         // Attempts arrive in append order. Revisit only unsettled grants and
         // new rows; results and their phase clocks are immutable after commit.
         let pending = serde_json::to_string(&self.waiting.keys().collect::<Vec<_>>())?;
@@ -137,8 +138,17 @@ impl Book {
                     row.status = "Saving".into();
                 }
             } else {
-                let since = self.waiting.entry(attempt).or_insert(now);
-                if r.get::<_, bool>(11)? {
+                let since = self.waiting.entry(attempt.clone()).or_insert(now);
+                let previous = if live && let Some(leader) = r.get::<_, Option<String>>(8)? {
+                    if !current.contains_key(&leader) {
+                        current
+                            .insert(leader.clone(), crate::monitor::current_member(db, &leader)?);
+                    }
+                    current[&leader].as_ref().is_some_and(|id| id != &attempt)
+                } else {
+                    false
+                };
+                if previous || r.get::<_, bool>(11)? {
                     row.status = "Saving".into();
                 } else if live {
                     row.status = "Running".into();

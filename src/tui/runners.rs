@@ -75,7 +75,7 @@ impl Column {
                 );
             }
             Status => {
-                let role = if h.status == "disk_reserve" {
+                let role = if h.status == "disk_reserve" || Role::status(&h.status) == Error {
                     Error
                 } else if h.observation_error.is_some() {
                     Warning

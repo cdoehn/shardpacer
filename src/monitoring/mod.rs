@@ -25,6 +25,25 @@ use std::time::{Duration, Instant};
 
 pub(crate) const SCHEMA: &str = include_str!("schema.sql");
 pub const INTERVAL: Duration = Duration::from_millis(500);
+/// A permission survives until cleanup. The last Pytest boundary identifies
+/// the member still executing while earlier results wait for a shared fixture.
+pub(crate) fn current_member(
+    db: &rusqlite::Connection,
+    leader: &str,
+) -> crate::Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    let member = db
+        .prepare_cached(
+            "SELECT CASE WHEN json_extract(request,'$.notice.type')='session_exit'
+                OR (NOT allow AND json_extract(request,'$.notice.type')='start')
+                THEN '' ELSE json_extract(request,'$.key.attempt_id') END
+         FROM boundary_decisions WHERE leader=? ORDER BY number DESC LIMIT 1",
+        )?
+        .query_row([leader], |row| row.get::<_, String>(0))
+        .optional()?;
+    Ok(member)
+}
+
 pub fn socket_path(control: &Path) -> PathBuf {
     let mut name = control.as_os_str().to_os_string();
     name.push(".status");

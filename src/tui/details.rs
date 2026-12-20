@@ -94,6 +94,14 @@ pub(super) fn observed(h: &RunnerView, v: &super::Status) -> Vec<String> {
         "Last confirmed ACK  {}",
         when(h.last_ack_unix_ms, at)
     ));
+    if let Some(error) = &h.observation_error
+        && h.resources.is_some()
+    {
+        lines.push(format!("! Last observation failed · {error}"));
+    }
+    if let Some(reason) = &h.reason {
+        lines.push(format!("Status  {} · {}", h.status, reason));
+    }
     if let Some(obs) = &h.resources {
         lines.push(format!(
             "Sample age  {}",

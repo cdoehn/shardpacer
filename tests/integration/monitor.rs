@@ -76,6 +76,17 @@ fn monitor_accounts_for_cold_warm_and_changed_source_on_the_owning_ssh_host() {
     let initial = sample(&mut observer, "fixture", |_| true);
     assert_eq!(initial.min_free_disk_bytes, 10_000_000_000);
     assert_ne!(initial.packet_limit_bytes, initial.min_free_disk_bytes);
+    assert!(initial.controller);
+    assert!(initial.last_ack_unix_ms.is_none());
+    assert!(
+        initial
+            .resources
+            .as_ref()
+            .unwrap()
+            .resources
+            .cpu_threads
+            .is_some_and(|n| n > 0)
+    );
     let primary = |reader: &mut Reader| {
         await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
         let db = rusqlite::Connection::open(f.root.join("runner/runner.sqlite3")).unwrap();
@@ -83,13 +94,21 @@ fn monitor_accounts_for_cold_warm_and_changed_source_on_the_owning_ssh_host() {
         let h = sample(reader, "fixture", |v| {
             let r = &v.resources.as_ref().unwrap().resources;
             let c = &r.code_cache;
-            (c.transferred_bytes, c.saved_ssh_bytes, c.hits, c.misses) == ledger
+            v.last_ack_unix_ms.is_some()
+                && v.active_tests.is_empty()
+                && (c.transferred_bytes, c.saved_ssh_bytes, c.hits, c.misses) == ledger
                 && r.workspace_bytes == 0
                 && r.unacknowledged_results == 0
         });
         let r = h.resources.unwrap().resources;
         assert!(r.available_ram_bytes.is_some_and(|n| n > 0) && r.free_disk_bytes > 0);
         assert_eq!(r.unacknowledged_required_bytes, 0);
+        assert!(
+            r.database
+                .location
+                .as_deref()
+                .is_some_and(|p| p.ends_with("/runner.sqlite3"))
+        );
         r
     };
     run_batch(&f, &repo, &python());
@@ -159,6 +178,20 @@ fn monitor_accounts_for_cold_warm_and_changed_source_on_the_owning_ssh_host() {
             "obsolete class counted toward coverage: {next:?}"
         );
     }
+    drop(observer);
+    drop(passive);
+    f.stop_controller();
+    f.start_controller();
+    let mut observer = Reader::connect(&f.socket).unwrap();
+    observer
+        .set_read_timeout(Some(Duration::from_secs(8)))
+        .unwrap();
+    let restored = sample(&mut observer, "fixture", |h| h.controller);
+    assert!(restored.last_ack_unix_ms.is_none() && restored.active_tests.is_empty());
+    assert_eq!(
+        restored.resources.unwrap().resources.code_cache.bytes,
+        updated.code_cache.bytes
+    );
     let second = Fixture::new(1);
     attach(&f, &second, "second");
     let other = sample(&mut observer, "second", |_| true)

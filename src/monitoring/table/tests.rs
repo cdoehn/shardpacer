@@ -357,3 +357,27 @@ fn thirty_thousand_results_match_sql_while_new_samples_and_cleanup_replace_histo
         counts.avoided
     );
 }
+
+#[test]
+fn shared_fixture_pending_results_are_not_still_running_on_the_worker() {
+    let (_tmp, db) = db_with(10);
+    db.execute_batch("INSERT INTO attempts SELECT 'a'||rowid,'batch',test_id,
+        json_object('selector',selector,'host_id','north','worker_id','worker-1','purpose','regular'),'{}','{}',NULL
+        FROM batch_identities ORDER BY rowid;
+        INSERT INTO runner_parts SELECT attempt_id,'a1','batch',1 FROM attempts ORDER BY rowid;
+        INSERT INTO permitted_tests SELECT attempt_id FROM attempts;
+        INSERT INTO boundary_decisions SELECT 'a1',rowid,json_object('key',json_object('attempt_id',attempt_id),
+            'notice',json_object('type','start')),1 FROM attempts ORDER BY rowid;").unwrap();
+    let mut cache = Cache::default();
+    let mut q = query();
+    q.filters.status = "Running".into();
+    let page = cache.window(&db, &q, 1).unwrap();
+    assert_eq!((page.matches, page.running), (1, 1));
+    assert_eq!(page.rows[0].id, "proof-10");
+    q.filters.status = "Saving".into();
+    assert_eq!(cache.window(&db, &q, 1).unwrap().matches, 9);
+    db.execute_batch("INSERT INTO boundary_decisions VALUES('a1',11,
+        json_object('key',json_object('attempt_id','a10'),'notice',json_object('type','session_exit')),1);").unwrap();
+    let page = cache.window(&db, &q, 2).unwrap();
+    assert_eq!((page.matches, page.running), (10, 0));
+}

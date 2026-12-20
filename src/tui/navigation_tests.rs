@@ -378,3 +378,106 @@ fn runner_sort_uses_exact_bytes_and_exposes_independent_ssh_and_wal_counters() {
             .contains("Pending frames  Unknown")
     );
 }
+
+#[test]
+fn runner_age_menu_and_details_survive_midnight_disconnect_removal_and_return() {
+    use chrono::{Local, TimeZone};
+    let mut v = fixture();
+    v.hosts.truncate(2);
+    let midnight = Local
+        .with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
+        .unwrap()
+        .timestamp_millis() as u64;
+    v.observed_unix_ms = midnight + 1000;
+    let h = &mut v.hosts[0];
+    h.controller = true;
+    h.capacity.status = "ready".into();
+    h.last_ack_unix_ms = Some(midnight - 1000);
+    h.resources = Some(
+        serde_json::from_value({
+            let mut r =
+                serde_json::to_value(shardpacer::runner::resources::Resources::default()).unwrap();
+            r["observed_unix_ms"] = (midnight - 500).into();
+            r["database"]["free_disk_bytes"] = 9_999_999_999u64.into();
+            r["database"]["wal"]["stalled"] = true.into();
+            r["database"]["wal"]["backlog_frames"] = 8.into();
+            r
+        })
+        .unwrap(),
+    );
+    h.capacity.ssh_capacity=Some(serde_json::from_value(json!({"measured_unix_ms":midnight-250,"status":"Warning","workers":4,"target":12,"observed":8,"recommended_max_sessions":12})).unwrap());
+    let mut s = Screen {
+        tab: Tab::Hosts,
+        ..Default::default()
+    };
+    render(&mut s, &v, 80, 24);
+    key(&mut s, &v, KeyCode::Char('s'));
+    key(&mut s, &v, KeyCode::Left);
+    assert!(row(&render(&mut s, &v, 80, 24), 23).contains("› Age"));
+    key(&mut s, &v, KeyCode::Enter);
+    let buf = render(&mut s, &v, 80, 24);
+    assert!(row(&buf, 3).contains("Age↑"));
+    assert!(row(&buf, 4).contains("*host-00") && row(&buf, 4).contains("1.5 s"));
+    key(&mut s, &v, KeyCode::Enter);
+    let d = s.detail_lines(&v).join("\n");
+    for term in [
+        "31 Dec 2025 23:59:59",
+        "2 s ago",
+        "! Warning",
+        "! WAL disk below reserve",
+        "! WAL checkpoint stalled",
+    ] {
+        assert!(d.contains(term), "{term} missing in {d}");
+    }
+    v.version += 1;
+    v.hosts[0].resources = None;
+    v.hosts[0].capacity.status = "offline".into();
+    v.hosts[0].observation_error = Some("connection lost".into());
+    render(&mut s, &v, 38, 12);
+    let d = s.detail_lines(&v).join("\n");
+    assert!(d.contains("connection lost") && !d.contains("Pending frames"));
+    v.version += 1;
+    v.hosts[0].capacity.status = "removed".into();
+    render(&mut s, &v, 38, 12);
+    assert!(!s.pos().detail && s.pos().id.as_deref() == Some("host-01"));
+    v.instance = "replacement".into();
+    v.hosts[0].capacity.status = "ready".into();
+    v.hosts[0].last_ack_unix_ms = None;
+    render(&mut s, &v, 38, 12);
+    assert_eq!(s.runners.len(), 2);
+    assert_eq!(s.pos().id.as_deref(), Some("host-01"));
+    key(&mut s, &v, KeyCode::Home);
+    key(&mut s, &v, KeyCode::Enter);
+    assert!(
+        s.detail_lines(&v)
+            .join("\n")
+            .contains("Last confirmed ACK  Unknown")
+    );
+}
+
+#[test]
+fn all_legacy_batch_reasons_are_available_in_english_in_narrow_details() {
+    let mut v = fixture();
+    let mut s = Screen::default();
+    render(&mut s, &v, 40, 9);
+    key(&mut s, &v, KeyCode::Enter);
+    for (reason, phrase) in [
+        ("missing_comparable_history", "no comparable runtime"),
+        ("running_time_unknown", "running time unknown"),
+        ("higher_priority_work", "higher priority batch"),
+        ("disk_reserve", "disk space below reserve"),
+        ("no_ready_runner", "no runner ready"),
+        ("awaiting_snapshot", "preparing snapshot"),
+        ("awaiting_dispatch", "awaiting dispatch"),
+        ("shared_fixture_teardown", "shared fixture teardown"),
+        ("required_artifacts", "required artifacts pending"),
+        ("slot_release_unknown", "slot release time unknown"),
+        ("unrecognized new reason", "unrecognized new reason"),
+    ] {
+        v.batches[0].wait_reason = Some(reason.into());
+        let details = s.detail_lines(&v).join("\n");
+        assert!(details.contains(phrase) && details.contains("Time without focus"));
+    }
+    v.batches[0].wait_reason = None;
+    assert!(s.detail_lines(&v).join("\n").contains("estimate pending"));
+}

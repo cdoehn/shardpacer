@@ -56,3 +56,13 @@ Für die vier Einreichungen aus AK-01 nimmt `transport.py` zusätzlich `--learni
 Den Protokollvergleich führt der [Prüfstand](../release/README.md) getrennt von den vorstehenden 1.500er-Reihen aus. Er verwendet 24 kurze Pytest-Fälle auf einem Runner mit zwei Slots und einer Pflichtdatei von einem MiB. `vergleich.py stream` baut die direkte Serialisierung, `vergleich.py trace` das gesonderte Zählprogramm. Der veröffentlichte Kandidat bleibt unverändert. Die Beobachtung im schreibgeschützten Testprozess darf den Nachrichtenaustausch nicht verändern. Im getrennten Auswertungsprozess müssen die 24 vollständigen Zuordnungen trotzdem vorliegen.
 
 Die Referenzphase vergleicht zwei eigene, gleich aufgewärmte Instanzen der Referenz über zwölf Paare. Vor dem Variantenvergleich hält der Test die Toleranzen beider Kennzahlen in `protocol-pairs.limits.json` fest. Für die zweite Phase starten zwei frische Instanzen mit jeweils einem Warmlauf. Ein Referenzdienst mit den zusätzlichen Batches der ersten Phase hätte einen anderen Lern- und Cachezustand. Die zweite Phase umfasst zwölf Paare mit je sechs Starts in beiden Reihenfolgen. Jede Messung wartet vor der Einreichung auf die Freigabe der vorherigen Belegung. Die ausgewertete Batchdauer endet weiterhin mit dem letzten erforderlichen Commit. Für p50 zählt der Median und für p95 und p99 der aufgerundete Rang. Alle Einzelmessungen stehen in `protocol-pairs.json`.
+
+## AK-155 · Live monitor comparison
+
+Run the installed package on the controller with three temporary loopback SSH endpoints and one slot each. Use a new private directory under the user's home for results and temporary SSH keys.
+
+~~~sh
+python3 tools/measurements/monitor_live.py "$HOME/sp-monitor-run" /absolute/path/bin/shardpacer /absolute/path/to/pytest/bin/python
+~~~
+
+Each pair uses a fresh database and the same three warm-up groups per run. The order alternates. The open variant uses two interactive monitors at 80 × 24 and 140 × 40 and a read-only status reader to record the update cadence. The first interval is excluded because the initial snapshot may have been cached. Each run verifies identities, artifacts, committed receipts and all start timestamps. The JSON files preserve the raw values for analysis. This diagnostic supplements the separate release measurements.

@@ -122,7 +122,7 @@ impl Screen {
                 break;
             }
         }
-        if v.hosts.is_empty() {
+        if v.hosts.iter().all(|h| h.status == "removed") {
             hosts.push_span(Span::styled("—", theme.style(Muted)));
         }
         strip(frame, 2, hosts);
