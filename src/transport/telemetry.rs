@@ -41,33 +41,33 @@ impl Probes {
     // Limit the join to occupied slots. Only started members of a bundle
     // without a result are running. Never walk completed batches for this.
     fn activity(&self, db: &rusqlite::Connection) -> Result<BTreeMap<String, Vec<ActiveTest>>> {
-        let mut slots=db.prepare_cached("SELECT host,slot,attempt FROM runner_bookings INDEXED BY runner_live WHERE active ORDER BY host,slot")?;
-        let mut detail=db.prepare_cached("SELECT a.batch_id,
+        let mut stmt=db.prepare_cached(&format!("WITH live AS MATERIALIZED (
+            SELECT host,slot,coalesce((SELECT {} FROM boundary_decisions WHERE leader=b.attempt
+                ORDER BY number DESC LIMIT 1),b.attempt) id
+            FROM runner_bookings b INDEXED BY runner_live WHERE active
+        )
+        SELECT l.host,l.slot,l.id,a.batch_id,
             coalesce(json_extract(a.start,'$.selector'),z.selector,json_extract(a.start,'$.identity.logical_path'),a.test_id)
-            FROM attempts a LEFT JOIN reservations z ON z.attempt_id=a.attempt_id
-            WHERE a.attempt_id=?1
-            AND (EXISTS(SELECT 1 FROM permitted_tests WHERE attempt=?1)
-                OR EXISTS(SELECT 1 FROM execution_starts WHERE attempt=?1))
-            AND NOT EXISTS(SELECT 1 FROM results WHERE attempt_id=?1)
-            AND NOT EXISTS(SELECT 1 FROM pending_deliveries WHERE attempt_id=?1)")?;
-        let mut rows = slots.query([])?;
+        FROM live l CROSS JOIN attempts a ON a.attempt_id=l.id
+        LEFT JOIN reservations z ON z.attempt_id=l.id
+        WHERE (EXISTS(SELECT 1 FROM permitted_tests WHERE attempt=l.id)
+            OR EXISTS(SELECT 1 FROM execution_starts WHERE attempt=l.id))
+            AND NOT EXISTS(SELECT 1 FROM results WHERE attempt_id=l.id)
+            AND NOT EXISTS(SELECT 1 FROM pending_deliveries WHERE attempt_id=l.id)
+        ORDER BY l.host,l.slot", crate::monitor::BOUNDARY_MEMBER))?;
+        let mut rows = stmt.query([])?;
         let mut tests = BTreeMap::<String, Vec<ActiveTest>>::new();
         let now = Instant::now();
         let mut clock = self.1.lock().unwrap();
         let mut next = BTreeMap::new();
         while let Some(row) = rows.next()? {
-            let leader: String = row.get(2)?;
-            let id = crate::monitor::current_member(db, &leader)?.unwrap_or(leader);
-            let mut candidates = detail.query([&id])?;
-            let Some(r) = candidates.next()? else {
-                continue;
-            };
+            let id: String = row.get(2)?;
             let since = clock.get(&id).copied().unwrap_or(now);
             next.insert(id, since);
             tests.entry(row.get(0)?).or_default().push(ActiveTest {
-                batch: r.get(0)?,
+                batch: row.get(3)?,
                 worker: row.get(1)?,
-                selector: r.get(1)?,
+                selector: row.get(4)?,
                 observed_ms: now.saturating_duration_since(since).as_millis() as u64,
             });
         }

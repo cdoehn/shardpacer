@@ -59,11 +59,10 @@ impl Book {
         self.workers.clear();
         let now = Instant::now();
         let mut sizes = HashMap::new();
-        let mut current = HashMap::new();
         // Attempts arrive in append order. Revisit only unsettled grants and
         // new rows; results and their phase clocks are immutable after commit.
         let pending = serde_json::to_string(&self.waiting.keys().collect::<Vec<_>>())?;
-        let mut stmt=db.prepare_cached("WITH changes AS (
+        let mut stmt=db.prepare_cached(&format!("WITH changes AS (
             SELECT rowid seq,attempt_id,start,batch_id,test_id FROM attempts WHERE batch_id=?1 AND rowid>?2
             UNION ALL SELECT rowid,attempt_id,start,batch_id,test_id FROM attempts
             WHERE attempt_id IN (SELECT value FROM json_each(?3)) AND batch_id=?1
@@ -75,7 +74,10 @@ impl Book {
                 '$.adapter_report.measured_end_unix_ns','$.phases'),
             g.attempt IS NOT NULL OR e.attempt IS NOT NULL,
             p.leader,p.unit_no, o.unit_no IS NOT NULL,
-            x.attempt_id IS NOT NULL,r.durable IS NOT NULL
+            x.attempt_id IS NOT NULL,r.durable IS NOT NULL,
+            CASE WHEN r.attempt_id IS NULL AND (g.attempt IS NOT NULL OR e.attempt IS NOT NULL)
+                THEN coalesce((SELECT {} FROM boundary_decisions WHERE leader=p.leader ORDER BY number DESC LIMIT 1),a.attempt_id)<>a.attempt_id
+                ELSE 0 END
         FROM changes a LEFT JOIN reservations z ON z.attempt_id=a.attempt_id
         LEFT JOIN winners w ON w.batch_id=a.batch_id AND w.test_id=a.test_id
         LEFT JOIN results r ON r.attempt_id=a.attempt_id
@@ -85,7 +87,7 @@ impl Book {
         LEFT JOIN optional_sessions o ON o.batch_id=p.batch_id AND o.unit_no=p.unit_no
         LEFT JOIN pending_deliveries x ON x.attempt_id=a.attempt_id
         WHERE NOT EXISTS(SELECT 1 FROM cleaned_attempts c WHERE c.attempt=a.attempt_id)
-        ORDER BY a.seq")?;
+        ORDER BY a.seq",crate::monitor::BOUNDARY_MEMBER))?;
         let mut rows = stmt.query(params![id, self.watermark, pending])?;
         while let Some(r) = rows.next()? {
             let seq: i64 = r.get(0)?;
@@ -138,17 +140,8 @@ impl Book {
                     row.status = "Saving".into();
                 }
             } else {
-                let since = self.waiting.entry(attempt.clone()).or_insert(now);
-                let previous = if live && let Some(leader) = r.get::<_, Option<String>>(8)? {
-                    if !current.contains_key(&leader) {
-                        current
-                            .insert(leader.clone(), crate::monitor::current_member(db, &leader)?);
-                    }
-                    current[&leader].as_ref().is_some_and(|id| id != &attempt)
-                } else {
-                    false
-                };
-                if previous || r.get::<_, bool>(11)? {
+                let since = self.waiting.entry(attempt).or_insert(now);
+                if r.get::<_, bool>(13)? || r.get::<_, bool>(11)? {
                     row.status = "Saving".into();
                 } else if live {
                     row.status = "Running".into();
