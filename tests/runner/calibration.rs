@@ -500,3 +500,69 @@ fn same_pytest_node_name_with_changed_parameters_cannot_win_a_calibration() {
     );
     assert!(result["candidates"][1]["batch_id"].is_null());
 }
+
+#[test]
+fn abandoned_calibration_grant_keeps_host_exclusive_until_four_slots_are_restored() {
+    use crate::fixtures::handoff::{admit_captured, hold_first_start, hold_lease, wait_for_start};
+    let mut f = Fixture::new(4);
+    let control = hold_first_start(&mut f, false);
+    f.add();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let repo = f.root.join("calibrate");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::write(
+        repo.join("test_slots.py"),
+        gate(&listener, 'C') + "def test_calibrate(): gate()\n",
+    )
+    .unwrap();
+    let tests = f.root.join("selection.txt");
+    std::fs::write(&tests, "test_slots.py::test_calibrate\n").unwrap();
+    let id = checked(run(&f, &repo, &tests, "8")).trim().to_owned();
+    wait_for_start(&f);
+    let frame = admit_captured(&f);
+    assert_eq!(frame["slots"], 8);
+    assert_eq!(frame["template"]["purpose"], "calibration");
+    let lease = hold_lease(&f, frame["template"]["worker_id"].as_str().unwrap());
+    cli(&f, &["calibration", "cancel", &id]);
+    f.stop_controller();
+    f.registration.binary = binary().into();
+    f.start_controller();
+    control.unlock().unwrap();
+    let pending = show(&f, &id);
+    assert_eq!(pending["state"], "cancelling");
+    assert_eq!(pending["permanent_slots"], 4);
+    assert!(pending["winner"].is_null());
+    let batch = std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| submit_five(&f, &repo, &listener, "test_unseen"));
+        await_value(
+            &f,
+            "SELECT count(*) FROM collection_queue WHERE priority=37",
+            1,
+        );
+        await_value(
+            &f,
+            "SELECT count(*) FROM runner_waits WHERE reason='start_uncertain'",
+            1,
+        );
+        assert!(show(&f, &id)["active"].as_bool().unwrap());
+        assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+        drop(lease);
+        waiting.join().unwrap()
+    });
+    let finished = show(&f, &id);
+    assert_eq!(finished["state"], "cancelled");
+    assert!(finished["winner"].is_null());
+    let remote = rusqlite::Connection::open(f.root.join("runner/runner.sqlite3")).unwrap();
+    assert_eq!(
+        remote
+            .query_row(
+                "SELECT count(*) FROM revoked WHERE attempt=?",
+                [frame["template"]["attempt_id"].as_str().unwrap()],
+                |r| r.get::<_, usize>(0)
+            )
+            .unwrap(),
+        1
+    );
+    check_restored_slots(&f, &listener, batch.trim(), false);
+}

@@ -585,7 +585,7 @@ def plan_view(records, data, reviews, plans):
         if stem in maps:return maps[stem]
         if stem in byid:return '#'+phase_id(byid[stem])
         if path.startswith('../issues/') or path.startswith('../decisions/'):return '../spec/'+path[3:]
-        if 'sources/SPECIFICATION' in path:return 'ShardPacer.html'
+        if path == '../documents/SP-DOC-7Y83HF8RKFKTQ5B7GM467H5GNF.json':return 'ShardPacer.html'
         if path.startswith('../../../'):return path[3:]
         raise ValueError(f'Unbekannter Planverweis {path}')
     def inline(el,s):

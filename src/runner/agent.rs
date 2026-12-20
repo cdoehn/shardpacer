@@ -492,6 +492,9 @@ fn accept(
         environment: environment.cloned(),
         policy: policy.cloned(),
     };
+    // Hold the slot's shared handoff lease before the admission can be committed.
+    // The supervisor takes its own lease before touching the attempt directories.
+    let _handoff = super::recovery::handoff(root, grant)?;
     let previous = if writer::remote(db) {
         writer::call(db, Change::Admit(Box::new(admission)))?
     } else {
@@ -909,6 +912,11 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         .filter(|g| g.key.attempt_id.as_str() == attempt)
         .cloned()
         .ok_or_else(|| Error::Conflict("missing session leader".into()))?;
+    let handoff = super::recovery::handoff(root, &grant)?;
+    // A delayed supervisor can have read its first snapshot before a revocation.
+    if record(&db, &grant.key)?.0 != "accepted" {
+        return Err(Error::Conflict("start grant no longer available".into()));
+    }
     let expected = super::session::environment(&db, attempt)?;
     let dir = area(root, &grant.key);
     let materializing = profile.then(crate::clock::monotonic_nanos);
@@ -934,6 +942,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
     };
     let outcome = (|| -> Result<()> {
         writer::change(&db, Change::Running(attempt.to_owned(), grants.len()))?;
+        drop(handoff);
         let gate = expected
             .as_ref()
             .filter(|env| crate::learning::needs_boundaries(&grants, env.maxfail()))
@@ -1368,7 +1377,6 @@ pub(super) fn admit(
     let manifest = crate::storage::compact::Manifest::new(grant)?;
     let raw = crate::storage::compact::prepare(grant, 0)?.1;
     let job_json = serde_json::to_string(job)?;
-    crate::service::create_state(&root.join("slot-locks"))?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     super::discovery::reap(&tx)?;
     for item in grants {

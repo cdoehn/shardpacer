@@ -1,5 +1,6 @@
 mod common;
 mod fixtures {
+    pub(crate) mod handoff;
     pub(crate) mod ssh;
 }
 mod adapters {
@@ -17,6 +18,7 @@ mod integration {
 mod recovery {
     mod delivery;
     pub(crate) mod failfast;
+    mod handoff;
     mod optional;
     mod retry;
     mod teardown;

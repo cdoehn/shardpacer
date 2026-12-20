@@ -189,20 +189,20 @@ def record(folder, run, manifest, cases, plan, supplements):
     require(plan == registration(cases), "Test plan changed during run")
     logs = suite_logs(run, plan)
     require(
-        supplements.keys() == SPECIAL and all(supplements.values()),
+        supplements.keys() == SPECIAL and supplements == reports(run),
         "Missing mandatory product check",
     )
     require(run.parent == folder and run.name.startswith("v1-"), "Unexpected run folder")
     files = {key: [run / (key + ".log")] for key in logs} | supplements
+    for paths in files.values():
+        require(
+            paths and all(p.resolve() == p and p.is_file() and p.stat().st_size for p in paths),
+            "Missing log",
+        )
     inventory = {
         key: {path.relative_to(run).as_posix(): pkg.digest(path.read_bytes()) for path in paths}
         for key, paths in files.items()
     }
-    for paths in files.values():
-        require(
-            all(p.is_file() and not p.is_symlink() and p.stat().st_size for p in paths),
-            "Missing log",
-        )
     target = run / "laeufe"
     target.mkdir(mode=0o700)
     produced = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -255,6 +255,8 @@ def validate(folder, manifest, cases):
     run = folder / token
     require(not run.is_symlink(), "Unexpected run directory")
     logs = suite_logs(run, plan)
+    expected = {key: {p.relative_to(run).as_posix() for p in paths} for key, paths in reports(run).items()}
+    expected.update({key: {key + ".log"} for key in logs})
     checked = {}
     for case, item in cases.items():
         receipt = receipts[case]
@@ -280,15 +282,12 @@ def validate(folder, manifest, cases):
             "Incomplete proof",
         )
         for group, files in proof["logs"].items():
-            require(
-                files and (group not in groups or set(files) == {group + ".log"}),
-                f"Missing {group} log",
-            )
+            require(files and set(files) == expected[group], f"Missing {group} log")
             for name, digest in files.items():
                 path = run / pkg.safe(name)
                 if name not in checked:
                     require(
-                        path.resolve() == path and path.is_file(),
+                        path.resolve() == path and path.is_file() and path.stat().st_size,
                         f"Not a regular run log {name}",
                     )
                     checked[name] = pkg.digest(path.read_bytes())
@@ -413,6 +412,7 @@ def extended(run, program, env, live):
 def specials(run, env, live):
     import sys
 
+    import comparisons
     import standorte
 
     hosts = standorte.endpoints(os.environ["SHARDPACER_RELEASE_HOSTS"])
@@ -480,39 +480,40 @@ def specials(run, env, live):
                 *hosts,
                 *mode,
             )
-    for variant, control in (
-        ("monitor", "linux"),
-        ("slow", "linux"),
-        ("sqlite", "native"),
-        ("cargo", "cargo"),
-    ):
-        measure(
-            variant,
-            "paarlauf.py",
-            run / ("vergleich-" + variant),
-            "--variant",
-            variant,
-            "--reference",
-            run / control / pkg.BINARY,
-            "--candidate",
-            program,
-            "--python",
-            local_python,
-        )
+    sites = comparisons.destinations(hosts)
+    if sites:
+        comparisons.distributed(run, sites, python, live)
+    else:
+        for variant, control in comparisons.VARIANTS.items():
+            measure(
+                variant,
+                "paarlauf.py",
+                run / ("vergleich-" + variant),
+                "--variant",
+                variant,
+                "--reference",
+                run / control / pkg.BINARY,
+                "--candidate",
+                program,
+                "--python",
+                local_python,
+            )
     measure("vergleich", "auswertung.py", run, "--builds", run)
     return reports(run)
 
 
 def reports(run):
-    def series(name):
-        return sorted((run / name).glob("*.json"))
+    def series(name, count, *metadata):
+        # A count alone accepts a missing sample replaced by an unrelated run.
+        folder = run / name
+        samples = {f"run-{i:03}.json" for i in range(count)}
+        required = samples | {"setup.json", "summary.json", *metadata}
+        actual = {p.name for p in folder.glob("*.json")}
+        require(actual == required, f"Missing comparison samples or unexpected files in {name}")
+        return [folder / filename for filename in sorted(required)]
 
     def paired(name):
-        paths = series("vergleich-" + name)
-        require(
-            sum(p.name.startswith("run-") for p in paths) == 60,
-            "Missing comparison samples",
-        )
+        paths = series("vergleich-" + name, 60, "groups.json", "prime.json", "limits.json", "progress.json")
         return [run / "auswertung.json", *paths]
 
     return {
@@ -533,12 +534,12 @@ def reports(run):
             run / "live/summary.json",
             *[run / f"live/pair-{n}-{mode}.json" for n in range(3) for mode in ("open", "closed")],
         ],
-        "learning": series("lernen"),
+        "learning": series("lernen", 4),
         "sqlite": [run / "native/build.json", *paired("sqlite")],
         "clock": [run / "clock/times.json", run / "clock/limits.json"],
         "monitor": paired("monitor"),
         "slow": paired("slow"),
-        "ssh": series("ssh"),
+        "ssh": series("ssh", 3, "groups.json", "prime.json"),
         "profile": [
             run / "linux/build.json",
             run / "cargo/build.json",

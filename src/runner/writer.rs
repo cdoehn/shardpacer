@@ -40,6 +40,7 @@ pub(crate) enum Change {
     Op(Box<Operation>),
     Admit(Box<agent::Admission>),
     Running(String, usize),
+    Fence(Box<Start>, bool),
     Finish {
         attempt: String,
         raw: String,
@@ -188,6 +189,9 @@ fn apply(root: &Path, db: &mut Connection, c: Change) -> Result<Value> {
             crate::protocol::read::<Value>(&mut reply.as_slice())?.ok_or(Error::Closed)?
         }
         Change::Admit(a) => serde_json::to_value(agent::admit(root, db, *a)?)?,
+        Change::Fence(grant, cleaned) => {
+            serde_json::to_value(super::recovery::fence_db(root, db, &grant, cleaned)?)?
+        }
         Change::Ack(ack, occ) => json!(super::recovery::acknowledge(db, &ack, &occ)?),
         Change::BeginDiscovery(id, path, slots, reserve) => {
             super::discovery::register(root, db, &id, &path, slots, reserve)?;
@@ -213,7 +217,6 @@ pub(super) fn routed(op: &Operation) -> bool {
             | Operation::Enable
             | Operation::Drain
             | Operation::Abort { .. }
-            | Operation::Fence { .. }
             | Operation::ConfirmOptional { .. }
     )
 }

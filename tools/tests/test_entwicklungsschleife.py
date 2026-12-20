@@ -110,6 +110,29 @@ class LoopTest(unittest.TestCase):
             self.assertFalse(self.loop.release_v1(folder, token))
             self.assertEqual(run.call_count, 2)
 
+    def test_only_a_matching_receipt_closes_the_release_and_prevents_another_turn(self):
+        folder = self.folder("abschluss", "gruen")
+        token = self.loop.claim(folder)
+        dev.save(folder / "serie.json", {"steps": [{"step": "107-16.C", "strict_reasons":["release"]}]})
+        dev.save(folder / "pruefausgang.json", {"lauf": token, "ausgang": "gruen"})
+        dev.save(folder / "serienabschluss.json", {"commit": "a" * 40})
+        (folder / "release").mkdir()
+        path = folder / "release/veroeffentlicht.json"
+        valid = {"tag": "v1.0.7", "commit": "a" * 40, "acceptance_passed": 148}
+        with (mock.patch.object(dev.shutil, "which", return_value=sys.executable),
+              mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0)),
+              mock.patch.object(self.loop, "resume") as resume, mock.patch.object(dev.time, "sleep") as sleep):
+            for wrong in ({"tag":"v1.0.6"},{"commit":"b"*40},{"acceptance_passed":147}):
+                dev.save(path, {**valid, **wrong})
+                with self.assertRaisesRegex(RuntimeError, "geprüften Commit"):
+                    self.loop.after_worker(folder,token,0)
+            dev.save(path,valid)
+            self.loop.after_worker(folder,token,0)
+            self.assertFalse(self.loop.state()["aktiv"])
+            self.assertEqual(self.loop.state()["phase"], "Abgeschlossen")
+            sleep.assert_not_called()
+            resume.assert_not_called()
+
     def test_exact_thread_once_after_worker_exit_for_success_and_repair(self):
         first = self.folder("erste", "gruen")
         second = self.folder("zweite", "korrigieren")

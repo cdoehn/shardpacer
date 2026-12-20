@@ -456,6 +456,17 @@ struct Preparation {
     transferred: Option<(u64, u64)>,
 }
 
+enum GrantStatus {
+    Revoked,
+    Pending,
+    Started,
+}
+
+fn pending_start(reply: &AgentReply) -> bool {
+    matches!(reply,AgentReply::Attempt{state,result:None}
+        if matches!(state.as_str(),"accepted" | "start_uncertain" | "revoking"))
+}
+
 pub struct Runners {
     probes: telemetry::Probes,
     last_acks: Mutex<BTreeMap<HostId, u64>>,
@@ -1320,7 +1331,7 @@ impl Runners {
         self.refresh_capacity(id, Some(previous))?;
         self.show(id)
     }
-    fn fence(&self, link: &mut Link, reg: &Registration, grant: &Start) -> Result<bool> {
+    fn fence(&self, link: &mut Link, reg: &Registration, grant: &Start) -> Result<GrantStatus> {
         let reply = link.call(
             reg,
             &self.key_path(&grant.host_id),
@@ -1356,9 +1367,13 @@ impl Runners {
                 if closed {
                     self.store.wake_waiters();
                 }
-                Ok(true)
+                Ok(GrantStatus::Revoked)
             }
-            AgentReply::Attempt { .. } => Ok(false),
+            ref response if pending_start(response) => {
+                self.wait_reason(&grant.key.attempt_id, "start_uncertain")?;
+                Ok(GrantStatus::Pending)
+            }
+            AgentReply::Attempt { .. } => Ok(GrantStatus::Started),
             _ => Err(Error::Conflict("unconfirmed runner fence".into())),
         }
     }
@@ -1370,7 +1385,9 @@ impl Runners {
             .first()
             .ok_or_else(|| Error::Conflict("missing stored grants".into()))?;
         let (acknowledged, revoked): (Option<String>, bool) = self.store.read()?.query_row(
-            "SELECT a.grant_sent, coalesce(w.reason='unused_start_revoked',0)
+            // Older servers could record a sent timestamp for an unconfirmed admission.
+            "SELECT CASE WHEN w.reason='start_uncertain' THEN NULL ELSE a.grant_sent END,
+                    coalesce(w.reason='unused_start_revoked',0)
              FROM attempts a LEFT JOIN runner_waits w ON w.attempt=a.attempt_id WHERE a.attempt_id=?",
             [first.key.attempt_id.as_str()], |row| Ok((row.get(0)?,row.get(1)?)))?;
         if revoked {
@@ -1387,11 +1404,11 @@ impl Runners {
             let holder = self.link(&first.host_id);
             let mut link = holder.lock().unwrap();
             let (reg, _, _) = self.config(&first.host_id)?;
-            if self.fence(&mut link, &reg, first)? {
-                return Err(Error::Conflict("unused_start_revoked".into()));
+            match self.fence(&mut link, &reg, first)? {
+                GrantStatus::Revoked => return Err(Error::Conflict("unused_start_revoked".into())),
+                GrantStatus::Pending => return Err(Error::Conflict("start_uncertain".into())),
+                GrantStatus::Started => clock.now(),
             }
-            // Only a positively identified accepted grant reaches this point.
-            clock.now()
         };
         self.store.sent_group(
             grants.iter().map(|m| m.key.attempt_id.clone()).collect(),
@@ -1735,6 +1752,10 @@ impl Runners {
             }
             Err(e) => return Err(e),
         };
+        if pending_start(&response) {
+            self.wait_reason(&grant.key.attempt_id, "start_uncertain")?;
+            return Err(Error::Conflict("start_uncertain".into()));
+        }
         let sent_at = sent_at.unwrap_or_else(|| clock.now());
         self.store.sent_group(
             grants.into_iter().map(|m| m.key.attempt_id).collect(),
@@ -1807,7 +1828,7 @@ impl Runners {
             let holder = self.link(&grant.host_id);
             let mut link = holder.lock().unwrap();
             let (reg, _, _) = self.config(&grant.host_id)?;
-            link.call(
+            let observed = link.call(
                 &reg,
                 &self.key_path(&grant.host_id),
                 &Operation::Inspect {
@@ -1815,7 +1836,16 @@ impl Runners {
                     wait: false,
                 },
                 |r, _| Ok(r),
-            )?
+            )?;
+            if pending_start(&observed)
+                && matches!(self.fence(&mut link, &reg, &grant)?, GrantStatus::Revoked)
+            {
+                return Ok(AgentReply::Revoked {
+                    key: grant.key,
+                    occupancy: grant.occupancy_id,
+                });
+            }
+            observed
         };
         self.complete_observation(&grant, observed)
     }

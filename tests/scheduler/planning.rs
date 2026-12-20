@@ -308,44 +308,21 @@ fn first_entered_member_of_a_required_group_opens_spare_capacity() {
     );
 }
 
+enum InterruptedAt {
+    BeforeAdmission,
+    AfterAdmission,
+    Running,
+}
+
 /// The fixture withholds the first reply across a controller restart. It
 /// captures exactly the bytes sent by the server, including the block.
-fn lost_start(accepted: bool) {
+fn lost_start(point: InterruptedAt) {
+    let accepted = matches!(point, InterruptedAt::Running);
+    use crate::fixtures::handoff::{admit_captured, hold_first_start, wait_for_start};
     use std::fs::{self, File};
-    use std::os::unix::fs::PermissionsExt;
     let mut f = Fixture::new(1);
     let peer = Fixture::new(1);
-    let control = File::create(f.root.join("gate")).unwrap();
-    control.lock().unwrap();
-    let wrapper = f.root.join("hold-one-session");
-    let script = r#"#!/bin/sh
-set -eu
-IFS= read -r message || exit 0
-case "$message" in
-    *'"type":"block_session"'*)
-        if mkdir 'RUN/first' 2>/dev/null; then
-            printf '%s\n' '{"version":1,"type":"send_blocks"}'
-            IFS= read -r block
-            printf '%s\n' "$message" "$block" > 'RUN/frames'
-            if [ "ACCEPT" = yes ]; then 'BINARY' "$@" < 'RUN/frames' > 'RUN/accepted'; fi
-            touch 'RUN/held'
-            flock -s -w 60 'RUN/gate' true
-            exit 0
-        fi ;;
-esac
-{ printf '%s\n' "$message"; cat; } | 'BINARY' "$@"
-"#;
-    let quote = |s: &str| s.replace('\'', "'\\''");
-    fs::write(
-        &wrapper,
-        script
-            .replace("BINARY", &quote(binary()))
-            .replace("RUN", &quote(f.root.to_str().unwrap()))
-            .replace("ACCEPT", if accepted { "yes" } else { "no" }),
-    )
-    .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
-    f.registration.binary = wrapper.to_str().unwrap().into();
+    let control = hold_first_start(&mut f, accepted);
     f.add();
     // The test body records its process entry outside the SSH transport.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -361,13 +338,9 @@ esac
     )
     .trim()
     .to_owned();
-    let timeout = Instant::now() + Duration::from_secs(30);
-    while !f.root.join("held").is_file() {
-        assert!(
-            Instant::now() < timeout,
-            "start frame did not reach SSH endpoint"
-        );
-        std::thread::sleep(Duration::from_millis(5));
+    wait_for_start(&f);
+    if matches!(point, InterruptedAt::AfterAdmission) {
+        admit_captured(&f);
     }
     let mut body = accepted.then(|| step(&listener, b'T'));
     attach(&f, &peer, "second");
@@ -444,11 +417,11 @@ esac
 }
 #[test]
 fn revoked_undelivered_start_allows_one_process_on_the_other_host() {
-    lost_start(false);
+    lost_start(InterruptedAt::BeforeAdmission);
 }
 #[test]
 fn accepted_start_survives_lost_reply_and_replay_without_a_second_process() {
-    lost_start(true);
+    lost_start(InterruptedAt::Running);
 }
 
 #[test]
@@ -716,4 +689,9 @@ fn one_known_long_test_is_dispatched_before_the_cold_queue_across_four_hosts() {
         .unwrap();
     assert_eq!(counts, (13, 13));
     assert_eq!(db.query_row("SELECT count(*) FROM learning_latest WHERE test=(SELECT test FROM learning_context JOIN attempts ON attempt_id=attempt WHERE batch_id=?)",[&first],|r|r.get::<_,usize>(0)).unwrap(),2);
+}
+
+#[test]
+fn abandoned_admission_is_revoked_before_one_replacement_on_another_host() {
+    lost_start(InterruptedAt::AfterAdmission);
 }

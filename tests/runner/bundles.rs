@@ -384,3 +384,130 @@ fn urgent_discovery_preempts_only_the_unstarted_suffix_of_a_warm_bundle() {
         [[1, 1, 0, 0, 0, 1], [1, 2, 1, 1, 0, 0], [1, 1, 0, 0, 0, 0]]
     );
 }
+
+#[test]
+fn lost_individual_ack_during_an_automatic_bundle_replays_once_and_preserves_a_new_occupancy() {
+    use crate::{
+        fixtures::handoff::agent,
+        planning::{cli, python, step},
+    };
+    use serde_json::json;
+    use shardpacer::{
+        domain::Finish,
+        protocol::{Reply, Request},
+    };
+    use std::{io::Write, net::TcpListener};
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    let module = repo.join("test_items.py");
+    let header = "import pytest\n@pytest.mark.parametrize('i',range(2))\n";
+    fs::write(&module, format!("{header}def test_item(i): pass\n")).unwrap();
+    assert_eq!(run(&f, &repo, &[]), [1, 1]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    fs::write(&module,format!("import socket\n{header}def test_item(i):\n    with socket.create_connection(('127.0.0.1',{port}),timeout=75) as sock:\n        sock.sendall(b'T')\n        assert sock.recv(1)==b'G'\n")).unwrap();
+    let runner = rusqlite::Connection::open(f.root.join("runner/runner.sqlite3")).unwrap();
+    runner.execute_batch("CREATE TRIGGER withhold_ack BEFORE UPDATE OF ack ON jobs WHEN OLD.ack IS NULL BEGIN SELECT RAISE(ABORT,'withheld ACK'); END;").unwrap();
+    let submit = || {
+        checked(
+            command(&f, &repo, &python(), &["batch", "submit"])
+                .arg("--all")
+                .output()
+                .unwrap(),
+        )
+        .trim()
+        .to_owned()
+    };
+    let batch = submit();
+    step(&listener, b'T').write_all(b"G").unwrap();
+    let mut second = step(&listener, b'T');
+    let db = database(&f);
+    let joined = "FROM results r JOIN attempts a USING(attempt_id) WHERE a.batch_id=?";
+    await_value(
+        &f,
+        &format!(
+            "SELECT count(*) FROM results JOIN attempts USING(attempt_id) WHERE batch_id='{batch}'"
+        ),
+        1,
+    );
+    let (delivery, binding, occupancy): (String, String, String) = db
+        .query_row(
+            &format!("SELECT r.delivery,r.binding,json_extract(a.start,'$.occupancy_id') {joined}"),
+            [&batch],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    let mut finish: Finish = serde_json::from_str(&delivery).unwrap();
+    let attempt = finish.key.attempt_id.as_str();
+    assert_eq!(
+        runner
+            .query_row(
+                "SELECT count(*) FROM jobs WHERE occupancy=? AND ack IS NULL",
+                [&occupancy],
+                |r| r.get::<_, usize>(0)
+            )
+            .unwrap(),
+        2
+    );
+    f.stop_controller();
+    runner.execute_batch("DROP TRIGGER withhold_ack").unwrap();
+    f.start_controller();
+    let Reply::Ack(ack) = f.call(&Request::Result(finish.clone())) else {
+        panic!("identical replay rejected")
+    };
+    assert_eq!(ack.binding_sha256, binding);
+    finish.reason = Some("tampered".into());
+    assert!(matches!(
+        f.call(&Request::Result(finish.clone())),
+        Reply::Error { .. }
+    ));
+    // A replay of the first receipt may clean only private files.
+    let confirm = json!({"type":"confirm","ack":ack,"occupancy":occupancy});
+    let receipt = agent(&f, confirm.clone());
+    assert_ne!(receipt["type"], "failure", "{receipt}");
+    assert_eq!(
+        runner
+            .query_row(
+                "SELECT count(*) FROM jobs WHERE occupancy=? AND phase='running' AND ack IS NULL",
+                [&occupancy],
+                |r| r.get::<_, usize>(0)
+            )
+            .unwrap(),
+        1
+    );
+    second.write_all(b"G").unwrap();
+    cli(&f, &["batch", "wait", &batch]);
+    await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+    assert_eq!(db.query_row("SELECT count(*) FROM results JOIN timings USING(attempt_id) JOIN winners USING(attempt_id) WHERE attempt_id=? AND binding=? AND json_extract(runtime,'$.quality')='measured'",[attempt,&binding],|r|r.get::<_,usize>(0)).unwrap(),1);
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM winners WHERE batch_id=?",
+            [&batch],
+            |r| r.get::<_, usize>(0)
+        )
+        .unwrap(),
+        2
+    );
+    let next = submit();
+    let mut active = step(&listener, b'T');
+    let current: String = runner
+        .query_row(
+            "SELECT occupancy FROM jobs WHERE phase='running' LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_ne!(current, occupancy);
+    assert_eq!(agent(&f, confirm.clone())["occupancy"], occupancy);
+    let mut stale = confirm;
+    stale["occupancy"] = json!(current);
+    assert_eq!(agent(&f, stale)["type"], "failure");
+    assert_eq!(agent(&f, json!({"type":"enable"}))["occupied"], 1);
+    active.write_all(b"G").unwrap();
+    step(&listener, b'T').write_all(b"G").unwrap();
+    cli(&f, &["batch", "wait", &next]);
+    await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+}

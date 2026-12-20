@@ -41,24 +41,122 @@ pub fn ensure_allowed(db: &Connection, grant: &Start) -> Result<()> {
     Ok(())
 }
 
+// A stable inode per slot keeps lock files bounded. This lease is separate
+// from execution.lock (a process can be lost before its directory exists).
+fn handoff_file(root: &Path, grant: &Start) -> Result<File> {
+    let locks = root.join("slot-locks");
+    crate::service::create_state(&locks)?;
+    let slot = digest(grant.worker_id.as_str().as_bytes());
+    Ok(File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(locks.join(format!("start-{slot}")))?)
+}
+
+pub(super) fn handoff(root: &Path, grant: &Start) -> Result<File> {
+    let file = handoff_file(root, grant)?;
+    file.lock_shared()?;
+    Ok(file)
+}
+
 pub fn fence(db: &mut Connection, grant: &Start) -> Result<AgentReply> {
+    let dir = db
+        .path()
+        .and_then(|path| Path::new(path).parent())
+        .ok_or_else(|| Error::Invalid("runner state path".into()))?
+        .to_owned();
+    let root = dir.as_path();
+    for cleaned in [false, true] {
+        let reply = if writer::remote(db) {
+            writer::call(db, Change::Fence(Box::new(grant.clone()), cleaned))?
+        } else {
+            fence_db(root, db, grant, cleaned)?
+        };
+        if let Some(reply) = reply {
+            return Ok(reply);
+        }
+        // Revocation has committed. No supervisor can enter running now.
+        // Perform disk work outside the SQLite writer. A crash or I/O error
+        // leaves the booking in revoking for an idempotent retry.
+        for member in super::session::grants(db, grant.key.attempt_id.as_str())? {
+            remove_checked(&agent::area(root, &member.key))?;
+        }
+        File::open(root)?.sync_all()?;
+    }
+    Err(Error::Conflict("unconfirmed runner cleanup".into()))
+}
+
+pub(super) fn fence_db(
+    root: &Path,
+    db: &mut Connection,
+    grant: &Start,
+    cleaned: bool,
+) -> Result<Option<AgentReply>> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let id = grant.key.attempt_id.as_str();
-    let started: Option<String> = tx
+    let started: Option<(String, String, bool)> = tx
         .query_row(
-            "SELECT original FROM full_jobs WHERE attempt=?",
+            "SELECT original,phase,leader IS NULL FROM full_jobs WHERE attempt=?",
             [id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
     let raw = serde_json::to_string(grant)?;
-    if let Some(old) = started {
+    if let Some((old, phase, leader)) = started {
         if serde_json::from_str::<Start>(&old)? != *grant {
             return Err(Error::Conflict(
                 "different content for accepted grant".into(),
             ));
         }
-        return agent::inspect(&tx, &grant.key);
+        if !leader || !matches!(phase.as_str(), "accepted" | "revoking") {
+            return agent::inspect(&tx, &grant.key).map(Some);
+        }
+        if phase == "accepted" {
+            let lease = handoff_file(root, grant)?;
+            match lease.try_lock() {
+                Ok(()) => (),
+                Err(TryLockError::WouldBlock) => {
+                    return Ok(Some(AgentReply::Attempt {
+                        state: "start_uncertain".into(),
+                        result: None,
+                    }));
+                }
+                Err(TryLockError::Error(e)) => return Err(e.into()),
+            }
+            // Running and revocation are mutually exclusive whole-unit transitions.
+            let members: i64 = tx.query_row(
+                "SELECT count(*) FROM jobs WHERE occupancy=?",
+                [grant.occupancy_id.as_str()],
+                |r| r.get(0),
+            )?;
+            let n=tx.execute("UPDATE jobs SET phase='revoking' WHERE (attempt=?1 OR leader=?1) AND occupancy=?2 AND phase='accepted' AND result IS NULL AND ack IS NULL",params![id,grant.occupancy_id.as_str()])?;
+            if n == 0 || n as i64 != members {
+                return Err(Error::Conflict(
+                    "incomplete or already started session".into(),
+                ));
+            }
+            tx.commit()?;
+            return Ok(None);
+        }
+        if !cleaned {
+            return Ok(None);
+        }
+        // Retain a fence for every member, including attempts replayed outside
+        // their original group. Only the leader needs the complete manifest.
+        tx.execute("INSERT INTO revoked SELECT attempt,grant FROM jobs WHERE leader=? AND phase='revoking'",[id])?;
+        tx.execute("DELETE FROM abort_requests WHERE attempt IN (SELECT attempt FROM jobs WHERE occupancy=?)",[grant.occupancy_id.as_str()])?;
+        tx.execute("DELETE FROM session_env WHERE leader=?", [id])?;
+        tx.execute("DELETE FROM trace_sessions WHERE leader=?", [id])?;
+        tx.execute(
+            "DELETE FROM claimed_blocks WHERE occupancy=?",
+            [grant.occupancy_id.as_str()],
+        )?;
+        tx.execute(
+            "DELETE FROM jobs WHERE occupancy=? AND phase='revoking'",
+            [grant.occupancy_id.as_str()],
+        )?;
     }
     tx.execute(
         "INSERT OR IGNORE INTO revoked VALUES(?,?)",
@@ -71,10 +169,10 @@ pub fn fence(db: &mut Connection, grant: &Start) -> Result<AgentReply> {
         return Err(Error::Conflict("different content for unused grant".into()));
     }
     tx.commit()?;
-    Ok(AgentReply::Revoked {
+    Ok(Some(AgentReply::Revoked {
         key: grant.key.clone(),
         occupancy: grant.occupancy_id.clone(),
-    })
+    }))
 }
 
 pub fn observe(root: &Path, db: &Connection, key: &AttemptKey, wait: bool) -> Result<AgentReply> {

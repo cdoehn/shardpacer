@@ -1188,7 +1188,9 @@ cargo test --locked -p shardpacer --test runners -- integration::public_cli_meas
 <a id="documents"></a>
 ### Project documents and licenses
 
-- [Product specification](specroad/generated/ShardPacer.md) · [HTML specification](specroad/generated/ShardPacer.html) · [v1.0.7 implementation plan](specroad/generated/ShardPacer-Implementierungsplan-v1.0.7.html) · [V1–V3 plan](specroad/generated/ShardPacer-Implementierungsplan.html)
+The [native ShardPacer SpecRoad project](specroad/README.md) is the sole source of truth for the product specification. The views below are generated from that project.
+
+- [Markdown specification](specroad/generated/ShardPacer.md) · [HTML specification](specroad/generated/ShardPacer.html) · [v1.0.7 implementation plan](specroad/generated/ShardPacer-Implementierungsplan-v1.0.7.html) · [V1–V3 plan](specroad/generated/ShardPacer-Implementierungsplan.html)
 - [SpecRoad project, acceptance cases and decisions](specroad/README.md) · [Development instructions](AGENTS.md)
 - [Feasibility study](phase0/specroad/generated/Machbarkeitsstudie.html) · [Measurement report](phase0/ShardPacer_Machbarkeitsstudie_Ergebnisse.md)
 

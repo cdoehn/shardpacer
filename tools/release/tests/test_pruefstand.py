@@ -22,6 +22,23 @@ from kontrollen import profile_guidance
 from paarlauf import schedule
 
 
+def sample_files(run):
+    for folder, count in [
+        ("lernen", 4),
+        ("ssh", 3),
+        *((f"vergleich-{name}", 60) for name in ("sqlite", "monitor", "slow", "cargo")),
+    ]:
+        path = run / folder
+        path.mkdir()
+        names = ["setup", "summary", *(f"run-{i:03}" for i in range(count))]
+        if folder != "lernen":
+            names.extend(["groups", "prime"])
+        if count == 60:
+            names.extend(["limits", "progress"])
+        for name in names:
+            (path / f"{name}.json").write_text("test data only")
+
+
 class ReleaseSchedule(unittest.TestCase):
     def test_fixed_comparison_size_and_order(self):
         order = list(schedule(["monitor"]))
@@ -32,15 +49,24 @@ class ReleaseSchedule(unittest.TestCase):
             self.assertEqual(pair, ("monitor", "ref") if i % 2 else ("ref", "monitor"))
         with tempfile.TemporaryDirectory() as root:
             run = Path(root)
-            for name in ("sqlite", "monitor", "slow", "cargo"):
-                folder = run / ("vergleich-" + name)
-                folder.mkdir()
-                for i in range(60):
-                    (folder / f"run-{i:03}.json").touch()
-            self.assertEqual(len(execution.reports(run)["monitor"]), 61)
+            sample_files(run)
+            self.assertEqual(len(execution.reports(run)["monitor"]), 67)
             (run / "vergleich-monitor/run-059.json").unlink()
             with self.assertRaisesRegex(ValueError, "Missing comparison samples"):
                 execution.reports(run)
+
+    def test_exact_samples_required_before_registration(self):
+        with tempfile.TemporaryDirectory() as root:
+            run = Path(root)
+            sample_files(run)
+            for name in ("lernen/run-003", "ssh/run-001", "vergleich-slow/run-059", "vergleich-cargo/limits"):
+                with self.subTest(sample=name):
+                    path = run / (name + ".json")
+                    other = path.with_name("run-999.json")
+                    path.rename(other)
+                    with self.assertRaises(ValueError):
+                        execution.reports(run)
+                    other.rename(path)
 
 
 def log(names):
@@ -174,11 +200,12 @@ class AcceptanceRegister(unittest.TestCase):
             (self.run / f"{group}.log").write_bytes(log(execution.names_in(self.plan, group)))
         subset = {name: self.plan[name] for name in execution.MATRIX}
         (self.run / "minimum.log").write_bytes(log(execution.names_in(subset, "runners")))
-        self.extra = {}
-        for name in execution.SPECIAL:
-            path = self.run / (name + ".fixture")
-            path.write_text("test data only")
-            self.extra[name] = [path]
+        sample_files(self.run)
+        self.extra = execution.reports(self.run)
+        for paths in self.extra.values():
+            for path in paths:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("test data only")
 
     def record(self):
         return execution.record(self.root, self.run, self.manifest, self.cases, self.plan, self.extra)
@@ -218,6 +245,25 @@ class AcceptanceRegister(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing mandatory"):
             self.record()
         self.assertFalse((self.root / "laeufe").exists())
+
+    def test_partial_group_cannot_generate_success(self):
+        self.extra["learning"].remove(self.run / "lernen/run-003.json")
+        with self.assertRaisesRegex(ValueError, "Missing mandatory"):
+            self.record()
+        self.assertFalse((self.root / "laeufe").exists())
+
+    def test_resume_rejects_rehashed_report_with_missing_raw_sample(self):
+        rows = self.record()
+        case = next(k for k, row in self.plan.items() if "learning" in row.get("extra", ()))
+        path = self.root / "laeufe" / (case + ".log")
+        proof = check.read(path)
+        del proof["logs"]["learning"]["lernen/run-003.json"]
+        path.write_bytes(pkg.encode(proof))
+        path.with_suffix(".json").write_bytes(
+            pkg.encode(dict(rows[case], sha256=pkg.digest(path.read_bytes())))
+        )
+        with self.assertRaisesRegex(ValueError, "Missing learning log"):
+            self.validate()
 
     def test_registration_is_repeatable_and_bound_to_each_original(self):
         rows = self.record()

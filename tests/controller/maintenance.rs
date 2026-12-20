@@ -326,33 +326,30 @@ fn clean_rejects_empty_conflicting_and_non_utc_scopes_before_admission() {
 fn documented_public_commands_offer_offline_help_and_examples() {
     use std::collections::{BTreeMap, BTreeSet};
 
-    let source =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("specroad/sources/SPECIFICATION.md");
-    let source = std::fs::read_to_string(source).unwrap();
-    let table = source
-        .split_once("### Befehle\n")
+    let table = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("specroad/spec/content-blocks/SP-BLOCK-52406RCRZ4E7SJZHEMN8MRGQYJ.json");
+    let block: Value = serde_json::from_slice(&std::fs::read(table).unwrap()).unwrap();
+    assert_eq!(block["block_kind"], "table");
+    let payload = &block["payload"];
+    let command = payload["columns"]
+        .as_array()
         .unwrap()
-        .1
-        .split_once("\n### ")
-        .unwrap()
-        .0;
-    let mut documented = BTreeMap::new();
-    for row in table.lines().filter(|row| row.starts_with("| ")) {
-        let cell = row.split('|').nth(2).unwrap();
-        for usage in cell.split('`').skip(1).step_by(2) {
+        .iter()
+        .position(|column| column["heading"] == "Befehle nach shardpacer")
+        .expect("SpecRoad command column");
+    let mut documented: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for row in payload["rows"].as_array().unwrap() {
+        for usage in row[command].as_str().unwrap().split(',') {
             let path: Vec<_> = usage
                 .split_whitespace()
                 .take_while(|word| word.as_bytes().first().is_some_and(u8::is_ascii_lowercase))
                 .collect();
-            if path.is_empty() || usage == "shardpacer" {
-                continue;
-            }
-            let flags: BTreeSet<_> = usage
+            assert!(!path.is_empty(), "Missing command in {usage}");
+            let flags = usage
                 .split_whitespace()
                 .map(|w| w.trim_matches(['[', ']']))
-                .filter(|w| w.starts_with("--"))
-                .collect();
-            documented.insert(path.join(" "), flags);
+                .filter(|w| w.starts_with("--"));
+            documented.entry(path.join(" ")).or_default().extend(flags);
         }
     }
 

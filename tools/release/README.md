@@ -4,6 +4,8 @@ Der [Fallplan](fallplan.json) verknüpft 213 Anforderungen und sechs Fachbereich
 
 ## Was die Freigabe belegt
 
+SpecRoad 1.1.0 liefert den kompakten Bericht `release-readiness-v2`. Der Prüfstand verlangt `summary.complete` und einen Lauf ohne erzwungene Entscheidung. Er vergleicht die Hashwerte im kompakten Format, prüft die gemeinsamen Ausschlüsse einmal gegen das Inventar und kontrolliert für jede erwartete Zuordnung die Verweise auf diese Gruppen. Alte Berichte bleiben unverändert archiviert. Eine Freigabe für v1.0.7 benötigt einen aktuellen Nachweis.
+
 Vor dem Tag prüft die Übergabe alle 45 bisherigen und 48 neuen W/R/C-Schritte, den Stand auf dev und den strikten Vollnachweis. In `freigabestand.json` stehen die ausstehenden Freigaben und der Commit. Ausschließlich für v1.0.7 hat der Auftraggeber am 18. Dezember 2026 offene formale Bestätigungen für Entwürfe zugelassen. Kein Reifegrad im Modell ändert sich dadurch.
 
 Die unabhängige Entwicklungsschleife prüft den vollständigen Git-Stand. Der GitHub-Worker legt das Paket als Entwurf ab. Die lokale [Übergabe](uebergabe.py) kontrolliert den Tag, alle Originaldateien und den verwendeten Compiler. Für die Produktabnahme übergibt sie die entpackte Installation an den [Prüfstand](pruefstand.py).
@@ -18,6 +20,8 @@ Die unabhängige Entwicklungsschleife prüft den vollständigen Git-Stand. Der G
 
 AK-137 und AK-138 laufen separat einschließlich der beiden ressourcenintensiven Rust-Tests. AK-155 verwendet zwei echte Terminalmonitore. Für AK-156 wird die geprüfte Referenz v1.0.6 unter `/opt/shardpacer/1.0.6` mit dem entpackten Paket bei leerer und danach gelernter Historie verglichen. Identische Eingaben, Ergebnisse, Batchzeiten und P99-Werte sind im Laufverzeichnis nachvollziehbar.
 
+Der Prüfstand verlangt für die Lernphase vier, für den SSH-Vergleich drei und für jede der vier Vergleichsreihen genau 60 nummerierte Messdateien. Er prüft die Dateinamen und die zugehörigen Metadaten vor der ersten Registrierung und bei jeder Wiederaufnahme. Eine neu berechnete Prüfsumme kann eine fehlende Datei im Nachweis nicht ersetzen.
+
 ## Voraussetzungen für den Veröffentlichungsworker
 
 Die Server- und Runner-Programme brauchen SpecRoad nur bei der Entwicklung und Freigabe. Die folgenden Variablen gelten für den lokalen Prüfworker. Sie werden bei der Übergabe im privaten Laufverzeichnis festgelegt.
@@ -27,6 +31,7 @@ Die Server- und Runner-Programme brauchen SpecRoad nur bei der Entwicklung und F
 | `SHARDPACER_TEST_PYTEST_MIN` | Lokaler Python-Interpreter mit Pytest 9.0.0 |
 | `SHARDPACER_TEST_PYTEST_REF` | Lokaler Python-Interpreter mit Pytest 9.2.0 |
 | `SHARDPACER_RELEASE_HOSTS` | Drei verschiedene, durch Leerzeichen getrennte, freigegebene SSH-Ziele mit bestätigten Hostschlüsseln |
+| `SHARDPACER_COMPARISON_HOSTS` | Optional zwei unterschiedliche Ziele aus der freigegebenen Liste für getrennte Vergleichsreihen. Monitor und SQLite beginnen parallel. Das jeweils freie Ziel übernimmt die nächste ganze Reihe für den langsamen Leser oder das Compilerprofil. Alle 15 Referenzpaare und 15 Vergleichspaare einer Reihe bleiben auf derselben Maschine. Ohne Angabe laufen alle Reihen lokal. |
 | `SHARDPACER_RELEASE_BWRAP_DIR` | Optionaler absoluter Pfad zum vorinstallierten Bubblewrap auf Runnern, die einen eigenen Startpfad benötigen |
 | `SHARDPACER_RELEASE_PYTHON` | Absoluter Pfad zu einem auf allen drei Zielen und dem Steuerungshost vorbereiteten Interpreter mit gleicher Pytest-Version |
 | `SHARDPACER_QEMU` | Absoluter Pfad zum lokalen Programm qemu-x86_64 |

@@ -171,16 +171,87 @@ def authorized(records, cases, pending):
     )
 
 
+def validate_coverage(gate, binding, cases):
+    """Check compact native hashes and references without multiplying the evidence history."""
+    from specroad.model.canonical import canonical_json_sha256
+
+    entries = [item for item in gate.get("evidence_bindings", []) if "observation" in item]
+    require(len(entries) == 1, "Missing or ambiguous verification coverage")
+    entry = entries[0]
+    observation = entry["observation"]
+    summary = observation["summary"]
+    aggregation = observation["aggregation"]
+    replaced = aggregation["replacement_assessment"]
+    assessment = replaced["assessment"]
+    require(
+        observation["format_version"] == "verification-coverage-v1"
+        and assessment["format_version"] == "verification-run-assessment-v2"
+        and summary["verification_input_sha256"] == binding["verification_input_sha256"]
+        and summary["configuration_hash"] == binding["configuration_sha256"]
+        and summary["evaluation_sha256"] == binding["evaluation_sha256"]
+        and entry["sha256"] == canonical_json_sha256(observation)
+        and summary["aggregation_sha256"] == canonical_json_sha256(aggregation)
+        and aggregation["replacement_assessment_sha256"] == canonical_json_sha256(replaced)
+        and replaced["assessment_sha256"] == canonical_json_sha256(assessment),
+        "Wrong compact coverage or verification input",
+    )
+    reasons = {"historical_other_state": "evaluated_subject_mismatch", "unbound": "run_context_missing"}
+    groups = assessment["exclusion_groups"]
+    require(groups.keys() == reasons.keys(), "Unknown or missing shared exclusions")
+    shared = set()
+    for name, reason in reasons.items():
+        expected = [
+            {k: row[k] for k in ("evidence_id", "artifact_sha256", "source_sha256")}
+            for row in assessment["evidence_dispositions"]
+            if row["disposition"] == name
+        ]
+        rows = groups[name]
+        require(len(expected) == len(rows), "Incomplete shared evidence")
+        for item, row in zip(expected, rows, strict=True):
+            require(
+                row == dict(item, disposition=name, reasons=[reason], missing_subject_ids=[])
+                and row["evidence_id"] not in shared,
+                "Invalid or duplicated shared evidence",
+            )
+            shared.add(row["evidence_id"])
+
+    active = [name for name in reasons if groups[name]]
+    expected_keys = {
+        (subject, case["test"], case["test"], "overall")
+        for case in cases.values()
+        for subject in case["subjects"]
+    }
+    for row in assessment["checks"]:
+        key = (row["subject_artifact_id"], row["contract_id"], row["test_id"], row["check_id"])
+        require(key in expected_keys, "Unexpected or duplicate verification check")
+        expected_keys.remove(key)
+        require(
+            row["exclusion_group_ids"] == active
+            and all(
+                item["disposition"] == "unselected" and item["evidence_id"] not in shared
+                for item in row["excluded_evidence"]
+            ),
+            "Missing or repeated exclusion group",
+        )
+    require(not expected_keys, "Missing verification checks")
+
+
 def validate_report(code, report, cases, configuration_hash, evaluation_hash, *, pending=()):
     from specroad.model.canonical import canonical_json_sha256
 
+    summary = report.get("summary") or {}
+    require(
+        report.get("command") == "release.readiness"
+        and summary.get("complete") is True
+        and (summary.get("force") or {}).get("used") is False,
+        "Expected a complete, unforced release readiness report",
+    )
     if pending:
         diagnostics = report["diagnostics"]
         require(
             pkg.TAG == "v1.0.7"
             and code == 3
             and report["status"] == "failed"
-            and report["complete"] is True
             and len(diagnostics) == 1
             and diagnostics[0]["code"] == "CORE_MODEL"
             and diagnostics[0]["category"] == "readiness"
@@ -194,12 +265,12 @@ def validate_report(code, report, cases, configuration_hash, evaluation_hash, *,
         )
     result = report["result"]
     require(
-        result["format_version"] == "release-readiness-v1"
+        result["format_version"] == "release-readiness-v2"
         and result["ready"] is (not pending)
         and result["status"] == ("blocked" if pending else "ready")
         and result["provisional"] is False
         and result["release_id"] == check.RELEASE,
-        "Blocked or provisional V1 report",
+        "Wrong format, unexpected decision or provisional report",
     )
     binding = result["binding"]
     require(
@@ -234,6 +305,7 @@ def validate_report(code, report, cases, configuration_hash, evaluation_hash, *,
             row["status"] == ("passed" if row["subject_ids"] else "not_applicable") and not row["findings"],
             f"Blocked gate {row['gate_id']}",
         )
+    validate_coverage(gates["coverage"], binding, cases)
     scope = set(binding["release_scope"]["artifact_ids"])
     subjects = {s for item in cases.values() for s in item["subjects"]}
     tests = {item["test"] for item in cases.values()}
