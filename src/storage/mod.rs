@@ -2,7 +2,7 @@ pub(crate) mod compact;
 pub mod health;
 pub(crate) mod maintenance;
 pub mod ssh;
-mod wal;
+pub(crate) mod wal;
 use crate::artifacts::Objects;
 use crate::clock::{Clock, Stamp};
 use crate::domain::*;

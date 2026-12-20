@@ -373,3 +373,23 @@ fn idle_checkpoint_preserves_free_pages_and_reacts_to_a_final_site_failure() -> 
     assert_eq!(f.observe(), stats);
     Ok(())
 }
+
+#[test]
+fn passive_observer_distinguishes_progress_from_repeated_pinned_frames() {
+    let mut cursor = Progress::default();
+    let mut w = WalStats::default();
+    cursor.record(&mut w, Some((515, 415)), 10_000);
+    assert_eq!(w.backlog_frames, Some(100));
+    assert!(!w.stalled);
+    cursor.record(&mut w, Some((700, 415)), 11_500);
+    assert_eq!(w.progress_unix_ms, Some(10_000));
+    assert!(w.stalled);
+    cursor.record(&mut w, Some((720, 600)), 11_700);
+    assert!(!w.stalled);
+    assert_eq!(w.progress_unix_ms, Some(11_700));
+    cursor.record(&mut w, None, 13_000);
+    assert_eq!(w.backlog_frames, None);
+    cursor.record(&mut w, Some((800, 800)), 14_000);
+    assert_eq!(w.backlog_frames, Some(0));
+    assert_eq!(w.progress_unix_ms, Some(14_000));
+}

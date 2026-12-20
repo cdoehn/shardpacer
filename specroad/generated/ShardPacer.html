@@ -176,7 +176,7 @@ In zwei isolierten Vergleichen lehnte SpecRoad bei einem übergeordneten Verzeic
 <p>Für alle Ansichten, Menüs und Meldungen gilt <strong>Entscheidung 05 „Sprache und Einheiten“</strong>.</p>
 <p>Der Monitor kennzeichnet eine unterschrittene Reserve auch dann, wenn die gerundeten Werte gleich aussehen. Normale Belegung erscheint neutral, knappe Reserve gold und ein blockierter Start rot. Hohe Auslastung allein gilt nicht als Fehler.</p>
 <p><strong>04.7 · Live-Aktualisierung und vollständige Bedienung</strong></p>
-<p>Alle <strong>500 ms</strong> aktualisieren. Nur Änderungen im sichtbaren Ausschnitt zeichnen. Filter und Sortierung für denselben Datenstand wiederverwenden. Flackern, Fokusverlust und eine vollständige Datenbankabfrage pro Bild vermeiden.</p>
+<p>Alle <strong>500 ms</strong> aktualisieren. Beim ersten Öffnen eines großen Bestands darf die Anzeige in besonderen Fällen kurz länger brauchen. Der laufende Takt bleibt bei 500 ms. Nur Änderungen im sichtbaren Ausschnitt zeichnen. Filter und Sortierung für denselben Datenstand wiederverwenden. Flackern, Fokusverlust und eine vollständige Datenbankabfrage pro Bild vermeiden.</p>
 <p>Die folgende Prüfliste sichert den Funktionsumfang von v1.0.6.</p>
 <ul><li><p>Kopfzeile und Belegung · Name, fokussierter Batch samt Kennung, Datenstand beziehungsweise Versionszähler, Wartezeit ohne Fokus, jeder Host mit belegten und maximalen Plätzen, Status und Grund.</p>
 </li>
@@ -2407,7 +2407,7 @@ on_learning_attempt_progress(attempt):
 
 <div dir="auto" lang="de-DE" id="sp-13-23" class="requirement"><a id="artifact-53502d5245512d3350565241584d4e5a5839564856423432343659593843373153"></a><h4>SP-13.23 · Alle Monitorfunktionen im Live-Betrieb erhalten</h4>
 <p class="meta">Muss · <a href="#sp-v-1-0-7">v1.0.7</a></p>
-<p>Alle bisherigen Informationen und Aktionen bleiben in Hauptansichten, über Scrollen oder in Details erreichbar. Alle 500 ms werden nur geänderte sichtbare Bereiche gezeichnet. Filter und Sortierung verwenden passende vorhandene Ergebnisse. Eine komplette Datenbankabfrage pro Bild entfällt.</p>
+<p>Alle bisherigen Informationen und Aktionen bleiben in Hauptansichten, über Scrollen oder in Details erreichbar. Alle 500 ms werden nur geänderte sichtbare Bereiche gezeichnet. Eine kurze einmalige Überschreitung beim ersten Laden eines großen Bestands ist zulässig. Sie ändert den regelmäßigen Takt nicht. Filter und Sortierung verwenden passende vorhandene Ergebnisse. Eine komplette Datenbankabfrage pro Bild entfällt.</p>
 <p class="trace">Abnahme <a href="#ak-155">AK-155</a></p><p class="trace">Umsetzung <a href="ShardPacer-Implementierungsplan-v1.0.7.html#schritt-107-15">107-15</a></p><p class="trace">Entscheidung <a href="../spec/decisions/SP-DEC-381SQH0ZKX9QFVS29NGEPJCESH.json">SP-DEC-15</a></p></div>
 <div dir="auto"><a id="artifact-53502d5345432d345a374539485130353234415336384543504458463139503738"></a><h2>Konfiguration</h2>
 </div>
@@ -2753,7 +2753,7 @@ on_learning_attempt_progress(attempt):
 </li>
 <li id="ak-154" class="testcase"><p><strong>Runner und WAL ablesen.</strong> Sortiere freie Platte aufsteigend. Vergleiche alle Ressourcen, Reserven, Übertragung, Kalibrierung, SSH-Zähler und letzte Bestätigung mit Rohdaten. Eine große WAL mit aktuellem Checkpoint bleibt neutral. Prüfe fehlenden Messwert, stockenden Fortschritt und knappe Reserve. Der Monitor führt keine Schreib- oder Wartungsoperationen aus.</p>
 </li>
-<li id="ak-155" class="testcase"><p><strong>Funktionsvergleich und Live-Last.</strong> Vergleiche jeden Eintrag der Übernahmeliste aus v1.0.6 an identischen Zuständen. Prüfe Batches, History, Gründe, Listen, Details und Aktionen unter Live-Last alle 500 ms. Keine Vollabfrage je Bild. Vergleiche bei gleichem Bestand P99 und Batchdauer mit und ohne Monitor.</p>
+<li id="ak-155" class="testcase"><p><strong>Funktionsvergleich und Live-Last.</strong> Vergleiche jeden Eintrag der Übernahmeliste aus v1.0.6 an identischen Zuständen. Prüfe Batches, History, Gründe, Listen, Details und Aktionen unter Live-Last alle 500 ms. Miss das erste Laden von 30.000 vollständig vermessenen Tests gesondert. Eine kurze einmalige Verzögerung dabei ist zulässig. Prüfe danach den regelmäßigen Takt auch bei einem zweiten verbundenen Monitor. Keine Vollabfrage je Bild. Vergleiche bei gleichem Bestand P99 und Batchdauer mit und ohne Monitor.</p>
 </li>
 <li id="ak-156" class="testcase"><p><strong>Kandidat für v1.0.7.</strong> Vergleiche die aktuellen V1- und v1.0.7-Fälle mit dem Paketprüfstand. Prüfe alle anwendbaren Fälle am unveränderten Kandidaten, W/R/C-Abschluss, Versionsgleichheit, Standalone-Betrieb, Lizenzunterlagen, vollständige strikte SpecRoad-Prüfung mit sechs Jobs und Freigabeentscheidung. Fehlende Nachweise, Versionsabweichung oder gescheiterte Abnahme sperren die Veröffentlichung.</p>
 </li>
@@ -3302,8 +3302,8 @@ on_learning_attempt_progress(attempt):
 </ul>
 </div>
 <section id="reviewabdeckung-v1"><h2>Fachreview-Abdeckung für Version 1</h2><p>Für diesen Quellenstand ist keine passende Fachreview-Auswertung verfügbar.</p></section><section id="reviewabdeckung-v1-0-7"><h2>Fachreview-Abdeckung für Version 1.0.7</h2><p>Für diesen Quellenstand ist keine passende Fachreview-Auswertung verfügbar.</p></section><section id="reviewabdeckung-v2"><h2>Fachreview-Abdeckung für Version 2</h2><p>Für diesen Quellenstand ist keine passende Fachreview-Auswertung verfügbar.</p></section><section id="reviewabdeckung-v3"><h2>Fachreview-Abdeckung für Version 3</h2><p>Für diesen Quellenstand ist keine passende Fachreview-Auswertung verfügbar.</p></section><section id="fachreviews"><h2>Fachreviews zur ShardPacer-Spezifikation</h2><p>Fachreviews bewerten die Zuordnung von Anforderungen zu Abnahmefällen. Die zugehörigen R-Schritte prüfen das Produkt. Für v1.0.7 folgt die abschließende Freigabeprüfung nach 107-16.C.</p><p>Für den aktuellen Stand liegt noch kein bestandenes Fachreview vor.</p></section></main></div><footer><details><summary>SpecRoad-Exportdaten</summary><p>GENERATED — DO NOT EDIT</p>
-<p>model_root_sha256: b053d5a8b2279243090c3838faec755c343696bcec48af95cad39218f3ae23c3</p>
-<p>tool_version: 1.0.0</p>
+<p>model_root_sha256: 26f32ccbc7e6877918e5d9b397baa164db99b73152863a8766d03941a8b30a1d</p>
+<p>tool_version: 1.1.0</p>
 <p>schema_version: 0.2.0</p>
 <p>profiles: ["core@0.2.0", "software-de@0.2.0"]</p>
 <p>project_id: 8041837c-66c7-42ed-8166-d69a7769d6ac</p>

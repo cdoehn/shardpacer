@@ -314,3 +314,67 @@ fn sort_menu_filter_prompts_and_phase_headers_work_without_color() {
     let phases = row(&render(&mut s, &v, 80, 24), 3);
     assert!(phases.contains("Setup") && phases.contains("Teardown") && !phases.contains("Total"));
 }
+
+#[test]
+fn runner_sort_uses_exact_bytes_and_exposes_independent_ssh_and_wal_counters() {
+    let mut v = fixture();
+    v.observed_unix_ms = 60_000;
+    v.hosts.truncate(4);
+    v.hosts[3].capacity.status = "removed".into();
+    for (i, h) in v.hosts.iter_mut().take(2).enumerate() {
+        h.capacity.status = "ready".into();
+        h.resources=Some(serde_json::from_value(json!({
+            "observed_unix_ms":58_500,
+            "free_disk_bytes":10_000_000_000_u64-i as u64,
+            "available_ram_bytes":2_147_483_648_u64,
+            "cpu_threads":12, "database":{"wal_bytes":8_000_000_000_u64,"wal":{"backlog_frames":0,"measured_unix_ms":58_000,"progress_unix_ms":58_000}},
+            "code_cache":shardpacer::runner::resources::CacheUsage::default(),
+            "bytecode":shardpacer::runner::resources::BytecodeUsage::default(),
+            "workspace_bytes":0,"unacknowledged_results":0,"unacknowledged_required_bytes":0,"optional_spool_bytes":0
+        })).unwrap());
+        h.capacity.ssh_rejections.runtime.count = 4;
+        h.capacity.ssh_rejections.probe.count = 7;
+        h.last_ack_unix_ms = Some(58_000);
+    }
+    let mut s = Screen {
+        tab: Tab::Hosts,
+        ..Default::default()
+    };
+    let b = render(&mut s, &v, 140, 40);
+    let col = row(&b, 3).find("Free disk").unwrap() as u16;
+    assert_eq!(s.runners.len(), 3);
+    click(&mut s, &v, col, 3);
+    let b = render(&mut s, &v, 140, 40);
+    assert!(row(&b, 4).contains("host-01"));
+    assert!(row(&b, 5).contains("host-00") && row(&b, 6).contains("host-02"));
+    assert_eq!(s.pos().id.as_deref(), Some("host-00"));
+    key(&mut s, &v, KeyCode::Enter);
+    let d = s.detail_lines(&v).join("\n");
+    for term in [
+        "SSH runtime rejections 4",
+        "SSH probe rejections 7",
+        "WAL 8 GB",
+        "Pending frames  0",
+        "CPU threads  12",
+        "2 s ago",
+    ] {
+        assert!(d.contains(term), "{term} missing in {d}");
+    }
+    assert!(!d.contains("! WAL"));
+    key(&mut s, &v, KeyCode::Esc);
+    click(&mut s, &v, col, 3);
+    let b = render(&mut s, &v, 140, 40);
+    assert!(row(&b, 4).contains("host-00") && row(&b, 6).contains("host-02"));
+    key(&mut s, &v, KeyCode::Char('a'));
+    render(&mut s, &v, 80, 24);
+    assert_eq!(s.runners.len(), 4);
+    v.hosts.clear();
+    v.version += 1;
+    render(&mut s, &v, 80, 24);
+    key(&mut s, &v, KeyCode::Char('d'));
+    assert!(
+        s.detail_lines(&v)
+            .join("\n")
+            .contains("Pending frames  Unknown")
+    );
+}

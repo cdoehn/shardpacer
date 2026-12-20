@@ -1,4 +1,4 @@
-//! Only the controller's existing writer owns this state. Snapshots never run SQL.
+//! Each SQLite writer observes its own regular checkpoints. Snapshots never run SQL.
 use super::health::{Metrics, without_wait};
 use super::maintenance::controller_idle;
 use crate::Result;
@@ -14,7 +14,12 @@ use std::time::Instant;
 const THRESHOLD: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct WalStats {
+    pub measured_unix_ms: Option<u64>,
+    pub progress_unix_ms: Option<u64>,
+    pub stalled: bool,
+
     pub backlog_frames: Option<u32>,
     pub attempts: u64,
     pub before_bytes: Option<u64>,
@@ -22,6 +27,63 @@ pub struct WalStats {
     pub duration_us: u64,
     pub busy: bool,
     pub error: Option<String>,
+}
+
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+#[derive(Default)]
+struct Progress {
+    copied: i32,
+    pending_since: Option<u64>,
+}
+impl Progress {
+    fn record(&mut self, stats: &mut WalStats, frames: Option<(i32, i32)>, at: u64) {
+        stats.measured_unix_ms = Some(at);
+        stats.stalled = false;
+        let Some((total, copied)) = frames.filter(|&(total, done)| done >= 0 && total >= done)
+        else {
+            stats.backlog_frames = None;
+            self.pending_since = None;
+            return;
+        };
+        let pending = (total - copied) as u32;
+        // SQLite reports a cumulative position for the current WAL cycle.
+        // Re-observing the same pinned prefix is not progress.
+        let advanced = copied > 0 && (copied != self.copied || stats.backlog_frames == Some(0));
+        if advanced {
+            stats.progress_unix_ms = Some(at);
+        }
+        if pending == 0 || advanced {
+            self.pending_since = None;
+        }
+        if pending > 0 {
+            let since = *self.pending_since.get_or_insert(at);
+            stats.stalled = at.saturating_sub(since) >= 1000;
+        }
+        self.copied = copied;
+        stats.backlog_frames = Some(pending);
+    }
+}
+
+// Replace SQLite's 512-page auto-checkpoint with the same passive policy.
+// A failed observation after commit must never cause a retry of the transaction.
+pub(crate) fn observe_passive(db: &mut Connection, metrics: &Arc<Metrics>) -> Result<()> {
+    let observer = metrics.clone();
+    let mut progress = Progress::default();
+    db.wal_hook(Some(move |wal: &mut Wal, pages| {
+        if pages >= 512 {
+            let frames = wal.checkpoint_v2(CheckpointMode::PASSIVE).ok();
+            let mut stats = observer.wal.lock().unwrap_or_else(|e| e.into_inner());
+            progress.record(&mut stats, frames, wall_ms());
+        }
+        Ok(())
+    }))?;
+    Ok(())
 }
 
 pub(super) struct Idle {
@@ -54,25 +116,7 @@ impl Idle {
                 flag.store(true, Relaxed);
             }
         }))?;
-        // A WAL hook replaces SQLite's auto-checkpoint. Keep its threshold and
-        // passive policy. A post-commit observation must never reject a write.
-        let observer = metrics.clone();
-        db.wal_hook(Some(move |wal: &mut Wal, pages| {
-            if pages >= 512 {
-                let pending =
-                    wal.checkpoint_v2(CheckpointMode::PASSIVE)
-                        .ok()
-                        .and_then(|(total, done)| {
-                            (total >= 0 && done >= 0).then_some((total - done).max(0) as u32)
-                        });
-                observer
-                    .wal
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .backlog_frames = pending;
-            }
-            Ok(())
-        }))?;
+        observe_passive(db, metrics)?;
         Ok(Self {
             path: path.with_extension("sqlite3-wal"),
             changed,
@@ -125,6 +169,10 @@ impl Idle {
         state.busy = matches!(checkpoint, Ok(true));
         state.error = None;
         if !checkpoint? {
+            let at = wall_ms();
+            state.measured_unix_ms = Some(at);
+            state.progress_unix_ms = Some(at);
+            state.stalled = false;
             state.backlog_frames = Some(0);
         }
         after?;

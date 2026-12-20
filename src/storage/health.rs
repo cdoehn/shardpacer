@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DatabaseStats {
+    pub location: Option<String>,
     pub bytes: u64,
     pub free_disk_bytes: Option<u64>,
     pub wal_bytes: u64,
@@ -68,6 +69,7 @@ impl Metrics {
         let writes = self.count.load(Relaxed);
         let waiting_ms = self.waiting();
         DatabaseStats {
+            location: db.to_str().map(str::to_owned),
             bytes: db.metadata().map_or(0, |m| m.len()),
             free_disk_bytes: db
                 .parent()

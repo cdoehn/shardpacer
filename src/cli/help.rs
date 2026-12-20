@@ -167,7 +167,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
     page.heading("Prerequisites, effects and results");
     let contract = match path {
         "shardpacer monitor" => {
-            "Use Tab or b/t/r/h for Batches, Tests, Runners and History. Enter opens details, x toggles raw values and Esc returns. In Tests use / to search, s to sort, f for status, u for runner, m for minimum seconds, v for columns and 1/2/0 for Running/Failed/All. Press ? for shortcuts or q to quit. Use status --json for automation."
+            "Use Tab or b/t/r/h for Batches, Tests, Runners and History. Enter opens details, x toggles raw values and Esc returns. In Tests use / to search, s to sort, f for status, u for runner, m for minimum seconds, v for columns and 1/2/0 for Running/Failed/All. In Runners use s to sort, a to include removed hosts and d for the controller database. Press ? for shortcuts or q to quit. Use status --json for automation."
         }
         "shardpacer status" => {
             "Read a snapshot with one local finish estimate per batch. Disk space uses decimal units and memory uses binary units. Use --json for exact values."

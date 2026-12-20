@@ -106,7 +106,7 @@ impl Screen {
             return;
         }
         let mut hosts = Line::from(Span::styled(" Slots ", theme.style(Muted)));
-        for h in &v.hosts {
+        for h in v.hosts.iter().filter(|h| h.status != "removed") {
             let role = Role::status(&h.status);
             hosts.push_span(Span::styled(
                 format!(
@@ -146,17 +146,19 @@ impl Screen {
                         ),
                         details::database_line(&v.database),
                     ];
+                    lines.extend(details::wal_lines(&v.database, v.observed_unix_ms, None));
                     if let Some(n) = &b.pytest {
                         lines.push(test_list::counts(n));
                     }
                     lines
                 }
             }),
-            Tab::Hosts => v.hosts.get(i).map(|h| {
+            Tab::Hosts if self.runners.controller => Some(details::controller(v, p.raw)),
+            Tab::Hosts => self.runners.get(v, i).map(|h| {
                 if p.raw {
                     details::raw(h)
                 } else {
-                    details::host_lines(h)
+                    details::observed(h, v)
                 }
             }),
             Tab::Tests => v.tests.as_ref().and_then(|d| {
@@ -206,7 +208,11 @@ impl Screen {
                     )
                 },
             ),
-            Tab::Hosts => format!("Runner resources   {} runners", v.hosts.len()),
+            Tab::Hosts => format!(
+                "Runner resources   {} / {} runners   * Controller  ·  CPU threads",
+                self.runners.len(),
+                v.hosts.len()
+            ),
             Tab::History => format!("Focus history   {} changes", v.events.len()),
         }
     }
@@ -219,6 +225,8 @@ impl Screen {
                 Span::styled(format!(" Priority for {id}  "), t.style(Text)),
                 Span::styled(format!("{s}_   Enter confirm · Esc cancel"), t.style(Key)),
             ])
+        } else if self.tab == Tab::Hosts && !self.help && !self.pos().detail {
+            self.runners.command(t)
         } else if self.tab == Tab::Tests && !self.pos().detail {
             self.tests.command(t, self.help)
         } else {
@@ -316,18 +324,12 @@ impl Screen {
                 ));
             }
             Tab::Hosts => {
-                let h = v.hosts.get(i)?;
-                let role = Role::status(&h.status);
-                line.push_span(format!(
-                    "{:<24}  {:>4}/{:<4}  ",
-                    compact(h.host.as_str(), 24),
-                    h.occupied,
-                    h.slots
+                return Some(self.runners.line(
+                    t,
+                    Some(self.runners.get(v, i)?),
+                    v.observed_unix_ms,
+                    self.pos().index == i,
                 ));
-                line.push_span(Span::styled(role.label(&h.status), t.style(role)));
-                if let Some(reason) = &h.reason {
-                    line.push_span(Span::styled(format!("  {reason}"), t.style(role)));
-                }
             }
             Tab::History => {
                 let e = v.events.get(i)?;
@@ -362,7 +364,9 @@ impl Screen {
         self.header(frame, v);
         let width = usize::from(area.width);
         let p = self.pos();
-        let title = if p.detail {
+        let title = if p.detail && self.tab == Tab::Hosts && self.runners.controller {
+            " Runners › Controller".into()
+        } else if p.detail {
             format!(
                 " {} › {}",
                 self.tab.label(),
@@ -389,14 +393,16 @@ impl Screen {
                     n = width.saturating_sub(46).clamp(10, 34)
                 ),
                 Tab::Tests => String::new(),
-                Tab::Hosts => "  Runner                       Slots      Status".into(),
+                Tab::Hosts => String::new(),
             }
         };
         if area.height >= TOP {
             frame
                 .buffer_mut()
                 .set_style(Rect::new(0, TOP - 1, area.width, 1), t.row(true));
-            let head = if self.tab == Tab::Tests && !p.detail {
+            let head = if self.tab == Tab::Hosts && !p.detail {
+                self.runners.line(t, None, v.observed_unix_ms, false)
+            } else if self.tab == Tab::Tests && !p.detail {
                 self.tests.lines(t, None, false)
             } else {
                 Line::styled(title, t.style(Key))
@@ -409,9 +415,12 @@ impl Screen {
                 panel.scroll((p.scroll, 0)),
                 Rect::new(1, TOP, area.width.saturating_sub(1), self.rows as u16),
             );
-        } else if self.tab.count(v) == 0 {
+        } else if self.tab.count(v, &self.runners) == 0 {
             let empty = match self.tab {
                 Tab::Batches => "No batches",
+                Tab::Hosts if !v.hosts.is_empty() => {
+                    "No active runners · press a to show removed hosts"
+                }
                 Tab::Hosts => "No runners registered",
                 Tab::History => "No focus changes yet",
                 Tab::Tests if v.batches.is_empty() => "No batches",
@@ -442,23 +451,30 @@ impl Screen {
 }
 
 // Wrap at grapheme boundaries. Count the same rows we render, including wide glyphs.
-pub(super) fn wrap(content: Vec<String>, width: u16) -> Vec<Line<'static>> {
+pub(super) fn wrap(content: Vec<String>, width: u16, theme: Theme) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let limit = usize::from(width.saturating_sub(1)).max(1);
     for text in content {
+        let role = if text.starts_with("! ") || text.starts_with("Warning ") {
+            Role::Warning
+        } else if text.starts_with("× ") {
+            Role::Error
+        } else {
+            Role::Text
+        };
         let line = Line::from(text);
         let mut part = String::new();
         let mut used = 0;
         for g in line.styled_graphemes(ratatui::style::Style::default()) {
             let width = Span::raw(g.symbol).width();
             if used > 0 && used + width > limit {
-                lines.push(Line::from(std::mem::take(&mut part)));
+                lines.push(Line::styled(std::mem::take(&mut part), theme.style(role)));
                 used = 0;
             }
             part.push_str(g.symbol);
             used += width;
         }
-        lines.push(Line::from(part));
+        lines.push(Line::styled(part, theme.style(role)));
     }
     lines
 }

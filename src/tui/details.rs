@@ -13,6 +13,110 @@ pub(super) fn raw<T: serde::Serialize>(value: &T) -> Vec<String> {
         .collect()
 }
 
+fn when(time: Option<u64>, now: u64) -> String {
+    time.and_then(|ts| {
+        now.checked_sub(ts)
+            .map(|d| format!("{} · {} ago", local_date_time(ts), millis(d)))
+    })
+    .unwrap_or_else(|| "Unknown".into())
+}
+
+pub(super) fn wal_lines(
+    db: &shardpacer::storage::health::DatabaseStats,
+    now: u64,
+    reserve: Option<u64>,
+) -> Vec<String> {
+    let w = &db.wal;
+    let mut lines = vec![
+        format!(
+            "Database file   {}",
+            db.location.as_deref().unwrap_or("Unknown")
+        ),
+        format!(
+            "Free disk       {}",
+            db.free_disk_bytes.map_or_else(|| "Unknown".into(), disk)
+        ),
+        format!(
+            "Pending frames  {}",
+            w.backlog_frames
+                .map_or_else(|| "Unknown".into(), |n| n.to_string())
+        ),
+        format!("Checkpoint      {}", when(w.measured_unix_ms, now)),
+        format!("Last progress   {}", when(w.progress_unix_ms, now)),
+    ];
+    if w.stalled && w.backlog_frames.is_some_and(|n| n > 0) {
+        lines.push("! WAL checkpoint stalled".into());
+    }
+    if db
+        .free_disk_bytes
+        .zip(reserve)
+        .is_some_and(|(free, min)| free < min)
+    {
+        lines.push("! WAL disk below reserve".into());
+    }
+    if w.attempts > 0 {
+        lines.push(format!(
+            "Idle maintenance  {} attempts · {} · {}",
+            w.attempts,
+            micros(w.duration_us),
+            w.error
+                .as_deref()
+                .unwrap_or(if w.busy { "busy" } else { "completed" })
+        ));
+    }
+    lines
+}
+
+pub(super) fn controller(v: &super::Status, exact: bool) -> Vec<String> {
+    if exact {
+        return raw(&v.database);
+    }
+    let mut lines = vec![
+        format!("Controller    PID {} · {}", v.server_pid, v.instance),
+        database_line(&v.database),
+    ];
+    lines.extend(wal_lines(
+        &v.database,
+        v.observed_unix_ms,
+        Some(10_000_000_000),
+    ));
+    lines.push(format!(
+        "Transfers   {} active · {} queued · limit {}",
+        v.transfers.active, v.transfers.waiting, v.transfers.limit
+    ));
+    lines
+}
+
+pub(super) fn observed(h: &RunnerView, v: &super::Status) -> Vec<String> {
+    let mut lines = host_lines(h);
+    let at = v.observed_unix_ms;
+    lines.push(format!(
+        "Last confirmed ACK  {}",
+        when(h.last_ack_unix_ms, at)
+    ));
+    if let Some(obs) = &h.resources {
+        lines.push(format!(
+            "Sample age  {}",
+            when(Some(obs.observed_unix_ms), at)
+        ));
+        lines.extend(wal_lines(
+            &obs.resources.database,
+            at,
+            Some(h.min_free_disk_bytes),
+        ));
+    }
+    for job in &h.active_tests {
+        lines.push(format!(
+            "Running   {} / {} · {} · ≥ {}",
+            job.batch,
+            job.worker,
+            job.selector,
+            millis(job.observed_ms)
+        ));
+    }
+    lines
+}
+
 pub(super) fn host_lines(h: &RunnerView) -> Vec<String> {
     let mut lines = vec![
         format!(
@@ -29,12 +133,48 @@ pub(super) fn host_lines(h: &RunnerView) -> Vec<String> {
             memory(h.prefetch_ram_budget_bytes)
         ),
     ];
+    lines.push(format!(
+        "{} · {} free · {} busy · limit {}",
+        if h.controller {
+            "* Controller"
+        } else {
+            "Runner"
+        },
+        h.free_slots,
+        h.occupied,
+        h.slots
+    ));
+    lines.push(format!(
+        "Calibration  {}",
+        h.selected_calibration.as_deref().unwrap_or("None selected")
+    ));
+    if let Some(active) = &h.calibration {
+        lines.push(format!(
+            "Calibrating  {} · {} candidate slots · {} configured",
+            active.calibration_id,
+            active
+                .candidate_slots
+                .map_or_else(|| "pending".into(), |n| n.to_string()),
+            active.permanent_slots
+        ));
+    }
     if let Some(result) = &h.ssh_capacity {
         lines.push(format!(
-            "{} · checked {}",
+            "{}{} · checked {}",
+            if result.status == shardpacer::runner::transport::CapacityStatus::Warning {
+                "! "
+            } else {
+                ""
+            },
             result.message(&h.host),
             local_date_time(result.measured_unix_ms)
         ));
+        lines.push(format!(
+            "SSH sessions observed {} · target {} · recommended MaxSessions {}",
+            result.observed, result.target, result.recommended_max_sessions
+        ));
+    } else {
+        lines.push("SSH capacity  Unknown".into());
     }
     lines.extend(h.ssh_rejections.lines());
     if let Some(observation) = &h.resources {
@@ -42,6 +182,11 @@ pub(super) fn host_lines(h: &RunnerView) -> Vec<String> {
         lines.push(format!(
             "Metrics at {}",
             local_date_time(observation.observed_unix_ms)
+        ));
+        lines.push(format!(
+            "CPU threads  {}",
+            r.cpu_threads
+                .map_or_else(|| "Unknown".into(), |n| n.to_string())
         ));
         let c = &r.code_cache;
         let b = &r.bytecode;

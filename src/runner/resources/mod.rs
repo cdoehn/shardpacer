@@ -31,6 +31,10 @@ pub struct BytecodeUsage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Resources {
     #[serde(default)]
+    pub cpu_threads: Option<usize>,
+    #[serde(default)]
+    pub(crate) clock_domain: Option<String>,
+    #[serde(default)]
     pub database: crate::storage::health::DatabaseStats,
     pub free_disk_bytes: u64,
     pub available_ram_bytes: Option<u64>,
@@ -168,6 +172,10 @@ impl Inventory {
     }
     pub(super) fn observe(&mut self, root: &Path, db: &Connection) -> Result<Resources> {
         let mut v = Resources {
+            cpu_threads: std::thread::available_parallelism().ok().map(usize::from),
+            clock_domain: crate::clock::Clock::linux()
+                .ok()
+                .map(|clock| clock.domain().to_owned()),
             database: super::writer::stats(root),
             free_disk_bytes: sandbox::free_bytes(root)?,
             ..Default::default()

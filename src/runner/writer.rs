@@ -316,7 +316,8 @@ pub fn serve(root: &Path) -> Result<()> {
     let state = metrics.clone();
     let worker = std::thread::spawn(move || -> Result<()> {
         health::activate(&state);
-        let db = agent::open_writer(&owned)?;
+        let mut db = agent::open_writer(&owned)?;
+        crate::storage::wal::observe_passive(&mut db, &state)?;
         state.clear();
         process(&owned, db, rx, state);
         Ok(())

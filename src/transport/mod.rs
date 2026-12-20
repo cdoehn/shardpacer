@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-pub use telemetry::RunnerView;
+pub use telemetry::{ActiveTest, RunnerView};
 
 pub const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS runner_hosts(host TEXT PRIMARY KEY, registration TEXT NOT NULL, pins TEXT NOT NULL,
@@ -458,6 +458,7 @@ struct Preparation {
 
 pub struct Runners {
     probes: telemetry::Probes,
+    last_acks: Mutex<BTreeMap<HostId, u64>>,
     capacity: capacity::Checks,
     optional: optional::Wake,
     store: Store,
@@ -487,6 +488,7 @@ impl Runners {
             previews: Mutex::default(),
             recent_sources: Default::default(),
             probes: Default::default(),
+            last_acks: Default::default(),
 
             optional: Default::default(),
         })
@@ -1998,6 +2000,9 @@ impl Runners {
             AgentReply::Released { occupancy: remote } if *remote == occupancy => true,
             _ => return Err(Error::Conflict("runner cleanup unconfirmed".into())),
         };
+        // A durable result is not yet a confirmed ACK. Only the matching
+        // reply from this runner counts, including intermediate group ACKs.
+        self.record_ack(&host);
         if cleanup.observed(&self.store)
             && let Ok(record) = self.store.attempt(&attempt)
         {

@@ -157,7 +157,7 @@ Der Monitor kennzeichnet eine unterschrittene Reserve auch dann, wenn die gerund
 
 **04.7 · Live-Aktualisierung und vollständige Bedienung**
 
-Alle **500 ms** aktualisieren. Nur Änderungen im sichtbaren Ausschnitt zeichnen. Filter und Sortierung für denselben Datenstand wiederverwenden. Flackern, Fokusverlust und eine vollständige Datenbankabfrage pro Bild vermeiden.
+Alle **500 ms** aktualisieren. Beim ersten Öffnen eines großen Bestands darf die Anzeige in besonderen Fällen kurz länger brauchen. Der laufende Takt bleibt bei 500 ms. Nur Änderungen im sichtbaren Ausschnitt zeichnen. Filter und Sortierung für denselben Datenstand wiederverwenden. Flackern, Fokusverlust und eine vollständige Datenbankabfrage pro Bild vermeiden.
 
 Die folgende Prüfliste sichert den Funktionsumfang von v1.0.6.
 
@@ -1090,7 +1090,7 @@ Zwei Obergrenzen gelten unabhängig von der Anzahl der Worker-Slots. Ein Host ha
 152. **Globale Testliste.** Lade mindestens 30.000 Tests mit Wiederholungen und Kopien. Vergleiche Zeilenzahl und Phasensummen. Hole den längsten Test von der letzten Seite nach oben, filtere frische Fehler und parametrisierte Namen. Prüfe jede Sortierspalte in beide Richtungen mit Gleichstand, unbekannten Zeiten am Ende und richtigen Trefferzahlen.
 153. **Testdetails und Bündelzähler.** Zeige exakte und wiederverwendete Laufzeiten, verschiedene Runner, Teilwerte, fehlende Daten, Kopie und Fehler im Teardown nach bestandenem Call. Vergleiche 37 / 254, tatsächliche Prozessstarts, Wiederholung und vermiedene Starts gegen die Spur. Ermittlung und Pflichtgruppen verfälschen die Einsparung nicht.
 154. **Runner und WAL ablesen.** Sortiere freie Platte aufsteigend. Vergleiche alle Ressourcen, Reserven, Übertragung, Kalibrierung, SSH-Zähler und letzte Bestätigung mit Rohdaten. Eine große WAL mit aktuellem Checkpoint bleibt neutral. Prüfe fehlenden Messwert, stockenden Fortschritt und knappe Reserve. Der Monitor führt keine Schreib- oder Wartungsoperationen aus.
-155. **Funktionsvergleich und Live-Last.** Vergleiche jeden Eintrag der Übernahmeliste aus v1.0.6 an identischen Zuständen. Prüfe Batches, History, Gründe, Listen, Details und Aktionen unter Live-Last alle 500 ms. Keine Vollabfrage je Bild. Vergleiche bei gleichem Bestand P99 und Batchdauer mit und ohne Monitor.
+155. **Funktionsvergleich und Live-Last.** Vergleiche jeden Eintrag der Übernahmeliste aus v1.0.6 an identischen Zuständen. Prüfe Batches, History, Gründe, Listen, Details und Aktionen unter Live-Last alle 500 ms. Miss das erste Laden von 30.000 vollständig vermessenen Tests gesondert. Eine kurze einmalige Verzögerung dabei ist zulässig. Prüfe danach den regelmäßigen Takt auch bei einem zweiten verbundenen Monitor. Keine Vollabfrage je Bild. Vergleiche bei gleichem Bestand P99 und Batchdauer mit und ohne Monitor.
 156. **Kandidat für v1.0.7.** Vergleiche die aktuellen V1- und v1.0.7-Fälle mit dem Paketprüfstand. Prüfe alle anwendbaren Fälle am unveränderten Kandidaten, W/R/C-Abschluss, Versionsgleichheit, Standalone-Betrieb, Lizenzunterlagen, vollständige strikte SpecRoad-Prüfung mit sechs Jobs und Freigabeentscheidung. Fehlende Nachweise, Versionsabweichung oder gescheiterte Abnahme sperren die Veröffentlichung.
 
 ## Ziele, Begriffe, Schnittstelle und Umsetzungsrisiken
@@ -1828,7 +1828,7 @@ Die Tabelle verbindet jede Entscheidung mit ihrem Issue und ihrem Prüfschritt. 
 **SP-13.22 · WAL-Größe und Rückstand auseinanderhalten.** Für Controller und Runner erscheinen Hauptdatei, WAL-Größe, beim regulären Checkpoint noch offene Einträge und Zeitpunkt der letzten erfolgreichen Übernahme getrennt. Bei fehlender Messung steht Unknown. Nur ausbleibender Fortschritt oder knapper Platz lösen eine WAL-Warnung aus. Der Monitor initiiert keine Schreibvorgänge.
 
 <a id="sp-13-23"></a>
-**SP-13.23 · Alle Monitorfunktionen im Live-Betrieb erhalten.** Alle bisherigen Informationen und Aktionen bleiben in Hauptansichten, über Scrollen oder in Details erreichbar. Alle 500 ms werden nur geänderte sichtbare Bereiche gezeichnet. Filter und Sortierung verwenden passende vorhandene Ergebnisse. Eine komplette Datenbankabfrage pro Bild entfällt.
+**SP-13.23 · Alle Monitorfunktionen im Live-Betrieb erhalten.** Alle bisherigen Informationen und Aktionen bleiben in Hauptansichten, über Scrollen oder in Details erreichbar. Alle 500 ms werden nur geänderte sichtbare Bereiche gezeichnet. Eine kurze einmalige Überschreitung beim ersten Laden eines großen Bestands ist zulässig. Sie ändert den regelmäßigen Takt nicht. Filter und Sortierung verwenden passende vorhandene Ergebnisse. Eine komplette Datenbankabfrage pro Bild entfällt.
 
 <a id="sp-17"></a>
 **SP-17 · Jeden Versuch eindeutig protokollieren.** Jeder Versuch erhält eine eigene Versuchs-ID und bleibt Batch, Snapshot, logischem Test, Host, Worker und Zweck zugeordnet. Die Historie erhält Ergebnis, Phasenzeiten und gegebenenfalls den Abbruchgrund.

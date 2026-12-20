@@ -5,6 +5,7 @@ use crossterm::{
     execute, terminal,
 };
 mod navigation;
+mod runners;
 mod test_list;
 mod theme;
 mod views;
@@ -88,8 +89,11 @@ pub(super) fn status(socket: &Path, json: bool, query: Option<&PageRequest>) -> 
         for b in &v.batches {
             println!("{} · {}", batch_line(b), timing(b));
         }
+        for line in details::controller(&v, false) {
+            println!("{line}");
+        }
         for h in &v.hosts {
-            for line in details::host_lines(h) {
+            for line in details::observed(h, &v) {
                 println!("{line}");
             }
         }

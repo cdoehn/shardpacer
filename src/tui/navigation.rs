@@ -21,19 +21,19 @@ impl Tab {
         }
     }
 
-    pub fn count(self, v: &Status) -> usize {
+    pub fn count(self, v: &Status, runners: &runners::RunnerList) -> usize {
         match self {
             Self::Batches => v.batches.len(),
             Self::Tests => v.tests.as_ref().map_or(0, |p| p.matches),
-            Self::Hosts => v.hosts.len(),
+            Self::Hosts => runners.len(),
             Self::History => v.events.len(),
         }
     }
 
-    fn id(self, v: &Status, i: usize) -> Option<String> {
+    fn id(self, v: &Status, runners: &runners::RunnerList, i: usize) -> Option<String> {
         match self {
             Self::Batches => Some(v.batches.get(i)?.batch_id.as_str().into()),
-            Self::Hosts => Some(v.hosts.get(i)?.host.as_str().into()),
+            Self::Hosts => Some(runners.get(v, i)?.host.as_str().into()),
             Self::History => Some(v.events.get(i)?.generation.to_string()),
             Self::Tests => {
                 let p = v.tests.as_ref()?;
@@ -72,6 +72,7 @@ pub(super) struct Screen {
     pub theme: Theme,
     pub rows: usize,
     pub tests: test_list::TestList,
+    pub runners: runners::RunnerList,
     pub help: bool,
     pub tabs: Vec<(u16, u16, Tab)>,
 }
@@ -100,10 +101,14 @@ impl Screen {
             }
         }
         self.tests.width = usize::from(area.width);
+        if self.tab == Tab::Hosts {
+            self.runners.width = self.tests.width;
+            self.runners.sync(v);
+        }
         self.sync(v);
         let mut lines = Vec::new();
         if self.pos().detail {
-            lines = views::wrap(self.detail_lines(v), area.width);
+            lines = views::wrap(self.detail_lines(v), area.width, self.theme);
             let max = lines.len().saturating_sub(self.rows).min(u16::MAX as usize);
             self.pos_mut().scroll = self.pos().scroll.min(max as u16);
         }
@@ -115,12 +120,12 @@ impl Screen {
             if tab == Tab::Tests && v.tests.is_none() {
                 continue;
             }
-            let n = tab.count(v);
+            let n = tab.count(v, &self.runners);
             let pos = &mut self.cursors[tab as usize];
             if let Some(id) = &pos.id {
                 let found = match tab {
                     Tab::Batches => v.batches.iter().position(|b| b.batch_id.as_str() == id),
-                    Tab::Hosts => v.hosts.iter().position(|h| h.host.as_str() == id),
+                    Tab::Hosts => self.runners.find(v, id),
                     Tab::History => v
                         .events
                         .iter()
@@ -132,7 +137,7 @@ impl Screen {
                 };
                 if let Some(i) = found {
                     pos.index = i;
-                } else if n > 0 {
+                } else if !(tab == Tab::Hosts && self.runners.controller) {
                     pos.detail = false;
                 }
             }
@@ -145,7 +150,7 @@ impl Screen {
                 }
             }
             pos.reveal(n, self.rows);
-            let id = tab.id(v, pos.index);
+            let id = tab.id(v, &self.runners, pos.index);
             if pos.id != id {
                 pos.id = id;
                 if tab == Tab::Batches {
@@ -165,9 +170,9 @@ impl Screen {
 
     fn navigate(&mut self, v: &Status, by: isize) {
         let tab = self.tab;
-        let n = tab.count(v);
+        let n = tab.count(v, &self.runners);
         let rows = self.rows;
-        let p = self.pos_mut();
+        let p = &mut self.cursors[tab as usize];
         if p.detail {
             p.scroll = p
                 .scroll
@@ -176,7 +181,7 @@ impl Screen {
             let prev = p.index;
             p.index = p.index.saturating_add_signed(by);
             p.reveal(n, rows);
-            p.id = tab.id(v, p.index);
+            p.id = tab.id(v, &self.runners, p.index);
             if tab == Tab::Batches && prev != p.index {
                 self.cursors[Tab::Tests as usize] = Cursor::default();
             }
@@ -185,6 +190,8 @@ impl Screen {
 
     fn switch(&mut self, tab: Tab) {
         self.tests.close();
+        self.runners.controller = false;
+        self.runners.menu = None;
         self.tab = tab;
         self.help = false;
         self.message = None;
@@ -192,7 +199,9 @@ impl Screen {
     }
 
     fn open(&mut self, v: &Status, raw: bool) {
-        if self.pos().index < self.tab.count(v) {
+        if self.pos().index < self.tab.count(v, &self.runners)
+            || self.tab == Tab::Hosts && self.runners.controller
+        {
             let pos = self.pos_mut();
             pos.detail = true;
             pos.raw = raw;
@@ -205,6 +214,12 @@ impl Screen {
             return;
         }
         match m.kind {
+            MouseEventKind::Down(MouseButton::Left)
+                if self.tab == Tab::Hosts && !self.pos().detail && m.row == views::TOP - 1 =>
+            {
+                self.runners.click(m.column.into())
+            }
+            _ if self.runners.menu.is_some() => {}
             MouseEventKind::Down(MouseButton::Left)
                 if self.tab == Tab::Tests && !self.pos().detail && m.row == views::TOP - 1 =>
             {
@@ -226,7 +241,7 @@ impl Screen {
             {
                 let row = (m.row - views::TOP) as usize;
                 let i = self.pos().first + row;
-                if row < self.rows && i < self.tab.count(v) {
+                if row < self.rows && i < self.tab.count(v, &self.runners) {
                     self.navigate(v, i as isize - self.pos().index as isize);
                     self.open(v, false);
                 }
@@ -277,6 +292,16 @@ impl Screen {
             return Ok(true);
         }
         self.message = None;
+        if self.tab == Tab::Hosts && !self.pos().detail {
+            if self.runners.key(key.code) {
+                return Ok(true);
+            }
+            if key.code == KeyCode::Char('d') {
+                self.runners.controller = true;
+                self.open(v, false);
+                return Ok(true);
+            }
+        }
         if self.tab == Tab::Tests
             && !self.pos().detail
             && self.tests.key(key.code, &mut self.message)
@@ -286,7 +311,10 @@ impl Screen {
         let page = self.rows.max(1) as isize;
         match key.code {
             KeyCode::Esc if self.help => self.help = false,
-            KeyCode::Esc if self.pos().detail => self.pos_mut().detail = false,
+            KeyCode::Esc if self.pos().detail => {
+                self.pos_mut().detail = false;
+                self.runners.controller = false;
+            }
             KeyCode::Char('q') | KeyCode::Esc => return Ok(false),
             KeyCode::Enter if !self.pos().detail => self.open(v, false),
             KeyCode::Char('x') => self.open(v, !self.pos().detail || !self.pos().raw),
