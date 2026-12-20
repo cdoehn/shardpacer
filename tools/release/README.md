@@ -1,10 +1,10 @@
 # Abnahme des Linux-Pakets für V1
 
-[SP-V-01](../../specroad/generated/ShardPacer.html#sp-v-01) verbindet 170 Anforderungen und sechs Fachbereiche mit 116 Abnahmefällen. Der [Fallplan](fallplan.json) nennt die tatsächlich zu startenden Prüfungen. Die ID des SpecRoad-Tests und den verantwortlichen R-Schritt liest der Worker aus dem [Implementierungsplan](../../specroad/spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md). Die IDs AK-100 bis AK-107 gehören zu späteren Versionen.
+Der [Fallplan](fallplan.json) verknüpft 213 Anforderungen und sechs Fachbereiche mit 148 Abnahmen. Die Zuordnung stammt aus dem [V1-Plan](../../specroad/spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md) und dem [Plan für v1.0.7](../../specroad/spec/implementation-plans/SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS.md). 116 bestehende und 32 neue Fälle zählen jeweils einmal. AK-100 bis AK-107 betreffen spätere Versionen.
 
 ## Was die Freigabe belegt
 
-Vor dem unveränderlichen Produkt-Tag prüft die Übergabe die formale Freigabe von SP-V-01, den 170 Anforderungen, sechs Fachbereichen und 116 Abnahmefällen. Bei einer Lücke nennt `freigabestand.json` im privaten Serienverzeichnis die offenen IDs und den betroffenen Commit. Der technische Abschluss von 15.C und die KI-Fachreviews erteilen keine formale Freigabe. Die vollständige native Freigabeprüfung bleibt am tatsächlichen Linux-Paket erforderlich.
+Vor dem Tag prüft die Übergabe alle 45 bisherigen und 48 neuen W/R/C-Schritte, den Stand auf dev und den strikten Vollnachweis. In `freigabestand.json` stehen die ausstehenden Freigaben und der Commit. Ausschließlich für v1.0.7 hat der Auftraggeber am 18. Dezember 2026 offene formale Bestätigungen für Entwürfe zugelassen. Kein Reifegrad im Modell ändert sich dadurch.
 
 Die unabhängige Entwicklungsschleife prüft den vollständigen Git-Stand. Der GitHub-Worker legt das Paket als Entwurf ab. Die lokale [Übergabe](uebergabe.py) kontrolliert den Tag, alle Originaldateien und den verwendeten Compiler. Für die Produktabnahme übergibt sie die entpackte Installation an den [Prüfstand](pruefstand.py).
 
@@ -16,6 +16,8 @@ Die unabhängige Entwicklungsschleife prüft den vollständigen Git-Stand. Der G
 - AK-117 startet Programm und Erweiterung mit eingeschränktem CPU-Modell und prüft die Compileroptionen des eingereichten Projekts. Das optionale Eigenbauprofil bleibt ungetestet.
 - AK-118 und AK-119 kontrollieren in isolierten Test-Repositories die Lizenztexte, ein Beispiel mit Quellpflicht, einen unterbrochenen Upload, eine erneute Zustellung und die Empfängersicht. Die künstlichen Kontrolldaten dieser beiden Tests bleiben in der Probe.
 
+AK-137 und AK-138 laufen separat einschließlich der beiden ressourcenintensiven Rust-Tests. AK-155 verwendet zwei echte Terminalmonitore. Für AK-156 wird die geprüfte Referenz v1.0.6 unter `/opt/shardpacer/1.0.6` mit dem entpackten Paket bei leerer und danach gelernter Historie verglichen. Identische Eingaben, Ergebnisse, Batchzeiten und P99-Werte sind im Laufverzeichnis nachvollziehbar.
+
 ## Voraussetzungen für den Veröffentlichungsworker
 
 Die Server- und Runner-Programme brauchen SpecRoad nur bei der Entwicklung und Freigabe. Die folgenden Variablen gelten für den lokalen Prüfworker. Sie werden bei der Übergabe im privaten Laufverzeichnis festgelegt.
@@ -25,10 +27,11 @@ Die Server- und Runner-Programme brauchen SpecRoad nur bei der Entwicklung und F
 | `SHARDPACER_TEST_PYTEST_MIN` | Lokaler Python-Interpreter mit Pytest 9.0.0 |
 | `SHARDPACER_TEST_PYTEST_REF` | Lokaler Python-Interpreter mit Pytest 9.2.0 |
 | `SHARDPACER_RELEASE_HOSTS` | Drei verschiedene, durch Leerzeichen getrennte, freigegebene SSH-Ziele mit bestätigten Hostschlüsseln |
+| `SHARDPACER_RELEASE_BWRAP_DIR` | Optionaler absoluter Pfad zum vorinstallierten Bubblewrap auf Runnern, die einen eigenen Startpfad benötigen |
 | `SHARDPACER_RELEASE_PYTHON` | Absoluter Pfad zu einem auf allen drei Zielen und dem Steuerungshost vorbereiteten Interpreter mit gleicher Pytest-Version |
 | `SHARDPACER_QEMU` | Absoluter Pfad zum lokalen Programm qemu-x86_64 |
 
-Für die Standortprobe werden nur Programm und Erweiterung in ein neues, privates Verzeichnis auf den Runnern kopiert. Alle drei Ziele müssen denselben absoluten Verzeichnispfad unter dem Benutzerkonto verwenden können. Die Standortprobe vergleicht die Dateihashes und die Rechnernamen, bevor sie einen Test startet. Lokale SSH-Testdienste brauchen OpenSSH, Bubblewrap, strace und rsync. Die vollständige Freigabe verwendet den Python-Interpreter der installierten SpecRoad-Version und die gesperrte Rust-Toolchain.
+Für die Standortprobe werden Programm, Erweiterung und bei Bedarf ein Startskript in ein neues, privates Verzeichnis auf den Runnern kopiert. Alle drei Ziele müssen denselben absoluten Verzeichnispfad unter dem Benutzerkonto verwenden können. Die Standortprobe vergleicht die Dateihashes und die Rechnernamen, bevor sie einen Test startet. Lokale SSH-Testdienste brauchen OpenSSH, Bubblewrap, strace und rsync. Die vollständige Freigabe verwendet den Python-Interpreter der installierten SpecRoad-Version und die gesperrte Rust-Toolchain.
 
 ## Nachvollziehen und wiederholen
 
@@ -36,4 +39,4 @@ Der Serienstatus verweist auf `release.log`. Im privaten Verzeichnis `release/` 
 
 Zu jedem Fall gehören Laufkennung, Test-ID, Ergebnis, Zeitpunkt, Exitcode, Originaldateihashes und der Hash seines Berichts. Der Bericht verweist auf die zugehörigen Rohprotokolle. Ein abgebrochener Durchlauf bleibt zur Diagnose erhalten. Beim erneuten Start werden vorhandene vollständige Belege gegen das Paket und alle protokollierten Dateien geprüft. Veränderte Protokolle sperren die Veröffentlichung.
 
-Die abschließende native Prüfung erhält die Auswahl in `laufwahl.json` und die Originaldateien. Der vollständige Bericht `freigabe.json` muss alle acht Prüfbereiche ohne offenen Befund ausweisen und `result.ready=true` melden. Die formale Freigabe im SpecRoad-Modell erfolgt gesondert. Nach der Veröffentlichung prüft die Übergabe nochmals die vom Empfänger heruntergeladenen Dateien. `veroeffentlicht.json` bestätigt den Tag, das Release und die Inhaltsdigests.
+Die abschließende native Prüfung erhält die Auswahl in `laufwahl.json` und die Originaldateien. Der vollständige Bericht `freigabe.json` muss alle acht Prüfbereiche belegen. Bei `ready=false` darf ausschließlich die obige Ausnahme zutreffen. Die Liste der fehlenden Bestätigungen muss mit dem Modell übereinstimmen. Die formale Freigabe im SpecRoad-Modell erfolgt gesondert. Nach der Veröffentlichung prüft die Übergabe nochmals die vom Empfänger heruntergeladenen Dateien. `veroeffentlicht.json` bestätigt den Tag, das Release und die Inhaltsdigests.

@@ -135,7 +135,11 @@ def cluster(directory, binary, hosts=()):
         runtime = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="sp-r-")))
         controller = directory / "controller"
         control = runtime / "control"
-        env = dict(os.environ, SHARDPACER_STATE_DIR=str(controller), SHARDPACER_SERVER=str(control))
+        env = dict(
+            os.environ,
+            SHARDPACER_STATE_DIR=str(controller),
+            SHARDPACER_SERVER=str(control),
+        )
         endpoints = (
             [(host, None) for host in hosts]
             if hosts
@@ -161,7 +165,9 @@ def cluster(directory, binary, hosts=()):
                 "--slots",
                 "1",
                 "--binary",
-                binary,
+                binary.with_name("launch-runner")
+                if hosts and env.get("SHARDPACER_RELEASE_BWRAP_DIR")
+                else binary,
                 "--state-dir",
                 directory / f"runner-{i}",
                 *options,
@@ -195,7 +201,11 @@ def monitor(mode, binary, control, env):
     master, slave = pty.openpty()
     try:
         with process(
-            [binary, "monitor"], env=dict(env, TERM="xterm-256color"), stdin=slave, stdout=slave, stderr=slave
+            [binary, "monitor"],
+            env=dict(env, TERM="xterm-256color"),
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
         ) as child:
             done = threading.Event()
             output = []
@@ -222,7 +232,7 @@ def monitor(mode, binary, control, env):
         os.close(slave)
 
 
-def sample(server, binary, repo, python, mode, size):
+def sample(server, binary, repo, python, mode, size, *, grouped=True):
     cli, db, control, env = server
     root = Path(env["SHARDPACER_STATE_DIR"])
     load = os.getloadavg()
@@ -237,8 +247,7 @@ def sample(server, binary, repo, python, mode, size):
             "--env",
             python,
             "--all",
-            "--groups-from",
-            repo.parent / "groups.json",
+            *(["--groups-from", repo.parent / "groups.json"] if grouped else []),
         )
         cli("batch", "wait", batch)
         wait(lambda: not db.execute("SELECT COUNT(*) FROM runner_bookings WHERE active").fetchone()[0])
@@ -262,14 +271,20 @@ def sample(server, binary, repo, python, mode, size):
         len({x[5] for x in results}) == 3 and all(x[7] == "passed" and x[8] for x in results),
         "runner or result missing",
     )
-    require(len({x[0] for x in results}) == len({x[1] for x in results}) == size, "duplicate test")
+    require(
+        len({x[0] for x in results}) == len({x[1] for x in results}) == size,
+        "duplicate test",
+    )
     artifacts = db.execute(
         """SELECT a.test_id,f.name,f.sha256,f.length FROM attempts a
         JOIN artifact_refs f USING(attempt_id) WHERE a.batch_id=? ORDER BY a.test_id,f.name""",
         (batch,),
     ).fetchall()
     expected = hashlib.sha256(b"B" * 1048576).hexdigest()
-    require(sum(h == expected and name == "stderr" for _, name, h, _ in artifacts) == 1, "stderr mismatch")
+    require(
+        sum(h == expected and name == "stderr" for _, name, h, _ in artifacts) == 1,
+        "stderr mismatch",
+    )
     for h, length in {(x[2], x[3]) for x in artifacts}:
         path = root / "objects" / h
         require(path.stat().st_size == length and sha(path) == h, "stored bytes mismatch")

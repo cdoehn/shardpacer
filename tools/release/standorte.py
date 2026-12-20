@@ -1,6 +1,7 @@
 """Install the measured pair only in a unique, temporary directory on each approved runner."""
 
 import contextlib
+import os
 import re
 import shlex
 import subprocess
@@ -9,7 +10,16 @@ from pathlib import Path
 import paket as pkg
 from paket import require
 
-SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=12"]
+SSH = [
+    "ssh",
+    "-T",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "StrictHostKeyChecking=yes",
+    "-o",
+    "ConnectTimeout=12",
+]
 
 
 def remote(host, *args):
@@ -19,7 +29,10 @@ def remote(host, *args):
 def endpoints(value):
     hosts = value.split()
     require(len(hosts) == len(set(hosts)) == 3, "Expected three different SSH destinations")
-    require(all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*", h) for h in hosts), "Invalid SSH destination")
+    require(
+        all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*", h) for h in hosts),
+        "Invalid SSH destination",
+    )
     return hosts
 
 
@@ -55,8 +68,14 @@ shutil.rmtree(p)
 @contextlib.contextmanager
 def stage(run, hosts):
     """Only copy the two binaries. The same Pytest environment must already be present."""
-    require(run.is_absolute() and run.is_relative_to(Path.home()), "Private release directory required")
-    require(re.fullmatch("v1-[0-9a-f]{32}", run.name), "Not a disposable measurement directory")
+    require(
+        run.is_absolute() and run.is_relative_to(Path.home()),
+        "Private release directory required",
+    )
+    require(
+        re.fullmatch("v1-[0-9a-f]{32}", run.name),
+        "Not a disposable measurement directory",
+    )
     # Refuse reuse, including a target pointing back at this host.
     create = """from pathlib import Path
 import os,sys
@@ -65,6 +84,12 @@ p=Path(sys.argv[1])
 if not p.is_relative_to(Path.home()) or p.resolve()!=p: raise SystemExit('unexpected release path')
 p.mkdir(parents=True,exist_ok=False)
 """
+    launcher = os.environ.get("SHARDPACER_RELEASE_BWRAP_DIR")
+    if launcher:
+        require(
+            re.fullmatch(r"/[a-zA-Z0-9_./-]+", launcher) and ".." not in Path(launcher).parts,
+            "Invalid Bubblewrap directory",
+        )
     with contextlib.ExitStack() as stack:
         for host in hosts:
             remote(host, "python3", "-B", "-c", create, run)
@@ -84,4 +109,23 @@ p.mkdir(parents=True,exist_ok=False)
                 check=True,
                 timeout=120,
             )
+            if launcher:
+                # A preinstalled, host-specific bwrap may be needed on an older Ubuntu release.
+                # Select only that executable. Keep the two package binaries byte-identical.
+                wrapper = run / "linux/bin/launch-runner"
+                body = f"""#!/bin/sh
+if [ -x {launcher}/bwrap ]; then
+    export PATH={launcher}:$PATH
+fi
+exec {shlex.quote(str(run / "linux" / pkg.BINARY))} "$@"
+"""
+                remote(
+                    host,
+                    "python3",
+                    "-B",
+                    "-c",
+                    "import pathlib,sys; p=pathlib.Path(sys.argv[1]); p.write_text(sys.argv[2]); p.chmod(0o700)",
+                    wrapper,
+                    body,
+                )
         yield

@@ -9,12 +9,23 @@ import paket as pkg
 from paket import require
 
 PROJECT = pkg.ROOT / "specroad"
-RELEASE = "SP-REL-1N56DRVHWMC3XPQHPPD3BAF5CK"
+RELEASE = "SP-REL-2GX95MKHKV81VVDYZ3MSZAPC1B"
 CONFIG = "SP-CFG-0S8PDFD5HR8QVTDPEPWAWKA7SQ"
-PLAN = "SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2"
-STEPS = {f"{i:02}.{s}" for i in range(1, 16) for s in "WRC"}
-CASES = {f"AK-{i:02}" for i in [*range(1, 100), *range(108, 125)]}
-STANDARD = {"opt-level": "3", "lto": "thin", "codegen-units": "16", "incremental": False, "cpu": "x86-64"}
+BASE_PLAN = "SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2"
+PLAN = "SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS"
+FINAL_ENTRY = "SP-PENTRY-4PQAFWJ8T08CRBG6A0DW0E77QR"
+BASE_STEPS = {f"{i:02}.{s}" for i in range(1, 16) for s in "WRC"}
+PATCH_STEPS = {f"107-{i:02}.{s}" for i in range(1, 17) for s in "WRC"}
+STEPS = BASE_STEPS | PATCH_STEPS
+PATCH_CASES = {f"AK-{i}" for i in range(125, 157)}
+CASES = PATCH_CASES | {f"AK-{i:02}" for i in [*range(1, 100), *range(108, 125)]}
+STANDARD = {
+    "opt-level": "3",
+    "lto": "thin",
+    "codegen-units": "16",
+    "incremental": False,
+    "cpu": "x86-64",
+}
 
 
 def read(path):
@@ -27,33 +38,70 @@ def load(project=PROJECT):
     directory = project / "spec"
     records = {
         p.stem: read(p)
-        for kind in ("tests", "requirements", "capabilities", "configurations", "releases")
+        for kind in (
+            "tests",
+            "requirements",
+            "capabilities",
+            "configurations",
+            "releases",
+        )
         for p in (directory / kind).glob("*.json")
     }
-    plan = directory / "implementation-plans" / (PLAN + ".md")
-    rows = parse_plan(plan.read_bytes(), path=plan.relative_to(project).as_posix(), id_prefix="SP")
-    return records, [row.data for row in rows.projections]
+    entries = []
+    for identifier, wanted in ((BASE_PLAN, BASE_STEPS), (PLAN, PATCH_STEPS)):
+        plan = directory / "implementation-plans" / (identifier + ".md")
+        rows = parse_plan(plan.read_bytes(), path=plan.relative_to(project).as_posix(), id_prefix="SP")
+        data = [row.data for row in rows.projections]
+        require(data[0]["id"] == identifier, "Wrong release plan")
+        selected = [s for s in data if s["display_id"] in wanted]
+        require(len(selected) == len(wanted), "Incomplete release plan")
+        entries.extend(selected)
+    return records, entries
 
 
 def assignment(records, rows, *, finished):
-    """Check both directions. Later regression references never enlarge the V1 case set."""
+    """Check both plans. Earlier cases may also be regression checks in the patch."""
     release = records[RELEASE]
-    require(release["scope_descriptor"]["configuration_id"] == CONFIG, "Wrong Linux scope")
+    require(
+        release["name"] == pkg.TAG and release["scope_descriptor"]["configuration_id"] == CONFIG,
+        "Wrong release version or Linux scope",
+    )
+    require(
+        release["readiness_policy"]["planning_coverage"]
+        == {"mode": "implemented_full", "plan_ids": [BASE_PLAN, PLAN]},
+        "Incomplete planning policy",
+    )
     selected = [s for s in rows if s["display_id"] in STEPS]
-    require(len(selected) == 45 and {s["display_id"] for s in selected} == STEPS, "V1 steps")
+    require(
+        len(selected) == len(STEPS) and {s["display_id"] for s in selected} == STEPS,
+        "V1 steps",
+    )
+    last = next(s for s in selected if s["display_id"] == "107-16.C")
+    require(last["id"] == FINAL_ENTRY, "Wrong final entry")
     if finished:
         require(all(s["implemented"] is True for s in selected), "Unfinished V1 step")
     cases = {}
+    regressions = []
     for step in selected:
-        if step["display_id"].endswith(".R"):
-            for edge in step["relations"]:
-                if edge["type"] != "references" or not edge["target"].startswith("SP-TEST-"):
-                    continue
-                test = records[edge["target"]]
-                case = test["display_id"]
-                require(case not in cases, f"Two responsible R steps for {case}")
-                cases[case] = {"test": test["id"], "step": step["display_id"]}
+        label = step["display_id"]
+        if not label.endswith(".R"):
+            continue
+        for edge in step["relations"]:
+            if edge["type"] != "references" or not edge["target"].startswith("SP-TEST-"):
+                continue
+            test = records[edge["target"]]
+            case = test["display_id"]
+            if label in PATCH_STEPS and case not in PATCH_CASES:
+                regressions.append((case, test["id"]))
+                continue
+            require((label in PATCH_STEPS) == (case in PATCH_CASES), "Wrong case owner")
+            require(case not in cases, f"Two responsible R steps for {case}")
+            cases[case] = {"test": test["id"], "step": label}
     require(cases.keys() == CASES, "Incomplete V1 test coverage")
+    require(
+        all(c in cases and cases[c]["test"] == t for c, t in regressions),
+        "Wrong regression case",
+    )
     reqs = {
         i
         for i, r in records.items()
@@ -61,16 +109,19 @@ def assignment(records, rows, *, finished):
         and any(e["type"] == "scheduled_for" and e["target"] == RELEASE for e in r["relations"])
     }
     caps = {i for i, r in records.items() if r["artifact_type"] == "capability"}
-    require(len(reqs) == 170 and len(caps) == 6, "V1 requirements and capabilities")
+    require(len(reqs) == 213 and len(caps) == 6, "V1 requirements and capabilities")
     owners = defaultdict(set)
     for subject in sorted(reqs | caps):
         tests = {e["target"] for e in records[subject]["relations"] if e["type"] == "verified_by"}
         require(tests, f"Missing coverage {subject}")
         for test in tests:
             owners[test].add(subject)
-    require(set(owners) == {c["test"] for c in cases.values()}, "Plan and verification disagree")
     require(
-        sum(len(r & reqs) for r in owners.values()) == 409
+        set(owners) == {c["test"] for c in cases.values()},
+        "Plan and verification disagree",
+    )
+    require(
+        sum(len(r & reqs) for r in owners.values()) == 462
         and sum(len(r & caps) for r in owners.values()) == 190,
         "Changed V1 verification graph",
     )
@@ -90,7 +141,10 @@ def configuration(records):
 def package_files(files, commit):
     info = pkg.verify(files, commit)
     build = info["build"]
-    require(build["flags"] == {p: STANDARD for p in (pkg.BINARY, pkg.PLUGIN)}, "Compiler options")
+    require(
+        build["flags"] == {p: STANDARD for p in (pkg.BINARY, pkg.PLUGIN)},
+        "Compiler options",
+    )
     require(
         build["settings"] == pkg.check_profiles((pkg.ROOT / "Cargo.toml").read_text())
         and build["lock"] == pkg.digest((pkg.ROOT / "Cargo.lock").read_bytes()),
@@ -117,7 +171,10 @@ def prepare(folder, files, commit, cases, cfg):
         path = root / pkg.safe(name)
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
-            require(not path.is_symlink() and path.read_bytes() == raw, f"Stale candidate {name}")
+            require(
+                not path.is_symlink() and path.read_bytes() == raw,
+                f"Stale candidate {name}",
+            )
         else:
             path.write_bytes(raw)
             path.chmod(0o755 if name == pkg.BINARY else 0o644)
@@ -128,9 +185,19 @@ def prepare(folder, files, commit, cases, cfg):
     )
     roles = dict.fromkeys(inputs, "input")
     (folder / "eingaben.json").write_bytes(
-        pkg.encode({"format_version": "verification-files-v1", "root": str(root.resolve()), "roles": roles})
+        pkg.encode(
+            {
+                "format_version": "verification-files-v1",
+                "root": str(root.resolve()),
+                "roles": roles,
+            }
+        )
     )
-    manifest = {"commit": commit, "configuration": cfg.sha256, "inputs": pkg.hashes(inputs)}
+    manifest = {
+        "commit": commit,
+        "configuration": cfg.sha256,
+        "inputs": pkg.hashes(inputs),
+    }
     (folder / "auswahl.json").write_bytes(pkg.encode({"candidate": manifest, "cases": cases}))
     return manifest
 
@@ -140,7 +207,10 @@ def receipts(folder, manifest, cases):
     seen = set()
     directory = folder / "laeufe"
     require(not directory.is_symlink(), "Unexpected linked run directory")
-    require({p.stem for p in directory.glob("*.json")} == cases.keys(), "Missing or extra run")
+    require(
+        {p.stem for p in directory.glob("*.json")} == cases.keys(),
+        "Missing or extra run",
+    )
     for case, assignment in cases.items():
         path = directory / (case + ".json")
         require(not path.is_symlink() and path.is_file(), f"Missing proof {case}")

@@ -4,7 +4,6 @@ import socket
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -12,7 +11,6 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "development"))
 import entwicklungsschleife as dev
-
 
 WORKER = """
 import json, os, sys, time
@@ -93,8 +91,8 @@ class LoopTest(unittest.TestCase):
         folder = self.folder("produkt", "gruen")
         token = self.loop.claim(folder)
         self.assertFalse(self.loop.release_v1(folder, token))
-        step = {"step": "15.C-V1", "strict_reasons": ["release"]}
-        for steps in [[{"step": "15.C"}], [step, {"step": "16.W"}]]:
+        step = {"step": "107-16.C", "strict_reasons": ["release"]}
+        for steps in [[{"step": "107-16.C"}], [step, {"step": "16.W"}]]:
             dev.save(folder / "serie.json", {"steps": steps})
             with self.assertRaises(RuntimeError):
                 self.loop.release_v1(folder, token)
@@ -104,7 +102,8 @@ class LoopTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "unbestätigt"):
                 self.loop.release_v1(folder, token)
             (folder / "release").mkdir()
-            dev.save(folder / "release/veroeffentlicht.json", {"tag": "v1.0.6"})
+            dev.save(folder / "serienabschluss.json", {"commit": "a" * 40})
+            dev.save(folder / "release/veroeffentlicht.json", {"tag": "v1.0.7", "commit": "a" * 40, "acceptance_passed": 148})
             self.assertTrue(self.loop.release_v1(folder, token))
             self.assertEqual(run.call_args.args[0][-2:], [str(folder), token])
             self.loop.stop("manuell")
@@ -119,7 +118,7 @@ class LoopTest(unittest.TestCase):
                 self.assertEqual(self.loop.run(first), 0)
             token = dev.read(second / "fortsetzung.json")["lauf"]
             proc = subprocess.run([sys.executable, str(self.root / "pruefworker.py"), str(second)],
-                                  env={**os.environ, "SHARDPACER_LOOP_RUN": token})
+                                  env={**os.environ, "SHARDPACER_LOOP_RUN": token}, check=False)
             self.loop.after_worker(second, token, proc.returncode)
             self.loop.after_worker(second, token, proc.returncode)
         calls = [json.loads(row) for row in self.calls.read_text().splitlines()]
@@ -148,18 +147,19 @@ class LoopTest(unittest.TestCase):
         for case in ("angehalten", "fremd", "abgestuerzt"):
             with self.subTest(case=case):
                 self.loop.start()
-                with mock.patch.object(dev, "__file__", str(self.root / "loop.py")):
-                    with self.assertRaises((RuntimeError, FileNotFoundError)):
-                        self.loop.run(self.folder(case, case))
+                with (mock.patch.object(dev, "__file__", str(self.root / "loop.py")),
+                      self.assertRaises((RuntimeError, FileNotFoundError))):
+                    self.loop.run(self.folder(case, case))
                 self.assertFalse(self.loop.state()["aktiv"])
         self.assertEqual(self.calls.read_text(), "")
 
     def test_failed_codex_dispatch_halts_and_prevents_reuse(self):
         folder = self.folder("codex-fehler", "gruen")
-        with mock.patch.object(dev, "WAIT_SECONDS", 0), mock.patch.object(dev, "__file__", str(self.root / "loop.py")):
-            with mock.patch.dict(os.environ, {"TEST_CODEX_EXIT": "17"}):
-                with self.assertRaisesRegex(RuntimeError, "Exitcode 17"):
-                    self.loop.run(folder)
+        with (mock.patch.object(dev, "WAIT_SECONDS", 0),
+              mock.patch.object(dev, "__file__", str(self.root / "loop.py")),
+              mock.patch.dict(os.environ, {"TEST_CODEX_EXIT": "17"}),
+              self.assertRaisesRegex(RuntimeError, "Exitcode 17")):
+            self.loop.run(folder)
         self.assertFalse(self.loop.state()["aktiv"])
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
         self.loop.start()
@@ -171,9 +171,10 @@ class LoopTest(unittest.TestCase):
             with self.subTest(flag=flag):
                 self.loop.start()
                 folder = self.folder(flag, "gruen")
-                with mock.patch.object(dev, "WAIT_SECONDS", 0), mock.patch.object(dev, "__file__", str(self.root / "loop.py")):
-                    with mock.patch.dict(os.environ, {flag: value}), self.assertRaises(RuntimeError):
-                        self.loop.run(folder)
+                with (mock.patch.object(dev, "WAIT_SECONDS", 0),
+                      mock.patch.object(dev, "__file__", str(self.root / "loop.py")),
+                      mock.patch.dict(os.environ, {flag: value}), self.assertRaises(RuntimeError)):
+                    self.loop.run(folder)
                 self.assertFalse(self.loop.state()["aktiv"])
                 self.assertEqual(dev.read(folder / "fortsetzung.json")["phase"], "angefordert")
         self.assertEqual(len(self.calls.read_text().splitlines()), 2)
@@ -184,8 +185,7 @@ class LoopTest(unittest.TestCase):
         self.loop.claim(first)
         with self.assertRaises(RuntimeError):
             self.loop.claim(second)
-        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": str(uuid4())}):
-            with self.assertRaises(RuntimeError):
-                self.loop.start()
+        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": str(uuid4())}), self.assertRaises(RuntimeError):
+            self.loop.start()
         self.assertFalse((second / "fortsetzung.json").exists())
         self.assertEqual(self.loop.state()["serie"], str(first))

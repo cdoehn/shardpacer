@@ -66,12 +66,16 @@ class GateTest(unittest.TestCase):
         rows = deepcopy(self.rows)
         for row in rows:
             row["implemented"] = row["display_id"] in a.STEPS
-        self.assertEqual(len(a.assignment(self.records, rows, finished=True)), 116)
-        next(s for s in rows if s["display_id"] == "15.C")["implemented"] = False
+        self.assertEqual(len(a.assignment(self.records, rows, finished=True)), 148)
+        next(s for s in rows if s["display_id"] == "107-16.C")["implemented"] = False
         with self.assertRaisesRegex(ValueError, "Unfinished"):
             a.assignment(self.records, rows, finished=True)
         with self.assertRaisesRegex(ValueError, "V1 steps"):
-            a.assignment(self.records, [s for s in rows if s["display_id"] != "01.W"], finished=False)
+            a.assignment(
+                self.records,
+                [s for s in rows if s["display_id"] != "01.W"],
+                finished=False,
+            )
 
     def test_single_failed_missing_stale_or_wrong_build_receipt_blocks(self):
         path = self.runs / "AK-119.json"
@@ -94,18 +98,22 @@ class GateTest(unittest.TestCase):
         runs = a.receipts(self.root, self.manifest, self.cases)
         selection = f.evaluation(self.root, self.manifest, self.cases, runs, self.cfg, self.date)
         self.assertEqual(selection.data["configuration_hash"], self.cfg.sha256)
-        self.assertEqual(len(selection.data["required_runs"]), 599)
+        self.assertEqual(len(selection.data["required_runs"]), 652)
         project = self.root / "isolated"
         for kind in ("tests", "evidence", "releases"):
             (project / "spec" / kind).mkdir(parents=True)
         f.project_runs(project, self.records, self.cases, runs, selection, self.date)
         evidence = list((project / "spec/evidence").glob("*.json"))
-        self.assertEqual(len(evidence), 116)
+        self.assertEqual(len(evidence), 148)
         for path in (project / "spec").glob("*/*.json"):
             data = a.read(path)
             kind = data["artifact_type"]
             reader = DomainArtifact if kind == "release" else RecordArtifact
-            reader(path.read_bytes(), expected_type=kind, path=path.relative_to(project).as_posix())
+            reader(
+                path.read_bytes(),
+                expected_type=kind,
+                path=path.relative_to(project).as_posix(),
+            )
             if data["artifact_type"] == "evidence":
                 self.assertEqual(data["run_context"]["subject_state_sha256"], selection.state_sha256)
                 self.assertEqual(data["configuration_hash"], self.cfg.sha256)

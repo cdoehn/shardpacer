@@ -38,7 +38,13 @@ class LocalTag(Remote):
 
     def check_target(self):
         actual = subprocess.check_output(
-            ["git", "--git-dir", self.path, "rev-parse", "refs/tags/" + pkg.TAG + "^{commit}"],
+            [
+                "git",
+                "--git-dir",
+                self.path,
+                "rev-parse",
+                "refs/tags/" + pkg.TAG + "^{commit}",
+            ],
             text=True,
         ).strip()
         require(actual == self.commit, "Test tag moved")
@@ -68,7 +74,7 @@ def blocked(remote, error, action, reason):
 
 
 def receipt_controls(root, remote, files, manifest, records, steps, cases, cfg, other):
-    """Test data only. Exercise the real 599-edge mapping and the candidate byte check."""
+    """Test data only. Exercise the real 652-edge mapping and the candidate byte check."""
     runs = root / "laeufe"
     runs.mkdir()
     now = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -99,7 +105,7 @@ def receipt_controls(root, remote, files, manifest, records, steps, cases, cfg, 
         passed = check.receipts(root, manifest, current)
         evaluation = freigabe.evaluation(root, manifest, current, passed, cfg, now)
         require(
-            len(passed) == 116 and sum(len(v["subjects"]) for v in current.values()) == 599,
+            len(passed) == 148 and sum(len(v["subjects"]) for v in current.values()) == 652,
             "Unexpected coverage",
         )
         return evaluation.sha256
@@ -115,7 +121,10 @@ def receipt_controls(root, remote, files, manifest, records, steps, cases, cfg, 
     sample = runs / "AK-116.json"
     old = check.read(sample)
     changed = {path: pkg.digest((other / path).read_bytes()) for path in (pkg.BINARY, pkg.PLUGIN)}
-    require(all(manifest["inputs"][p] != value for p, value in changed.items()), "Same build")
+    require(
+        all(manifest["inputs"][p] != value for p, value in changed.items()),
+        "Same build",
+    )
     alternative = dict(manifest, inputs={**manifest["inputs"], **changed})
     sample.write_bytes(pkg.encode(dict(old, candidate=alternative)))
     deny("Wrong test or candidate AK-116")
@@ -124,7 +133,7 @@ def receipt_controls(root, remote, files, manifest, records, steps, cases, cfg, 
     sample.write_bytes(pkg.encode(dict(old, result="failed", exit_code=1)))
     deny("Failed run AK-116")
     sample.write_bytes(pkg.encode(old))
-    last = next(s for s in rows if s["display_id"] == "15.C")
+    last = next(s for s in rows if s["display_id"] == "107-16.C")
     last["implemented"] = False
     deny("Unfinished V1 step")
     last["implemented"] = True
@@ -133,7 +142,7 @@ def receipt_controls(root, remote, files, manifest, records, steps, cases, cfg, 
     program.write_bytes((other / pkg.BINARY).read_bytes())
     deny("Candidate inputs")
     program.write_bytes(original)
-    print("Isolated Linux positive control, 170 requirements, 6 capabilities, 116 cases, 599 bindings")
+    print("Isolated Linux positive control, 213 requirements, 6 capabilities, 148 cases, 652 bindings")
     return remote.approve_fixture(files, controlled_gate)
 
 
@@ -142,7 +151,10 @@ def fixture(root, sources):
     for name, data in sources.items():
         (root / Path(name).name).write_bytes(data)
     subprocess.run(["make", "-s"], cwd=root, check=True)
-    require(subprocess.check_output([root / "helper"]) == b"3.1-local\n", "Missing local change")
+    require(
+        subprocess.check_output([root / "helper"]) == b"3.1-local\n",
+        "Missing local change",
+    )
     return (root / "helper").read_bytes()
 
 
@@ -184,7 +196,12 @@ def with_sources(root, info, products, docs):
     )
     files = distribution(sources)
     remote.starter = False
-    blocked(remote, ConnectionError, lambda: github.upload(remote, files), "interrupted upload")
+    blocked(
+        remote,
+        ConnectionError,
+        lambda: github.upload(remote, files),
+        "interrupted upload",
+    )
     require(len(remote.contents) == 1 and remote.starter, "Missing partial upload")
     github.upload(remote, files)
     github.upload(remote, files)
@@ -193,8 +210,14 @@ def with_sources(root, info, products, docs):
     downloaded = pkg.read_archive(recipient[pkg.SOURCES])
     require(downloaded == sources, "Wrong source scope")
     bundle = pkg.read_archive(recipient[pkg.PACKAGE])
-    require(fixture(root / "rebuild", downloaded) == bundle["bin/helper"] == binary, "Different executable")
-    require(bundle[pkg.LICENSE_DIR + license_path] == docs[license_path], "Missing example license")
+    require(
+        fixture(root / "rebuild", downloaded) == bundle["bin/helper"] == binary,
+        "Different executable",
+    )
+    require(
+        bundle[pkg.LICENSE_DIR + license_path] == docs[license_path],
+        "Missing example license",
+    )
     print("AK-119 source and build file verified by recompiling the downloaded helper")
 
 
@@ -211,9 +234,15 @@ def run(directory, other):
     products = {k: (directory / k).read_bytes() for k in (pkg.BINARY, pkg.PLUGIN)}
     require(pkg.hashes(products) == info["binaries"], "Different performance candidate")
     parts, docs = pkg.licenses()
-    require({"direct", "transitive"} <= {part["kind"] for part in parts}, "Missing dependencies")
+    require(
+        {"direct", "transitive"} <= {part["kind"] for part in parts},
+        "Missing dependencies",
+    )
     require(any(k.endswith("/NOTICE") for k in docs), "Missing NOTICE")
-    require(not {"criterion", "proptest"} & {part["name"] for part in parts}, "Dev dependency")
+    require(
+        not {"criterion", "proptest"} & {part["name"] for part in parts},
+        "Dev dependency",
+    )
     with tempfile.TemporaryDirectory() as name:
         root = Path(name)
         remote = LocalTag(root / "test-linux.git", commit)
@@ -225,8 +254,16 @@ def run(directory, other):
         annex = pkg.read_archive(received[pkg.NOTICES])
         for name, data in docs.items():
             require(annex[name] == data == bundle[pkg.LICENSE_DIR + name], name)
-        require(all(bundle[name] == data for name, data in products.items()), "Different binary")
-        print("AK-118 verified Linux binary digests", pkg.hashes(products), "documents", len(docs))
+        require(
+            all(bundle[name] == data for name, data in products.items()),
+            "Different binary",
+        )
+        print(
+            "AK-118 verified Linux binary digests",
+            pkg.hashes(products),
+            "documents",
+            len(docs),
+        )
         with_sources(root, info, products, docs)
 
 

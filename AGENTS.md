@@ -100,7 +100,7 @@ Treffen mehrere Gründe auf demselben Stand zusammen, genügt eine vollständige
 
 ### Freigabe zur Veröffentlichung von v1.0.7
 
-Der Auftraggeber hat am 17. Dezember 2026 die automatische Veröffentlichung von `v1.0.7` im privaten Repository `cdoehn/shardpacer` genehmigt. Die Sichtbarkeit bleibt unverändert. Die frühere Ausnahme für v1.0.6 ist versionsgebunden.
+Der Auftraggeber hat am 17. Dezember 2026 die automatische Veröffentlichung von `v1.0.7` im privaten Repository `cdoehn/shardpacer` genehmigt. Die Sichtbarkeit bleibt unverändert. Am 18. Dezember 2026 hat er die Ausnahme eigens für v1.0.7 bestätigt. Nur wenn ausschließlich die formalen Bestätigungen fehlen, darf der Worker trotz `result.ready=false` veröffentlichen. Er muss die fehlenden IDs, den unveränderten Reifegrad und den nativen Bericht dokumentieren. Geprüft werden 213 Anforderungen, sechs Fachbereiche und alle 148 Abnahmen einschließlich der 32 Ergänzungen. Ein fehlender technischer Nachweis, ein offener Implementierungsschritt, eine negative Entscheidung oder eine andere fehlgeschlagene Prüfung sperrt die Veröffentlichung. Die Ausnahme erteilt keine Einzelreviews und gilt ausschließlich für diesen Tag.
 
 1. Stelle im Schritt 107-16.W die Paketversion, die Übergabe aus der Entwicklungsschleife und die Prüfungen auf den neuen Plan um. Prüfe in 107-16.R besonders die Sperren und die Wiederaufnahme bei unterbrochener Übergabe. Der letzte Schritt ist `107-16.C` mit Prüfgrund `release`.
 2. Verwende nach dem erfolgreichen Push genau den vollständig geprüften Commit auf `origin/dev`. Verifiziere Git-Baum und strikten SpecRoad-Vollnachweis mit sechs Jobs. Prüfe bei einem bestehenden Tag das Ziel. Verschiebe oder lösche keinen vorhandenen Tag.

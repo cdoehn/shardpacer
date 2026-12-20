@@ -18,7 +18,19 @@ PROGRAMS = {
     "controller": ["--test", "controller"],
     "runners": ["--test", "runners"],
 }
-SPECIAL = {"learning", "sqlite", "clock", "monitor", "slow", "ssh", "protocol", "profile", "cpu", "license"}
+SPECIAL = {
+    "learning",
+    "sqlite",
+    "clock",
+    "monitor",
+    "slow",
+    "ssh",
+    "protocol",
+    "profile",
+    "cpu",
+    "license",
+}
+SPECIAL.update({"manifest", "artifacts", "english", "live", "history"})
 MATRIX = {"AK-20", "AK-46", "AK-47", "AK-83", "AK-98"}
 MEASUREMENTS = pkg.ROOT / "tools/measurements"
 
@@ -28,10 +40,19 @@ def registration(cases):
     require(plan.keys() == cases.keys() == check.CASES, "Incomplete acceptance register")
     for case, groups in plan.items():
         require(groups.keys() <= set(PROGRAMS) | {"extra"}, f"Unknown test suite for {case}")
-        require(groups.keys() & {"controller", "runners", "extra"}, f"No installed product check for {case}")
+        require(
+            groups.keys() & {"controller", "runners", "extra"},
+            f"No installed product check for {case}",
+        )
         for names in groups.values():
-            require(names and len(set(names)) == len(names), f"Empty or duplicate checks for {case}")
-            require(all(re.fullmatch(r"[a-z0-9_]+(?:::[a-z0-9_]+)*", n) for n in names), "Bad test name")
+            require(
+                names and len(set(names)) == len(names),
+                f"Empty or duplicate checks for {case}",
+            )
+            require(
+                all(re.fullmatch(r"[a-z0-9_]+(?:::[a-z0-9_]+)*", n) for n in names),
+                "Bad test name",
+            )
     require(names_in(plan, "extra") == SPECIAL, "Incomplete product controls")
     return plan
 
@@ -44,7 +65,8 @@ def verify_inputs(folder, manifest):
     for name, digest in manifest["inputs"].items():
         target = folder / "kandidat" / pkg.safe(name)
         require(
-            not target.is_symlink() and pkg.digest(target.read_bytes()) == digest, f"Changed input {name}"
+            not target.is_symlink() and pkg.digest(target.read_bytes()) == digest,
+            f"Changed input {name}",
         )
 
 
@@ -53,22 +75,36 @@ def verify_cargo(body, expected):
     output = body.decode("utf8")
     passed = re.findall(r"^test (\S+) \.\.\. ok$", output, re.MULTILINE)
     summaries = re.findall(
-        r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored; 0 measured;", output, re.MULTILINE
+        r"^test result: ok\. (\d+) passed; 0 failed; 0 ignored; 0 measured;",
+        output,
+        re.MULTILINE,
     )
-    require(bool(expected) and summaries == [str(len(expected))], "Missing or incomplete Rust test summary")
+    require(
+        bool(expected) and summaries == [str(len(expected))],
+        "Missing or incomplete Rust test summary",
+    )
     require(Counter(passed) == Counter(expected), "Rust test names differ from registration")
 
 
 def invoke(path, args, env):
     print("V1", path.stem, flush=True)
     with path.open("xb") as log:
-        proc = subprocess.run(args, cwd=pkg.ROOT, stdout=log, stderr=subprocess.STDOUT, env=env, check=False)
+        proc = subprocess.run(
+            args,
+            cwd=pkg.ROOT,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=env,
+            check=False,
+        )
     require(proc.returncode == 0, f"Failed {path.name} ({proc.returncode})")
     return path.read_bytes()
 
 
 def environment(folder):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SHARDPACER_")}
+    if "SHARDPACER_RELEASE_BWRAP_DIR" in os.environ:
+        env["SHARDPACER_RELEASE_BWRAP_DIR"] = os.environ["SHARDPACER_RELEASE_BWRAP_DIR"]
     env.update(CARGO_TERM_COLOR="never", PYTHONDONTWRITEBYTECODE="1")
     env["SHARDPACER_GROWTH_ATTEMPTS"] = "100000"
     env["SHARDPACER_LOCK_TEST_SECONDS"] = "5,15,60"
@@ -113,7 +149,10 @@ def rust(folder, run, manifest, plan, env):
 def protocol(run, controls, env):
     import protokoll
 
-    names = names_in({"AK-115": check.read(Path(__file__).with_name("fallplan.json"))["AK-115"]}, "runners")
+    names = names_in(
+        {"AK-115": check.read(Path(__file__).with_name("fallplan.json"))["AK-115"]},
+        "runners",
+    )
     require(len(names) == 1, "Expected a single AK-115 batch")
     trace = controls / "trace" / "trace.jsonl"
     require(not trace.exists(), "Old trace")
@@ -149,7 +188,10 @@ def record(folder, run, manifest, cases, plan, supplements):
     verify_inputs(folder, manifest)
     require(plan == registration(cases), "Test plan changed during run")
     logs = suite_logs(run, plan)
-    require(supplements.keys() == SPECIAL and all(supplements.values()), "Missing mandatory product check")
+    require(
+        supplements.keys() == SPECIAL and all(supplements.values()),
+        "Missing mandatory product check",
+    )
     require(run.parent == folder and run.name.startswith("v1-"), "Unexpected run folder")
     files = {key: [run / (key + ".log")] for key in logs} | supplements
     inventory = {
@@ -157,7 +199,10 @@ def record(folder, run, manifest, cases, plan, supplements):
         for key, paths in files.items()
     }
     for paths in files.values():
-        require(all(p.is_file() and not p.is_symlink() and p.stat().st_size for p in paths), "Missing log")
+        require(
+            all(p.is_file() and not p.is_symlink() and p.stat().st_size for p in paths),
+            "Missing log",
+        )
     target = run / "laeufe"
     target.mkdir(mode=0o700)
     produced = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -230,13 +275,22 @@ def validate(folder, manifest, cases):
             proof["checks"] == {k: [logs[k][n] for n in names] for k, names in groups.items()},
             f"Wrong tests for {case}",
         )
-        require(proof["logs"].keys() == groups.keys() | set(plan[case].get("extra", ())), "Incomplete proof")
+        require(
+            proof["logs"].keys() == groups.keys() | set(plan[case].get("extra", ())),
+            "Incomplete proof",
+        )
         for group, files in proof["logs"].items():
-            require(files and (group not in groups or set(files) == {group + ".log"}), f"Missing {group} log")
+            require(
+                files and (group not in groups or set(files) == {group + ".log"}),
+                f"Missing {group} log",
+            )
             for name, digest in files.items():
                 path = run / pkg.safe(name)
                 if name not in checked:
-                    require(path.resolve() == path and path.is_file(), f"Not a regular run log {name}")
+                    require(
+                        path.resolve() == path and path.is_file(),
+                        f"Not a regular run log {name}",
+                    )
                     checked[name] = pkg.digest(path.read_bytes())
                 require(checked[name] == digest, f"Changed raw log {name}")
     return receipts
@@ -266,12 +320,94 @@ def controls(run, folder, env, live):
         live()
         invoke(
             run / f"build-{variant}.log",
-            [sys.executable, "-B", MEASUREMENTS / "vergleich.py", variant, run / variant],
+            [
+                sys.executable,
+                "-B",
+                MEASUREMENTS / "vergleich.py",
+                variant,
+                run / variant,
+            ],
             env,
         )
         control = check.read(run / variant / "build.json")
-        require(all(control[key] == build[key] for key in ("compiler", "lock")), "Changed toolchain")
+        require(
+            all(control[key] == build[key] for key in ("compiler", "lock")),
+            "Changed toolchain",
+        )
         require(control["binary"] != build["binary"], "Identical comparison program")
+
+
+def extended(run, program, env, live):
+    """Run the two deliberately ignored, resource-intensive cases in isolation."""
+    import sys
+
+    def explicit(label, group, name, extra):
+        live()
+        result = invoke(
+            run / (label + ".log"),
+            [
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                "shardpacer",
+                *PROGRAMS[group],
+                "--",
+                "--exact",
+                "--ignored",
+                "--show-output",
+                name,
+            ],
+            {**env, **extra},
+        )
+        verify_cargo(result, {name})
+        return result
+
+    for side in ("controller", "runner"):
+        for count in ("1", "100", "1000"):
+            log = explicit(
+                f"manifest-{side}-{count}",
+                "lib",
+                "storage::compact::measure::snapshot_measurement",
+                {"SP_MEASURE_SIDE": side, "SP_MEASURE_COUNT": count},
+            )
+            require(
+                f"AK-137 side={side} files=4096 members={count} copies={count} manifests=1 prefixes=1".encode()
+                in log
+                and b"VmHWM:" in log,
+                "Missing manifest measurements",
+            )
+    explicit(
+        "large-artifacts",
+        "runners",
+        "runner::profiles::thousand_private_artifact_paths_for_long_parameters",
+        {},
+    )
+    live()
+    invoke(
+        run / "english.log",
+        [sys.executable, "-B", pkg.ROOT / "tools/validation/check_readme.py", program],
+        dict(env, LC_ALL="de_DE.UTF-8"),
+    )
+    for label, script, args in (
+        ("live", "monitor_live.py", ["--pairs", "3", "--size", "300", "--width", "10"]),
+        ("history", "release_history.py", []),
+    ):
+        live()
+        invoke(
+            run / (label + ".log"),
+            [
+                sys.executable,
+                "-B",
+                "-u",
+                MEASUREMENTS / script,
+                run / label,
+                program,
+                env["SHARDPACER_TEST_PYTEST_REF"],
+                *args,
+            ],
+            env,
+        )
 
 
 def specials(run, env, live):
@@ -288,9 +424,21 @@ def specials(run, env, live):
 
     def measure(label, script, *args):
         live()
-        return invoke(run / (label + ".log"), [sys.executable, "-B", "-u", MEASUREMENTS / script, *args], env)
+        return invoke(
+            run / (label + ".log"),
+            [sys.executable, "-B", "-u", MEASUREMENTS / script, *args],
+            env,
+        )
 
-    measure("clock", "kontrollen.py", run / "clock", "--binary", program, "--python", local_python)
+    measure(
+        "clock",
+        "kontrollen.py",
+        run / "clock",
+        "--binary",
+        program,
+        "--python",
+        local_python,
+    )
     measure(
         "cpu",
         "kontrollen.py",
@@ -313,6 +461,7 @@ def specials(run, env, live):
         ],
         env,
     )
+    extended(run, program, env, live)
     live()
     protocol(run, run, env)
     live()
@@ -360,17 +509,41 @@ def reports(run):
 
     def paired(name):
         paths = series("vergleich-" + name)
-        require(sum(p.name.startswith("run-") for p in paths) == 60, "Missing comparison samples")
+        require(
+            sum(p.name.startswith("run-") for p in paths) == 60,
+            "Missing comparison samples",
+        )
         return [run / "auswertung.json", *paths]
 
     return {
+        "manifest": [
+            run / f"manifest-{side}-{count}.log"
+            for side in ("controller", "runner")
+            for count in (1, 100, 1000)
+        ],
+        "artifacts": [run / "large-artifacts.log"],
+        "english": [run / "english.log"],
+        "history": [
+            run / "history.log",
+            run / "history/summary.json",
+            *[run / f"history/{v}-{stage}.json" for v in ("1.0.6", "1.0.7") for stage in ("cold", "warm")],
+        ],
+        "live": [
+            run / "live.log",
+            run / "live/summary.json",
+            *[run / f"live/pair-{n}-{mode}.json" for n in range(3) for mode in ("open", "closed")],
+        ],
         "learning": series("lernen"),
         "sqlite": [run / "native/build.json", *paired("sqlite")],
         "clock": [run / "clock/times.json", run / "clock/limits.json"],
         "monitor": paired("monitor"),
         "slow": paired("slow"),
         "ssh": series("ssh"),
-        "profile": [run / "linux/build.json", run / "cargo/build.json", *paired("cargo")],
+        "profile": [
+            run / "linux/build.json",
+            run / "cargo/build.json",
+            *paired("cargo"),
+        ],
         "cpu": [run / "cpu/user.json", run / "cpu/cpu.json"],
         "protocol": [
             run / p

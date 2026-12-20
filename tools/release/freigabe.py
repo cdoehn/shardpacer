@@ -12,7 +12,16 @@ import abnahme as check
 import paket as pkg
 from paket import require
 
-GATES = {"scope", "approval", "implementation", "verification", "coverage", "risks", "issues", "relations"}
+GATES = {
+    "scope",
+    "approval",
+    "implementation",
+    "verification",
+    "coverage",
+    "risks",
+    "issues",
+    "relations",
+}
 ACTOR = {"actor_type": "tool", "actor_id": "shardpacer-release"}
 
 
@@ -27,7 +36,12 @@ def evaluation(folder, manifest, cases, runs, cfg, now):
     root = folder / "kandidat"
     roles = dict.fromkeys(manifest["inputs"], "input")
     require(
-        source == {"format_version": "verification-files-v1", "root": str(root.resolve()), "roles": roles},
+        source
+        == {
+            "format_version": "verification-files-v1",
+            "root": str(root.resolve()),
+            "roles": roles,
+        },
         "Candidate directory or roles changed",
     )
     inputs = {path: (root / pkg.safe(path)).read_bytes() for path in roles}
@@ -71,13 +85,23 @@ def project_runs(project, records, cases, runs, selection, now):
         target.write_bytes(canonical_json_bytes(record))
 
     def revision(record):
-        return dict(deepcopy(record), revision=record["revision"] + 1, updated_at=now, updated_by=ACTOR)
+        return dict(
+            deepcopy(record),
+            revision=record["revision"] + 1,
+            updated_at=now,
+            updated_by=ACTOR,
+        )
 
     release = revision(records[check.RELEASE])
     release["readiness_policy"]["verification_evaluation"] = selection.data
     write("releases", release)
     subject = selection.data["evaluated_subject"]
-    audit = {"created_by": ACTOR, "created_at": now, "extensions": {}, "id_scheme": "random128-v1"}
+    audit = {
+        "created_by": ACTOR,
+        "created_at": now,
+        "extensions": {},
+        "id_scheme": "random128-v1",
+    }
     for case, item in cases.items():
         run = runs[case]
         test = revision(records[item["test"]])
@@ -122,22 +146,57 @@ def project_runs(project, records, cases, runs, selection, now):
                 tool={"name": "ShardPacer", "version": pkg.VERSION},
                 result=run["result"],
                 run_context=context,
-                subjects=[subject_binding(test), *[subject_binding(records[i]) for i in item["subjects"]]],
+                subjects=[
+                    subject_binding(test),
+                    *[subject_binding(records[i]) for i in item["subjects"]],
+                ],
             ),
         )
 
 
-def validate_report(code, report, cases, configuration_hash, evaluation_hash):
+def approvals(records, cases):
+    subjects = {s for item in cases.values() for s in item["subjects"]}
+    scope = subjects | {item["test"] for item in cases.values()} | {check.RELEASE}
+    return sorted(i for i in scope if records[i]["maturity"] != "approved")
+
+
+def authorized(records, cases, pending):
+    """Owner decision of 2026-12-18, limited to draft approvals for this release."""
+    return (
+        pkg.TAG == "v1.0.7"
+        and check.RELEASE == "SP-REL-2GX95MKHKV81VVDYZ3MSZAPC1B"
+        and records[check.RELEASE].get("name") == pkg.TAG
+        and cases.keys() == check.CASES
+        and all(records[i]["maturity"] == "draft" for i in pending)
+    )
+
+
+def validate_report(code, report, cases, configuration_hash, evaluation_hash, *, pending=()):
     from specroad.model.canonical import canonical_json_sha256
 
-    require(
-        code == 0 and report["status"] == "success" and not report["diagnostics"], "SpecRoad readiness failed"
-    )
+    if pending:
+        diagnostics = report["diagnostics"]
+        require(
+            pkg.TAG == "v1.0.7"
+            and code == 3
+            and report["status"] == "failed"
+            and report["complete"] is True
+            and len(diagnostics) == 1
+            and diagnostics[0]["code"] == "CORE_MODEL"
+            and diagnostics[0]["category"] == "readiness"
+            and diagnostics[0]["severity"] == "error",
+            "Unexpected native approval diagnostics",
+        )
+    else:
+        require(
+            code == 0 and report["status"] == "success" and not report["diagnostics"],
+            "SpecRoad readiness failed",
+        )
     result = report["result"]
     require(
         result["format_version"] == "release-readiness-v1"
-        and result["ready"] is True
-        and result["status"] == "ready"
+        and result["ready"] is (not pending)
+        and result["status"] == ("blocked" if pending else "ready")
         and result["provisional"] is False
         and result["release_id"] == check.RELEASE,
         "Blocked or provisional V1 report",
@@ -153,8 +212,24 @@ def validate_report(code, report, cases, configuration_hash, evaluation_hash):
         "Wrong product or evaluation",
     )
     gates = {row["gate_id"]: row for row in result["gates"]}
-    require(len(result["gates"]) == len(GATES) and gates.keys() == GATES, "Incomplete gate list")
+    require(
+        len(result["gates"]) == len(GATES) and gates.keys() == GATES,
+        "Incomplete gate list",
+    )
     for row in gates.values():
+        if pending and row["gate_id"] == "approval":
+            findings = row["findings"]
+            require(
+                row["status"] == "failed"
+                and all(
+                    item["gate_id"] == "approval" and item["reason"] == "artifact_not_approved"
+                    for item in findings
+                )
+                and sorted(item["subject_id"] for item in findings) == sorted(pending)
+                and set(pending) <= set(row["subject_ids"]),
+                "Reasons other than the authorized missing formal approvals",
+            )
+            continue
         require(
             row["status"] == ("passed" if row["subject_ids"] else "not_applicable") and not row["findings"],
             f"Blocked gate {row['gate_id']}",
@@ -183,7 +258,11 @@ def readiness(folder, records, cases, cfg, manifest):
     report = folder / "freigabe.json"
     with tempfile.TemporaryDirectory(dir=folder) as temp:
         project = Path(temp) / "specroad"
-        shutil.copytree(check.PROJECT, project, ignore=shutil.ignore_patterns(".specroad", "__pycache__"))
+        shutil.copytree(
+            check.PROJECT,
+            project,
+            ignore=shutil.ignore_patterns(".specroad", "__pycache__"),
+        )
         project_runs(project, records, cases, runs, selection, now)
         context = InvocationContextBuilder(restore_services=project_code_services(pkg.ROOT, None))
         with report.open("w") as log, redirect_stdout(log):
@@ -203,6 +282,14 @@ def readiness(folder, records, cases, cfg, manifest):
                 ],
                 context_builder=context,
             )
-    validate_report(code, check.read(report), cases, cfg.sha256, selection.sha256)
-    require(check.receipts(folder, manifest, cases) == runs, "Proof changed during evaluation")
+    pending = approvals(records, cases)
+    require(
+        not pending or authorized(records, cases, pending),
+        "Missing release authorization",
+    )
+    validate_report(code, check.read(report), cases, cfg.sha256, selection.sha256, pending=pending)
+    require(
+        check.receipts(folder, manifest, cases) == runs,
+        "Proof changed during evaluation",
+    )
     return pkg.digest(report.read_bytes())

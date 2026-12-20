@@ -35,11 +35,17 @@ def verify_series(folder, token):
     series = worker.read(folder / "serie.json")
     step = series["steps"][-1]
     require(
-        step["step"].split("-")[0] == "15.C" and "release" in step["strict_reasons"],
-        "Expected 15.C release series",
+        step["step"] == "107-16.C"
+        and "release" in step["strict_reasons"]
+        and step["plan_id"] == check.PLAN
+        and step["entry_id"] == check.FINAL_ENTRY,
+        "Expected 107-16.C release series",
     )
     commit = end["commit"]
-    require(re.fullmatch("[0-9a-f]{40}", commit) and end["base"] == series["base"], "Wrong commit")
+    require(
+        re.fullmatch("[0-9a-f]{40}", commit) and end["base"] == series["base"],
+        "Wrong commit",
+    )
     require(
         git("remote", "get-url", "--push", "origin") == "https://github.com/" + github.REPO + ".git"
         and git("remote", "get-url", "origin") == git("remote", "get-url", "--push", "origin"),
@@ -64,7 +70,10 @@ def verify_series(folder, token):
         "SpecRoad build mismatch",
     )
     report = Path(proof["report"])
-    require(worker.digest(report) == proof["sha256"] == end["report_sha256"], "Stale validation")
+    require(
+        worker.digest(report) == proof["sha256"] == end["report_sha256"],
+        "Stale validation",
+    )
     worker.strict_result(report, step["artifact_count"])
     return commit
 
@@ -135,22 +144,23 @@ def handoff(folder, token, update):
     commit = verify_series(folder, token)
     records, rows = check.load()
     cases = check.assignment(records, rows, finished=True)
-    # These are mandatory members of the native scope. A permanent tag could not
-    # later pick up missing approvals from a corrected commit.
     subjects = {s for item in cases.values() for s in item["subjects"]}
-    scope = subjects | {item["test"] for item in cases.values()} | {check.RELEASE}
-    pending = sorted(i for i in scope if records[i]["maturity"] != "approved")
+    pending = freigabe.approvals(records, cases)
     incomplete = sorted(i for i in subjects if records[i]["implementation_status"] != "implemented")
-    if pending or incomplete:
-        worker.save(
-            folder / "freigabestand.json",
-            {
-                "commit": commit,
-                "release": check.RELEASE,
-                "missing_approvals": [records[i].get("display_id", i) for i in pending],
-                "missing_implementations": [records[i].get("display_id", i) for i in incomplete],
-            },
-        )
+    exception = bool(pending) and freigabe.authorized(records, cases, pending)
+    worker.save(
+        folder / "freigabestand.json",
+        {
+            "commit": commit,
+            "release": check.RELEASE,
+            "tag": pkg.TAG,
+            "exception": "Owner approval 2026-12-18 for v1.0.7 draft approvals only" if exception else None,
+            "pending_artifact_ids": pending,
+            "missing_approvals": [records[i].get("display_id", i) for i in pending],
+            "missing_implementations": [records[i].get("display_id", i) for i in incomplete],
+        },
+    )
+    if incomplete or (pending and not exception):
         raise ValueError(
             f"Vor dem Produkt-Tag fehlen {len(pending)} formale SpecRoad-Freigaben und "
             f"{len(incomplete)} Umsetzungen im V1-Mindestumfang. [Offene IDs](freigabestand.json)"
@@ -174,26 +184,44 @@ def handoff(folder, token, update):
     release = wait_for_linux(remote, live)
     originals = remote.fetch(release)
     manifest = check.prepare(destination, originals, commit, cases, cfg)
-    print("Originaldateien und 116 Laufzuordnungen bereit", flush=True)
-    update("Release · Produktabnahme", "Prüfe 116 V1-Fälle. [Laufprotokoll](release.log)")
+    print("Originaldateien und 148 Laufzuordnungen bereit", flush=True)
+    update(
+        "Release · Produktabnahme",
+        "Prüfe 148 Produktfälle. [Laufprotokoll](release.log)",
+    )
     receipts = pruefstand.product(destination, manifest, cases, live)
 
     def gate():
         live()
-        update("Release · SpecRoad", "Prüfe die gespeicherten Läufe gegen die Originaldateien.")
+        update(
+            "Release · SpecRoad",
+            "Prüfe die gespeicherten Läufe gegen die Originaldateien.",
+        )
         proof = freigabe.readiness(destination, records, cases, cfg, manifest)
-        require(pruefstand.validate(destination, manifest, cases) == receipts, "Changed product receipts")
+        require(
+            pruefstand.validate(destination, manifest, cases) == receipts,
+            "Changed product receipts",
+        )
         require(verify_series(folder, token) == commit, "Series changed")
         live()
         return proof
 
     result = finish(remote, release, originals, gate)
+    result.update(
+        acceptance_passed=len(receipts),
+        formal_approvals_missing=len(pending),
+        native_readiness=check.read(destination / "freigabe.json")["result"]["ready"],
+        decision_sha256=worker.digest(folder / "freigabestand.json"),
+    )
     worker.save(destination / "veroeffentlicht.json", result)
 
 
 def main(folder, token):
     status = worker.Status(folder)
-    status.update("Release · Abgleich", "Prüfe Commit, Git-Baum und Vollnachweis. [Protokoll](release.log)")
+    status.update(
+        "Release · Abgleich",
+        "Prüfe Commit, Git-Baum und Vollnachweis. [Protokoll](release.log)",
+    )
     beat = threading.Thread(target=status.heartbeat, daemon=True)
     beat.start()
     try:
@@ -203,7 +231,8 @@ def main(folder, token):
         raise
     else:
         status.update(
-            "Release bestätigt", f"{pkg.TAG} und alle Anhänge geprüft. [Nachweis](release/veroeffentlicht.json)"
+            "Release bestätigt",
+            f"{pkg.TAG} und alle Anhänge geprüft. [Nachweis](release/veroeffentlicht.json)",
         )
     finally:
         status.stop.set()

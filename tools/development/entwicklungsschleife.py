@@ -17,7 +17,6 @@ from uuid import UUID, uuid4
 sys.dont_write_bytecode = True
 from pruefworker import atomic, git, now, read, save
 
-
 WAIT_SECONDS = 120
 PROMPT = "setze fort."
 
@@ -101,15 +100,15 @@ class Loop:
     def release_v1(self, folder, token):
         series = read(folder / "serie.json")
         steps = series.get("steps", [])
-        if not any(step["step"].split("-")[0] == "15.C" for step in steps):
+        if not any(step["step"] == "107-16.C" for step in steps):
             return False
-        if steps[-1]["step"].split("-")[0] != "15.C" or "release" not in steps[-1].get("strict_reasons", []):
-            raise RuntimeError("15.C muss die Serie mit dem Prüfgrund release abschließen.")
+        if steps[-1]["step"] != "107-16.C" or "release" not in steps[-1].get("strict_reasons", []):
+            raise RuntimeError("107-16.C muss die Serie mit dem Prüfgrund release abschließen.")
         with self.lock():
             state = self.state()
             if not state["aktiv"] or state.get("lauf") != token or state["phase"] != "Prüfung":
                 return False
-            self.publish(state, "Prüfung", "15.C bestätigt. Prüfe das private Linux-Release v1.0.6.")
+            self.publish(state, "Prüfung", "107-16.C bestätigt. Prüfe das private Linux-Release v1.0.7.")
         interpreter = Path(shutil.which("specroad")).resolve().with_name("python3")
         script = self.repo / "tools/release/uebergabe.py"
         with (folder / "release.log").open("ab") as log:
@@ -117,6 +116,11 @@ class Loop:
                                     cwd=self.repo, stdout=log, stderr=subprocess.STDOUT, check=False)
         if result.returncode or not (folder / "release/veroeffentlicht.json").is_file():
             raise RuntimeError(f"V1-Veröffentlichung unbestätigt. Siehe {folder / 'release.log'}.")
+        receipt = read(folder / "release/veroeffentlicht.json")
+        end = read(folder / "serienabschluss.json")
+        if (receipt.get("tag") != "v1.0.7" or receipt.get("commit") != end.get("commit")
+                or not end.get("commit") or receipt.get("acceptance_passed") != 148):
+            raise RuntimeError("Veröffentlichung passt nicht zum geprüften Commit.")
         return True
 
     def after_worker(self, folder, token, returncode):
@@ -131,9 +135,6 @@ class Loop:
         if not (success or repair):
             raise RuntimeError(outcome.get("grund", "Der Worker lieferte keinen gültigen Serienabschluss."))
         released = success and self.release_v1(folder, token)
-        if released:
-            ended = time.time()
-            deadline = time.monotonic() + WAIT_SECONDS
         due = datetime.fromtimestamp(ended + WAIT_SECONDS).astimezone().isoformat(timespec="seconds")
         with self.lock():
             state = self.state()
@@ -141,7 +142,8 @@ class Loop:
                 return
             message = "Serie auf dev bestätigt." if success else "Pflichtprüfung fehlgeschlagen. " + outcome["grund"]
             if released:
-                message = "v1.0.6 veröffentlicht und überprüft. Weiter mit 16.W."
+                self.publish(state, "Abgeschlossen", "v1.0.7 veröffentlicht und überprüft. Auftrag beendet.", aktiv=False)
+                return
             self.publish(state, "Wartezeit", message, faellig=due)
         time.sleep(max(0, deadline - time.monotonic()))
         self.resume(folder, token)
@@ -216,7 +218,7 @@ class Loop:
         try:
             proc = subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("pruefworker.py")),
                                    str(folder), "--repo", str(self.repo)],
-                                  env={**os.environ, "SHARDPACER_LOOP_RUN": token})
+                                  env={**os.environ, "SHARDPACER_LOOP_RUN": token}, check=False)
             self.after_worker(folder, token, proc.returncode)
             return proc.returncode
         except Exception as error:

@@ -1,7 +1,7 @@
 # ShardPacer
 
 [![Tests on Ubuntu 24.04 and 26.04](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml/badge.svg?branch=dev&event=workflow_dispatch)](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml?query=branch%3Adev)
-[![Release v1.0.6](https://img.shields.io/badge/release-v1.0.6-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.6)
+[![Release v1.0.7](https://img.shields.io/badge/release-v1.0.7-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.7)
 [![Linux x86-64](https://img.shields.io/badge/Linux-x86__64-444444?logo=linux&logoColor=white)](#requirements)
 [![Ubuntu CI targets](https://img.shields.io/badge/Ubuntu_CI-24.04_%7C_26.04-E95420?logo=ubuntu&logoColor=white)](#ci)
 [![Rust toolchain](https://img.shields.io/badge/Rust-1.97.1-95522b?logo=rust&logoColor=white)](rust-toolchain.toml)
@@ -11,7 +11,7 @@ ShardPacer distributes a batch of tests across Linux machines over SSH. One cont
 
 A **batch** is one request to run a selection against one snapshot. If you send the same 500 tests again as a new request, the two runs have independent IDs and priorities. Raise the priority of an urgent batch while the others are running. Already started tests keep their slots until they finish.
 
-ShardPacer v1.0.6 supports pytest. The [Cargo preview](#cargo-preview) can discover and run individual Rust tests. The full V2 acceptance suite is still pending. Both the controller and the native pytest adapter are written in Rust.
+ShardPacer v1.0.7 supports pytest. The [Cargo preview](#cargo-preview) can discover and run individual Rust tests. The full V2 acceptance suite is still pending. Both the controller and the native pytest adapter are written in Rust.
 
 **Source** · [Rust entry point](src/main.rs) · [Library](src/lib.rs) · [Scheduler](src/scheduler/) · [Runner](src/runner/) · [Adapters](src/adapters/) · [Helper crates](crates/) · [Integration tests](tests/) · [Benchmarks](benches/)
 
@@ -55,11 +55,11 @@ bwrap --unshare-user --unshare-pid --ro-bind / / /usr/bin/true
 Sign in with `gh` using an account that can read the repository. Run these commands in a new directory on each machine, or copy the verified installation tree to each runner. The checksum file covers the complete set of downloads.
 
 ```sh
-gh release download v1.0.6 --repo cdoehn/shardpacer --dir downloads
+gh release download v1.0.7 --repo cdoehn/shardpacer --dir downloads
 (cd downloads && sha256sum -c SHA256SUMS)
-prefix="$HOME/.local/opt/shardpacer-1.0.6"
+prefix="$HOME/.local/opt/shardpacer-1.0.7"
 mkdir -p "$prefix"
-tar -xzf downloads/shardpacer-1.0.6-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
+tar -xzf downloads/shardpacer-1.0.7-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
 export PATH="$prefix/bin:$PATH"
 shardpacer --version
 ```
@@ -91,7 +91,7 @@ Start in a pytest repository. Replace the example SSH destination, executable an
 shardpacer server start
 shardpacer server status
 shardpacer runner add worker-a --ssh ci@worker-a.example.org --slots 2 \
-  --binary /home/ci/.local/opt/shardpacer-1.0.6/bin/shardpacer \
+  --binary /home/ci/.local/opt/shardpacer-1.0.7/bin/shardpacer \
   --known-hosts "$HOME/.ssh/known_hosts"
 shardpacer runner check worker-a
 
@@ -1161,7 +1161,7 @@ The installed-layout test exercises a controller, SSH runner and ordinary Git ch
 
 ### Release and measurement checks
 
-The [V1 release workflow](.github/workflows/release.yml) builds the Linux package and its licensing attachments. The [acceptance guide](tools/release/README.md) describes the separate 116 product checks, their host requirements and resumption. To test the release tooling with the Python environment of an installed SpecRoad CLI, run the following from the repository root.
+The [V1 release workflow](.github/workflows/release.yml) builds the Linux package and its licensing attachments. The [acceptance guide](tools/release/README.md) describes the 148 product checks (116 existing and 32 new), their host requirements and resumption. To test the release tooling with the Python environment of an installed SpecRoad CLI, run the following from the repository root.
 
 ```sh
 "$(dirname "$(realpath "$(command -v specroad)")")/python3" -B -m unittest discover -s tools/release/tests -v
@@ -1192,4 +1192,4 @@ cargo test --locked -p shardpacer --test runners -- integration::public_cli_meas
 - [SpecRoad project, acceptance cases and decisions](specroad/README.md) · [Development instructions](AGENTS.md)
 - [Feasibility study](phase0/specroad/generated/Machbarkeitsstudie.html) · [Measurement report](phase0/ShardPacer_Machbarkeitsstudie_Ergebnisse.md)
 
-The project documents are maintained in German. Download the HTML files to view them locally. The [v1.0.6 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.6) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.
+The project documents are maintained in German. Download the HTML files to view them locally. The [v1.0.7 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.7) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.

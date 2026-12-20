@@ -18,8 +18,8 @@ import uebergabe
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "measurements"))
 import vergleich
-from paarlauf import schedule
 from kontrollen import profile_guidance
+from paarlauf import schedule
 
 
 class ReleaseSchedule(unittest.TestCase):
@@ -68,7 +68,10 @@ class BuildGuidance(unittest.TestCase):
                 f"]({guide})",
                 f"]({spec})",
             ],
-            spec: ["Dieses Profil ist zunächst ungetestet", "Ein Laufzeitgewinn am Produkt ist offen"],
+            spec: [
+                "Dieses Profil ist zunächst ungetestet",
+                "Ein Laufzeitgewinn am Produkt ist offen",
+            ],
             guide: ["Das optionale Eigenbauprofil bleibt ungetestet."],
             workflow: ['"$WORKER" build'],
         }
@@ -111,30 +114,39 @@ class RunnerCleanup(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
+    @staticmethod
+    def run_cleanup():
+        # This is the constant SSH script under test, with mocked process state and a private home.
+        exec(standorte.CLEANUP, {})  # noqa: S102
+
     def test_idle_writer_exits_before_verified_removal(self):
         def finish(_):
             self.assertTrue(self.scratch.is_dir())
             self.process.unlink()
 
         with patch("time.sleep", side_effect=finish) as wait:
-            exec(standorte.CLEANUP, {})
+            self.run_cleanup()
         wait.assert_called_once()
         self.assertFalse(self.scratch.exists())
 
     def test_busy_or_unexpected_state_preserves_the_directory(self):
-        with patch("time.monotonic", side_effect=(0, 40)):
-            with self.assertRaisesRegex(SystemExit, "writer still running"):
-                exec(standorte.CLEANUP, {})
+        with (
+            patch("time.monotonic", side_effect=(0, 40)),
+            self.assertRaisesRegex(SystemExit, "writer still running"),
+        ):
+            self.run_cleanup()
         self.process.write_bytes(bytes(self.scratch / "linux/bin/shardpacer"))
         with self.assertRaisesRegex(SystemExit, "measurement still running"):
-            exec(standorte.CLEANUP, {})
+            self.run_cleanup()
         self.assertTrue(self.scratch.exists())
 
     def test_unknown_files_appearing_during_wait_are_preserved(self):
         new = self.scratch / "unrelated"
-        with patch("time.sleep", side_effect=lambda _: new.touch()):
-            with self.assertRaisesRegex(SystemExit, "unknown content"):
-                exec(standorte.CLEANUP, {})
+        with (
+            patch("time.sleep", side_effect=lambda _: new.touch()),
+            self.assertRaisesRegex(SystemExit, "unknown content"),
+        ):
+            self.run_cleanup()
         self.assertTrue(new.is_file())
 
 
@@ -188,11 +200,15 @@ class AcceptanceRegister(unittest.TestCase):
                 execution.verify_cargo(data, names)
 
     def test_register_needs_a_product_path_and_all_v1_checks(self):
-        self.assertEqual(len(self.plan), 116)
+        self.assertEqual(len(self.plan), 148)
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             execution.registration({k: v for k, v in self.cases.items() if k != "AK-116"})
         with (
-            patch.object(check, "read", return_value={**self.plan, "AK-01": {"lib": ["some_test"]}}),
+            patch.object(
+                check,
+                "read",
+                return_value={**self.plan, "AK-01": {"lib": ["some_test"]}},
+            ),
             self.assertRaisesRegex(ValueError, "installed product"),
         ):
             execution.registration(self.cases)
@@ -205,8 +221,8 @@ class AcceptanceRegister(unittest.TestCase):
 
     def test_registration_is_repeatable_and_bound_to_each_original(self):
         rows = self.record()
-        self.assertEqual(len(rows), 116)
-        self.assertEqual(len({r["run_id"] for r in rows.values()}), 116)
+        self.assertEqual(len(rows), 148)
+        self.assertEqual(len({r["run_id"] for r in rows.values()}), 148)
         self.assertEqual(rows, self.validate())
         self.extra["protocol"][0].write_text("different bytes")
         with self.assertRaisesRegex(ValueError, "Changed raw log"):
@@ -230,7 +246,9 @@ class AcceptanceRegister(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.validate()
 
-    def test_missing_approval_stops_before_github_and_identifies_the_unapproved_record(self):
+    def test_missing_approval_stops_before_github_and_identifies_the_unapproved_record(
+        self,
+    ):
         for unapproved in ("req", "cap", "test", check.RELEASE):
             with self.subTest(unapproved=unapproved):
                 records = {
@@ -285,7 +303,9 @@ class NativeComparison(unittest.TestCase):
         for file in (self.store, self.delivery):
             shutil.copyfile(pkg.ROOT / file.relative_to(self.root), file)
 
-    def test_native_control_retains_delivery_sql_order_and_group_commit_boundaries(self):
+    def test_native_control_retains_delivery_sql_order_and_group_commit_boundaries(
+        self,
+    ):
         original = self.delivery.read_text()
         vergleich.native_build(self.root)
         native = self.delivery.read_text()
@@ -294,7 +314,9 @@ class NativeComparison(unittest.TestCase):
         self.assertEqual(native.count("native::binding("), 1)
         self.assertEqual(native.count("native::execute("), 8)
         self.assertNotIn(".prepare_cached", native)
-        boundaries = r"(?:db\.transaction|tx\.savepoint|guard\.finish|guard\.commit|tx\.commit|stamps\.commit)\(\)"
+        boundaries = (
+            r"(?:db\.transaction|tx\.savepoint|guard\.finish|guard\.commit|tx\.commit|stamps\.commit)\(\)"
+        )
         self.assertEqual(re.findall(boundaries, original), re.findall(boundaries, native))
         self.assertEqual(self.store.read_text().count("native::Scope"), 1)
         self.assertTrue(self.delivery.with_name("native.rs").is_file())
@@ -356,7 +378,12 @@ class ProtocolComparison(unittest.TestCase):
         pairs = self.pairs()
         for pair in pairs[12:]:
             m = next(r["measurement"] for r in pair["runs"] if r["build"] == "candidate")
-            m.update(batch_ns=80, last_required_ack_ns=130, p99_ns=27, grant_ns=list(range(1, 24)) + [27])
+            m.update(
+                batch_ns=80,
+                last_required_ack_ns=130,
+                p99_ns=27,
+                grant_ns=list(range(1, 24)) + [27],
+            )
         result = protokoll.verify(pairs, {"batch_ns": 0, "p99_ns": 0})
         self.assertTrue(result["batch_ns"]["passed"])
         self.assertFalse(result["p99_ns"]["passed"])
