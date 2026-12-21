@@ -347,6 +347,16 @@ impl Store {
                             }
                         }
                     }
+                    // Preserve native constraints without changing the user request
+                    // used for idempotent submissions.
+                    if !header.adapter.is_pytest() && u.len() > 1 {
+                        let mut member = tx.prepare_cached(
+                            "INSERT INTO grouped_members(batch_id,selector) VALUES(?,?)",
+                        )?;
+                        for item in u {
+                            member.execute(params![id, item.nodeid])?;
+                        }
+                    }
                     stmt.execute(params![id, i as i64, json(u)?])?;
                     if optional_sessions.contains(&i) {
                         tx.execute(

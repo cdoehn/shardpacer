@@ -660,6 +660,7 @@ pub(crate) fn collect_with_cache(
             && let Some(environment) = session.environment
         {
             return Ok(Collected::Ready(Collection {
+                required_groups: Vec::new(),
                 items: session.items,
                 environment: environment.into(),
             }));

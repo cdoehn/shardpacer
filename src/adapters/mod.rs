@@ -67,6 +67,7 @@ pub enum Kind {
     #[default]
     Pytest,
     Cargo,
+    Ctest,
     Script,
 }
 impl Kind {
@@ -74,6 +75,7 @@ impl Kind {
         match self {
             Self::Pytest => "pytest/v1",
             Self::Cargo => "cargo/v1",
+            Self::Ctest => "ctest/v1",
             Self::Script => "script/v1",
         }
     }
@@ -87,6 +89,7 @@ impl Kind {
         match self {
             Self::Pytest => None,
             Self::Cargo => Some("cargo_infrastructure_error"),
+            Self::Ctest => Some("ctest_infrastructure_error"),
             Self::Script => Some("script_infrastructure_error"),
         }
     }
@@ -101,6 +104,7 @@ impl Kind {
 pub enum Environment {
     Pytest(crate::pytest::Environment),
     Cargo(crate::cargo::Build),
+    Ctest(ctest::Build),
     Script(script::Profile),
 }
 impl From<crate::pytest::Environment> for Environment {
@@ -113,13 +117,14 @@ impl Environment {
         match self {
             Self::Pytest(_) => Kind::Pytest,
             Self::Cargo(_) => Kind::Cargo,
+            Self::Ctest(_) => Kind::Ctest,
             Self::Script(_) => Kind::Script,
         }
     }
     pub fn maxfail(&self) -> u64 {
         match self {
             Self::Pytest(py) => py.maxfail,
-            Self::Cargo(_) | Self::Script(_) => 0,
+            Self::Cargo(_) | Self::Ctest(_) | Self::Script(_) => 0,
         }
     }
 }
@@ -175,6 +180,10 @@ impl Item {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Collection {
     pub items: Vec<Item>,
+    /// Native constraints on this selection. Helpers outside the submitted
+    /// set remain the responsibility of the test tool.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_groups: Vec<Vec<String>>,
     pub environment: Environment,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -227,5 +236,6 @@ mod tests {
 }
 
 pub mod cargo;
+pub mod ctest;
 pub mod pytest;
 pub mod script;

@@ -213,6 +213,7 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
         let (build, selectors): (Build, Vec<String>) =
             serde_json::from_reader(File::open(area.join("cargo.json"))?)?;
         Ok(Collection {
+            required_groups: Vec::new(),
             environment: Environment::Cargo(build),
             items: selectors
                 .into_iter()

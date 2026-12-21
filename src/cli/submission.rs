@@ -16,7 +16,7 @@ pub struct Source {
     /// Git revision or WORKTREE for a working directory.
     #[arg(long)]
     snapshot: String,
-    /// Runner interpreter, virtual environment, or registered environment name.
+    /// Runner interpreter, toolchain, virtual environment or registered profile name.
     #[arg(long)]
     env: String,
 }
@@ -46,7 +46,7 @@ impl Source {
 pub struct Discovery {
     #[command(flatten)]
     source: Source,
-    /// Use pytest (default), cargo, or script (submit only). Select the runtime with --env.
+    /// Use pytest (default), cargo, ctest or script (submit only). For CTest use --env ctest or a runner profile.
     #[arg(long, value_enum, default_value = "pytest")]
     adapter: shardpacer::adapter::Kind,
 }

@@ -6,6 +6,7 @@ mod fixtures {
 mod adapters {
     mod cargo;
     pub(crate) mod collection;
+    mod ctest;
     mod group_workspace;
     mod script;
 }

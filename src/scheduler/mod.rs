@@ -959,7 +959,9 @@ impl Engine {
             };
             let selected = select(&col, q.selection.as_deref())?;
             // Only mandatory groups have a process boundary at admission.
-            let units = crate::pytest::units(&selected, &q.groups, q.single_session)?;
+            let mut groups = col.required_groups;
+            groups.extend_from_slice(&q.groups);
+            let units = crate::pytest::units(&selected, &groups, q.single_session)?;
             let resolved = selected.iter().map(|i| i.nodeid.clone()).collect();
             let upload = Upload {
                 sequence: seq,

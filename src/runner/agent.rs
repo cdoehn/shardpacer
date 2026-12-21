@@ -185,6 +185,18 @@ pub(super) fn dispatch_db(
             if job.adapter == crate::adapter::Kind::Script {
                 return Err(Error::Invalid("script jobs do not collect tests".into()));
             }
+            if job.adapter == crate::adapter::Kind::Ctest {
+                return protocol::write(
+                    out,
+                    &AgentReply::Collected(Box::new(crate::adapter::ctest::collect(
+                        root,
+                        &job,
+                        &collection_id,
+                        &snapshot,
+                        selectors,
+                    ))),
+                );
+            }
             if job.adapter == crate::adapter::Kind::Cargo {
                 return protocol::write(
                     out,
@@ -467,7 +479,11 @@ fn accept(
             || grants
                 .iter()
                 .any(|g| g.identity.adapter != job.adapter.id())
-    }) || (!job.adapter.is_pytest() && (environment.is_none() || grants.len() != 1))
+    }) || (!job.adapter.is_pytest() && environment.is_none())
+        || (matches!(
+            job.adapter,
+            crate::adapter::Kind::Cargo | crate::adapter::Kind::Script
+        ) && grants.len() != 1)
     {
         return Err(Error::Conflict(
             "adapter or unit differs from collection".into(),
@@ -972,6 +988,22 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             let child = run_child(cmd, namespace_lease, &dir, &db, &grant, false)?;
             let (result, files) = crate::adapter::script::finish(&dir, &task, child)?;
             return seal_files(&db, &grant, &dir, result, &files);
+        }
+        if let Some(crate::adapter::Environment::Ctest(build)) = &expected {
+            use crate::adapter::ctest;
+            ctest::prepare(&mut cmd, root, &dir, &job, build, &grants)?;
+            let child = run_child(cmd, namespace_lease, &dir, &db, &grant, grants.len() > 1)?;
+            let results = ctest::results(&dir, &grants, build, child)?;
+            for (member, result) in grants.iter().zip(results) {
+                let private = area(root, &member.key);
+                if grants.len() > 1 {
+                    for stream in ["stdout", "stderr"] {
+                        fs::hard_link(dir.join(format!("session-{stream}")), private.join(stream))?;
+                    }
+                }
+                seal(&db, member, &private, result)?;
+            }
+            return Ok(());
         }
         if let Some(crate::adapter::Environment::Cargo(build)) = &expected {
             let selector = crate::cargo::prepare(&mut cmd, &dir, &job, build, &grants)?;
