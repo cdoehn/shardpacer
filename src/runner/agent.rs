@@ -1,5 +1,6 @@
 use super::writer::{self, Change};
 use super::{AgentReply, Job, Operation, sandbox};
+use crate::adapter::MemberResult;
 use crate::domain::*;
 use crate::{Error, Result, protocol};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -752,14 +753,6 @@ pub(super) fn save_member(
     )
 }
 
-struct MemberResult {
-    outcome: Outcome,
-    reason: Option<String>,
-    runtime: Runtime,
-    phases: Vec<crate::clock::Interval>,
-    adapter_report: Option<serde_json::Value>,
-}
-
 fn seal(db: &Connection, member: &Start, private: &Path, result: MemberResult) -> Result<()> {
     let MemberResult {
         outcome,
@@ -853,49 +846,6 @@ fn run_child(
     Ok((status, aborted, nanos))
 }
 
-fn cargo_result(
-    dir: &Path,
-    grant: &Start,
-    build: &crate::cargo::Build,
-    child: (std::process::ExitStatus, Option<String>, u64),
-) -> Result<MemberResult> {
-    let (status, aborted, nanos) = child;
-    if aborted.is_some() || !status.success() {
-        let outcome = if aborted.is_some() {
-            Outcome::Aborted
-        } else {
-            Outcome::InfrastructureError
-        };
-        return Ok(MemberResult {
-            outcome,
-            reason: Some(aborted.unwrap_or_else(|| format!("Cargo execution {status}"))),
-            runtime: Runtime::Incomplete {
-                lower_bound_nanos: 0,
-            },
-            phases: Vec::new(),
-            adapter_report: None,
-        });
-    }
-    let report: crate::cargo::Report =
-        serde_json::from_reader(File::open(dir.join("cargo.json"))?)?;
-    if grant.selector.as_ref() != Some(&report.selector)
-        || &report.build != build
-        || !report.outcome.is_test_result()
-        || report.nanos > nanos
-    {
-        return Err(Error::Conflict("invalid Cargo harness result".into()));
-    }
-    Ok(MemberResult {
-        outcome: report.outcome,
-        reason: None,
-        runtime: Runtime::Measured {
-            nanos: report.nanos,
-        },
-        phases: Vec::new(),
-        adapter_report: Some(serde_json::to_value(report)?),
-    })
-}
-
 pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
     writer::client();
     rustix::process::setsid().map_err(std::io::Error::from)?;
@@ -969,13 +919,10 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         cmd.arg("--sync-fd")
             .arg(namespace_lease.as_raw_fd().to_string());
         if let Some(crate::adapter::Environment::Cargo(build)) = &expected {
-            let selector = grant
-                .selector
-                .as_deref()
-                .ok_or_else(|| Error::Conflict("missing Cargo selector".into()))?;
-            crate::cargo::mount(&mut cmd, &dir, &job, Some((build, selector)))?;
+            let selector = crate::cargo::prepare(&mut cmd, &dir, &job, build, &grants)?;
             let child = run_child(cmd, namespace_lease, &dir, &db, &grant, false)?;
-            return seal(&db, &grant, &dir, cargo_result(&dir, &grant, build, child)?);
+            let result = crate::cargo::result(&dir, selector, build, child)?;
+            return seal(&db, &grant, &dir, result);
         }
         crate::pytest::mount_environment(&mut cmd, &dir, &job.python)?;
         if let Some(crate::adapter::Environment::Pytest(env)) = &expected {

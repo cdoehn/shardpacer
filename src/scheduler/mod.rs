@@ -8,10 +8,10 @@ pub(crate) mod planning;
 pub(crate) mod prediction;
 mod results;
 pub(crate) mod retry;
+use crate::adapter::{Collected, Collection, Item};
 use crate::batch::{Submission, Upload};
 use crate::clock::{Clock, Stamp};
 use crate::domain::*;
-use crate::pytest::{Collected, Collection, Item};
 use crate::runner::{
     AgentReply, Job,
     transport::{Confirmations, Runners},
@@ -234,13 +234,15 @@ impl Engine {
         self.wake.notify_all()
     }
     pub fn inquire(&self, query: Inquiry, received: Stamp) -> Result<Reply> {
-        if query.adapter == crate::adapter::Kind::Cargo
+        if !query.adapter.is_pytest()
             && (query.single_session
                 || !query.groups.is_empty()
                 || !query.pytest_parallel.is_default()
                 || !query.pytest_retry.excluded.is_empty())
         {
-            return Err(Error::Invalid("Cargo runs individual tests. Groups, copy and per-test retry settings require pytest".into()));
+            return Err(Error::Invalid(
+                "Groups, copy and per-test retry settings require pytest".into(),
+            ));
         }
         if query.priority.is_some() && query.request_id.is_some() {
             let mut original = header(&query);

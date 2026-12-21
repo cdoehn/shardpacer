@@ -1,5 +1,5 @@
 use crate::{
-    Fixture,
+    Fixture, binary,
     collection::{await_value, checked, command, database},
 };
 use serde_json::Value;
@@ -74,6 +74,12 @@ fn cargo_lists_targets_and_runs_only_the_selected_rust_test_over_ssh() {
     assert_eq!(checked(invoke(&["batch", "submit"], &request)), batch);
     assert_eq!(confirmed(&f, &batch, Outcome::Passed), start);
     let db = database(&f);
+    let grouped = invoke(&["batch", "submit"], &["--all", "--single-session"]);
+    assert!(!grouped.status.success());
+    assert!(
+        String::from_utf8_lossy(&grouped.stderr).contains("require pytest"),
+        "{grouped:?}"
+    );
     let unknown = selected.replace("nested::same", "missing");
     let empty = invoke(&["batch", "submit"], &["--test", &unknown]);
     assert!(!empty.status.success());
@@ -138,8 +144,7 @@ fn direct(f: &Fixture, package: &str, target: &[&str], test: &str) -> Outcome {
     }
 }
 
-fn confirmed(f: &Fixture, batch: &str, expected: Outcome) -> Start {
-    let batch = batch.trim();
+fn wait_for_receipt(f: &Fixture, batch: &str, exit_code: i32) {
     assert!(
         batch.starts_with("b-")
             && batch
@@ -151,6 +156,24 @@ fn confirmed(f: &Fixture, batch: &str, expected: Outcome) -> Start {
         &format!("SELECT count(*) FROM batch_terminal WHERE batch_id='{batch}'"),
         1,
     );
+    // The terminal row and the observed commit time are written in separate
+    // transactions. A late batch wait also waits for the second transaction.
+    let output = Command::new(binary())
+        .arg("--server")
+        .arg(&f.socket)
+        .args(["--json", "batch", "wait", batch])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit_code), "{output:?}");
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["type"], "batch_finished", "{reply}");
+    assert_eq!(reply["batch_id"], batch);
+    assert_eq!(reply["exit_code"], exit_code);
+}
+
+fn confirmed(f: &Fixture, batch: &str, expected: Outcome) -> Start {
+    let batch = batch.trim();
+    wait_for_receipt(f, batch, i32::from(expected == Outcome::Failed));
     let db = database(f);
     let starts: usize = db
         .query_row(
@@ -168,7 +191,7 @@ fn confirmed(f: &Fixture, batch: &str, expected: Outcome) -> Start {
             [batch],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .unwrap();
+        .unwrap_or_else(|e| panic!("missing grant, winner or durable result for {batch}: {e}"));
     let start: Start = serde_json::from_str(&start).unwrap();
     let finish: Finish = serde_json::from_str(&finish).unwrap();
     assert_eq!(start.key.batch_id.as_str(), batch);
@@ -235,8 +258,18 @@ fn mixed_repository_matches_cargo_and_default_pytest_and_rebinds_changed_sources
     projects(
         &f,
         &[
-            ("Cargo.toml", MANIFEST),
-            ("src/lib.rs", "#[test] fn unit() {}"),
+            // The dev and test profiles disagree deliberately. The direct Cargo reference
+            // and the runner must both use this repository's test profile.
+            (
+                "Cargo.toml",
+                &format!(
+                    "{MANIFEST}[profile.dev]\ndebug-assertions=true\n[profile.test]\ndebug-assertions=false\n"
+                ),
+            ),
+            (
+                "src/lib.rs",
+                "#[test] fn unit() { assert!(!cfg!(debug_assertions)); }",
+            ),
             ("tests/first.rs", PASS),
             ("tests/second.rs", FAIL),
             ("test_mix.py", "def test_python():\n    assert True\n"),
@@ -384,4 +417,53 @@ fn broken_build_reports_the_snapshot_before_admission() {
             0
         );
     }
+}
+
+#[test]
+fn exit_zero_without_a_harness_result_stops_the_batch_without_a_winner() {
+    let f = Fixture::new(1);
+    f.add();
+    projects(
+        &f,
+        &[
+            ("Cargo.toml", MANIFEST),
+            (
+                "src/lib.rs",
+                "#[test] fn unfinished() { std::process::exit(0); }",
+            ),
+        ],
+    );
+    let batch = checked(
+        command(
+            &f,
+            &f.root.join("repo"),
+            env!("CARGO"),
+            &["batch", "submit"],
+        )
+        .args(["--adapter", "cargo", "--all"])
+        .output()
+        .unwrap(),
+    );
+    wait_for_receipt(&f, batch.trim(), 3);
+    let db = database(&f);
+    let record: (i32, String, String, usize, usize) = db
+        .query_row(
+            "SELECT t.exit_code,f.retry_block,json_extract(r.delivery,'$.outcome'),
+                (SELECT count(*) FROM attempts), (SELECT count(*) FROM winners)
+         FROM batch_terminal t JOIN batch_infrastructure_failures f USING(batch_id)
+         JOIN results r USING(attempt_id) WHERE t.batch_id=? AND r.durable IS NOT NULL",
+            [batch.trim()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        record,
+        (
+            3,
+            "cargo_infrastructure_error".into(),
+            "infrastructure_error".into(),
+            1,
+            0
+        )
+    );
 }

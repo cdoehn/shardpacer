@@ -1,6 +1,6 @@
 //! Adapter output. Scheduling never parses a tool's selection keys.
 use crate::Result;
-use crate::domain::{Finish, HostId, TestIdentity};
+use crate::domain::{Finish, HostId, Outcome, Runtime, TestIdentity};
 
 #[derive(Clone, Debug)]
 pub struct SelectedTest {
@@ -13,6 +13,16 @@ pub struct ExecutionUnit {
     pub eligible_hosts: Vec<HostId>,
     pub repeat_safe: bool,
     pub parallel_safe: bool,
+}
+
+/// One adapter outcome. The runner binds the grant, seals the artifacts and
+/// hands the same Finish to durable delivery for every adapter.
+pub(crate) struct MemberResult {
+    pub(crate) outcome: Outcome,
+    pub(crate) reason: Option<String>,
+    pub(crate) runtime: Runtime,
+    pub(crate) phases: Vec<crate::clock::Interval>,
+    pub(crate) adapter_report: Option<serde_json::Value>,
 }
 
 pub trait TestAdapter {
@@ -63,6 +73,18 @@ impl Kind {
         match self {
             Self::Pytest => "pytest/v1",
             Self::Cargo => "cargo/v1",
+        }
+    }
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        <Self as clap::ValueEnum>::value_variants()
+            .iter()
+            .copied()
+            .find(|kind| kind.id() == id)
+    }
+    pub(crate) fn infrastructure_stop(self) -> Option<&'static str> {
+        match self {
+            Self::Pytest => None,
+            Self::Cargo => Some("cargo_infrastructure_error"),
         }
     }
     pub fn is_pytest(&self) -> bool {
@@ -167,6 +189,19 @@ pub enum Collected {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn execution_ids_and_failure_policies_are_adapter_specific() {
+        for &kind in <Kind as clap::ValueEnum>::value_variants() {
+            assert_eq!(Kind::from_id(kind.id()), Some(kind));
+        }
+        assert_eq!(Kind::from_id("other/v1"), None);
+        assert_eq!(Kind::Pytest.infrastructure_stop(), None);
+        assert_eq!(
+            Kind::Cargo.infrastructure_stop(),
+            Some("cargo_infrastructure_error")
+        );
+    }
+
     #[test]
     fn legacy_pytest_fingerprint_and_submission_keep_their_serialized_keys() {
         let fingerprint = r#"{"python":[3,12,1],"pytest":"9.0.0","abi":"cp312","platform":"linux","executable":"python","maxfail":1}"#;

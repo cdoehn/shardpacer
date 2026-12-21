@@ -108,13 +108,13 @@ impl CheckedDelivery {
                 crate::batch::complete(tx, start)?;
             }
         }
-        if start.identity.adapter == "pytest/v1"
+        if start.identity.adapter == crate::adapter::Kind::Pytest.id()
             && let Some(exit) = crate::pytest::SessionExit::from_finish(finish)?
         {
             crate::failfast::record_pytest_exit(tx, &finish.key, &exit)?;
         }
         if finish.outcome == crate::domain::Outcome::InfrastructureError
-            && matches!(start.identity.adapter.as_str(), "pytest/v1" | "cargo/v1")
+            && crate::adapter::Kind::from_id(&start.identity.adapter).is_some()
         {
             crate::flow::retry::assess_infrastructure(tx, a)?;
         }

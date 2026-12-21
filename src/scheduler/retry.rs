@@ -1,5 +1,5 @@
 use crate::Result;
-use crate::pytest::Item;
+use crate::adapter::{Item, Kind};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 
@@ -19,7 +19,7 @@ pub(crate) fn assess_infrastructure(db: &Connection, attempt: &str) -> Result<bo
                        JOIN winners w ON w.batch_id=g.batch_id AND w.test_id=g.test_id
                        WHERE m.batch_id=p.batch_id AND m.unit_no=p.unit_no),
                 EXISTS(SELECT 1 FROM batch_failfast f WHERE f.batch_id=a.batch_id AND f.stopped),
-                json_extract(a.start,'$.identity.adapter')='cargo/v1'
+                json_extract(a.start,'$.identity.adapter')
          FROM results s JOIN attempts a USING(attempt_id) JOIN batches b ON b.batch_id=a.batch_id AND b.open
          JOIN reservations r ON r.attempt_id=a.attempt_id
          JOIN batch_members member ON member.batch_id=a.batch_id AND member.selector=r.selector
@@ -27,7 +27,6 @@ pub(crate) fn assess_infrastructure(db: &Connection, attempt: &str) -> Result<bo
          LEFT JOIN prepared_units u ON u.batch_id=p.batch_id AND u.unit_no=p.unit_no
          LEFT JOIN optional_sessions o ON o.batch_id=p.batch_id AND o.unit_no=p.unit_no
          WHERE s.attempt_id=?1 AND json_extract(s.delivery,'$.outcome')='infrastructure_error'
-           AND json_extract(a.start,'$.identity.adapter') IN ('pytest/v1','cargo/v1')
            AND NOT EXISTS(SELECT 1 FROM winners w WHERE w.batch_id=a.batch_id AND w.test_id=a.test_id)
            AND NOT EXISTS(SELECT 1 FROM batch_omissions m WHERE m.batch_id=a.batch_id AND m.selector=r.selector)
            AND NOT EXISTS(SELECT 1 FROM attempts other LEFT JOIN runner_parts part ON part.attempt=other.attempt_id
@@ -44,16 +43,19 @@ pub(crate) fn assess_infrastructure(db: &Connection, attempt: &str) -> Result<bo
                 row.get::<_, Option<bool>>(2)?,
                 row.get::<_, bool>(3)?,
                 row.get::<_, bool>(4)?,
-                row.get::<_, bool>(5)?,
+                row.get::<_, String>(5)?,
             ))
         })
         .optional()?;
-    let Some((batch, allowed, group_blocked, completed_member, failure_limit, cargo)) = candidate
+    let Some((batch, allowed, group_blocked, completed_member, failure_limit, adapter)) = candidate
     else {
         return Ok(false);
     };
-    let reason = if cargo {
-        "cargo_infrastructure_error"
+    let Some(kind) = Kind::from_id(&adapter) else {
+        return Ok(false);
+    };
+    let reason = if let Some(reason) = kind.infrastructure_stop() {
+        reason
     } else if group_blocked.is_some_and(|blocked| completed_member || blocked) {
         GROUP_BLOCKED
     } else if !allowed {

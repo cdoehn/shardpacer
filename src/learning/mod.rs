@@ -373,7 +373,8 @@ pub(crate) fn finished(
 pub(crate) fn needs_boundaries(grants: &[Start], maxfail: u64) -> bool {
     if grants
         .first()
-        .is_some_and(|g| g.identity.adapter == crate::adapter::Kind::Cargo.id())
+        .and_then(|g| crate::adapter::Kind::from_id(&g.identity.adapter))
+        .is_some_and(|kind| !kind.is_pytest())
     {
         return false;
     }

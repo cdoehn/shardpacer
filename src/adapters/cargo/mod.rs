@@ -2,8 +2,10 @@
 //! Never trust an executable path reported by the build on the host side.
 mod harness;
 
-use crate::adapter::{Collected, Collection, CollectionError, Environment, Item};
-use crate::domain::{Outcome, SnapshotId, digest};
+use crate::adapter::{
+    Collected, Collection, CollectionError, Environment, Item, Kind, MemberResult,
+};
+use crate::domain::{Outcome, Runtime, SnapshotId, Start, digest};
 use crate::runner::{Job, sandbox};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -35,11 +37,11 @@ struct Selector {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Report {
-    pub selector: String,
-    pub outcome: Outcome,
-    pub nanos: u64,
-    pub build: Build,
+struct Report {
+    selector: String,
+    outcome: Outcome,
+    nanos: u64,
+    build: Build,
 }
 
 const RESULT: &str = "/run/shardpacer-cargo.json";
@@ -90,12 +92,31 @@ fn toolchain(env: &Path) -> Result<PathBuf> {
     Ok(prefix.to_owned())
 }
 
-pub(crate) fn mount(
+/// Bind exactly one test before starting the sandbox. Never silently drop group members.
+pub(crate) fn prepare<'a>(
     cmd: &mut Command,
     area: &Path,
     job: &Job,
-    test: Option<(&Build, &str)>,
-) -> Result<()> {
+    build: &Build,
+    grants: &'a [Start],
+) -> Result<&'a str> {
+    let [grant] = grants else {
+        return Err(Error::Conflict(
+            "Cargo requires a single start grant".into(),
+        ));
+    };
+    if job.adapter != Kind::Cargo || grant.identity.adapter != Kind::Cargo.id() {
+        return Err(Error::Conflict("Cargo adapter binding changed".into()));
+    }
+    let selector = grant
+        .selector
+        .as_deref()
+        .ok_or_else(|| Error::Conflict("missing Cargo selector".into()))?;
+    mount(cmd, area, job, Some((build, selector)))?;
+    Ok(selector)
+}
+
+fn mount(cmd: &mut Command, area: &Path, job: &Job, test: Option<(&Build, &str)>) -> Result<()> {
     let prefix = toolchain(&job.python)?;
     for path in ["bin/cargo", "bin/rustc", "lib"] {
         cmd.arg("--ro-bind")
@@ -127,6 +148,48 @@ pub(crate) fn mount(
         cmd.arg(serde_json::to_string(build)?).arg(selector);
     }
     Ok(())
+}
+
+pub(crate) fn result(
+    dir: &Path,
+    selector: &str,
+    build: &Build,
+    child: (std::process::ExitStatus, Option<String>, u64),
+) -> Result<MemberResult> {
+    let (status, aborted, nanos) = child;
+    if aborted.is_some() || !status.success() {
+        let outcome = if aborted.is_some() {
+            Outcome::Aborted
+        } else {
+            Outcome::InfrastructureError
+        };
+        return Ok(MemberResult {
+            outcome,
+            reason: Some(aborted.unwrap_or_else(|| format!("Cargo execution {status}"))),
+            runtime: Runtime::Incomplete {
+                lower_bound_nanos: 0,
+            },
+            phases: Vec::new(),
+            adapter_report: None,
+        });
+    }
+    let report: Report = serde_json::from_reader(File::open(dir.join("cargo.json"))?)?;
+    if selector != report.selector
+        || &report.build != build
+        || !report.outcome.is_test_result()
+        || report.nanos > nanos
+    {
+        return Err(Error::Conflict("invalid Cargo harness result".into()));
+    }
+    Ok(MemberResult {
+        outcome: report.outcome,
+        reason: None,
+        runtime: Runtime::Measured {
+            nanos: report.nanos,
+        },
+        phases: Vec::new(),
+        adapter_report: Some(serde_json::to_value(report)?),
+    })
 }
 
 pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -> Collected {
@@ -214,4 +277,84 @@ pub fn inside(build: Option<String>, selector: Option<String>) -> Result<()> {
         serde_json::to_writer(File::create(RESULT)?, &(build, names))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    #[test]
+    fn only_a_matching_complete_harness_result_can_confirm_a_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let build = Build {
+            cargo: "cargo".into(),
+            rustc: "rustc".into(),
+            target: "x86_64-unknown-linux-gnu".into(),
+            profile: "test".into(),
+            lock_sha256: None,
+        };
+        let report = Report {
+            selector: "selected".into(),
+            outcome: Outcome::Passed,
+            nanos: 5,
+            build: build.clone(),
+        };
+        let read = |selector, build: &Build, elapsed| {
+            result(
+                dir.path(),
+                selector,
+                build,
+                (ExitStatus::from_raw(0), None, elapsed),
+            )
+        };
+        assert!(read("selected", &build, 7).is_err());
+        let write = |report: &Report| {
+            std::fs::write(
+                dir.path().join("cargo.json"),
+                serde_json::to_vec(report).unwrap(),
+            )
+            .unwrap();
+        };
+        write(&report);
+        assert!(read("other", &build, 7).is_err());
+        assert!(
+            read(
+                "selected",
+                &Build {
+                    profile: "release".into(),
+                    ..build.clone()
+                },
+                7
+            )
+            .is_err()
+        );
+        assert!(read("selected", &build, 4).is_err());
+        assert_eq!(
+            read("selected", &build, 7).unwrap().outcome,
+            Outcome::Passed
+        );
+        let aborted = result(
+            dir.path(),
+            "selected",
+            &build,
+            (ExitStatus::from_raw(0), Some("stopped".into()), 7),
+        )
+        .unwrap();
+        assert_eq!(aborted.outcome, Outcome::Aborted);
+        let failed = result(
+            dir.path(),
+            "selected",
+            &build,
+            (ExitStatus::from_raw(1 << 8), None, 7),
+        )
+        .unwrap();
+        assert_eq!(failed.outcome, Outcome::InfrastructureError);
+        write(&Report {
+            outcome: Outcome::Aborted,
+            ..report
+        });
+        assert!(read("selected", &build, 7).is_err());
+    }
 }
