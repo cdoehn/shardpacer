@@ -358,6 +358,19 @@ impl Store {
             }
             index_members(&tx, &id, &selection)?;
             index_retry_policy(&tx, &id, &header.pytest_retry)?;
+            if header.adapter==crate::adapter::Kind::Script {
+                let task=crate::adapter::script::task(&upload.resolved)?;
+                let (repeat,parallel)=task.permissions();
+                let allowed=repeat && !header.pytest_retry.disabled;
+                tx.execute("UPDATE batch_members SET retry_allowed=? WHERE batch_id=?",params![allowed,id])?;
+                if allowed && parallel {
+                    tx.execute("INSERT INTO end_copy_members VALUES(?,?)",params![id,upload.resolved[0]])?;
+                }
+                // No provisional test identity. Only the scheduler can bind
+                // a measured profile and make the queued unit executable.
+                tx.execute("INSERT INTO batch_failfast(batch_id,maximum) VALUES(?,0)",[&id])?;
+                tx.execute("INSERT INTO prepared_units(batch_id,unit_no,items,reason) VALUES(?,0,'[]','script_profile_unavailable')",[&id])?;
+            }
             index_context(&tx, &id, &header.environment, header.single_session, &header.groups)?;
             rerank(&tx, "batch_admitted")?;
             tx.commit()?;

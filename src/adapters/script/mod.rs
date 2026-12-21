@@ -1,8 +1,11 @@
 //! A single external process. The controller replaces input origins with
 //! verified content IDs before scheduling or recording a request.
 mod results;
+mod runtime;
+pub(crate) use runtime::check_name;
+use runtime::profile;
 
-use super::{Collected, Collection, CollectionError, Environment, Item, Kind};
+use super::{Item, Kind};
 use crate::domain::{SnapshotId, Start, digest, is_digest};
 use crate::runner::Job;
 use crate::{Error, Result};
@@ -10,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::BufReader;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -195,33 +198,28 @@ pub struct Profile {
     platform: String,
 }
 
-fn profile(root: &Path, env: &Path) -> Result<(Profile, PathBuf)> {
-    let binary = if env.is_absolute() {
-        env.to_owned()
-    } else {
-        relative(&env.to_string_lossy())?;
-        if env.components().count() != 1 {
-            return Err(Error::Invalid("invalid script profile".into()));
-        }
-        root.join("environments").join(env)
-    };
-    let binary = fs::canonicalize(binary)
-        .map_err(|e| Error::Missing(format!("script profile {}: {e}", env.display())))?;
-    if !binary.is_file() || binary.metadata()?.permissions().mode() & 0o111 == 0 {
-        return Err(Error::Invalid(format!(
-            "script runtime {} is not executable",
-            env.display()
-        )));
-    }
-    let runtime = Profile {
-        script_runtime: env.to_string_lossy().into_owned(),
-        executable_sha256: crate::payload::stored_digest(&mut File::open(&binary)?)?,
-        platform: std::env::consts::ARCH.into(),
-    };
-    Ok((runtime, binary))
+pub(crate) fn fingerprint(root: &Path, env: &Path) -> Result<Profile> {
+    Ok(profile(root, env)?.0)
 }
 
 impl Task {
+    pub(crate) fn permissions(&self) -> (bool, bool) {
+        (self.repeat_safe, self.repeat_safe && self.parallel_safe)
+    }
+    pub(crate) fn item(
+        &self,
+        selector: String,
+        snapshot: &SnapshotId,
+        runtime: &Profile,
+    ) -> Result<Item> {
+        Ok(Item {
+            nodeid: selector,
+            logical_path: self.logical_path(snapshot, runtime)?,
+            compatible_module: None,
+            parameters: Default::default(),
+        })
+    }
+
     fn logical_path(&self, snapshot: &SnapshotId, runtime: &Profile) -> Result<String> {
         let binding = (
             &self.version,
@@ -232,38 +230,6 @@ impl Task {
             runtime,
         );
         Ok(format!("script/{}", digest(&serde_json::to_vec(&binding)?)))
-    }
-}
-
-pub(crate) fn collect(
-    root: &Path,
-    job: &Job,
-    id: &str,
-    snapshot: &SnapshotId,
-    selectors: &[String],
-) -> Collected {
-    let resolve = || -> Result<Collection> {
-        let task = task(selectors)?;
-        let (runtime, _) = profile(root, &job.python)?;
-        let item = Item {
-            nodeid: selectors[0].clone(),
-            logical_path: task.logical_path(snapshot, &runtime)?,
-            compatible_module: None,
-            parameters: Default::default(),
-        };
-        Ok(Collection {
-            items: vec![item],
-            environment: Environment::Script(runtime),
-        })
-    };
-    match resolve() {
-        Ok(c) => Collected::Ready(c),
-        Err(e) => Collected::Failed(CollectionError {
-            collection_id: id.into(),
-            snapshot_id: snapshot.clone(),
-            origin: "script".into(),
-            diagnostic: e.to_string(),
-        }),
     }
 }
 
@@ -284,8 +250,11 @@ pub(crate) fn prepare(
             .as_deref()
             .ok_or_else(|| Error::Conflict("missing script job".into()))?,
     )?;
-    let (observed, binary) = profile(root, &job.python)?;
-    if job.adapter != Kind::Script
+    let (observed, runtime) = profile(root, &job.python)?;
+    let (repeat, parallel) = task.permissions();
+    if (grant.purpose == crate::domain::Purpose::Retry && !repeat)
+        || (grant.purpose == crate::domain::Purpose::Copy && !parallel)
+        || job.adapter != Kind::Script
         || grant.identity.adapter != Kind::Script.id()
         || &observed != expected
         || task.logical_path(&grant.snapshot_id, &observed)? != grant.identity.logical_path
@@ -298,17 +267,7 @@ pub(crate) fn prepare(
             "script runtime or job binding changed".into(),
         ));
     }
-    let name = binary
-        .file_name()
-        .ok_or_else(|| Error::Invalid("invalid script runtime".into()))?;
-    cmd.arg("--ro-bind")
-        .arg(&binary)
-        .arg(Path::new("/runtime/bin").join(name))
-        .args([
-            "--setenv",
-            "PATH",
-            "/runtime/bin:/usr/local/bin:/usr/bin:/bin",
-        ]);
+    runtime.mount(cmd, area)?;
     let status = area.join("process-exit");
     File::create(&status)?;
     cmd.arg("--bind")
@@ -342,11 +301,23 @@ pub fn inside(argv: Vec<String>) -> Result<()> {
     let (program, args) = argv
         .split_first()
         .ok_or_else(|| Error::Invalid("missing script program".into()))?;
-    let status = Command::new(program).args(args).status()?;
-    let code = status
-        .code()
-        .ok_or_else(|| Error::Conflict(format!("script interrupted: {status}")))?;
-    Ok(fs::write("/run/process-exit", code.to_string())?)
+    let values: BTreeMap<String, String> =
+        serde_json::from_reader(File::open("/run/script-env.json")?)?;
+    let mut cmd = Command::new(program);
+    cmd.args(args).envs(values);
+    if Path::new("/runtime/lib").is_dir() {
+        cmd.env("LD_LIBRARY_PATH", "/runtime/lib");
+    }
+    let mut child = cmd.spawn().inspect_err(|_| {
+        let _ = fs::write("/run/process-exit", b"launch-error");
+    })?;
+    fs::write("/run/process-exit", b"running")?;
+    let status = child.wait()?;
+    let report = match status.code() {
+        Some(code) => code.to_string(),
+        None => format!("signal {}", status.signal().unwrap_or_default()),
+    };
+    Ok(fs::write("/run/process-exit", report)?)
 }
 
 #[cfg(test)]

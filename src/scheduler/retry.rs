@@ -10,7 +10,7 @@ const GROUP_BLOCKED: &str = "required_group_cannot_retry_intact";
 /// A still-possible delivery for the same logical test takes precedence over declaring it lost.
 pub(crate) fn assess_infrastructure(db: &Connection, attempt: &str) -> Result<bool> {
     let mut query = db.prepare_cached(
-        "SELECT a.batch_id,member.retry_allowed,
+        "SELECT a.batch_id,member.retry_allowed AND json_extract(s.delivery,'$.phase') IS NOT 'script_invalid',
                 CASE WHEN o.unit_no IS NULL AND json_array_length(u.items)>1 THEN EXISTS(
                     SELECT 1 FROM json_each(u.items) i WHERE NOT EXISTS(
                         SELECT 1 FROM batch_members x WHERE x.batch_id=a.batch_id
@@ -54,6 +54,9 @@ pub(crate) fn assess_infrastructure(db: &Connection, attempt: &str) -> Result<bo
     let Some(kind) = Kind::from_id(&adapter) else {
         return Ok(false);
     };
+    if kind == Kind::Script && allowed && !failure_limit {
+        return Ok(false);
+    }
     let reason = if let Some(reason) = kind.infrastructure_stop() {
         reason
     } else if group_blocked.is_some_and(|blocked| completed_member || blocked) {

@@ -51,6 +51,7 @@ pub(crate) fn reachable(db: &Connection, batch: &str) -> Result<bool> {
 }
 
 pub(super) enum Work {
+    AwaitProfile,
     Ready(Ready),
     Copy(super::Slot, Box<super::Task>),
 }
@@ -78,17 +79,23 @@ impl Engine {
             if yields_to_discovery(priority, pending) {
                 break;
             }
-            let next=db.prepare_cached("SELECT u.unit_no,p.program,(SELECT generation FROM queue_focus) FROM prepared_units u JOIN prepared_batches p USING(batch_id)
+            let next=db.prepare_cached("SELECT u.unit_no,p.program,(SELECT generation FROM queue_focus) FROM prepared_units u LEFT JOIN prepared_batches p USING(batch_id)
                 LEFT JOIN pytest_retries t USING(batch_id,unit_no) WHERE u.batch_id=? AND u.state='ready'
+                AND (p.program IS NOT NULL OR u.reason='script_profile_unavailable')
                 AND NOT EXISTS(SELECT 1 FROM learning_replacements x JOIN runner_parts xp ON xp.attempt=x.attempt WHERE xp.leader=t.previous_leader)
                 AND (t.available_ms IS NULL OR t.available_ms<=unixepoch('subsec')*1000) ORDER BY u.unit_no LIMIT 1")?
-                .query_row([&id],|r|Ok((r.get(0)?,r.get::<_,String>(1)?,r.get(2)?))).optional()?;
+                .query_row([&id],|r|Ok((r.get(0)?,r.get::<_,Option<String>>(1)?,r.get(2)?))).optional()?;
             if let Some((first, raw, generation)) = next {
+                let Some(raw) = raw else {
+                    self.bind_script(db, q, &id, candidates)?;
+                    return Ok(Some(Work::AwaitProfile));
+                };
+                let program = serde_json::from_str(&raw)?;
                 return Ok(Some(Work::Ready(Ready {
                     batch: id.try_into()?,
                     first,
                     generation,
-                    program: serde_json::from_str(&raw)?,
+                    program,
                 })));
             }
             let wait:Option<i64>=db.prepare_cached("SELECT min(t.available_ms)-CAST(unixepoch('subsec')*1000 AS INTEGER) FROM pytest_retries t JOIN prepared_units u USING(batch_id,unit_no) WHERE t.batch_id=? AND u.state='ready' AND t.available_ms>unixepoch('subsec')*1000")?.query_row([&id],|r|r.get(0))?;
@@ -99,7 +106,7 @@ impl Engine {
             let copy_possible: bool = db.prepare_cached("SELECT EXISTS(SELECT 1 FROM batch_work w
                 WHERE w.batch_id=? AND w.remaining=1 AND EXISTS(SELECT 1 FROM end_copy_members m WHERE m.batch_id=w.batch_id))")?
                 .query_row([&id], |r|r.get(0))?;
-            if copy_possible && let Some((slot, task)) = self.end_copy(db, &id, candidates)? {
+            if copy_possible && let Some((slot, task)) = self.end_copy(db, q, &id, candidates)? {
                 return Ok(Some(Work::Copy(slot, Box::new(task))));
             }
             if !endphase(db, &id)? {

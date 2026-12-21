@@ -164,6 +164,11 @@ impl Store {
             status.occupied_after_completion=db.query_row("SELECT count(*) FROM runner_bookings k JOIN attempts a ON a.attempt_id=k.attempt WHERE a.batch_id=? AND k.active",[batch],|r|r.get(0))?;
             return Ok(status);
         }
+        if db.prepare_cached("SELECT EXISTS(SELECT 1 FROM prepared_units WHERE batch_id=? AND state='ready' AND reason='script_profile_unavailable')")?
+            .query_row([batch],|r|r.get::<_,bool>(0))? {
+            status.wait_reason=Some("script_profile_unavailable".into());
+            return Ok(status);
+        }
         let teardown:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM fixture_waits f JOIN attempts a USING(attempt_id) LEFT JOIN winners w ON w.batch_id=a.batch_id AND w.test_id=a.test_id LEFT JOIN pending_deliveries p USING(attempt_id) WHERE f.batch_id=? AND w.attempt_id IS NULL AND p.attempt_id IS NULL)",[batch],|r|r.get(0))?;
         if teardown {
             status.wait_reason = Some("shared_fixture_teardown".into());

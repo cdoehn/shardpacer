@@ -8,6 +8,7 @@ pub(crate) mod planning;
 pub(crate) mod prediction;
 mod results;
 pub(crate) mod retry;
+mod script;
 use crate::adapter::{Collected, Collection, Item};
 use crate::batch::{Submission, Upload};
 use crate::clock::{Clock, Stamp};
@@ -116,6 +117,7 @@ pub struct Engine {
     learning_updates: std::sync::atomic::AtomicBool,
     budget_ms: std::sync::atomic::AtomicU64,
     searching: std::sync::atomic::AtomicBool,
+    script_probes: Mutex<script::Probes>,
     queue: Mutex<Queue>,
     wake: Condvar,
 }
@@ -178,6 +180,7 @@ impl Engine {
             sources: Mutex::default(),
             clock,
             learning_updates: std::sync::atomic::AtomicBool::new(true),
+            script_probes: Default::default(),
             queue: Mutex::new(Queue {
                 learning: learning::Watch::restored(),
                 ..Default::default()
@@ -252,6 +255,7 @@ impl Engine {
                 .take()
                 .filter(|_| query.priority.is_some() && query.selection.is_none())
                 .ok_or_else(|| Error::Invalid("script requires batch submit --job-from".into()))?;
+            crate::adapter::script::check_name(Path::new(&query.environment))?;
             query.selection = Some(vec![job.bind(self.store.objects())?]);
         } else if query.script.is_some() {
             return Err(Error::Invalid(
@@ -267,6 +271,9 @@ impl Engine {
             {
                 return Ok(Reply::Accepted { batch_id });
             }
+        }
+        if query.adapter == crate::adapter::Kind::Script {
+            return self.admit_script(query, received);
         }
         let id = self.store.next_sequence();
         let (tx, rx) = mpsc::sync_channel(1);
@@ -563,6 +570,7 @@ impl Engine {
                 }
                 return Ok(Some((slot, *task)));
             }
+            Some(frontier::Work::AwaitProfile) => return Ok(None),
             Some(frontier::Work::Ready(ready)) => Some(ready),
             None => {
                 q.availability = Default::default();
@@ -576,6 +584,16 @@ impl Engine {
             program,
         }) = next
         {
+            if let Some(eligible) = self.eligible_hosts(q, batch.as_str(), &program, &candidates) {
+                if eligible.is_empty() {
+                    self.mark_missing_profile(&db, batch.as_str(), first)?;
+                    return Ok(None);
+                }
+                hosts.retain(|h| eligible.contains(&h.host));
+                candidates.retain(|s| eligible.contains(&s.slot.0));
+                available.retain(|host, _| eligible.contains(host));
+                slot = candidates[0].slot.clone();
+            }
             let known = crate::clock::monotonic_nanos();
             q.availability
                 .observe(&batch, generation, &candidates, known);
@@ -786,6 +804,7 @@ impl Engine {
                     .any(|key| reason.contains(key));
                     if retry
                         || [
+                            script::MISSING,
                             "calibration_reserved",
                             "stale_generation",
                             "learning_context_changed",
@@ -892,19 +911,7 @@ impl Engine {
             Ok(())
         })?;
         let result = (|| -> Result<Reply> {
-            let captured = if q.adapter == crate::adapter::Kind::Script {
-                let task =
-                    crate::adapter::script::task(q.selection.as_deref().unwrap_or_default())?;
-                snapshot::capture_script(
-                    &self.root,
-                    &q.repo,
-                    &q.revision,
-                    &task.inputs,
-                    self.store.objects(),
-                )?
-            } else {
-                snapshot::capture(&self.root, &q.repo, &q.revision)?
-            };
+            let captured = snapshot::capture(&self.root, &q.repo, &q.revision)?;
             let source = self.remember_source(captured)?;
             let snapshot = &source.snapshot;
             let reserved = self.runners.reserve_source(
@@ -1077,6 +1084,7 @@ impl Engine {
                 ..(&binding).into()
             }),
         )?;
+        self.recheck_script(program, batch.as_str(), &slot.0)?;
         if purpose == Purpose::Copy {
             self.confirm_copy_origin(batch, unit)?;
         }

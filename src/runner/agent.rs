@@ -130,6 +130,9 @@ pub(super) fn dispatch_db(
     out: &mut impl Write,
 ) -> Result<()> {
     let response = match operation {
+        Operation::ScriptProfile { environment } => AgentReply::ScriptProfile {
+            profile: crate::adapter::script::fingerprint(root, &environment).ok(),
+        },
         Operation::CleanInventory { scope, candidates } => {
             super::clean::inspect(root, db, &scope, candidates)?
         }
@@ -185,16 +188,7 @@ pub(super) fn dispatch_db(
             }
             let _slot = super::discovery::acquire(root, db, &collection_id, slots, reserve)?;
             if job.adapter == crate::adapter::Kind::Script {
-                return protocol::write(
-                    out,
-                    &AgentReply::Collected(Box::new(crate::adapter::script::collect(
-                        root,
-                        &job,
-                        &collection_id,
-                        &snapshot,
-                        &selectors,
-                    ))),
-                );
+                return Err(Error::Invalid("script jobs do not collect tests".into()));
             }
             if job.adapter == crate::adapter::Kind::Cargo {
                 return protocol::write(
@@ -588,6 +582,15 @@ fn record_error(db: &Connection, grant: &Start, phase: &str, error: &Error) -> R
     let reason = match error {
         Error::Io(io) if io.kind() == std::io::ErrorKind::StorageFull => format!("ENOSPC: {io}"),
         _ => error.to_string(),
+    };
+    // An invalid command or an unsafe result is a definitive rejection.
+    // Replaying the same descriptor cannot resolve it.
+    let phase = if grant.identity.adapter == crate::adapter::Kind::Script.id()
+        && matches!(error, Error::Invalid(_))
+    {
+        "script_invalid"
+    } else {
+        phase
     };
     store_failure(db, grant, phase, &reason)
 }

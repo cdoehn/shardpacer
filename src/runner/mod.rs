@@ -66,6 +66,9 @@ pub enum Operation {
         blocked: Vec<String>,
     },
     Check,
+    ScriptProfile {
+        environment: PathBuf,
+    },
     Resources,
     ProfilePolicy {
         policy: crate::profile::Policy,
@@ -207,6 +210,9 @@ pub enum AgentReply {
     },
     Resources(Box<resources::Resources>),
     ProfilePolicySet,
+    ScriptProfile {
+        profile: Option<crate::adapter::script::Profile>,
+    },
     Boundary {
         #[serde(flatten)]
         event: boundary::Event,

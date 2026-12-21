@@ -44,12 +44,15 @@ impl TestAdapter for AssignedUnit<'_> {
                 ),
             })
             .collect();
+        let permits_replacement = matches!(
+            self.program.fingerprint.adapter(),
+            super::Kind::Pytest | super::Kind::Script
+        );
         Ok(vec![ExecutionUnit {
             tests,
             eligible_hosts: vec![self.slot.0.clone()],
-            repeat_safe: self.program.fingerprint.adapter().is_pytest() && self.batch.repeat_safe,
-            parallel_safe: self.program.fingerprint.adapter().is_pytest()
-                && self.batch.parallel_safe,
+            repeat_safe: permits_replacement && self.batch.repeat_safe,
+            parallel_safe: permits_replacement && self.batch.parallel_safe,
         }])
     }
     fn execute(

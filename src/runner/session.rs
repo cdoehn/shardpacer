@@ -232,6 +232,12 @@ pub(super) fn executing(root: &Path, db: &Connection, key: &AttemptKey) -> Resul
         return Ok(false);
     }
     let leader = leader_key(db, key)?;
+    if grant.identity.adapter == crate::adapter::Kind::Script.id() {
+        return Ok(
+            std::fs::read(super::agent::area(root, &leader).join("process-exit"))
+                .is_ok_and(|s| s == b"running"),
+        );
+    }
     let input =
         match std::fs::File::open(super::agent::area(root, &leader).join("pytest-events.jsonl")) {
             Ok(input) => input,
@@ -275,6 +281,21 @@ pub(super) fn observe_start(
         return Err(Error::Conflict(
             "invalid execution observation owner".into(),
         ));
+    }
+    if members[0].identity.adapter == crate::adapter::Kind::Script.id() {
+        let dir = super::agent::area(root, leader);
+        let path = dir.join("process-exit");
+        let lease = dir.join("execution.lock");
+        if !dir.is_dir() {
+            return Ok(false);
+        }
+        return super::boundary::until_journal(&dir, Some(&lease), Some(&path), || {
+            if std::fs::read(&path).is_ok_and(|s| !s.is_empty()) {
+                return Ok(Some(true));
+            }
+            let live:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE attempt=? AND phase IN ('accepted','running') AND result IS NULL)",[leader.attempt_id.as_str()],|r|r.get(0))?;
+            Ok((!live).then_some(false))
+        });
     }
     let mut waiting = members
         .iter()

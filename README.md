@@ -182,11 +182,26 @@ shardpacer batch wait "$batch"
 shardpacer --json batch tests "$batch"
 ```
 
-Use a runner with the selected runtime installed. This preview accepts an absolute executable or a name registered under the runner's `environments` directory. The runner checks the executable digest before launching the job. Set `argv` to the executable and its arguments in order. Each argument stays separate, including empty strings. The adapter expands `{code}` and `{inputs}` to read-only directories. The process starts in a private `{work}` directory and writes outputs to an initially empty `{results}` directory.
+Select an executable or a profile directory with `--env`. Use an absolute path or a name under the runner's `environments` directory. If no eligible runner provides that runtime, the batch waits with reason `script_profile_unavailable` and uses no worker slot. Adding a suitable runner lets the batch proceed. The controller binds the job to the selected runtime fingerprint. The runner verifies the binding before each start.
 
-Relative input files resolve beside the descriptor, or in the caller's working directory for `--job-from -`. To reuse verified bytes on the controller, replace `{"file": "data/mesh.dat"}` with `{"sha256": "<64 hex digits>"}`. Names and result paths are relative to their own roots. Declare files or directories in `required_results`. The optional booleans `repeat_safe` and `parallel_safe` default to `false`. This preview runs one attempt and keeps automatic copies and retries disabled.
+For example, use `--env solver` to select `environments/solver/profile.json` in the runner state directory. A profile can provide programs, libraries and environment variables together.
 
-A zero exit and durable delivery of every required output make `batch wait` return 0. A nonzero process exit or a missing output returns 1. Use `--json attempt show` for the exit code and missing paths, `--json attempt artifacts` for logs and available files under `results/`, and `artifact get` to download a file by digest. A fresh request ID runs the process again.
+```json
+{
+  "version": 1,
+  "programs": {"solver-shell": "/usr/bin/bash"},
+  "libraries": {"libmodel.so": "libmodel.so"},
+  "environment": {"SOLVER_MODE": "accurate"}
+}
+```
+
+Profile paths are absolute or relative to the profile directory. Programs appear read-only under `/runtime/bin`, first on `PATH`. Libraries appear read-only under `/runtime/lib`, on the child process's library search path. In this example set the first element of `argv` to `solver-shell`. Changing a program, a library or a configuration value changes the job identity.
+
+Set `argv` to the executable and its arguments in order. Each argument stays separate, including empty strings. The adapter expands `{code}` and `{inputs}` to read-only directories. The process starts in a private `{work}` directory and writes outputs to an initially empty `{results}` directory.
+
+Relative input files resolve beside the descriptor, or in the caller's working directory for `--job-from -`. To reuse verified bytes on the controller, replace `{"file": "data/mesh.dat"}` with `{"sha256": "<64 hex digits>"}`. Names and result paths are relative to their own roots. Declare files or directories in `required_results`. The optional booleans `repeat_safe` and `parallel_safe` default to `false`. Set `repeat_safe` only if it is safe to run the job again after the previous attempt has released its slot and its outcome is uncertain. Only jobs with both flags enabled can also receive a parallel end-of-batch copy. Each attempt starts with fresh work and result directories. Use a new request ID when changing either permission.
+
+A zero exit and durable delivery of every required output make `batch wait` return 0. A nonzero process exit or a missing output returns 1 after the available required files have arrived. An unrecoverable infrastructure error returns 3. Use `--json attempt show` for the exit code and missing paths, `--json attempt artifacts` for logs and available files under `results/`, and `artifact get` to download a file by digest. A fresh request ID runs the process again.
 
 <a id="automation"></a>
 ## 3. Automation
@@ -616,7 +631,7 @@ shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all --pri
 | `--adapter <ADAPTER>` | Select `pytest` (default), `cargo` or `script` (development build). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
 | `--all` | Select every test discovered for the submitted snapshot. |
 | `--test <TEST>` | Supply one exact selector from `test list`. Repeat the option to select several tests. |
-| `--job-from <JOB_FROM>` | Read a version 1 script job from a JSON file or from standard input with `-`. Use `--adapter script` and select the runner executable with `--env`. |
+| `--job-from <JOB_FROM>` | Read a version 1 script job from a JSON file or from standard input with `-`. Use `--adapter script` and select the runner executable or profile with `--env`. |
 | `--tests-from <TESTS_FROM>` | Read one exact selector per line from a file on the client. A single dash reads standard input. |
 | `--priority <PRIORITY>` | Supply a signed integer. Higher values take precedence. The default is 0. |
 | `--group <GROUP>...` | Run the listed selected pytest node IDs together. Repeat the flag for another group. |

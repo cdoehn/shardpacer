@@ -559,6 +559,26 @@ impl Runners {
         channel.member_observation = master.member_observation;
         Ok((reg, channel))
     }
+    pub(crate) fn script_profile(
+        &self,
+        host: &HostId,
+        environment: &Path,
+    ) -> Result<Option<crate::adapter::script::Profile>> {
+        let (reg, _, _) = self.config(host)?;
+        let path = self.key_path(host);
+        self.link(host).lock().unwrap().call(
+            &reg,
+            &path,
+            &Operation::ScriptProfile {
+                environment: environment.to_owned(),
+            },
+            |reply, _| match reply {
+                AgentReply::ScriptProfile { profile } => Ok(profile),
+                _ => Err(Error::Conflict("script profile probe failed".into())),
+            },
+        )
+    }
+
     pub(crate) fn member_executing(&self, start: &Start) -> Result<bool> {
         let (_, mut channel) =
             self.channel(&start.host_id, false, Some(start.key.batch_id.as_str()))?;

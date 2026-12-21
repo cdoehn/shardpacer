@@ -133,6 +133,11 @@ impl Engine {
             OR EXISTS(SELECT 1 FROM runner_bookings k JOIN runner_parts p ON p.leader=k.attempt JOIN attempts a ON a.attempt_id=p.attempt
             WHERE k.active AND k.host=?3 AND a.batch_id=?1 AND a.test_id=?2)")?
             .query_row(params![origin.start.key.batch_id.as_str(),origin.start.key.test_id.as_str(),slot.0.as_str()],|r|r.get(0))?;
+        if let crate::adapter::Environment::Script(bound) = &origin.program.fingerprint
+            && !self.script_eligible(origin.start.key.batch_id.as_str(), &slot.0, bound)
+        {
+            return Ok(None);
+        }
         if issued || !supports_gate(db, &slot.0)? {
             return Ok(None);
         }
@@ -183,14 +188,21 @@ impl Engine {
     }
 
     pub(super) fn end_copy(
-        &self,
+        self: &std::sync::Arc<Self>,
         db: &Connection,
+        q: &mut super::Queue,
         batch: &str,
         candidates: &[Candidate],
     ) -> Result<Option<(Slot, Task)>> {
         let Some(origin) = origin(db, batch)? else {
             return Ok(None);
         };
+        if self
+            .eligible_hosts(q, batch, &origin.program, candidates)
+            .is_some_and(|s| s.is_empty())
+        {
+            return Ok(None);
+        }
         let Some(remaining) = origin.remaining(db, &self.clock.now())? else {
             return Ok(None);
         };
