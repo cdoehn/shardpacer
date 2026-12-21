@@ -225,6 +225,10 @@ fn pending_script_survives_restart_then_binds_a_live_runners_programs_libraries_
 /runtime/bin/printf %s "$SOLVER_MODE" > "$2/result"
 "#,
     );
+    // The existing runner has a profile of the same name but cannot
+    // provide the declared library. It must not receive a process grant.
+    profile(&f, "wrong");
+    fs::remove_file(f.root.join("runner/environments/solver/model.lib")).unwrap();
     let job = json!({"version":1,"argv":["solver-shell","{code}/run.sh","{work}","{results}"],"inputs":{},"required_results":["result"]});
     let batch = checked(submit_with(&f, &job, "wait", false, "solver"));
     assert_eq!(
@@ -253,12 +257,32 @@ fn pending_script_survives_restart_then_binds_a_live_runners_programs_libraries_
     let (b, output) = receipt(&f, &batch, Outcome::Passed);
     assert_ne!(a.key.test_id, b.key.test_id);
     assert_eq!(output.artifacts["results/result"].sha256, digest(b"beta"));
+
+    let dir = peer.root.join("runner/environments/solver");
+    let mut ids = std::collections::BTreeSet::from([a.key.test_id, b.key.test_id]);
+    // The script strips the final newline. The library bytes still differ.
+    fs::write(dir.join("model.lib"), "binary\n").unwrap();
+    let check = |request| {
+        let batch = checked(submit_with(&f, &job, request, true, "solver"));
+        let (start, out) = receipt(&f, &batch, Outcome::Passed);
+        assert_eq!(out.artifacts["results/result"].sha256, digest(b"beta"));
+        start.key.test_id
+    };
+    assert!(ids.insert(check("library")));
+    let config = dir.join("profile.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    manifest["programs"]["aux"] = json!("/usr/bin/bash");
+    fs::write(&config, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert!(ids.insert(check("program")));
+    manifest["programs"]["aux"] = json!("/usr/bin/dash");
+    fs::write(&config, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert!(ids.insert(check("new-bytes")));
     assert_eq!(
         database(&f)
             .query_row("SELECT count(*) FROM attempts", [], |r| r
                 .get::<_, usize>(0))
             .unwrap(),
-        2
+        5
     );
 }
 
@@ -300,6 +324,14 @@ fn invalid_submissions_do_not_create_batches_and_result_links_never_escape() {
     let batch = checked(submit(&f, &job, "missing-command", true));
     let (_, out) = receipt(&f, &batch, Outcome::InfrastructureError);
     assert_eq!(out.phase.as_deref(), Some("script_invalid"));
+    let started: bool = database(&f)
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM execution_starts WHERE attempt=?)",
+            [out.key.attempt_id.as_str()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!started, "a rejected command never entered the process");
     await_value(&f, "SELECT count(*) FROM attempts", 2);
 }
 
@@ -642,4 +674,51 @@ fn only_joint_permission_allows_one_measurably_faster_copy_on_another_host() {
         assert!(listener.accept().is_err());
         checked(cli(&f, &["runner", "remove", "second"]));
     }
+}
+
+#[test]
+fn batch_retry_veto_overrides_both_positive_descriptor_permissions() {
+    let f = Fixture::new(1);
+    f.add();
+    script(&f, "kill -TERM $$\n");
+    let job = json!({"version":1, "argv":["bash","{code}/run.sh"],"inputs":{},
+        "required_results":[],"repeat_safe":true,"parallel_safe":true});
+    let path = f.root.join("veto.json");
+    fs::write(&path, serde_json::to_vec(&job).unwrap()).unwrap();
+    let batch = checked(
+        command(
+            &f,
+            &f.root.join("ordinary"),
+            "/usr/bin/bash",
+            &["batch", "submit"],
+        )
+        .args([
+            "--adapter",
+            "script",
+            "--no-retry",
+            "--request-id",
+            "veto",
+            "--job-from",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap(),
+    );
+    let (_, outcome) = receipt(&f, &batch, Outcome::InfrastructureError);
+    assert_eq!(
+        outcome.reason.as_deref(),
+        Some("script terminated by signal 15")
+    );
+    assert!(!submit(&f, &job, "veto", true).status.success());
+    let db = database(&f);
+    let status: (bool, usize, usize) = db
+        .query_row(
+            "SELECT retry_allowed, (SELECT count(*) FROM end_copy_members WHERE batch_id=?1),
+         (SELECT count(*) FROM attempts WHERE batch_id=?1)
+         FROM batch_members WHERE batch_id=?1",
+            [batch.trim()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(status, (false, 0, 1));
 }

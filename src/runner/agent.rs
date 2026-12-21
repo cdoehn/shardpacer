@@ -588,7 +588,7 @@ fn record_error(db: &Connection, grant: &Start, phase: &str, error: &Error) -> R
     let phase = if grant.identity.adapter == crate::adapter::Kind::Script.id()
         && matches!(error, Error::Invalid(_))
     {
-        "script_invalid"
+        crate::adapter::script::INVALID_PHASE
     } else {
         phase
     };

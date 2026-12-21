@@ -1,21 +1,23 @@
 //! A single external process. The controller replaces input origins with
 //! verified content IDs before scheduling or recording a request.
+mod process;
 mod results;
+pub use process::inside;
+pub(crate) use process::{Process, prepare};
+pub(crate) const MISSING_PROFILE: &str = "script_profile_unavailable";
+pub(crate) const INVALID_PHASE: &str = "script_invalid";
 mod runtime;
 pub(crate) use runtime::check_name;
 use runtime::profile;
 
-use super::{Item, Kind};
-use crate::domain::{SnapshotId, Start, digest, is_digest};
-use crate::runner::Job;
+use super::Item;
+use crate::domain::{SnapshotId, digest, is_digest};
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::BufReader;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub(crate) use results::{artifact_path, finish, validate};
 
@@ -233,97 +235,11 @@ impl Task {
     }
 }
 
-pub(crate) fn prepare(
-    cmd: &mut Command,
-    root: &Path,
-    area: &Path,
-    job: &Job,
-    expected: &Profile,
-    grants: &[Start],
-) -> Result<Task> {
-    let [grant] = grants else {
-        return Err(Error::Conflict("script requires a single grant".into()));
-    };
-    let task = parse(
-        grant
-            .selector
-            .as_deref()
-            .ok_or_else(|| Error::Conflict("missing script job".into()))?,
-    )?;
-    let (observed, runtime) = profile(root, &job.python)?;
-    let (repeat, parallel) = task.permissions();
-    if (grant.purpose == crate::domain::Purpose::Retry && !repeat)
-        || (grant.purpose == crate::domain::Purpose::Copy && !parallel)
-        || job.adapter != Kind::Script
-        || grant.identity.adapter != Kind::Script.id()
-        || &observed != expected
-        || task.logical_path(&grant.snapshot_id, &observed)? != grant.identity.logical_path
-        || task
-            .inputs
-            .iter()
-            .any(|(name, sha)| grant.identity.manifest.get(&format!("inputs/{name}")) != Some(sha))
-    {
-        return Err(Error::Conflict(
-            "script runtime or job binding changed".into(),
-        ));
-    }
-    runtime.mount(cmd, area)?;
-    let status = area.join("process-exit");
-    File::create(&status)?;
-    cmd.arg("--bind")
-        .arg(status)
-        .arg("/run/process-exit")
-        .arg("--ro-bind")
-        .arg(std::env::current_exe()?)
-        .args([
-            "/shardpacer",
-            "--remount-ro",
-            "/",
-            "--",
-            "/shardpacer",
-            "runner-script",
-            "--",
-        ]);
-    for arg in &task.argv {
-        cmd.arg(
-            arg.replace("{code}", "/code")
-                .replace("{inputs}", "/inputs")
-                .replace("{work}", "/work")
-                .replace("{results}", "/results"),
-        );
-    }
-    Ok(task)
-}
-
-/// Run inside the same PID and mount namespace. Only the child's normal exit
-/// writes a status. Launcher or namespace failure cannot impersonate exit 1.
-pub fn inside(argv: Vec<String>) -> Result<()> {
-    let (program, args) = argv
-        .split_first()
-        .ok_or_else(|| Error::Invalid("missing script program".into()))?;
-    let values: BTreeMap<String, String> =
-        serde_json::from_reader(File::open("/run/script-env.json")?)?;
-    let mut cmd = Command::new(program);
-    cmd.args(args).envs(values);
-    if Path::new("/runtime/lib").is_dir() {
-        cmd.env("LD_LIBRARY_PATH", "/runtime/lib");
-    }
-    let mut child = cmd.spawn().inspect_err(|_| {
-        let _ = fs::write("/run/process-exit", b"launch-error");
-    })?;
-    fs::write("/run/process-exit", b"running")?;
-    let status = child.wait()?;
-    let report = match status.code() {
-        Some(code) => code.to_string(),
-        None => format!("signal {}", status.signal().unwrap_or_default()),
-    };
-    Ok(fs::write("/run/process-exit", report)?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::fs;
     #[test]
     fn descriptor_guards_version_argument_list_and_unambiguous_names() {
         let base =

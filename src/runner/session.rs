@@ -1,6 +1,7 @@
 //! All members of a session share one physical booking and have individual durable records.
 use crate::{
     Error, Result,
+    adapter::script::Process,
     domain::{AttemptKey, Start},
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -233,10 +234,7 @@ pub(super) fn executing(root: &Path, db: &Connection, key: &AttemptKey) -> Resul
     }
     let leader = leader_key(db, key)?;
     if grant.identity.adapter == crate::adapter::Kind::Script.id() {
-        return Ok(
-            std::fs::read(super::agent::area(root, &leader).join("process-exit"))
-                .is_ok_and(|s| s == b"running"),
-        );
+        return Ok(Process::observe(&super::agent::area(root, &leader)) == Process::Running);
     }
     let input =
         match std::fs::File::open(super::agent::area(root, &leader).join("pytest-events.jsonl")) {
@@ -264,7 +262,7 @@ pub(super) fn executing(root: &Path, db: &Connection, key: &AttemptKey) -> Resul
     Ok(entered)
 }
 
-/// Only the post-permission Pytest event proves actual execution. A mandatory
+/// Only an adapter-confirmed process start proves actual execution. A mandatory
 /// group binds its other members on entry. An optional session still has
 /// independently startable members until every required selector has entered.
 pub(super) fn observe_start(
@@ -284,16 +282,21 @@ pub(super) fn observe_start(
     }
     if members[0].identity.adapter == crate::adapter::Kind::Script.id() {
         let dir = super::agent::area(root, leader);
-        let path = dir.join("process-exit");
+        let path = Process::marker(&dir);
         let lease = dir.join("execution.lock");
         if !dir.is_dir() {
             return Ok(false);
         }
         return super::boundary::until_journal(&dir, Some(&lease), Some(&path), || {
-            if std::fs::read(&path).is_ok_and(|s| !s.is_empty()) {
-                return Ok(Some(true));
+            if let Some(started) = Process::observe(&dir).entered() {
+                return Ok(Some(started));
             }
-            let live:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE attempt=? AND phase IN ('accepted','running') AND result IS NULL)",[leader.attempt_id.as_str()],|r|r.get(0))?;
+            let live: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM jobs WHERE attempt=?
+                 AND phase IN ('accepted','running') AND result IS NULL)",
+                [leader.attempt_id.as_str()],
+                |r| r.get(0),
+            )?;
             Ok((!live).then_some(false))
         });
     }

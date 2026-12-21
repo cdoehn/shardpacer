@@ -1,6 +1,6 @@
 //! Only declared files are mandatory. Their receipts use the normal delivery
 //! path, even when the process failed or another required output is absent.
-use super::{Task, parse, relative};
+use super::{Process, Task, parse, relative};
 use crate::adapter::MemberResult;
 use crate::domain::{Finish, Outcome, Runtime, Start};
 use crate::{Error, Result};
@@ -97,14 +97,11 @@ pub(crate) fn finish(
     child: (ExitStatus, Option<String>, u64),
 ) -> Result<(MemberResult, Vec<String>)> {
     let (status, aborted, nanos) = child;
-    let report = fs::read_to_string(area.join("process-exit")).unwrap_or_default();
-    if aborted.is_none() && report == "launch-error" {
+    let process = Process::observe(area);
+    if aborted.is_none() && process == Process::LaunchFailed {
         return Err(Error::Invalid("cannot launch script program".into()));
     }
-    let signal = report
-        .strip_prefix("signal ")
-        .and_then(|s| s.parse::<i32>().ok());
-    if aborted.is_some() || !status.success() || signal.is_some() {
+    if aborted.is_some() || !status.success() || matches!(process, Process::Signalled(_)) {
         return Ok((
             MemberResult {
                 outcome: if aborted.is_some() {
@@ -112,9 +109,9 @@ pub(crate) fn finish(
                 } else {
                     Outcome::InfrastructureError
                 },
-                reason: Some(aborted.unwrap_or_else(|| match signal {
-                    Some(n) => format!("script terminated by signal {n}"),
-                    None => format!("script execution {status}"),
+                reason: Some(aborted.unwrap_or_else(|| match process {
+                    Process::Signalled(n) => format!("script terminated by signal {n}"),
+                    _ => format!("script execution {status}"),
                 })),
                 runtime: Runtime::Incomplete {
                     lower_bound_nanos: nanos,
@@ -125,9 +122,9 @@ pub(crate) fn finish(
             Vec::new(),
         ));
     }
-    let exit_code = report
-        .parse::<u8>()
-        .map_err(|_| Error::Conflict("missing script exit code".into()))?;
+    let Process::Exited(exit_code) = process else {
+        return Err(Error::Conflict("missing script exit code".into()));
+    };
     let mut report = Report {
         exit_code,
         missing: Vec::new(),

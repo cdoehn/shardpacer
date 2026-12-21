@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub(super) const MISSING: &str = "script_profile_unavailable";
+pub(super) use crate::adapter::script::MISSING_PROFILE as MISSING;
 
 pub(super) enum Probe {
     Checking,
@@ -122,9 +122,13 @@ impl Engine {
         batch: &str,
         candidates: &[Candidate],
     ) -> Result<()> {
-        let (snapshot,environment,selector):(String,String,String)=db.query_row(
-            "SELECT b.snapshot,c.environment,m.selector FROM batches b JOIN batch_contexts c USING(batch_id)
-            JOIN batch_members m USING(batch_id) WHERE b.batch_id=?",[batch],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        let (snapshot, environment, selector): (String, String, String) = db.query_row(
+            "SELECT b.snapshot,c.environment,m.selector FROM batches b
+             JOIN batch_contexts c USING(batch_id) JOIN batch_members m USING(batch_id)
+             WHERE b.batch_id=?",
+            [batch],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
         let env = Path::new(&environment);
         let matches = self.script_hosts(q, batch, env, candidates, None);
         let Some(profile) = candidates.iter().find_map(|s| matches.get(&s.slot.0)) else {
@@ -149,13 +153,26 @@ impl Engine {
             fingerprint: Environment::Script(profile.clone()),
             occurrence: id.clone(),
         };
-        self.store.write(move|db|{
-            let tx=db.transaction()?;
-            if tx.execute("UPDATE prepared_units SET items=?2, reason=NULL WHERE batch_id=?1 AND unit_no=0 AND state='ready'
-                AND NOT EXISTS(SELECT 1 FROM prepared_batches WHERE batch_id=?1) AND EXISTS(SELECT 1 FROM batches WHERE batch_id=?1 AND open)",
-                params![id,serde_json::to_string(&[&item])?])?==1{
-                tx.execute("INSERT INTO prepared_batches VALUES(?,?)",params![id,serde_json::to_string(&program)?])?;
-                tx.execute("INSERT INTO batch_identities VALUES(?,?,?)",params![id,item.nodeid,test.as_str()])?;
+        let items = serde_json::to_string(&[&item])?;
+        let program = serde_json::to_string(&program)?;
+        self.store.write(move |db| {
+            let tx = db.transaction()?;
+            let first_binding = tx.execute(
+                "UPDATE prepared_units SET items=?2, reason=NULL
+                 WHERE batch_id=?1 AND unit_no=0 AND state='ready'
+                 AND NOT EXISTS(SELECT 1 FROM prepared_batches WHERE batch_id=?1)
+                 AND EXISTS(SELECT 1 FROM batches WHERE batch_id=?1 AND open)",
+                params![id, items],
+            )? == 1;
+            if first_binding {
+                tx.execute(
+                    "INSERT INTO prepared_batches VALUES(?,?)",
+                    params![id, program],
+                )?;
+                tx.execute(
+                    "INSERT INTO batch_identities VALUES(?,?,?)",
+                    params![id, item.nodeid, test.as_str()],
+                )?;
             }
             Ok(tx.commit()?)
         })?;

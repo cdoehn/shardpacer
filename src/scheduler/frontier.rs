@@ -81,10 +81,10 @@ impl Engine {
             }
             let next=db.prepare_cached("SELECT u.unit_no,p.program,(SELECT generation FROM queue_focus) FROM prepared_units u LEFT JOIN prepared_batches p USING(batch_id)
                 LEFT JOIN pytest_retries t USING(batch_id,unit_no) WHERE u.batch_id=? AND u.state='ready'
-                AND (p.program IS NOT NULL OR u.reason='script_profile_unavailable')
+                AND (p.program IS NOT NULL OR u.reason=?2)
                 AND NOT EXISTS(SELECT 1 FROM learning_replacements x JOIN runner_parts xp ON xp.attempt=x.attempt WHERE xp.leader=t.previous_leader)
                 AND (t.available_ms IS NULL OR t.available_ms<=unixepoch('subsec')*1000) ORDER BY u.unit_no LIMIT 1")?
-                .query_row([&id],|r|Ok((r.get(0)?,r.get::<_,Option<String>>(1)?,r.get(2)?))).optional()?;
+                .query_row(params![id,super::script::MISSING],|r|Ok((r.get(0)?,r.get::<_,Option<String>>(1)?,r.get(2)?))).optional()?;
             if let Some((first, raw, generation)) = next {
                 let Some(raw) = raw else {
                     self.bind_script(db, q, &id, candidates)?;

@@ -357,19 +357,10 @@ impl Store {
                 }
             }
             index_members(&tx, &id, &selection)?;
-            index_retry_policy(&tx, &id, &header.pytest_retry)?;
-            if header.adapter==crate::adapter::Kind::Script {
-                let task=crate::adapter::script::task(&upload.resolved)?;
-                let (repeat,parallel)=task.permissions();
-                let allowed=repeat && !header.pytest_retry.disabled;
-                tx.execute("UPDATE batch_members SET retry_allowed=? WHERE batch_id=?",params![allowed,id])?;
-                if allowed && parallel {
-                    tx.execute("INSERT INTO end_copy_members VALUES(?,?)",params![id,upload.resolved[0]])?;
-                }
-                // No provisional test identity. Only the scheduler can bind
-                // a measured profile and make the queued unit executable.
-                tx.execute("INSERT INTO batch_failfast(batch_id,maximum) VALUES(?,0)",[&id])?;
-                tx.execute("INSERT INTO prepared_units(batch_id,unit_no,items,reason) VALUES(?,0,'[]','script_profile_unavailable')",[&id])?;
+            if header.adapter == crate::adapter::Kind::Script {
+                index_script(&tx, &id, &upload.resolved, header.pytest_retry.disabled)?;
+            } else {
+                index_retry_policy(&tx, &id, &header.pytest_retry)?;
             }
             index_context(&tx, &id, &header.environment, header.single_session, &header.groups)?;
             rerank(&tx, "batch_admitted")?;
@@ -501,6 +492,34 @@ fn index_context(
             member.execute(params![id, selector])?;
         }
     }
+    Ok(())
+}
+
+/// Store script permissions on the same immutable member rows used when
+/// granting replacements and end copies. Bind the identity only once the
+/// scheduler knows the runner's actual profile.
+fn index_script(db: &Connection, id: &str, selectors: &[String], disabled: bool) -> Result<()> {
+    use crate::adapter::script;
+    let (repeat, parallel) = script::task(selectors)?.permissions();
+    if disabled || !repeat {
+        db.execute(
+            "UPDATE batch_members SET retry_allowed=0 WHERE batch_id=?",
+            [id],
+        )?;
+    } else if parallel {
+        db.execute(
+            "INSERT INTO end_copy_members VALUES(?,?)",
+            params![id, selectors[0]],
+        )?;
+    }
+    db.execute(
+        "INSERT INTO batch_failfast(batch_id,maximum) VALUES(?,0)",
+        [id],
+    )?;
+    db.execute(
+        "INSERT INTO prepared_units(batch_id,unit_no,items,reason) VALUES(?,0,'[]',?)",
+        [id, script::MISSING_PROFILE],
+    )?;
     Ok(())
 }
 
