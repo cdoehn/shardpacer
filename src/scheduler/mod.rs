@@ -47,6 +47,8 @@ pub struct Inquiry {
     pub revision: String,
     pub environment: String,
     pub selection: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<crate::adapter::script::Submission>,
     pub priority: Option<i64>,
     pub groups: Vec<Vec<String>>,
     pub single_session: bool,
@@ -233,7 +235,7 @@ impl Engine {
         q.waiting.clear();
         self.wake.notify_all()
     }
-    pub fn inquire(&self, query: Inquiry, received: Stamp) -> Result<Reply> {
+    pub fn inquire(&self, mut query: Inquiry, received: Stamp) -> Result<Reply> {
         if !query.adapter.is_pytest()
             && (query.single_session
                 || !query.groups.is_empty()
@@ -242,6 +244,18 @@ impl Engine {
         {
             return Err(Error::Invalid(
                 "Groups, copy and per-test retry settings require pytest".into(),
+            ));
+        }
+        if query.adapter == crate::adapter::Kind::Script {
+            let job = query
+                .script
+                .take()
+                .filter(|_| query.priority.is_some() && query.selection.is_none())
+                .ok_or_else(|| Error::Invalid("script requires batch submit --job-from".into()))?;
+            query.selection = Some(vec![job.bind(self.store.objects())?]);
+        } else if query.script.is_some() {
+            return Err(Error::Invalid(
+                "--job-from requires --adapter script".into(),
             ));
         }
         if query.priority.is_some() && query.request_id.is_some() {
@@ -878,8 +892,20 @@ impl Engine {
             Ok(())
         })?;
         let result = (|| -> Result<Reply> {
-            let source =
-                self.remember_source(snapshot::capture(&self.root, &q.repo, &q.revision)?)?;
+            let captured = if q.adapter == crate::adapter::Kind::Script {
+                let task =
+                    crate::adapter::script::task(q.selection.as_deref().unwrap_or_default())?;
+                snapshot::capture_script(
+                    &self.root,
+                    &q.repo,
+                    &q.revision,
+                    &task.inputs,
+                    self.store.objects(),
+                )?
+            } else {
+                snapshot::capture(&self.root, &q.repo, &q.revision)?
+            };
+            let source = self.remember_source(captured)?;
             let snapshot = &source.snapshot;
             let reserved = self.runners.reserve_source(
                 &slot.0,

@@ -103,6 +103,15 @@ impl Objects {
                     == Some(state)
         })
     }
+    /// Capture an input in one pass, publishing only the complete content.
+    pub(crate) fn import_input(&self, source: &mut File) -> Result<String> {
+        let mut pending = NamedTempFile::new_in(&self.directory)?;
+        let (length, sha256) = crate::payload::copy_hashed(source, &mut pending, |_| {})?;
+        let object = Artifact { sha256, length };
+        self.publish_temp(&object, pending, None, std::time::Instant::now())?;
+        Ok(object.sha256)
+    }
+
     pub fn receive(&self, object: &Artifact, source: &mut impl Read) -> Result<()> {
         self.receive_with_permissions(object, source, None)
     }

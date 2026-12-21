@@ -67,12 +67,14 @@ pub enum Kind {
     #[default]
     Pytest,
     Cargo,
+    Script,
 }
 impl Kind {
     pub fn id(self) -> &'static str {
         match self {
             Self::Pytest => "pytest/v1",
             Self::Cargo => "cargo/v1",
+            Self::Script => "script/v1",
         }
     }
     pub(crate) fn from_id(id: &str) -> Option<Self> {
@@ -85,6 +87,7 @@ impl Kind {
         match self {
             Self::Pytest => None,
             Self::Cargo => Some("cargo_infrastructure_error"),
+            Self::Script => Some("script_infrastructure_error"),
         }
     }
     pub fn is_pytest(&self) -> bool {
@@ -98,6 +101,7 @@ impl Kind {
 pub enum Environment {
     Pytest(crate::pytest::Environment),
     Cargo(crate::cargo::Build),
+    Script(script::Profile),
 }
 impl From<crate::pytest::Environment> for Environment {
     fn from(env: crate::pytest::Environment) -> Self {
@@ -109,12 +113,13 @@ impl Environment {
         match self {
             Self::Pytest(_) => Kind::Pytest,
             Self::Cargo(_) => Kind::Cargo,
+            Self::Script(_) => Kind::Script,
         }
     }
     pub fn maxfail(&self) -> u64 {
         match self {
             Self::Pytest(py) => py.maxfail,
-            Self::Cargo(_) => 0,
+            Self::Cargo(_) | Self::Script(_) => 0,
         }
     }
 }
@@ -223,3 +228,4 @@ mod tests {
 
 pub mod cargo;
 pub mod pytest;
+pub mod script;

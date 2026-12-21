@@ -184,6 +184,18 @@ pub(super) fn dispatch_db(
                 ));
             }
             let _slot = super::discovery::acquire(root, db, &collection_id, slots, reserve)?;
+            if job.adapter == crate::adapter::Kind::Script {
+                return protocol::write(
+                    out,
+                    &AgentReply::Collected(Box::new(crate::adapter::script::collect(
+                        root,
+                        &job,
+                        &collection_id,
+                        &snapshot,
+                        &selectors,
+                    ))),
+                );
+            }
             if job.adapter == crate::adapter::Kind::Cargo {
                 return protocol::write(
                     out,
@@ -394,6 +406,9 @@ fn failure(out: &mut impl Write, e: &Error) -> Result<()> {
 fn artifact_path(area: &Path, name: &str) -> Result<PathBuf> {
     match name {
         "stdout" | "stderr" => Ok(area.join(name)),
+        n if n.starts_with("results/") => {
+            crate::adapter::script::artifact_path(area, &n["results/".len()..])
+        }
         n if Path::new(n).components().count() == 1
             && matches!(Path::new(n).components().next(), Some(Component::Normal(_))) =>
         {
@@ -754,6 +769,15 @@ pub(super) fn save_member(
 }
 
 fn seal(db: &Connection, member: &Start, private: &Path, result: MemberResult) -> Result<()> {
+    seal_files(db, member, private, result, &[])
+}
+fn seal_files(
+    db: &Connection,
+    member: &Start,
+    private: &Path,
+    result: MemberResult,
+    outputs: &[String],
+) -> Result<()> {
     let MemberResult {
         outcome,
         reason,
@@ -765,6 +789,7 @@ fn seal(db: &Connection, member: &Start, private: &Path, result: MemberResult) -
     for name in member
         .required
         .iter()
+        .chain(outputs)
         .filter(|_| outcome.is_test_result())
         .map(String::as_str)
         .chain(["stdout", "stderr"])
@@ -904,7 +929,9 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             prepare_source(&job.checkout, &private, &grant.identity)?;
             private
         };
-        let mut cmd = if grants.len() > 1 {
+        let mut cmd = if job.adapter == crate::adapter::Kind::Script {
+            sandbox::script_command(&dir, &source)?
+        } else if grants.len() > 1 {
             // Each member owns its SHARDPACER_ARTIFACTS. An absolute path in
             // the common namespace remains usable by the group until its end.
             let shared_artifacts = dir.join("session-artifacts");
@@ -918,6 +945,16 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         let namespace_lease = lease.try_clone()?;
         cmd.arg("--sync-fd")
             .arg(namespace_lease.as_raw_fd().to_string());
+        if job.adapter == crate::adapter::Kind::Script {
+            let Some(crate::adapter::Environment::Script(runtime)) = &expected else {
+                return Err(Error::Conflict("missing script runtime binding".into()));
+            };
+            let task =
+                crate::adapter::script::prepare(&mut cmd, root, &dir, &job, runtime, &grants)?;
+            let child = run_child(cmd, namespace_lease, &dir, &db, &grant, false)?;
+            let (result, files) = crate::adapter::script::finish(&dir, &task, child)?;
+            return seal_files(&db, &grant, &dir, result, &files);
+        }
         if let Some(crate::adapter::Environment::Cargo(build)) = &expected {
             let selector = crate::cargo::prepare(&mut cmd, &dir, &job, build, &grants)?;
             let child = run_child(cmd, namespace_lease, &dir, &db, &grant, false)?;

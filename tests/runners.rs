@@ -7,6 +7,7 @@ mod adapters {
     mod cargo;
     pub(crate) mod collection;
     mod group_workspace;
+    mod script;
 }
 mod integration {
     mod install;

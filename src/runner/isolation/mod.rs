@@ -91,6 +91,14 @@ pub fn command(area: &Path, snapshot: &Path) -> Result<Command> {
 }
 
 pub fn command_with_artifacts(area: &Path, snapshot: &Path, artifacts: &Path) -> Result<Command> {
+    workspace(area, snapshot, artifacts, false)
+}
+
+pub(super) fn script_command(area: &Path, snapshot: &Path) -> Result<Command> {
+    workspace(area, snapshot, &area.join("artifacts"), true)
+}
+
+fn workspace(area: &Path, snapshot: &Path, artifacts: &Path, script: bool) -> Result<Command> {
     check_private(area)?;
     for directory in ["upper", "overlay-work"] {
         check_private(&area.join(directory))?;
@@ -123,12 +131,31 @@ pub fn command_with_artifacts(area: &Path, snapshot: &Path, artifacts: &Path) ->
         "--dev", "/dev", "--tmpfs", "/dev/shm", "--proc", "/proc", "--dir", "/var", "--perms",
         "0700", "--dir", "/home",
     ]);
-    cmd.arg("--overlay-src")
-        .arg(snapshot)
-        .arg("--overlay")
-        .arg(area.join("upper"))
-        .arg(area.join("overlay-work"))
-        .arg("/work");
+    if script {
+        for name in ["code", "inputs"] {
+            let mut source = snapshot.join(name);
+            if !source.try_exists()? {
+                source = area.join(name);
+                create_private(&source)?;
+            }
+            if !fs::symlink_metadata(&source)?.is_dir() {
+                return Err(Error::Invalid(format!("invalid script {name} tree")));
+            }
+            cmd.arg("--ro-bind").arg(source).arg(format!("/{name}"));
+        }
+        for name in ["work", "results"] {
+            let source = area.join(name);
+            create_private(&source)?;
+            cmd.arg("--bind").arg(source).arg(format!("/{name}"));
+        }
+    } else {
+        cmd.arg("--overlay-src")
+            .arg(snapshot)
+            .arg("--overlay")
+            .arg(area.join("upper"))
+            .arg(area.join("overlay-work"))
+            .arg("/work");
+    }
     for (name, mount) in WRITABLE {
         let source = if *mount == "/artifacts" {
             artifacts.to_owned()

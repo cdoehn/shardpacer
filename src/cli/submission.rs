@@ -32,6 +32,7 @@ impl Source {
             revision: self.snapshot,
             environment: self.env,
             selection: None,
+            script: None,
             priority: None,
             groups: Vec::new(),
             single_session: false,
@@ -45,7 +46,7 @@ impl Source {
 pub struct Discovery {
     #[command(flatten)]
     source: Source,
-    /// Use pytest (default) or cargo. For cargo, --env selects cargo, an installed rustup toolchain or an absolute Cargo binary.
+    /// Use pytest (default), cargo, or script (submit only). Select the runtime with --env.
     #[arg(long, value_enum, default_value = "pytest")]
     adapter: shardpacer::adapter::Kind,
 }
@@ -57,7 +58,7 @@ impl Discovery {
     }
 }
 #[derive(Args)]
-#[command(group(ArgGroup::new("selection").required(true).args(["all","test","tests_from"])))]
+#[command(group(ArgGroup::new("selection").required(true).args(["all","test","tests_from","job_from"])))]
 pub struct Submit {
     #[command(flatten)]
     source: Discovery,
@@ -70,6 +71,9 @@ pub struct Submit {
     /// Read one exact selector per line, or use - for standard input.
     #[arg(long)]
     tests_from: Option<PathBuf>,
+    /// Read a version 1 script job from JSON, or use - for standard input. Requires --adapter script.
+    #[arg(long)]
+    job_from: Option<PathBuf>,
     /// Higher priority gets the next eligible slot.
     #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
     priority: i64,
@@ -121,7 +125,15 @@ pub(crate) fn selection_file(path: &std::path::Path) -> Result<Vec<String>> {
 impl Submit {
     pub fn query(self) -> Result<Inquiry> {
         let mut query = self.source.query()?;
-        query.selection = if self.all {
+        if (query.adapter == shardpacer::adapter::Kind::Script) != self.job_from.is_some() {
+            return Err(Error::Invalid(
+                "use --adapter script and --job-from together".into(),
+            ));
+        }
+        query.selection = if let Some(path) = self.job_from {
+            query.script = Some(shardpacer::adapter::script::Submission::read(&path)?);
+            None
+        } else if self.all {
             None
         } else if let Some(path) = self.tests_from {
             Some(selection_file(&path)?)

@@ -162,6 +162,32 @@ Each JSON selector includes the Cargo package, target kind, target name and full
 
 This preview supports individually selected unit and integration tests using the standard harness. Pytest groups, per-test retry overrides and parallel copies are unavailable for Cargo. Omit `--adapter` to use pytest, including in repositories containing both Python and Rust.
 
+### External script jobs on the development branch
+
+Submit a Linux process with an external JSON file. The following example assumes that `solve.sh` reads the first argument and writes its result to the second. Save the descriptor as `job.json` next to `data/mesh.dat`, outside the code repository.
+
+```json
+{
+  "version": 1,
+  "argv": ["bash", "{code}/solve.sh", "{inputs}/mesh.dat", "{results}/model.bin"],
+  "inputs": {"mesh.dat": {"file": "data/mesh.dat"}},
+  "required_results": ["model.bin"]
+}
+```
+
+```sh
+batch=$(shardpacer batch submit --repo ./solver --snapshot HEAD --env /usr/bin/bash \
+  --adapter script --job-from job.json --request-id mesh-42)
+shardpacer batch wait "$batch"
+shardpacer --json batch tests "$batch"
+```
+
+Use a runner with the selected runtime installed. This preview accepts an absolute executable or a name registered under the runner's `environments` directory. The runner checks the executable digest before launching the job. Set `argv` to the executable and its arguments in order. Each argument stays separate, including empty strings. The adapter expands `{code}` and `{inputs}` to read-only directories. The process starts in a private `{work}` directory and writes outputs to an initially empty `{results}` directory.
+
+Relative input files resolve beside the descriptor, or in the caller's working directory for `--job-from -`. To reuse verified bytes on the controller, replace `{"file": "data/mesh.dat"}` with `{"sha256": "<64 hex digits>"}`. Names and result paths are relative to their own roots. Declare files or directories in `required_results`. The optional booleans `repeat_safe` and `parallel_safe` default to `false`. This preview runs one attempt and keeps automatic copies and retries disabled.
+
+A zero exit and durable delivery of every required output make `batch wait` return 0. A nonzero process exit or a missing output returns 1. Use `--json attempt show` for the exit code and missing paths, `--json attempt artifacts` for logs and available files under `results/`, and `artifact get` to download a file by digest. A fresh request ID runs the process again.
+
 <a id="automation"></a>
 ## 3. Automation
 
@@ -572,9 +598,9 @@ shardpacer batch show "$batch"
 <a id="cmd-batch-submit"></a>
 #### `shardpacer batch submit`
 
-Select exactly one input method. Use `--all`, repeat `--test`, or supply `--tests-from`. Successful admission prints the batch ID. Save it before waiting.
+Select exactly one input method. Use `--all`, repeat `--test`, supply `--tests-from`, or select `--adapter script --job-from` for an external process. Successful admission prints the batch ID. Save it before waiting.
 
-**Usage** `shardpacer batch submit [OPTIONS] --repo <REPO> --snapshot <SNAPSHOT> --env <ENV> <--all|--test <TEST>|--tests-from <TESTS_FROM>>`
+**Usage** `shardpacer batch submit [OPTIONS] --repo <REPO> --snapshot <SNAPSHOT> --env <ENV> <--all|--test <TEST>|--tests-from <TESTS_FROM>|--job-from <JOB_FROM>>`
 
 ```sh
 shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all --priority 5
@@ -587,9 +613,10 @@ shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all --pri
 | `--repo <REPO>` | Path to the repository on the submitting computer. A dot means the current directory. |
 | `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
 | `--env <ENV>` | Select an absolute remote Python interpreter, virtual environment directory or runner-registered environment name. |
-| `--adapter <ADAPTER>` | Select `pytest` (default) or `cargo` (development build). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
+| `--adapter <ADAPTER>` | Select `pytest` (default), `cargo` or `script` (development build). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
 | `--all` | Select every test discovered for the submitted snapshot. |
 | `--test <TEST>` | Supply one exact selector from `test list`. Repeat the option to select several tests. |
+| `--job-from <JOB_FROM>` | Read a version 1 script job from a JSON file or from standard input with `-`. Use `--adapter script` and select the runner executable with `--env`. |
 | `--tests-from <TESTS_FROM>` | Read one exact selector per line from a file on the client. A single dash reads standard input. |
 | `--priority <PRIORITY>` | Supply a signed integer. Higher values take precedence. The default is 0. |
 | `--group <GROUP>...` | Run the listed selected pytest node IDs together. Repeat the flag for another group. |
@@ -1130,6 +1157,7 @@ These hidden entry points implement the controller and runner protocol. ShardPac
 | `shardpacer runner-supervise STATE ATTEMPT` | Supervise a granted attempt in the indicated state directory and record its outcome. |
 | `shardpacer runner-probe` | Check capabilities from inside the runner's isolation environment. |
 | `shardpacer runner-exec -- PYTHON SELECTORS...` | Start the configured interpreter with the bound pytest arguments. The separator `--` ends option parsing. |
+| `shardpacer runner-script -- ARGV...` | Run one program inside the isolated workspace and record its original exit code. |
 | `shardpacer runner-cargo [BUILD] [SELECTOR]` | In the development build, collect Rust tests without arguments or run the exact selector for the supplied build fingerprint. |
 
 <a id="ci"></a>

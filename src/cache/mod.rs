@@ -218,7 +218,24 @@ fn git_members(repo: &Path, revision: &str, pack: &mut File) -> Result<BTreeMap<
                 return Err(error("missing bound git blob"));
             }
             let length: u64 = h[2].parse().map_err(|_| error("git blob length"))?;
-            let (n, hash) = transfer(&mut output.by_ref().take(length), pack)?;
+            // Validate against the repository root before a script snapshot
+            // nests the tree under code/. An extra prefix must not make an
+            // escaping link into a valid link to a sibling input directory.
+            let (n, hash) = if mode == LINK {
+                if length > 4096 {
+                    return Err(error("invalid symbolic link length"));
+                }
+                let mut target = vec![0; length as usize];
+                output.read_exact(&mut target)?;
+                safe_link(
+                    Path::new(&path),
+                    std::str::from_utf8(&target).map_err(|_| error("invalid symbolic link"))?,
+                )?;
+                pack.write_all(&target)?;
+                (length, digest(&target))
+            } else {
+                transfer(&mut output.by_ref().take(length), pack)?
+            };
             let mut end = [0; 1];
             output.read_exact(&mut end)?;
             if n != length || end[0] != b'\n' {
@@ -325,6 +342,27 @@ pub fn source(repo: &Path) -> Result<String> {
     Ok(format!("repo-{}", digest(loc.as_bytes())))
 }
 pub fn capture(root: &Path, repo: &Path, requested: &str) -> Result<Snapshot> {
+    capture_source(root, repo, requested, None)
+}
+
+pub(crate) fn capture_script(
+    root: &Path,
+    repo: &Path,
+    requested: &str,
+    inputs: &BTreeMap<String, String>,
+    objects: &crate::artifacts::Objects,
+) -> Result<Snapshot> {
+    capture_source(root, repo, requested, Some((inputs, objects)))
+}
+
+type Inputs<'a> = (&'a BTreeMap<String, String>, &'a crate::artifacts::Objects);
+
+fn capture_source(
+    root: &Path,
+    repo: &Path,
+    requested: &str,
+    script: Option<Inputs<'_>>,
+) -> Result<Snapshot> {
     let base = fs::canonicalize(repo)?;
     if requested.is_empty() {
         return Err(error("missing requested revision"));
@@ -361,7 +399,15 @@ pub fn capture(root: &Path, repo: &Path, requested: &str) -> Result<Snapshot> {
     if !worktree {
         let revisions = root.join("revisions");
         fs::create_dir_all(&revisions)?;
-        let key = digest(&serde_json::to_vec(&(&source, &revision))?);
+        let key = match script {
+            None => digest(&serde_json::to_vec(&(&source, &revision))?),
+            Some((inputs, _)) => digest(&serde_json::to_vec(&(
+                "script/v1",
+                &source,
+                &revision,
+                inputs,
+            ))?),
+        };
         let mut file = File::options()
             .create(true)
             .truncate(false)
@@ -386,11 +432,35 @@ pub fn capture(root: &Path, repo: &Path, requested: &str) -> Result<Snapshot> {
         .prefix("capture-")
         .tempdir_in(root)?;
     let mut pack = File::create(tmp.path().join("bytes"))?;
-    let files = if worktree {
+    let mut files = if worktree {
         disk_members(&base, &mut pack)?
     } else {
         git_members(&base, &revision, &mut pack)?
     };
+    if let Some((inputs, objects)) = script {
+        // Keep pack order identical to the sorted manifest. Original source links
+        // were already checked against their own root before adding the prefix.
+        files = files
+            .into_iter()
+            .map(|(name, member)| (format!("code/{name}"), member))
+            .collect();
+        for (name, sha) in inputs {
+            relative(name)?;
+            let (length, actual) =
+                crate::payload::copy_hashed(&mut objects.file(sha)?, &mut pack, |_| {})?;
+            if actual != *sha {
+                return Err(error("script input changed during capture"));
+            }
+            files.insert(
+                format!("inputs/{name}"),
+                Member {
+                    mode: PLAIN,
+                    length,
+                    digest: actual,
+                },
+            );
+        }
+    }
     let manifest = Manifest {
         source,
         revision,
@@ -501,6 +571,61 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[test]
+    fn script_snapshot_keeps_git_links_within_the_original_code_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let store = tmp.path().join("store");
+        let objects = crate::artifacts::Objects::open(tmp.path()).unwrap();
+        fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q"]).unwrap();
+        fs::write(repo.join("code"), "original").unwrap();
+        symlink("code", repo.join("link")).unwrap();
+        let commit = |label| {
+            git(&repo, &["add", "."]).unwrap();
+            git(
+                &repo,
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@localhost",
+                    "commit",
+                    "-qm",
+                    label,
+                ],
+            )
+            .unwrap();
+        };
+        commit("internal");
+        let input = |mut bytes: &[u8]| {
+            let hash = digest(bytes);
+            objects
+                .receive(
+                    &crate::domain::Artifact {
+                        length: bytes.len() as u64,
+                        sha256: hash.clone(),
+                    },
+                    &mut bytes,
+                )
+                .unwrap();
+            BTreeMap::from([("data".to_owned(), hash)])
+        };
+        let capture = |bytes: &[u8]| capture_script(&store, &repo, "HEAD", &input(bytes), &objects);
+        let first = capture(b"one").unwrap();
+        assert_eq!(first.id, capture(b"one").unwrap().id);
+        assert_ne!(first.id, capture(b"two").unwrap().id);
+        fs::remove_file(repo.join("link")).unwrap();
+        symlink("../inputs/data", repo.join("link")).unwrap();
+        commit("escaping");
+        assert!(
+            capture(b"one")
+                .unwrap_err()
+                .to_string()
+                .contains("leaves bound snapshot")
+        );
     }
 
     #[test]
