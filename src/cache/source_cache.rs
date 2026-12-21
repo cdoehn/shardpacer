@@ -215,17 +215,6 @@ pub(crate) fn bound(root: &Path, checkout: &Path, grant: &Start) -> Result<bool>
 
 /// A checkout is shared read-only by every slot, never by hard link with
 /// another path. Reflinks share extents without exposing cache link counts.
-fn checkout_file(objects: &Objects, path: &Path, digest: &str, mode: u32) -> Result<()> {
-    let mut source = objects.file(digest)?;
-    let mut target = File::create_new(path)?;
-    if rustix::fs::ioctl_ficlone(&target, &source).is_err() {
-        std::io::copy(&mut source, &mut target)?;
-    }
-    target.set_permissions(fs::Permissions::from_mode(mode & 0o777))?;
-    target.sync_all()?;
-    Ok(())
-}
-
 fn publish(
     snapshot: &Snapshot,
     objects: &Objects,
@@ -259,7 +248,7 @@ fn publish(
                 safe_link(rel, &link)?;
                 symlink(link, path)?;
             }
-            mode => checkout_file(objects, &path, &member.digest, mode)?,
+            mode => objects.checkout(&member.digest, &path, mode)?,
         }
     }
     for dir in directories.iter().rev() {
@@ -373,7 +362,13 @@ fn sum_bytes(mut lengths: impl Iterator<Item = u64>) -> Result<u64> {
         .ok_or_else(|| Error::Invalid("source storage size overflow".into()))
 }
 
-fn missing_objects(snap: &Snapshot, objects: &Objects, length: u64) -> Result<Selection> {
+fn missing_objects(
+    snap: &Snapshot,
+    objects: &Objects,
+    length: u64,
+    resume: bool,
+    reserve: u64,
+) -> Result<Selection> {
     let mut known = BTreeMap::new();
     let mut members = Vec::new();
     let mut missing = Vec::new();
@@ -412,7 +407,17 @@ fn missing_objects(snap: &Snapshot, objects: &Objects, length: u64) -> Result<Se
     let misses = missing.len() as u64;
     let hits = known.len() as u64 - misses;
     let distinct = sum_bytes(known.into_values())?;
-    let space = sum_bytes([transferred, checkout].into_iter())?;
+    // Already allocated data counts only when the negotiated transfer writes
+    // back to that same staging file. The detached checkout still needs space.
+    let mut space = checkout.saturating_add(reserve);
+    for object in &missing {
+        let needed = if resume && object.length > crate::artifacts::parts::PART {
+            objects.additional_bytes(object)?
+        } else {
+            object.length
+        };
+        space = space.saturating_add(needed);
+    }
     if total != length {
         return Err(Error::Invalid("source pack length mismatch".into()));
     }
@@ -448,9 +453,8 @@ pub(crate) fn publish_received(
     let objects = Objects::open(&cache)?;
     let _transfer = super::space::transfer(root)?;
     let length = sum_bytes(snap.manifest.files.values().map(|m| m.length))?;
-    let selection = missing_objects(snap, &objects, length)?;
-    let free = crate::runner::sandbox::free_bytes(root)?;
-    if free < selection.space || free - selection.space < reserve {
+    let selection = missing_objects(snap, &objects, length, false, reserve)?;
+    if crate::runner::sandbox::free_bytes(root)? < selection.space {
         return Err(Error::Conflict("disk_reserve".into()));
     }
     let available: BTreeMap<_, _> = received.iter().map(|r| (&r.object.sha256, r)).collect();
@@ -481,10 +485,23 @@ pub(crate) fn receive(
         id,
         metadata_length,
         length,
-        reservation,
-        (None, false, input),
+        SourceWire {
+            reservation,
+            packet_limit: None,
+            parts: false,
+            reserve: 0,
+            input,
+        },
         out,
     )
+}
+
+pub(crate) struct SourceWire<'a, R> {
+    pub reservation: Option<&'a crate::runner::SourceReservation>,
+    pub packet_limit: Option<u64>,
+    pub parts: bool,
+    pub reserve: u64,
+    pub input: &'a mut R,
 }
 
 pub(crate) fn receive_wire(
@@ -492,21 +509,21 @@ pub(crate) fn receive_wire(
     id: &SnapshotId,
     metadata_length: u64,
     length: u64,
-    reservation: Option<&crate::runner::SourceReservation>,
-    wire: (Option<u64>, bool, &mut impl BufRead),
+    wire: SourceWire<'_, impl BufRead>,
     out: &mut impl Write,
 ) -> Result<File> {
     let dst = tree(root, id)?;
     let pin = super::space::pin(root, id)?;
     let mut db = crate::runner::agent::database(root)?;
+    let reservation = wire.reservation;
     if let Some(record) = reservation {
         super::space::reserve(&mut db, id, record)?;
     }
     let bytes = if let Some(saved) = binding(&dst, id)? {
         let manifest = dst.with_file_name("manifest");
-        if wire.0.is_some() && !manifest.is_file() {
+        if wire.packet_limit.is_some() && !manifest.is_file() {
             protocol::write(out, &AgentReply::SendManifest)?;
-            let mut raw = wire.2.take(metadata_length);
+            let mut raw = wire.input.take(metadata_length);
             let snap: Snapshot = serde_json::from_reader(&mut raw)?;
             if raw.limit() != 0 || snap.id != *id {
                 return Err(Error::Conflict("wrong cached manifest".into()));
@@ -556,10 +573,17 @@ fn materialize(
     dst: &Path,
     metadata_length: u64,
     length: u64,
-    wire: (Option<u64>, bool, &mut impl BufRead),
+    wire: SourceWire<'_, impl BufRead>,
     out: &mut impl Write,
 ) -> Result<SourceBytes> {
-    let (packet_limit, parts, input) = wire;
+    let SourceWire {
+        reservation,
+        packet_limit,
+        parts,
+        reserve,
+        input,
+    } = wire;
+    let resume = parts && packet_limit.is_some();
     let cache = root.join("code-cache");
     let _lock = publication_lock(&cache, id)?;
     if let Some(saved) = binding(dst, id)? {
@@ -574,14 +598,14 @@ fn materialize(
     snap.check()?;
     let objects = Objects::open(&cache)?;
     let mut transferring = super::space::transfer(root)?;
-    let mut selection = missing_objects(&snap, &objects, length)?;
+    let mut selection = missing_objects(&snap, &objects, length, resume, reserve)?;
     let _demand;
     if crate::runner::sandbox::free_bytes(root)? < selection.space {
         _demand = super::space::demand(root, snap.manifest.files.values().map(|m| &m.digest))?;
         drop(transferring);
         super::space::require_for_transfer(root, selection.space)?;
         transferring = super::space::transfer(root)?;
-        selection = missing_objects(&snap, &objects, length)?;
+        selection = missing_objects(&snap, &objects, length, resume, reserve)?;
         if crate::runner::sandbox::free_bytes(root)? < selection.space {
             return Err(Error::Conflict("disk_reserve".into()));
         }
@@ -594,6 +618,17 @@ fn materialize(
             .iter()
             .any(|o| o.length > crate::artifacts::parts::PART)
     {
+        // Preserve the reservation across a lost SSH process, until the
+        // next offer releases it or a complete checkout takes ownership.
+        let claim = reservation
+            .map(|r| {
+                super::space::claim_parts(
+                    root,
+                    &r.token,
+                    snap.manifest.files.values().map(|m| &m.digest),
+                )
+            })
+            .transpose()?;
         protocol::write(out, &AgentReply::MissingParts { members })?;
         let wire = crate::artifacts::parts::Wire {
             maximum,
@@ -611,6 +646,9 @@ fn materialize(
             }
             Ok(true)
         })?;
+        if let Some(path) = claim {
+            fs::remove_file(path)?;
+        }
         selection.bytes.transferred -= saved;
         selection.bytes.reused += saved;
         return Ok(selection.bytes);

@@ -12,6 +12,8 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+pub(crate) mod staging;
+
 pub(crate) const PART: u64 = 16 * 1024 * 1024;
 const RECEIPT: u64 = 64; // ASCII SHA-256 per slot, implicit position and length.
 
@@ -133,7 +135,10 @@ impl Pending {
     fn open(root: &Path, object: &Artifact) -> Result<Self> {
         let dir = root.join(".incoming");
         crate::service::create_state(&dir)?;
-        let stem = dir.join(format!("{}-{}", object.sha256, object.length));
+        if !dir.symlink_metadata()?.is_dir() {
+            return Err(Error::Conflict("invalid transfer directory".into()));
+        }
+        let stem = dir.join(staging::stem(object));
         let path = stem.with_extension("data");
         let index = stem.with_extension("sha256");
         // A waiter may have opened the old journal just before publication.
@@ -191,7 +196,12 @@ impl Pending {
     ) -> Result<()> {
         let file =
             NamedTempFile::from_parts(self.data, tempfile::TempPath::try_from_path(self.path)?);
-        objects.publish_temp(object, file, permissions, Instant::now())?;
+        objects.publish_temp(
+            object,
+            file,
+            super::Publication::Content(permissions),
+            Instant::now(),
+        )?;
         fs::remove_file(&self.index)?;
         File::open(self.index.parent().unwrap())?.sync_all()?;
         Ok(())

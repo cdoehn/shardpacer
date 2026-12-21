@@ -79,6 +79,15 @@ fn reset_refuses_active_batches_then_retains_only_its_receipt_and_fences_old_del
     assert_eq!(c.cmd(&["batch", "wait", id]).status.code(), Some(0));
     let sentinel = c.dir.path().join("personal.txt");
     std::fs::write(&sentinel, b"untouched").unwrap();
+    let pending = c.dir.path().join("objects/.incoming");
+    std::fs::create_dir_all(&pending).unwrap();
+    let key = format!("{}-{}", digest(b"unfinished"), (5_u64 << 30) + 17);
+    let partial = pending.join(&key).with_extension("data");
+    let hashes = pending.join(&key).with_extension("sha256");
+    let note = pending.join(&key).with_extension("notes");
+    for path in [&partial, &hashes, &note] {
+        std::fs::write(path, b"left over").unwrap();
+    }
     let args = [
         "clean",
         "reset",
@@ -115,6 +124,8 @@ fn reset_refuses_active_batches_then_retains_only_its_receipt_and_fences_old_del
         Reply::Error { .. }
     ));
     assert!(matches!(c.upload(&obj, blob), Reply::Error { .. }));
+    assert!(!partial.exists() && !hashes.exists());
+    assert_eq!(std::fs::read(note).unwrap(), b"left over");
     assert_eq!(std::fs::read(sentinel).unwrap(), b"untouched");
 }
 

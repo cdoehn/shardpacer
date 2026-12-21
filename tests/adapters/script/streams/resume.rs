@@ -38,7 +38,7 @@ fn damage(objects: &Path, hash: &str, length: u64, cut: u64) {
     data.sync_all().unwrap();
 }
 
-fn clean(f: &Fixture) {
+fn clean(f: &Fixture, request: &str) {
     let mut job: Value = serde_json::from_str(&checked(cli(
         f,
         &[
@@ -49,7 +49,7 @@ fn clean(f: &Fixture) {
             "fixture",
             "--apply",
             "--request-id",
-            "pending",
+            request,
         ],
     )))
     .unwrap();
@@ -66,16 +66,7 @@ fn clean(f: &Fixture) {
     assert_eq!(job["state"], "completed", "{job}");
 }
 
-#[test]
-fn reconnect_repairs_only_bad_and_missing_ranges_and_replays_one_receipt() {
-    let mut f = Fixture::new(1);
-    let starts = TcpListener::bind("127.0.0.1:0").unwrap();
-    let (source, changed, length) = input_file(&f.root.join("source"), 33);
-    let cut = if length > 258 * PART {
-        258 * PART
-    } else {
-        2 * PART
-    };
+fn install_relay(f: &mut Fixture, cut: u64) {
     fs::write(f.root.join("stop-offset"), cut.to_string()).unwrap();
     fs::write(f.root.join("program"), binary()).unwrap();
     let proxy = f.root.join("interrupt");
@@ -87,6 +78,49 @@ fn reconnect_repairs_only_bad_and_missing_ranges_and_replays_one_receipt() {
     fs::set_permissions(&proxy, fs::Permissions::from_mode(0o700)).unwrap();
     f.registration.binary = proxy.to_str().unwrap().to_string();
     f.add();
+}
+
+#[test]
+fn lost_offer_manifest_and_small_source_receipts_reuse_the_original_submission() {
+    let mut f = Fixture::new(1);
+    fs::write(f.root.join("intercept-source"), []).unwrap();
+    install_relay(&mut f, u64::MAX);
+    script(
+        &f,
+        "set -eu
+printf done > \"$1\"",
+    );
+    let job = json!({"version":1,"argv":["bash","{code}/run.sh","{results}/result"],
+        "inputs":{},"required_results":["result"]});
+    let batch = checked(submit(&f, &job, "retry-source", false));
+    let (_, finish) = receipt(&f, &batch, Outcome::Passed);
+    assert_eq!(
+        finish.artifacts["results/result"].sha256,
+        shardpacer::domain::digest(b"done")
+    );
+    for phase in ["send_manifest", "missing_packets", "source"] {
+        assert!(f.root.join(format!("cut-{phase}")).is_file(), "{phase}");
+    }
+    let db = database(&f);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM attempts", [], |row| row
+            .get::<_, usize>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn reconnect_repairs_only_bad_and_missing_ranges_and_replays_one_receipt() {
+    let mut f = Fixture::new(1);
+    let starts = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (source, changed, length) = input_file(&f.root.join("source"), 33);
+    let cut = if length > 258 * PART {
+        258 * PART
+    } else {
+        2 * PART
+    };
+    install_relay(&mut f, cut);
     script(
         &f,
         &format!(
@@ -110,8 +144,8 @@ fn reconnect_repairs_only_bad_and_missing_ranges_and_replays_one_receipt() {
             usize::from(name == "output")
         );
         damage(objects, digest, length, cut);
+        clean(&f, name);
         if name == "output" {
-            clean(&f);
             assert!(cache.join(&source).is_file());
             assert!(cache.join(&changed).is_file());
         }

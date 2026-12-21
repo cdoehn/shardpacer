@@ -1,4 +1,5 @@
 //! References across SSH requests and disk-pressure reclamation on a single runner.
+use crate::artifacts::parts::staging;
 use crate::domain::{SnapshotId, is_digest};
 use crate::runner::writer::{self, Change};
 use crate::runner::{agent, sandbox, source_cache};
@@ -54,10 +55,7 @@ pub(crate) fn reserve(
     if writer::remote(db) {
         return writer::call(db, Change::Reserve(id.clone(), offer.clone()));
     }
-    if offer.token.len() != 32
-        || !offer.token.bytes().all(|b| b.is_ascii_hexdigit())
-        || offer.release.contains(&offer.token)
-    {
+    if !valid_token(&offer.token) || offer.release.contains(&offer.token) {
         return Err(Error::Invalid("invalid source reservation".into()));
     }
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -136,6 +134,7 @@ fn entries(path: &Path) -> Result<Vec<fs::DirEntry>> {
 enum Victim {
     Snapshot(SnapshotId),
     Object(PathBuf),
+    Partial(staging::Entry),
 }
 
 struct Inventory {
@@ -159,22 +158,48 @@ pub(crate) fn demand<'a>(
     Ok(f)
 }
 
-fn inventory(cache: &Path, purge_stale: bool) -> Result<Inventory> {
+pub(crate) fn claim_parts<'a>(
+    root: &Path,
+    token: &str,
+    hashes: impl Iterator<Item = &'a String>,
+) -> Result<PathBuf> {
+    if !valid_token(token) {
+        return Err(Error::Invalid("invalid transfer reservation".into()));
+    }
+    let file = demand(root, hashes)?;
+    let path = file.path().with_file_name(format!("reserved-{token}"));
+    file.as_file().sync_all()?;
+    file.persist(&path).map_err(|e| e.error)?;
+    File::open(path.parent().unwrap())?.sync_all()?;
+    Ok(path)
+}
+
+fn valid_token(token: &str) -> bool {
+    token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn inventory(cache: &Path, db: &Connection, purge_stale: bool) -> Result<Inventory> {
     let mut order = Vec::new();
     let mut references = BTreeMap::new();
     for entry in entries(&cache.join("demands"))? {
-        if entry.file_type()?.is_file()
-            && entry
-                .file_name()
-                .to_str()
-                .is_some_and(|s| s.starts_with("objects-"))
-        {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let token = name.strip_prefix("reserved-").filter(|s| valid_token(s));
+        if entry.file_type()?.is_file() && (token.is_some() || name.starts_with("objects-")) {
             let f = match File::open(entry.path()) {
                 Ok(f) => f,
                 Err(e) if e.kind() == ErrorKind::NotFound => continue,
                 Err(e) => return Err(e.into()),
             };
-            if exclusive(&f)? {
+            let reserved = match token {
+                Some(token) => db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM cache_reservations WHERE token=?)",
+                    [token],
+                    |r| r.get::<_, bool>(0),
+                )?,
+                None => false,
+            };
+            if !reserved && exclusive(&f)? {
                 if !purge_stale {
                     continue;
                 }
@@ -215,6 +240,11 @@ fn inventory(cache: &Path, purge_stale: bool) -> Result<Inventory> {
             {
                 order.push((entry.metadata()?.modified()?, Victim::Object(entry.path())));
             }
+        }
+    }
+    for partial in staging::inventory(&cache.join("objects"))? {
+        if !references.contains_key(staging::digest(&partial.key).unwrap()) {
+            order.push((partial.modified, Victim::Partial(partial)));
         }
     }
     order.sort_unstable();
@@ -307,12 +337,17 @@ pub(crate) fn reclaim_with(
     let Inventory {
         ordered: order,
         references: mut refs,
-    } = inventory(&cache, true)?;
+    } = inventory(&cache, db, true)?;
     for (last_used, victim) in order {
         if free >= needed {
             break;
         }
         match victim {
+            Victim::Partial(entry) => {
+                entry.remove()?;
+                record_eviction(db)?;
+                free = space()?;
+            }
             Victim::Object(path) => {
                 if unlink_unshared(&path)? {
                     record_eviction(db)?;
@@ -374,7 +409,7 @@ pub(crate) fn clean_inventory(
         .collect();
     let mut protected = 0;
     let mut source_objects = BTreeSet::new();
-    for (_, victim) in inventory(&cache, false)?.ordered {
+    for (_, victim) in inventory(&cache, db, false)?.ordered {
         match victim {
             Victim::Snapshot(id) => {
                 if !known.contains(id.as_str()) && s.kind != Kind::Reset {
@@ -399,6 +434,12 @@ pub(crate) fn clean_inventory(
                 candidates.snapshots.push(FileItem {
                     id: id.as_str().into(),
                     token: stamp(&meta),
+                });
+            }
+            Victim::Partial(partial) if s.source.is_none() && partial.matches(s)? => {
+                candidates.objects.push(FileItem {
+                    id: format!("incoming/{}", partial.key),
+                    token: partial.token,
                 });
             }
             Victim::Object(path) if s.source.is_none() => {
@@ -570,7 +611,7 @@ pub(crate) fn clean_frozen(
             Err(e) => return Err(e.into()),
         }
     }
-    let mut refs = inventory(&cache, true)?.references;
+    let mut refs = inventory(&cache, db, true)?.references;
     for item in &items.snapshots {
         if !is_digest(&item.id) {
             return Err(Error::Invalid("invalid cleanup snapshot".into()));
@@ -622,6 +663,21 @@ pub(crate) fn clean_frozen(
             .id
             .split_once('/')
             .ok_or_else(|| Error::Invalid("invalid cache object".into()))?;
+        if kind == "incoming" {
+            let digest = staging::digest(hash)
+                .ok_or_else(|| Error::Invalid("invalid transfer key".into()))?;
+            match staging::inspect(&cache.join("objects"), hash)? {
+                Some(entry)
+                    if entry.token == obj.token && refs.get(digest).copied().unwrap_or(0) == 0 =>
+                {
+                    entry.remove()?;
+                    n.removed += 1;
+                }
+                Some(_) => n.protected += 1,
+                None => n.removed += 1,
+            }
+            continue;
+        }
         if !is_digest(hash) {
             return Err(Error::Invalid("invalid cache object digest".into()));
         }

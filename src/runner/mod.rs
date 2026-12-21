@@ -81,6 +81,8 @@ pub enum Operation {
         incremental: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         parts: bool,
+        #[serde(default)]
+        reserve: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_payload: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

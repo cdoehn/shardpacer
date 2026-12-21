@@ -19,6 +19,9 @@ pub(super) fn controller(db: &Connection, root: &Path, id: &str) -> Result<()> {
     for host in text_rows(db, "SELECT host FROM runner_hosts", [])? {
         super::central::remove_file(&root.join("host-keys").join(digest(host.as_bytes())))?;
     }
+    for partial in crate::artifacts::parts::staging::inventory(&root.join("objects"))? {
+        partial.remove()?;
+    }
     for obj in super::directories(&root.join("objects"))? {
         if let Some(name) = obj.file_name().to_str().filter(|n| is_digest(n))
             && obj.file_type()?.is_file()

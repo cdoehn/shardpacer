@@ -11,6 +11,7 @@ import time
 
 root = Path(__file__).parent
 cut_at = int((root / "stop-offset").read_text())
+drop_source_replies = (root / "intercept-source").exists()
 agent = subprocess.Popen(
     [(root / "program").read_text(), *sys.argv[1:]],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
@@ -52,12 +53,16 @@ def forward(src, dst, direction):
                 interrupt(direction)
             with (root / (direction + ".ranges")).open("a") as out:
                 print(offset, length, file=out)
+        if direction == "input" and drop_source_replies:
+            for reply in ("send_manifest", "missing_packets", "source"):
+                if ('"type":"' + reply + '"').encode() in event:
+                    interrupt(reply)
         if direction == "output":
             if b'"type":"source"' in event:
                 wait_for_repair("input")
             if b'"type":"fetch"' in event:
                 wait_for_repair("output")
-        elif b'"type":"released"' in event:
+        elif not drop_source_replies and b'"type":"released"' in event:
             interrupt("ack")
         tail = event[-160:]
         pending = memoryview(data)

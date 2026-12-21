@@ -1288,6 +1288,7 @@ pub fn serve(root: &Path) -> Result<()> {
             length,
             incremental,
             parts,
+            reserve,
             max_payload: packet_limit,
             ref reservation,
         } = op
@@ -1299,8 +1300,13 @@ pub fn serve(root: &Path) -> Result<()> {
                     snapshot,
                     metadata_length,
                     length,
-                    reservation.as_ref(),
-                    (packet_limit, parts, &mut input),
+                    super::source_cache::SourceWire {
+                        reservation: reservation.as_ref(),
+                        packet_limit,
+                        parts,
+                        reserve,
+                        input: &mut input,
+                    },
                     &mut out,
                 )
                 .map(|pin| _source_pin = Some(pin))

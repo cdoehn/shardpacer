@@ -500,3 +500,5 @@ fn incoming_manifest_rejects_external_targets_before_publication() {
         untouched();
     }
 }
+
+mod object_lifecycle;

@@ -333,6 +333,18 @@ impl Channel {
         Ok(())
     }
 
+    fn source_reply(&mut self) -> Result<AgentReply> {
+        self.input.flush().map_err(|e| source_error(e.into()))?;
+        protocol::read(&mut self.output)
+            .map_err(source_error)?
+            .ok_or_else(|| Error::SshRetry("source transfer interrupted".into()))
+    }
+
+    fn send_manifest(&mut self, manifest: &mut std::fs::File) -> Result<()> {
+        std::io::copy(manifest, &mut self.input).map_err(|e| source_error(e.into()))?;
+        Ok(())
+    }
+
     fn exchange(&mut self, operation: &Operation) -> Result<AgentReply> {
         self.exchange_after_write(operation, || {})
     }
@@ -675,7 +687,7 @@ impl Runners {
         target: Option<crate::profile::Target<'_>>,
     ) -> Result<PreparedSource> {
         let began = Instant::now();
-        let (_, mut channel) = self.channel(host, true, target.as_ref().map(|t| t.batch))?;
+        let (reg, mut channel) = self.channel(host, true, target.as_ref().map(|t| t.batch))?;
         let dir = root.join(source.id.as_str());
         let mut raw = std::fs::File::open(dir.join("manifest"))?;
         let mut bytes = std::fs::File::open(dir.join("bytes"))?;
@@ -688,19 +700,18 @@ impl Runners {
             length: bytes.metadata()?.len(),
             incremental: true,
             parts: true,
+            reserve: reg.min_free_bytes,
             max_payload: Some(maximum),
             reservation: Some(lease.message.clone()),
         };
         let mut transferred = 0;
         let lookup = target.map(|_| self.store.span());
-        let mut reply = channel.exchange(&offer)?;
+        let mut reply = channel.exchange(&offer).map_err(source_error)?;
         let mut streamed = None;
         if matches!(reply, AgentReply::SendManifest) {
             let stream = self.store.transfers.stream();
-            std::io::copy(&mut raw, &mut channel.input)?;
-            channel.input.flush()?;
-            reply = protocol::read(&mut channel.output)?
-                .ok_or_else(|| Error::Conflict("source manifest transfer interrupted".into()))?;
+            channel.send_manifest(&mut raw)?;
+            reply = channel.source_reply()?;
             if let AgentReply::MissingParts { members }
             | AgentReply::MissingPackets { members }
             | AgentReply::MissingSource { members } = &reply
@@ -714,35 +725,27 @@ impl Runners {
                         maximum,
                         stream: Some(&stream),
                     };
-                    source
-                        .send_selected(&mut bytes, members, |member, file| {
-                            if member.length > crate::artifacts::parts::PART {
-                                let object = crate::domain::Artifact {
-                                    length: member.length,
-                                    sha256: member.digest.clone(),
-                                };
-                                wire.send(&object, file, &mut channel.output, &mut channel.input)
-                            } else {
-                                let mut packets =
-                                    packets::PacketWriter::new(&mut channel.input, maximum);
-                                member.send(file, &mut stream.sender(&mut packets))
-                            }
-                        })
-                        .map_err(source_error)?
+                    source.send_selected(&mut bytes, members, |member, file| {
+                        if member.length > crate::artifacts::parts::PART {
+                            let object = crate::domain::Artifact {
+                                length: member.length,
+                                sha256: member.digest.clone(),
+                            };
+                            wire.send(&object, file, &mut channel.output, &mut channel.input)
+                        } else {
+                            let mut packets =
+                                packets::PacketWriter::new(&mut channel.input, maximum);
+                            member.send(file, &mut stream.sender(&mut packets))
+                        }
+                    })
                 } else if matches!(reply, AgentReply::MissingPackets { .. }) {
                     let mut packets = packets::PacketWriter::new(&mut channel.input, maximum);
-                    source.send_members(&mut bytes, members, &mut stream.sender(&mut packets))?
+                    source.send_members(&mut bytes, members, &mut stream.sender(&mut packets))
                 } else {
-                    source.send_members(
-                        &mut bytes,
-                        members,
-                        &mut stream.sender(&mut channel.input),
-                    )?
-                };
-                channel.input.flush().map_err(|e| source_error(e.into()))?;
-                reply = protocol::read(&mut channel.output)
-                    .map_err(source_error)?
-                    .ok_or_else(|| Error::SshRetry("source object transfer interrupted".into()))?;
+                    source.send_members(&mut bytes, members, &mut stream.sender(&mut channel.input))
+                }
+                .map_err(source_error)?;
+                reply = channel.source_reply()?;
             }
         } else if matches!(reply, AgentReply::SendSource) {
             let stream = self.store.transfers.stream();
@@ -750,13 +753,12 @@ impl Runners {
                 span.record(&self.store, t, "cache_lookup", Default::default());
             }
             streamed = target.map(|_| self.store.span());
-            std::io::copy(&mut raw, &mut channel.input)?;
+            channel.send_manifest(&mut raw)?;
             let all = (0..source.manifest.files.len()).collect::<Vec<_>>();
-            transferred =
-                source.send_members(&mut bytes, &all, &mut stream.sender(&mut channel.input))?;
-            channel.input.flush()?;
-            reply = protocol::read(&mut channel.output)?
-                .ok_or_else(|| Error::Conflict("snapshot transfer interrupted".into()))?;
+            transferred = source
+                .send_members(&mut bytes, &all, &mut stream.sender(&mut channel.input))
+                .map_err(source_error)?;
+            reply = channel.source_reply()?;
         }
         match reply {
             AgentReply::Source {

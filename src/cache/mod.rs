@@ -459,17 +459,13 @@ fn capture_source(
             .collect();
         for (name, sha) in inputs {
             relative(name)?;
-            let (length, actual) =
-                crate::payload::copy_hashed(&mut objects.file(sha)?, &mut pack, |_| {})?;
-            if actual != *sha {
-                return Err(error("script input changed during capture"));
-            }
+            let length = objects.append_to(sha, &mut pack)?;
             files.insert(
                 format!("inputs/{name}"),
                 Member {
                     mode: PLAIN,
                     length,
-                    digest: actual,
+                    digest: sha.clone(),
                 },
             );
         }
