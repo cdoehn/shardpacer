@@ -13,17 +13,11 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::sync::{Mutex, OnceLock};
 
-fn profile_time(py: Python<'_>) -> PyResult<Option<u64>> {
-    if std::env::var_os("SHARDPACER_PROFILE").is_some() {
-        Ok(Some(
-            py.import("time")?.call_method0("monotonic_ns")?.extract()?,
-        ))
-    } else {
-        Ok(None)
-    }
+fn profile_time() -> Option<u64> {
+    std::env::var_os("SHARDPACER_PROFILE").map(|_| timing::nanos())
 }
-fn profile(py: Python<'_>, phase: &str) -> PyResult<()> {
-    if let Some(nanos) = profile_time(py)? {
+fn profile(phase: &str) -> PyResult<()> {
+    if let Some(nanos) = profile_time() {
         message(json!({"type":"profile_marker","phase":phase,"nanos":nanos}))?;
     }
     Ok(())
@@ -295,7 +289,7 @@ fn item_event(item: &Bound<'_, PyAny>) -> PyResult<Value> {
 fn report_event(report: &Bound<'_, PyAny>) -> PyResult<Value> {
     let phase = attr(report, "when")?;
     let mut v = json!({"type":"report","nodeid":attr(report,"nodeid")?,"when":phase,
-                       "outcome":attr(report,"outcome")?,"monotonic_ns":report.py().import("time")?.call_method0("monotonic_ns")?.extract::<u64>()?,"duration":report.getattr("duration")?.extract::<f64>()?});
+                       "outcome":attr(report,"outcome")?,"monotonic_ns":timing::nanos(),"duration":report.getattr("duration").and_then(|d| d.extract::<f64>()).ok()});
     if let Ok(o) = report.getattr("wasxfail") {
         v["wasxfail"] = text(&o)?.into();
     }
@@ -365,7 +359,7 @@ impl NativeHook {
     fn observe(&self, args: &Bound<'_, PyTuple>, obj: &Bound<'_, PyAny>) -> PyResult<()> {
         match self.name.as_str() {
             "pytest_sessionstart" => {
-                profile(obj.py(), "python_ready")?;
+                profile("python_ready")?;
                 let py = args.py();
                 let sys = py.import("sys")?;
                 let version: (u8, u8, u8) = sys
@@ -378,8 +372,9 @@ impl NativeHook {
                     .extract::<String>()?;
                 profile::supported(py, version, &pytest)?;
                 let config = obj.getattr("config")?;
-                if std::env::var_os("SHARDPACER_PROFILE").is_some() {
-                    timing::install(&config.getattr("pluginmanager")?)?;
+                let profile_enabled = std::env::var_os("SHARDPACER_PROFILE").is_some();
+                if profile_enabled || std::env::var_os("SHARDPACER_ARTIFACT_MAP_FILE").is_some() {
+                    timing::install(&config.getattr("pluginmanager")?, profile_enabled)?;
                 }
                 let xdist = config.call_method1("getoption", ("numprocesses", py.None()))?;
                 if xdist.is_truthy()? {
@@ -434,9 +429,18 @@ impl NativeHook {
                 native.setattr("_limit_stop", false)?;
                 let mut environment = json!({"profile_sha256":fingerprint,"comparison_sha256":comparison,"maxfail":maxfail,"python":version,"pytest":pytest,"executable":attr(&sys,"executable")?,
                     "platform":attr(&sys,"platform")?,"abi":py.import("sysconfig")?.call_method1("get_config_var",("SOABI",))?.extract::<String>()?});
+                let seed = native.getattr("_hash_seed")?.extract::<Option<u32>>()?;
                 if let Ok(expected) = std::env::var("SHARDPACER_EXPECT_ENV") {
                     let mut expected: Value = serde_json::from_str(&expected)
                         .map_err(|e| PyValueError::new_err(e.to_string()))?;
+                    // The seed is a run binding, not a bytecode compatibility attribute.
+                    let expected_seed =
+                        expected.as_object_mut().and_then(|e| e.remove("hash_seed"));
+                    if expected_seed != seed.map(Value::from) {
+                        return Err(PyValueError::new_err(
+                            "Python hash seed differs from collection",
+                        ));
+                    }
                     expected["executable"] = environment["executable"].clone();
                     // Previously admitted sessions stored the original ABI/version fields.
                     if expected.get("profile_sha256").is_none() {
@@ -452,6 +456,9 @@ impl NativeHook {
                     }
                 }
                 bytecode::install(&sys, &config, &environment)?;
+                if let Some(seed) = seed {
+                    environment["hash_seed"] = seed.into();
+                }
                 environment["type"] = "environment".into();
                 message(environment)
             }
@@ -487,7 +494,7 @@ impl NativeHook {
                 let py = args.py();
                 let native = py.import("_shardpacer_pytest")?;
                 let mut event = json!({"type":"started","nodeid":nodeid});
-                if let Some(nanos) = profile_time(py)? {
+                if let Some(nanos) = profile_time() {
                     event["nanos"] = nanos.into();
                 }
                 if let Some(position) = raw_offsets(py, &native)? {
@@ -516,9 +523,9 @@ impl NativeHook {
                 }
                 Ok(())
             }
-            "pytest_collection" => profile(obj.py(), "collect"),
+            "pytest_collection" => profile("collect"),
             "pytest_collection_finish" => {
-                profile(obj.py(), "collection_finished")?;
+                profile("collection_finished")?;
                 let nodes = PyDict::new(args.py());
                 let expected = std::env::var_os("SHARDPACER_EXPECT_TESTS")
                     .map(|path| -> PyResult<serde_json::Map<String, Value>> {
@@ -707,6 +714,13 @@ impl NativeHook {
 #[pymodule(name = "_shardpacer_pytest")]
 fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = module.py();
+    // Capture the interpreter's launch environment before importing the test suite.
+    module.add(
+        "_hash_seed",
+        std::env::var("PYTHONHASHSEED")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok()),
+    )?;
     let compiler = std::env::var_os("SHARDPACER_COMPILE_REWRITES").is_some();
     let spec = py.import("_pytest.hookspec")?;
     let hooks: &[&str] = if compiler {

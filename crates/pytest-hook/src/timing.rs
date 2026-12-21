@@ -34,15 +34,17 @@ fn selector(kwargs: &Bound<'_, PyDict>) -> PyResult<Option<String>> {
         .map(|item| item.getattr("nodeid")?.extract())
         .transpose()
 }
-fn nanos(py: Python<'_>) -> PyResult<u64> {
-    py.import("time")?.call_method0("monotonic_ns")?.extract()
+// Use the runner's CLOCK_MONOTONIC domain even while tests replace Python's time module.
+pub(super) fn nanos() -> u64 {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    now.tv_sec as u64 * 1_000_000_000 + now.tv_nsec as u64
 }
 #[pyfunction]
 fn before(hook: &str, _impls: &Bound<'_, PyAny>, kwargs: &Bound<'_, PyDict>) -> PyResult<()> {
     if let Some(phase) = phase(hook)
         && let Some(selector) = selector(kwargs)?
     {
-        let start = nanos(kwargs.py())?;
+        let start = nanos();
         STARTS.with_borrow_mut(|pending| pending.entry((selector, phase)).or_default().push(start));
     }
     Ok(())
@@ -57,7 +59,7 @@ fn after(
     let Some(phase) = phase(hook) else {
         return Ok(());
     };
-    let end = nanos(kwargs.py())?;
+    let end = nanos();
     if let Some(selector) = selector(kwargs)? {
         let key = (selector, phase);
         let start = STARTS.with_borrow_mut(|pending| {
@@ -91,21 +93,22 @@ impl ModuleImport {
         kwargs: Option<&Bound<'py, PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let py = args.py();
-        let start = nanos(py).ok();
+        let start = nanos();
         let result = self.original.bind(py).call(args, kwargs);
-        if let (Some(a), Ok(b)) = (start, nanos(py)) {
-            let _ = super::message(
-                serde_json::json!({"type":"profile_interval","nodeid":"","phase":"import","start":a,"end":b}),
-            );
-        }
+        let end = nanos();
+        let _ = super::message(
+            serde_json::json!({"type":"profile_interval","nodeid":"","phase":"import","start":start,"end":end}),
+        );
         result
     }
 }
-pub(super) fn install(manager: &Bound<'_, PyAny>) -> PyResult<()> {
+pub(super) fn install(manager: &Bound<'_, PyAny>, profile: bool) -> PyResult<()> {
     let py = manager.py();
-    let source = py.import("_pytest.python")?;
-    let original = source.getattr("import_path")?.unbind();
-    source.setattr("import_path", Py::new(py, ModuleImport { original })?)?;
+    if profile {
+        let source = py.import("_pytest.python")?;
+        let original = source.getattr("import_path")?.unbind();
+        source.setattr("import_path", Py::new(py, ModuleImport { original })?)?;
+    }
     manager.call_method1(
         "add_hookcall_monitoring",
         (wrap_pyfunction!(before, py)?, wrap_pyfunction!(after, py)?),

@@ -168,6 +168,7 @@ pub(super) fn dispatch_db(
         }
         Operation::Collect {
             calibration,
+            hash_seed,
             mut job,
             collection_id,
             snapshot,
@@ -216,6 +217,7 @@ pub(super) fn dispatch_db(
                 &snapshot,
                 &selectors,
                 !calibration,
+                hash_seed,
             )?))
         }
         Operation::Resources => {
@@ -649,7 +651,7 @@ pub(super) fn save_member(
             },
         )
     } else if session.explicit_exit.is_some() || end.has_reports() {
-        let (mut report, outcome, intervals, measured) = session.for_grant(member)?;
+        let (mut report, outcome, intervals, runtime) = session.for_grant(member)?;
         let interrupted = report.session_exit.is_some();
         if grants.len() > 1 || interrupted {
             for name in ["stdout", "stderr"] {
@@ -678,15 +680,10 @@ pub(super) fn save_member(
             }
         }
         phases = intervals;
-        let (reason, runtime) = match &report.session_exit {
-            Some(exit) => (
-                Some(format!("pytest.exit: {}", exit.reason)),
-                Runtime::Incomplete {
-                    lower_bound_nanos: measured,
-                },
-            ),
-            None => (None, Runtime::Measured { nanos: measured }),
-        };
+        let reason = report
+            .session_exit
+            .as_ref()
+            .map(|exit| format!("pytest.exit: {}", exit.reason));
         // A repository hook may exit after reporting the last item in this unit.
         // Deliver that report first, so a fully completed batch keeps its regular code.
         if grants.last().is_some_and(|last| last.key == member.key) {
@@ -981,6 +978,9 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             return seal(&db, &grant, &dir, cargo_result(&dir, &grant, build, child)?);
         }
         crate::pytest::mount_environment(&mut cmd, &dir, &job.python)?;
+        if let Some(crate::adapter::Environment::Pytest(env)) = &expected {
+            crate::pytest::set_hash_seed(&mut cmd, env.hash_seed);
+        }
         if let Some(start) = materializing {
             crate::pytest::profile_marker(&dir.join("pytest-events.jsonl"), "materialize", start)?;
             cmd.args(["--setenv", "SHARDPACER_PROFILE", "1"]);

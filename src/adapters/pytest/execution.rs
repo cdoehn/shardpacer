@@ -38,7 +38,12 @@ pub(crate) fn check_replacement(
         .selector
         .as_ref()
         .ok_or_else(|| Error::Conflict("missing bound selector".into()))?;
-    let result = runners.collect(
+    let crate::adapter::Environment::Pytest(environment) = &program.fingerprint else {
+        return Err(Error::Conflict(
+            "replacement requires a pytest environment".into(),
+        ));
+    };
+    let result = runners.collect_on(
         host,
         Job {
             adapter: Default::default(),
@@ -48,6 +53,7 @@ pub(crate) fn check_replacement(
         format!("replacement-{}", original.key.attempt_id.as_str()),
         original.snapshot_id.clone(),
         vec![selector.clone()],
+        crate::transport::Discovery::Replacement(environment.hash_seed),
     )?;
     if let super::Collected::Ready(c) = result
         && c.environment == program.fingerprint

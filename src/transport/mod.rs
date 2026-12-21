@@ -23,6 +23,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 pub use telemetry::{ActiveTest, RunnerView};
 
+pub(crate) enum Discovery<'a> {
+    Initial,
+    Calibration(&'a str),
+    Replacement(Option<std::num::NonZeroU32>),
+}
+
 pub const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS runner_hosts(host TEXT PRIMARY KEY, registration TEXT NOT NULL, pins TEXT NOT NULL,
     mode TEXT NOT NULL,reason TEXT);
@@ -768,7 +774,14 @@ impl Runners {
         snapshot: crate::domain::SnapshotId,
         selectors: Vec<String>,
     ) -> Result<crate::pytest::Collected> {
-        self.collect_on(host, job, collection_id, snapshot, selectors, false)
+        self.collect_on(
+            host,
+            job,
+            collection_id,
+            snapshot,
+            selectors,
+            Discovery::Initial,
+        )
     }
     pub(crate) fn clean_call(&self, host: &HostId, op: &Operation) -> Result<AgentReply> {
         let (_, mut channel) = self.channel(host, false, None)?;
@@ -793,8 +806,22 @@ impl Runners {
         collection_id: String,
         snapshot: crate::domain::SnapshotId,
         selectors: Vec<String>,
-        calibration: bool,
+        discovery: Discovery<'_>,
     ) -> Result<crate::pytest::Collected> {
+        let calibration = matches!(discovery, Discovery::Calibration(_));
+        let hash_seed = match discovery {
+            Discovery::Replacement(seed) => seed,
+            // All worker counts in one calibration need identical inputs, even
+            // after restart. Each calibration already has a random series ID.
+            Discovery::Calibration(series) => {
+                use sha2::{Digest, Sha256};
+                let hash = Sha256::digest(series.as_bytes());
+                let seed = u32::from_be_bytes(hash[..4].try_into().unwrap());
+                Some(std::num::NonZeroU32::new(seed).unwrap_or(std::num::NonZeroU32::MIN))
+            }
+            _ if job.adapter.is_pytest() => Some(crate::pytest::new_hash_seed()?),
+            _ => None,
+        };
         let (reg, mut channel) = self.channel(host, true, None)?;
         if calibration {
             let observed = channel.exchange(&Operation::Check)?;
@@ -815,6 +842,7 @@ impl Runners {
         }
         let op = Operation::Collect {
             calibration,
+            hash_seed,
             job,
             collection_id,
             snapshot,
@@ -824,6 +852,14 @@ impl Runners {
         };
         match channel.exchange(&op)? {
             AgentReply::Collected(c) => {
+                if let crate::pytest::Collected::Ready(collection) = &*c
+                    && let crate::adapter::Environment::Pytest(env) = &collection.environment
+                    && env.hash_seed != hash_seed
+                {
+                    return Err(Error::Conflict(
+                        "runner did not confirm the requested Python hash seed".into(),
+                    ));
+                }
                 if self.config(host)?.1 == "disk_reserve" {
                     self.disk_status(host, true)?;
                 }

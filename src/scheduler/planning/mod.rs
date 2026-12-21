@@ -876,6 +876,7 @@ mod tests {
             python: "python".into(),
             occurrence: "first".into(),
             fingerprint: crate::pytest::Environment {
+                hash_seed: None,
                 python: (3, 12, 0),
                 pytest: "9.0.0".into(),
                 abi: "abi".into(),

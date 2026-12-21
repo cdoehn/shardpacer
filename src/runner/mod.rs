@@ -87,6 +87,8 @@ pub enum Operation {
     Collect {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         calibration: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hash_seed: Option<std::num::NonZeroU32>,
         job: Job,
         collection_id: String,
         snapshot: crate::domain::SnapshotId,

@@ -1286,6 +1286,7 @@ name = "shardpacer-pytest-hook"
 version = "1.0.7"
 dependencies = [
  "pyo3",
+ "rustix",
  "serde_json",
  "sha2",
  "shardpacer-cache-format",

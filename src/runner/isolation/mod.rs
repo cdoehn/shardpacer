@@ -138,6 +138,17 @@ pub fn command_with_artifacts(area: &Path, snapshot: &Path, artifacts: &Path) ->
         check_private(&source)?;
         cmd.arg("--bind").arg(source).arg(mount);
     }
+    // /etc is visible, but Ubuntu often puts the target of resolv.conf inside
+    // the private /run/systemd. Never expose the host service directory or sockets.
+    if let Ok(target) = fs::canonicalize("/etc/resolv.conf")
+        && matches!(
+            target.to_str(),
+            Some("/run/systemd/resolve/stub-resolv.conf" | "/run/systemd/resolve/resolv.conf")
+        )
+        && target.is_file()
+    {
+        cmd.arg("--ro-bind").arg(&target).arg(&target);
+    }
     cmd.args([
         "--remount-ro",
         "/dev",
@@ -167,6 +178,23 @@ pub fn bind_interpreter(cmd: &mut Command, python: &Path) -> Result<()> {
         return Err(Error::Invalid(
             "registered Python interpreter missing".into(),
         ));
+    }
+    // Inspect the registered launcher before following the venv's python symlink.
+    if let Some(bin) = python.parent()
+        && let Some(prefix) = bin.parent()
+        && prefix.join("pyvenv.cfg").is_file()
+    {
+        let path = std::env::join_paths([
+            bin,
+            Path::new("/usr/local/bin"),
+            Path::new("/usr/bin"),
+            Path::new("/bin"),
+        ])
+        .map_err(|_| Error::Invalid("invalid virtual environment PATH".into()))?;
+        cmd.args(["--setenv", "VIRTUAL_ENV"])
+            .arg(prefix)
+            .args(["--setenv", "PATH"])
+            .arg(path);
     }
     // A venv can point at a version alias which itself names the base installation.
     // Python needs both the invocation prefix (pyvenv.cfg) and the target's stdlib.

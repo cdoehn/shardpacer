@@ -2,7 +2,7 @@
 pub mod execution;
 pub use crate::adapter::{Collected, Collection, CollectionError, Item};
 use crate::clock::{Clock, Interval};
-use crate::domain::{Outcome, Start};
+use crate::domain::{Outcome, Runtime, Start};
 use crate::runner::{Job, sandbox};
 use crate::{Error, Result, protocol};
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,9 @@ impl RetryPolicy {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Environment {
+    /// Scope is one admission, never part of a cross-batch timing profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash_seed: Option<std::num::NonZeroU32>,
     pub python: (u8, u8, u8),
     pub pytest: String,
     pub abi: String,
@@ -66,7 +69,9 @@ pub struct Report {
     pub nodeid: String,
     pub when: String,
     pub outcome: String,
-    pub duration: f64,
+    pub duration: Option<f64>,
+    #[serde(default, skip_serializing)]
+    observed: Option<[u64; 2]>,
     pub monotonic_ns: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wasxfail: Option<String>,
@@ -120,8 +125,6 @@ enum Event {
     Report {
         #[serde(flatten)]
         report: Report,
-        #[serde(default)]
-        observed: Option<[u64; 2]>,
     },
     CollectionError {
         origin: String,
@@ -279,8 +282,8 @@ impl Session {
             }
             Event::Environment(e) => self.environment = Some(e),
             Event::Item(i) => self.items.push(i),
-            Event::Report { report, observed } => {
-                if let Some([a, b]) = observed
+            Event::Report { report } => {
+                if let Some([a, b]) = report.observed
                     && a <= b
                     && report.subtest.is_none()
                     && matches!(report.when.as_str(), "setup" | "call" | "teardown")
@@ -526,6 +529,25 @@ pub(crate) fn bind_inputs(
     )
 }
 
+pub(crate) fn set_hash_seed(cmd: &mut Command, seed: Option<std::num::NonZeroU32>) {
+    if let Some(value) = seed {
+        cmd.args(["--setenv", "PYTHONHASHSEED"])
+            .arg(value.to_string());
+    }
+}
+
+pub(crate) fn new_hash_seed() -> Result<std::num::NonZeroU32> {
+    use std::io::Read;
+    let mut random = File::open("/dev/urandom")?;
+    loop {
+        let mut bytes = [0; 4];
+        random.read_exact(&mut bytes)?;
+        if let Some(seed) = std::num::NonZeroU32::new(u32::from_ne_bytes(bytes)) {
+            return Ok(seed);
+        }
+    }
+}
+
 pub fn mount_environment(command: &mut Command, area: &Path, python: &Path) -> Result<()> {
     sandbox::bind_interpreter(command, python)?;
     mount_hook(command, area)
@@ -584,7 +606,15 @@ pub fn collect(
     snapshot_id: &crate::domain::SnapshotId,
     selectors: &[String],
 ) -> Result<Collected> {
-    collect_with_cache(root, job, collection_id, snapshot_id, selectors, true)
+    collect_with_cache(
+        root,
+        job,
+        collection_id,
+        snapshot_id,
+        selectors,
+        true,
+        Some(new_hash_seed()?),
+    )
 }
 pub(crate) fn collect_with_cache(
     root: &Path,
@@ -593,6 +623,7 @@ pub(crate) fn collect_with_cache(
     snapshot_id: &crate::domain::SnapshotId,
     selectors: &[String],
     shared_bytecode: bool,
+    hash_seed: Option<std::num::NonZeroU32>,
 ) -> Result<Collected> {
     sandbox::free_bytes(root)?;
     let temp = tempfile::Builder::new()
@@ -603,6 +634,7 @@ pub(crate) fn collect_with_cache(
     let run = (|| -> Result<Collected> {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         mount_environment(&mut cmd, &area, &job.python)?;
+        set_hash_seed(&mut cmd, hash_seed);
         let cache = if shared_bytecode {
             crate::runner::bytecode::Cache::mount(root, &job.checkout, snapshot_id, &mut cmd)?
         } else {
@@ -657,7 +689,10 @@ pub(crate) fn collect_with_cache(
     run
 }
 impl Session {
-    pub fn for_grant(&self, grant: &Start) -> Result<(TestReport, Outcome, Vec<Interval>, u64)> {
+    pub fn for_grant(
+        &self,
+        grant: &Start,
+    ) -> Result<(TestReport, Outcome, Vec<Interval>, Runtime)> {
         let selector = grant
             .selector
             .as_deref()
@@ -710,29 +745,35 @@ impl Session {
         let mut timing = Vec::new();
         let clock = Clock::linux()?;
         let mut total = 0u64;
-        let mut ordinals = BTreeMap::new();
+        let mut valid = interrupted.is_none();
         for report in reports.iter().filter(|r| r.subtest.is_none()) {
-            let nanos = report.duration_ns()?;
-            let ordinal = ordinals.entry(&report.when).or_insert(0usize);
-            // Historical reports carry only the report timestamp and pytest's duration.
-            // A profiled run observes the hook itself, including on failure.
-            let (begin, finish) = self
-                .observed_phases
-                .get(&(selector.to_owned(), report.when.clone()))
-                .and_then(|spans| spans.get(*ordinal))
-                .copied()
-                .unwrap_or((
-                    report.monotonic_ns.saturating_sub(nanos),
-                    report.monotonic_ns,
-                ));
-            *ordinal += 1;
+            let Some(nanos) = report.duration_ns() else {
+                // A timing anomaly does not invalidate a completed setup/call/teardown.
+                valid = false;
+                continue;
+            };
+            let [begin, finish] = report.observed.unwrap_or([
+                report.monotonic_ns.saturating_sub(nanos),
+                report.monotonic_ns,
+            ]);
             timing.push(Interval {
                 phase: format!("pytest_{}", report.when),
                 start: clock.at(begin),
                 end: clock.at(finish),
             });
-            total = total.saturating_add(nanos);
+            if let Some(sum) = total.checked_add(nanos) {
+                total = sum;
+            } else {
+                valid = false;
+            }
         }
+        let runtime = if valid {
+            Runtime::Measured { nanos: total }
+        } else {
+            Runtime::Incomplete {
+                lower_bound_nanos: total,
+            }
+        };
         Ok((
             TestReport {
                 nodeid: selector.into(),
@@ -743,19 +784,22 @@ impl Session {
             },
             outcome,
             timing,
-            total,
+            runtime,
         ))
     }
 }
 impl Report {
-    pub(crate) fn duration_ns(&self) -> Result<u64> {
-        Ok(std::time::Duration::try_from_secs_f64(self.duration)
-            .map_err(|_| Error::Invalid("invalid pytest duration".into()))?
-            .as_nanos()
-            .min(u64::MAX as u128) as u64)
+    pub(crate) fn duration_ns(&self) -> Option<u64> {
+        // Only legacy events lack hook intervals. Invalid pytest evidence must
+        // never replace the last valid measurement, even with a native interval.
+        let duration = std::time::Duration::try_from_secs_f64(self.duration?).ok()?;
+        let reported = u64::try_from(duration.as_nanos()).ok()?;
+        match self.observed {
+            Some([start, end]) => end.checked_sub(start),
+            None => Some(reported),
+        }
     }
 }
-
 fn outcome(reports: &[Report]) -> &'static str {
     if reports
         .iter()

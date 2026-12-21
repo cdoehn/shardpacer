@@ -1218,3 +1218,115 @@ fn artifact_mapping_rejects_missing_swapped_duplicate_or_truncated_destinations_
         assert_eq!(root.join("ran").exists(), ok);
     }
 }
+
+#[test]
+fn pytest_compatibility_binds_environment_and_one_seed_across_processes() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    registered_python(&f, "ref", "9.2.0");
+    fs::write(
+        repo.join("test_context.py"),
+        r#"import os, pytest, shutil, subprocess, sys
+from pathlib import Path
+seed = int(os.environ["PYTHONHASHSEED"])
+assert 0 < seed < 2**32
+assert Path(os.environ["VIRTUAL_ENV"]) == Path(sys.prefix)
+assert Path(shutil.which("python")).parent == Path(sys.prefix) / "bin"
+assert Path('/etc/resolv.conf').read_bytes()
+assert not Path('/run/systemd/private').exists()
+assert not Path('/run/systemd/resolve/io.systemd.Resolve').exists()
+
+@pytest.mark.parametrize('word', ['one', 'two'], ids=lambda word: str(hash(word)))
+def test_seed(word):
+    output = subprocess.check_output(['python','-c',
+        'import sys; print(sys.prefix); print(hash(sys.argv[1]))', word], text=True)
+    assert output.splitlines() == [sys.prefix, str(hash(word))]
+"#,
+    )
+    .unwrap();
+    let id = complete(&f, &repo, "ref", &["--no-retry"]);
+    let db = database(&f);
+    let seed: u32 = db.query_row("SELECT json_extract(program,'$.fingerprint.hash_seed') FROM prepared_batches WHERE batch_id=?", [&id],|r|r.get(0)).unwrap();
+    assert_ne!(seed, 0);
+    let results = rows(&f, &id);
+    assert_eq!(results.len(), 2);
+    for (_, _, _, report) in results {
+        assert_eq!(report["environment"]["hash_seed"], seed);
+        assert_eq!(report["outcome"], "passed");
+    }
+    assert_eq!(db.query_row("SELECT count(DISTINCT json_extract(start,'$.occupancy_id')) FROM attempts WHERE batch_id=?", [&id], |r|r.get::<_,usize>(0)).unwrap(),2);
+}
+
+#[test]
+fn pytest_compatibility_keeps_complete_reports_despite_bad_timing_in_a_group() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    registered_python(&f, "min", "9.0.0");
+    fs::write(
+        repo.join("conftest.py"),
+        r#"import pytest
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item,call):
+    report = yield
+    if call.when == 'call':
+        if item.name == 'test_negative': report.duration = -7.0
+        if item.name == 'test_nan': report.duration = float('nan')
+        if item.name == 'test_overflow': report.duration = 1e30
+    return report
+"#,
+    )
+    .unwrap();
+    fs::write(
+        repo.join("test_timing.py"),
+        r#"import sys, types, time
+def test_negative(): pass
+def test_nan(): pass
+def test_overflow(): pass
+def test_module(monkeypatch):
+    proxy = types.ModuleType('time')
+    proxy.__dict__.update(vars(time))
+    del proxy.monotonic_ns
+    monkeypatch.setitem(sys.modules, 'time', proxy)
+def test_last(): pass
+"#,
+    )
+    .unwrap();
+    let id = complete(&f, &repo, "min", &["--single-session", "--no-retry"]);
+    let db = database(&f);
+    let mut statement=db.prepare("SELECT b.selector,json_extract(r.delivery,'$.outcome'),json_extract(r.delivery,'$.runtime.quality') FROM winners w JOIN results r USING(attempt_id) JOIN batch_identities b USING(batch_id,test_id) WHERE w.batch_id=?").unwrap();
+    let reports = statement
+        .query_map([&id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(reports.len(), 5);
+    for (selector, outcome, quality) in reports {
+        assert_eq!(outcome, "passed");
+        let valid = selector.ends_with("test_last") || selector.ends_with("test_module");
+        assert_eq!(
+            quality,
+            if valid {
+                "measured"
+            } else {
+                "incomplete/censored"
+            },
+            "{selector}"
+        );
+    }
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM learning_latest", [], |r| r
+            .get::<_, usize>(0))
+            .unwrap(),
+        2
+    );
+}

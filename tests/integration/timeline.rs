@@ -9,6 +9,34 @@ use std::net::{TcpListener, TcpStream};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+// The adapter times the hooks, whereas pytest reports its own elapsed seconds.
+// A live trace may contain only part of a hook. The stored runtime must still
+// include the three complete, unsliced intervals exactly once.
+fn assert_complete_runtime(result: &shardpacer::domain::Finish) -> u64 {
+    let reports = result.adapter_report.as_ref().unwrap()["reports"]
+        .as_array()
+        .unwrap();
+    let phases = ["setup", "call", "teardown"];
+    assert_eq!(reports.len(), phases.len());
+    assert_eq!(result.phases.len(), phases.len());
+    let mut nanos = 0;
+    for ((name, report), span) in phases.into_iter().zip(reports).zip(&result.phases) {
+        assert_eq!(report["when"], name);
+        assert!(report.get("subtest").is_none());
+        Duration::try_from_secs_f64(report["duration"].as_f64().unwrap()).unwrap();
+        assert_eq!(span.phase, format!("pytest_{name}"));
+        span.validate().unwrap();
+        assert_eq!(span.start.domain, result.phases[0].start.domain);
+        assert!(span.end.nanos <= report["monotonic_ns"].as_u64().unwrap());
+        nanos += span.end.nanos - span.start.nanos;
+    }
+    assert_eq!(
+        result.runtime,
+        shardpacer::domain::Runtime::Measured { nanos }
+    );
+    nanos
+}
+
 #[test]
 fn two_independent_ssh_runners_share_a_local_slot_name_and_overlap_on_one_batch() {
     let controller = Fixture::new(1);
@@ -178,26 +206,7 @@ def test_long():
             );
         }
         let phase = f.phases.iter().find(|p| p.phase == "pytest_call").unwrap();
-        for p in &f.phases {
-            p.validate().unwrap();
-        }
-        let measured = match f.runtime {
-            shardpacer::domain::Runtime::Measured { nanos } => nanos,
-            _ => panic!("expected pytest measurement"),
-        };
-        let reports = f.adapter_report.as_ref().unwrap()["reports"]
-            .as_array()
-            .unwrap();
-        let sum: u64 = reports
-            .iter()
-            .filter(|r| r.get("subtest").is_none())
-            .map(|r| {
-                Duration::try_from_secs_f64(r["duration"].as_f64().unwrap())
-                    .unwrap()
-                    .as_nanos() as u64
-            })
-            .sum();
-        assert_eq!(measured, sum);
+        let measured = assert_complete_runtime(&f);
         hosts.insert(g.host_id.clone());
         workers.insert(g.worker_id.clone());
         outcomes.insert(format!("{:?}", f.outcome));
@@ -228,6 +237,19 @@ fn live_switch_splits_the_same_ssh_call_without_shortening_its_result() {
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let repo = f.root.join("application");
     std::fs::create_dir(&repo).unwrap();
+    // Make the two clocks observably different without a timing threshold.
+    std::fs::write(
+        repo.join("conftest.py"),
+        r#"import pytest
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = yield
+    if call.when == "call":
+        report.duration = 0.0
+    return report
+"#,
+    )
+    .unwrap();
     std::fs::write(repo.join("test_pause.py"),format!(
         "import socket\ndef test_gate():\n    with socket.create_connection(('127.0.0.1',{}),timeout=45) as c:\n        c.sendall(b'S')\n        assert c.recv(1)==b'G'\n    print('whole result')\n",socket.local_addr().unwrap().port())).unwrap();
     let python =
@@ -333,21 +355,9 @@ fn live_switch_splits_the_same_ssh_call_without_shortening_its_result() {
         assert_eq!(part["partial_end"], closed.is_some());
     }
     assert!(full.start.nanos < bounds[0].1 && bounds[0].2.unwrap() < bounds[1].1);
-    let nanos: u64 = report["reports"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|r| r.get("subtest").is_none())
-        .map(|r| {
-            Duration::try_from_secs_f64(r["duration"].as_f64().unwrap())
-                .unwrap()
-                .as_nanos() as u64
-        })
-        .sum();
-    assert_eq!(
-        fresult.runtime,
-        shardpacer::domain::Runtime::Measured { nanos }
-    );
+    let nanos = assert_complete_runtime(&fresult);
+    assert_eq!(report["reports"][1]["duration"], 0.0);
+    assert!(full.end.nanos > full.start.nanos);
     assert_eq!(fresult.outcome, shardpacer::domain::Outcome::Passed);
     assert!(fresult.artifacts.contains_key("stdout") && fresult.artifacts.contains_key("stderr"));
     println!(

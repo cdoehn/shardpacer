@@ -243,7 +243,9 @@ impl Gate {
                                 .iter()
                                 .filter(|r| r.nodeid == selector && r.subtest.is_none())
                             {
-                                elapsed = elapsed.saturating_add(report.duration_ns()?);
+                                if let Some(nanos) = report.duration_ns() {
+                                    elapsed = elapsed.saturating_add(nanos);
+                                }
                             }
                             // Failures in optional early delivery leave normal session completion available.
                             match agent::save_member(

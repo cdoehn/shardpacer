@@ -109,9 +109,13 @@ fn calibration_measures_the_same_snapshot_at_four_six_and_eight_workers_on_one_h
     let report = show(&f, &id);
     assert_eq!(report["inputs"]["tests"], serde_json::json!(names));
     let mut baseline = Vec::new();
+    let mut calibration_seed = None;
     for candidate in report["candidates"].as_array().unwrap() {
         assert_eq!(candidate["state"], "measured", "{candidate}");
         let batch = candidate["batch_id"].as_str().unwrap();
+        let seed: u32 = db.query_row("SELECT json_extract(program,'$.fingerprint.hash_seed') FROM prepared_batches WHERE batch_id=?", [batch], |r|r.get(0)).unwrap();
+        assert_ne!(seed, 0);
+        assert_eq!(*calibration_seed.get_or_insert(seed), seed);
         let proofs=db.prepare("SELECT a.test_id,k.host,json_extract(r.durable,'$.nanos'),(SELECT count(*) FROM artifact_refs WHERE attempt_id=a.attempt_id)
           FROM attempts a JOIN results r USING(attempt_id) JOIN runner_bookings k ON k.attempt=a.attempt_id WHERE a.batch_id=? ORDER BY a.test_id").unwrap()
             .query_map([batch],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,u64>(2)?,r.get::<_,u32>(3)?))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();

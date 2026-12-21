@@ -175,7 +175,7 @@ impl Engine {
             occurrence.clone(),
             c.snapshot.clone(),
             inputs.tests.clone(),
-            true,
+            crate::transport::Discovery::Calibration(&c.series),
         )? {
             Collected::Ready(c) => c,
             Collected::Failed(e) => {
