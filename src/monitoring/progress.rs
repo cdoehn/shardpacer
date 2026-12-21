@@ -128,6 +128,8 @@ impl Drop for Observed<'_> {
 pub struct Completion {
     pub remaining_tests: u64,
     pub server_transfers: crate::transfer::TransferStatus,
+    #[serde(default)]
+    pub server_transfer_buffers: crate::transfer::BufferStatus,
     pub estimated_finish_unix_ms: Option<u64>,
     pub remaining_ms: Option<u64>,
     pub wait_reason: Option<String>,
@@ -147,6 +149,7 @@ impl Store {
         let mut status = Completion {
             remaining_tests: remaining,
             server_transfers: self.transfers.status(),
+            server_transfer_buffers: self.transfers.buffer_status(),
             estimated_finish_unix_ms: None,
             remaining_ms: None,
             wait_reason: None,

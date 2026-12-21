@@ -3,6 +3,8 @@ use std::io::{self, Read, Write};
 
 use sha2::{Digest, Sha256};
 
+pub(crate) const BUFFER_BYTES: usize = 64 * 1024;
+
 pub(crate) fn copy_hashed(
     input: &mut impl Read,
     output: &mut impl Write,
@@ -10,7 +12,7 @@ pub(crate) fn copy_hashed(
 ) -> io::Result<(u64, String)> {
     let mut sha = Sha256::new();
     let mut length = 0;
-    let mut buffer = [0; 65536];
+    let mut buffer = [0; BUFFER_BYTES];
     loop {
         let n = match input.read(&mut buffer) {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,

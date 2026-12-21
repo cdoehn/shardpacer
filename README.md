@@ -201,6 +201,10 @@ Set `argv` to the executable and its arguments in order. Each argument stays sep
 
 Relative input files resolve beside the descriptor, or in the caller's working directory for `--job-from -`. To reuse verified bytes on the controller, replace `{"file": "data/mesh.dat"}` with `{"sha256": "<64 hex digits>"}`. Names and result paths are relative to their own roots. Declare files or directories in `required_results`. The optional booleans `repeat_safe` and `parallel_safe` default to `false`. Set `repeat_safe` only if it is safe to run the job again after the previous attempt has released its slot and its outcome is uncertain. Only jobs with both flags enabled can also receive a parallel end-of-batch copy. Each attempt starts with fresh work and result directories. Use a new request ID when changing either permission.
 
+The runner keeps sealed script results in its disk cache. A new job can use a previous output as an input by its SHA-256 digest. The runner verifies the content before reuse. Every new request still runs the process and waits for its own confirmation.
+
+In `--json batch show BATCH`, `completion.server_transfer_buffers` reports the shared payload budget, current and peak reservations, active and waiting streams, and cumulative SSH bytes sent and received by the controller. The counters cover all batches since the controller started. They exclude control frames, cached bytes and client downloads. A budget change resets the peak reservation. The separate prefetch setting covers RAM used for staging future work.
+
 A zero exit and durable delivery of every required output make `batch wait` return 0. A nonzero process exit or a missing output returns 1 after the available required files have arrived. An unrecoverable infrastructure error returns 3. Use `--json attempt show` for the exit code and missing paths, `--json attempt artifacts` for logs and available files under `results/`, and `artifact get` to download a file by digest. A fresh request ID runs the process again.
 
 <a id="automation"></a>
@@ -238,7 +242,8 @@ Read `config list` on the running controller to see its current values. A fresh 
 | `test_block_max_bytes` | 8388608 | Maximum block size in bytes. |
 | `test_block_target_duration` | 0 | Target block duration in milliseconds. Zero disables the time target. |
 | `test_block_shared_pytest_session` | 1 | Allow one automatic pytest session to span multiple transport blocks. |
-| `transfer_concurrency_limit` | 4 | Concurrent transfers permitted by the controller. |
+| `transfer_concurrency_limit` | 4 | Maximum concurrent SSH payload streams, shared by both directions. The same limit applies separately to the delivery queue, including local uploads. |
+| `transfer_buffer_budget` | 8388608 | Total SSH payload buffer budget in bytes. Each stream reserves 131072 bytes for two 64 KiB buffers. A smaller value than one stream or the current reservation is rejected. |
 | `profiling_enabled` | 0 | Enable or disable profiling. |
 | `profiling_run_id` | 0 | Read-only recording ID assigned when profiling starts. |
 | `slots` | From `--slots` | Runner concurrency limit. Select a host with `--runner`. |
@@ -1205,6 +1210,10 @@ cargo test --locked --workspace
 ```
 
 The installed-layout test exercises a controller, SSH runner and ordinary Git checkout without the development repository or SpecRoad on the execution path. It traces file access with `strace`. The [README check](tools/validation/check_readme.py) walks public help pages and checks command headings, usage, switches, examples and local links.
+
+The script transfer test sends a file through a real SSH runner, verifies the transformed result and uses it as input to another job. It uses 1 MiB plus 17 bytes by default. To exercise offsets beyond 4 GiB, use a test filesystem with at least 50 GiB free for the runner, controller, working copies and disk reserve.
+
+    SHARDPACER_TEST_STREAM_MIB=5120 cargo test --release --locked --test runners adapters::script::streams:: -- --nocapture
 
 ### Release and measurement checks
 

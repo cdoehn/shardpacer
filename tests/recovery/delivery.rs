@@ -1,6 +1,7 @@
 use crate::{
     Fixture, binary,
     collection::{await_value, checked, command, database},
+    common::pytest_python,
 };
 use serde_json::Value;
 use std::fs;
@@ -23,7 +24,7 @@ fn second_client_recovers_durable_binary_artifact_and_detects_same_length_corrup
     fs::write(repo.join("pytest.ini"), "[pytest]\naddopts=-s -q\n").unwrap();
     fs::write(repo.join("test_binary.py"),"import sys\ndef test_binary():\n    sys.stderr.buffer.write(bytes(range(256))*257)\n    sys.stderr.flush()\n").unwrap();
     let batch = checked(
-        command(&f, &repo, "/usr/bin/python3", &["batch", "submit"])
+        command(&f, &repo, &pytest_python(), &["batch", "submit"])
             .arg("--all")
             .output()
             .unwrap(),
@@ -198,8 +199,7 @@ fn restarted_server_checks_the_original_binding_before_requesting_runner_files()
 
 #[test]
 fn explicit_pytest_exit_preserves_results_and_stops_the_whole_batch() {
-    let python =
-        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    let python = pytest_python();
     for (grouped, original) in [(true, 0), (false, 0), (true, 7)] {
         let f = Fixture::new(1);
         f.add();
@@ -305,8 +305,7 @@ fn explicit_pytest_exit_preserves_results_and_stops_the_whole_batch() {
 
 #[test]
 fn explicit_pytest_exit_at_a_test_boundary_only_aborts_outstanding_work() {
-    let python =
-        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    let python = pytest_python();
     for (before_first, selected, batch_code, results) in
         [(true, 2, 4, 0), (false, 2, 4, 1), (false, 1, 0, 1)]
     {
@@ -404,8 +403,7 @@ def test_c(): assert False, 'should remain unstarted'
     .unwrap();
     let runner = rusqlite::Connection::open(f.root.join("runner/runner.sqlite3")).unwrap();
     runner.execute_batch("CREATE TRIGGER withhold_ack BEFORE UPDATE OF ack ON jobs WHEN json_extract(NEW.result,'$.outcome')='aborted' BEGIN SELECT RAISE(ABORT,'withheld ACK'); END;").unwrap();
-    let python =
-        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    let python = pytest_python();
     let id = checked(
         command(&f, &repo, &python, &["batch", "submit"])
             .arg("--all")
@@ -485,8 +483,7 @@ fn explicit_pytest_exit_reaches_wait_while_an_earlier_result_is_blocked() {
     fs::write(repo.join("test_block.py"),"import pytest\ndef test_a(): pass\ndef test_b(): pytest.exit('stop before upload',returncode=0)\ndef test_c(): assert False\n").unwrap();
     let db = database(&f);
     db.execute_batch("CREATE TRIGGER withhold_result BEFORE INSERT ON results WHEN json_extract(NEW.delivery,'$.outcome')='passed' BEGIN SELECT RAISE(ABORT,'transfer blocked'); END;").unwrap();
-    let python =
-        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    let python = pytest_python();
     let id = checked(
         command(&f, &repo, &python, &["batch", "submit"])
             .args(["--all", "--single-session"])
@@ -604,8 +601,7 @@ def test_b():
 "#,
     )
     .unwrap();
-    let python =
-        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    let python = pytest_python();
     let id = checked(
         command(&f, &repo, &python, &["batch", "submit"])
             .args(["--all", "--single-session"])
@@ -760,8 +756,7 @@ def test_unused(): assert False
 "#,
     )
     .unwrap();
-    let python =
-        std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+    let python = pytest_python();
     let id = checked(
         command(&f, &repo, &python, &["batch", "submit"])
             .args(["--all", "--single-session"])
@@ -852,8 +847,7 @@ def test_never_started(): assert False, 'no grant after batch termination'
 "#,
         )
         .unwrap();
-        let python =
-            std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
+        let python = pytest_python();
         let id = checked(
             command(&f, &repo, &python, &["batch", "submit"])
                 .args(["--all", "--no-retry-test", "test_race.py::test_transport"])

@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+pub(crate) fn pytest_python() -> String {
+    std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into())
+}
+
 pub fn binary() -> &'static str {
     // A standalone cdylib has no Rust test harness. Build it once for a cold
     // cargo test, or exercise the already packaged pair from the release.
@@ -375,7 +379,7 @@ impl Fixture {
             shardpacer::runner::Job {
                 adapter: Default::default(),
                 checkout: path,
-                python: PathBuf::from("/usr/bin/python3"),
+                python: PathBuf::from(pytest_python()),
             },
         )
     }

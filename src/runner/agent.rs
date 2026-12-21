@@ -4,7 +4,6 @@ use crate::adapter::MemberResult;
 use crate::domain::*;
 use crate::{Error, Result, protocol};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
@@ -60,12 +59,8 @@ pub(super) fn area(root: &Path, key: &AttemptKey) -> PathBuf {
 
 pub(crate) fn file_artifact(path: &Path) -> Result<Artifact> {
     let mut file = File::open(path)?;
-    let mut hasher = Sha256::new();
-    let length = std::io::copy(&mut file, &mut hasher)?;
-    Ok(Artifact {
-        sha256: format!("{:x}", hasher.finalize()),
-        length,
-    })
+    let (length, sha256) = crate::payload::copy_hashed(&mut file, &mut std::io::sink(), |_| {})?;
+    Ok(Artifact { sha256, length })
 }
 
 fn prepare_source(checkout: &Path, destination: &Path, identity: &TestIdentity) -> Result<()> {
@@ -381,9 +376,13 @@ fn open_artifact(
 
 fn stream_artifact(file: impl Read, object: Artifact, out: &mut impl Write) -> Result<()> {
     let length = object.length;
-    protocol::write(out, &AgentReply::Bytes(object))?;
-    if std::io::copy(&mut file.take(length), out)? != length {
+    protocol::write(out, &AgentReply::Bytes(object.clone()))?;
+    let (sent, hash) = crate::payload::copy_hashed(&mut file.take(length), out, |_| {})?;
+    if sent != length {
         return Err(Error::Io(std::io::ErrorKind::UnexpectedEof.into()));
+    }
+    if hash != object.sha256 {
+        return Err(Error::Conflict("runner artifact digest changed".into()));
     }
     Ok(out.flush()?)
 }
@@ -789,6 +788,18 @@ fn seal_files(
         adapter_report,
     } = result;
     let mut files = std::collections::BTreeMap::new();
+    let cache = if outputs.is_empty() {
+        None
+    } else {
+        let root = private
+            .parent()
+            .ok_or_else(|| Error::Invalid("missing runner state".into()))?;
+        let pin = super::cache_space::transfer(root)?;
+        Some((
+            pin,
+            crate::artifacts::Objects::open(&root.join("code-cache"))?,
+        ))
+    };
     for name in member
         .required
         .iter()
@@ -801,7 +812,11 @@ fn seal_files(
         if !path.exists() && matches!(name, "stdout" | "stderr") {
             File::create(&path)?;
         }
-        files.insert(name.to_owned(), file_artifact(&path)?);
+        let object = match &cache {
+            Some((_, objects)) if name.starts_with("results/") => objects.seal_output(&path)?,
+            _ => file_artifact(&path)?,
+        };
+        files.insert(name.to_owned(), object);
     }
     let finish = Finish {
         key: member.key.clone(),
@@ -1441,6 +1456,7 @@ mod tests {
         };
         for (input, delivered, complete) in [
             (&b"ab"[..], &b"ab"[..], false),
+            (&b"abd"[..], &b"abd"[..], false),
             (&b"abc"[..], &b"abc"[..], true),
             (&b"abcde"[..], &b"abc"[..], true),
         ] {

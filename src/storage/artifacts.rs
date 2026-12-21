@@ -103,6 +103,45 @@ impl Objects {
                     == Some(state)
         })
     }
+    /// The script namespace is gone. Keep a second link to the sealed result
+    /// in the host's object store. The attempt owns its link until ACK, even
+    /// when a concurrent transfer replaces the cached copy of the same bytes.
+    pub(crate) fn seal_output(&self, path: &Path) -> Result<Artifact> {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        let mut file = File::open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || !fs::symlink_metadata(path)?.is_file() {
+            return Err(Error::Invalid("expected a regular script result".into()));
+        }
+        let staging = tempfile::Builder::new()
+            .prefix("sealing-")
+            .tempdir_in(&self.directory)?;
+        let link = staging.path().join("result");
+        // Do not change permissions on any pre-existing aliases. A separate
+        // cache mount may also require streaming the result into a new inode.
+        if meta.nlink() != 1 || fs::hard_link(path, &link).is_err() {
+            let sha256 = self.import_input(&mut file)?;
+            return Ok(Artifact {
+                length: meta.len(),
+                sha256,
+            });
+        }
+        file.set_permissions(fs::Permissions::from_mode(0o400))?;
+        let before = FileState::read(&file)?;
+        let (length, sha256) =
+            crate::payload::copy_hashed(&mut file, &mut std::io::sink(), |_| {})?;
+        if before.length != length || FileState::read(&File::open(&link)?)? != before {
+            return Err(Error::Conflict(
+                "script output changed while sealing".into(),
+            ));
+        }
+        file.sync_all()?;
+        fs::rename(&link, self.path(&sha256)?)?;
+        File::open(&self.directory)?.sync_all()?;
+        Ok(Artifact { sha256, length })
+    }
+
     /// Capture an input in one pass, publishing only the complete content.
     pub(crate) fn import_input(&self, source: &mut File) -> Result<String> {
         let mut pending = NamedTempFile::new_in(&self.directory)?;

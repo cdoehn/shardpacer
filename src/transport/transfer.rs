@@ -3,6 +3,9 @@ use rusqlite::params;
 use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex};
 
+mod buffers;
+pub use buffers::BufferStatus;
+
 const KEY: &str = "transfer_concurrency_limit";
 const DEFAULT: u32 = 4;
 
@@ -105,12 +108,15 @@ impl BlockLimits {
 
 pub(crate) struct Transfers {
     state: Mutex<State>,
+    counters: buffers::Counters,
+    stream_available: Condvar,
     blocks: Mutex<BlockLimits>,
     available: Condvar,
     optional_available: Condvar,
 }
 
 struct State {
+    buffers: BufferStatus,
     limit: u32,
     active: u32,
     waiting: u32,
@@ -146,6 +152,21 @@ impl Transfers {
                 target_seconds INTEGER NOT NULL CHECK(target_seconds>0));
             INSERT OR IGNORE INTO bundle_policy VALUES(1,1000,30);",
         )?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS transfer_buffers(
+                id INTEGER PRIMARY KEY CHECK(id=1), budget INTEGER NOT NULL CHECK(budget>0));
+             INSERT OR IGNORE INTO transfer_buffers VALUES(1,8388608);",
+        )?;
+        let budget_bytes: u64 = tx.query_row(
+            "SELECT budget FROM transfer_buffers WHERE id=1",
+            [],
+            |row| row.get(0),
+        )?;
+        if budget_bytes < buffers::PER_STREAM {
+            return Err(Error::Invalid(
+                "invalid stored transfer buffer budget".into(),
+            ));
+        }
         let limits = tx.query_row(
             "SELECT tests,bytes,target_ms,prefetch,ram,revision,plan_gen,share,max_tests,target_seconds FROM block_policy JOIN block_revision USING(id) JOIN block_plan USING(id) JOIN block_session_policy USING(id) JOIN bundle_policy USING(id) WHERE id=1",
             [],
@@ -162,7 +183,13 @@ impl Transfers {
         )?;
         Ok(Self {
             blocks: Mutex::new(limits),
+            counters: Default::default(),
+            stream_available: Condvar::new(),
             state: Mutex::new(State {
+                buffers: BufferStatus {
+                    budget_bytes,
+                    ..Default::default()
+                },
                 limit,
                 active: 0,
                 waiting: 0,
@@ -239,6 +266,42 @@ impl Store {
         key: Option<&str>,
         value: Option<&str>,
     ) -> Result<BTreeMap<String, u64>> {
+        if key == Some(buffers::KEY) {
+            if let Some(raw) = value {
+                let budget = raw
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| (buffers::PER_STREAM..=i64::MAX as u64).contains(n))
+                    .ok_or_else(|| {
+                        Error::Invalid(format!(
+                            "{} needs at least {} bytes",
+                            buffers::KEY,
+                            buffers::PER_STREAM
+                        ))
+                    })?;
+                let transfers = self.transfers.clone();
+                self.write(move |db| {
+                    let mut state = transfers.state.lock().unwrap();
+                    let usage = &mut state.buffers;
+                    if budget < usage.reserved_bytes {
+                        return Err(Error::Conflict(
+                            "active transfers exceed the requested budget".into(),
+                        ));
+                    }
+                    db.execute("UPDATE transfer_buffers SET budget=? WHERE id=1", [budget])?;
+                    if usage.budget_bytes != budget {
+                        usage.budget_bytes = budget;
+                        usage.peak_bytes = usage.reserved_bytes;
+                        transfers.stream_available.notify_all();
+                    }
+                    Ok(())
+                })?;
+            }
+            return Ok(BTreeMap::from([(
+                buffers::KEY.to_owned(),
+                self.transfers.buffer_status().budget_bytes,
+            )]));
+        }
         if key == Some(crate::flow::planning::BUDGET) {
             return Ok(BTreeMap::from([(
                 crate::flow::planning::BUDGET.to_owned(),
@@ -300,6 +363,7 @@ impl Store {
                 db.execute("UPDATE transfer_policy SET capacity=? WHERE id=1", [limit])?;
                 transfers.state.lock().unwrap().limit = limit;
                 transfers.available.notify_all();
+                transfers.stream_available.notify_all();
                 transfers.optional_available.notify_all();
                 Ok(())
             })?;
@@ -313,6 +377,10 @@ impl Store {
             BTreeMap::new()
         };
         if key.is_none() {
+            settings.insert(
+                buffers::KEY.to_owned(),
+                self.transfers.buffer_status().budget_bytes,
+            );
             settings.extend(self.profiling_setting(None, None)?);
             settings.insert(
                 crate::flow::planning::BUDGET.to_owned(),

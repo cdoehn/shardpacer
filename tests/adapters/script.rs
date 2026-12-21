@@ -1,3 +1,5 @@
+mod streams;
+
 use crate::{
     Fixture, binary,
     collection::{await_value, checked, command, database},
@@ -562,6 +564,18 @@ exit "$3"
                 .unwrap(),
             0
         );
+        let sealed = f
+            .root
+            .join("runner/code-cache/objects")
+            .join(digest(name.as_bytes()));
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::metadata(&sealed).unwrap();
+        assert_eq!(
+            meta.nlink(),
+            2,
+            "the pending attempt must retain its own link"
+        );
+        assert_eq!(meta.mode() & 0o222, 0);
         held.write_all(b"block").unwrap();
         assert!(matches!(
             protocol::read::<Reply>(&mut BufReader::new(held)).unwrap(),

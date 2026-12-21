@@ -676,6 +676,7 @@ impl Runners {
         let mut reply = channel.exchange(&offer)?;
         let mut streamed = None;
         if matches!(reply, AgentReply::SendManifest) {
+            let stream = self.store.transfers.stream();
             std::io::copy(&mut raw, &mut channel.input)?;
             channel.input.flush()?;
             reply = protocol::read(&mut channel.output)?
@@ -689,22 +690,28 @@ impl Runners {
                 streamed = target.map(|_| self.store.span());
                 transferred = if matches!(reply, AgentReply::MissingPackets { .. }) {
                     let mut packets = packets::PacketWriter::new(&mut channel.input, maximum);
-                    source.send_members(&mut bytes, members, &mut packets)?
+                    source.send_members(&mut bytes, members, &mut stream.sender(&mut packets))?
                 } else {
-                    source.send_members(&mut bytes, members, &mut channel.input)?
+                    source.send_members(
+                        &mut bytes,
+                        members,
+                        &mut stream.sender(&mut channel.input),
+                    )?
                 };
                 channel.input.flush()?;
                 reply = protocol::read(&mut channel.output)?
                     .ok_or_else(|| Error::Conflict("source object transfer interrupted".into()))?;
             }
         } else if matches!(reply, AgentReply::SendSource) {
+            let stream = self.store.transfers.stream();
             if let (Some(span), Some(t)) = (&lookup, target) {
                 span.record(&self.store, t, "cache_lookup", Default::default());
             }
             streamed = target.map(|_| self.store.span());
             std::io::copy(&mut raw, &mut channel.input)?;
             let all = (0..source.manifest.files.len()).collect::<Vec<_>>();
-            transferred = source.send_members(&mut bytes, &all, &mut channel.input)?;
+            transferred =
+                source.send_members(&mut bytes, &all, &mut stream.sender(&mut channel.input))?;
             channel.input.flush()?;
             reply = protocol::read(&mut channel.output)?
                 .ok_or_else(|| Error::Conflict("snapshot transfer interrupted".into()))?;
@@ -1923,6 +1930,7 @@ impl Runners {
                 );
             }
             let data = channel.as_mut().unwrap();
+            let stream = self.store.transfers.stream();
             let response = data.exchange(&Operation::Fetch {
                 key: grant.key.clone(),
                 name: name.clone(),
@@ -1933,7 +1941,7 @@ impl Runners {
             if !matches!(response,AgentReply::Bytes(ref meta) if meta==object) {
                 return Err(Error::Conflict("unexpected runner artifact".into()));
             }
-            objects.receive(object, &mut data.output)?;
+            objects.receive(object, &mut stream.receiver(&mut data.output))?;
         }
         Ok(())
     }

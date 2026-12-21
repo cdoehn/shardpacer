@@ -123,6 +123,7 @@ impl Runners {
             Some(object) if self.store.objects().require(object).is_ok() => object.clone(),
             _ => {
                 let _permit = self.store.transfers.acquire_optional();
+                let stream = self.store.transfers.stream();
                 let response = data.exchange(&Operation::Fetch {
                     key: key.clone(),
                     name: job.name.clone(),
@@ -133,7 +134,9 @@ impl Runners {
                 if job.stored.as_ref().is_some_and(|stored| *stored != object) {
                     return Err(Error::Conflict("changed optional artifact binding".into()));
                 }
-                self.store.objects().receive(&object, &mut data.output)?;
+                self.store
+                    .objects()
+                    .receive(&object, &mut stream.receiver(&mut data.output))?;
                 self.store.bind_optional(key, &job.name, &object)?;
                 object
             }
