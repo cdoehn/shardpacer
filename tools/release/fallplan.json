@@ -77,7 +77,8 @@
       "monitoring::projection::tests::replay_at_1458_predicts_each_batch_through_its_own_receipt_for_sparse_and_dense_history"
     ],
     "runners": [
-      "scheduler::copies::later_learning_ack_and_slot_return_keep_the_completed_batch_endpoint"
+      "scheduler::copies::later_learning_ack_and_slot_return_keep_the_completed_batch_endpoint",
+      "runner::profiles::pytest_compatibility_keeps_complete_reports_despite_bad_timing_in_a_group"
     ],
     "cli": [
       "tui::details::tests::equal_numbers_retain_quality_and_single_finish_time_on_the_terminal",
@@ -151,7 +152,8 @@
   "AK-16": {
     "runners": [
       "pinned_ssh_starts_isolated_disk_attempts_and_deduplicates_a_grant",
-      "two_concurrent_namespaces_keep_each_others_files_and_children_isolated"
+      "two_concurrent_namespaces_keep_each_others_files_and_children_isolated",
+      "runner::profiles::pytest_compatibility_binds_environment_and_one_seed_across_processes"
     ]
   },
   "AK-17": {
@@ -194,7 +196,8 @@
     "runners": [
       "runner::profiles::isolated_and_grouped_sessions_match_direct_pytest_for_each_report_and_outcome",
       "runner::profiles::registered_interpreters_preserve_reference_semantics_and_distinct_runtime_profiles",
-      "runner::profiles::unsupported_pytest_versions_and_required_xdist_are_diagnosed_before_admission"
+      "runner::profiles::unsupported_pytest_versions_and_required_xdist_are_diagnosed_before_admission",
+      "runner::profiles::pytest_compatibility_binds_environment_and_one_seed_across_processes"
     ]
   },
   "AK-21": {
@@ -261,7 +264,8 @@
     "runners": [
       "runner::prefetch::an_interrupted_prefetch_reports_only_bytes_read_and_keeps_off_time_out_of_the_trace",
       "integration::timeline::live_switch_splits_the_same_ssh_call_without_shortening_its_result",
-      "integration::timeline::two_independent_ssh_runners_share_a_local_slot_name_and_overlap_on_one_batch"
+      "integration::timeline::two_independent_ssh_runners_share_a_local_slot_name_and_overlap_on_one_batch",
+      "runner::profiles::pytest_compatibility_keeps_complete_reports_despite_bad_timing_in_a_group"
     ]
   },
   "AK-27": {
@@ -1310,7 +1314,9 @@
       "runner::profiles::relocated_venvs_ignore_launcher_and_install_receipts_but_detect_code_and_plugins",
       "runner::profiles::same_source_across_checkouts_tracks_only_unambiguous_tests_on_the_exact_manifest",
       "runner::profiles::separate_batches_reuse_only_imported_snapshot_bytecode",
-      "scheduler::learning_deadline::a_changed_reference_environment_protects_the_original_and_allows_another_measured_runner"
+      "scheduler::learning_deadline::a_changed_reference_environment_protects_the_original_and_allows_another_measured_runner",
+      "runner::profiles::pytest_compatibility_binds_environment_and_one_seed_across_processes",
+      "runner::calibration::calibration_measures_the_same_snapshot_at_four_six_and_eight_workers_on_one_host"
     ]
   },
   "AK-132": {

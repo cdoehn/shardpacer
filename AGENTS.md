@@ -104,7 +104,15 @@ Im privaten `serie.json` stehen die Git-Basis `base`, die mit `specroad version 
 
 Treffen mehrere Gründe auf demselben Stand zusammen, genügt eine vollständige Prüfung. Ein grüner Zwischenstand ersetzt die Prüfung eines späteren Serienendes nicht. Der Vollnachweis umfasst den vollständigen JSON-Bericht, den SpecRoad-Build sowie Git-Commit und Baum. Der Worker prüft Exitcode, Vollständigkeit, Diagnosen und die erwartete Artefaktzahl. Nach einem grünen Serienende pusht er alle lokalen Seriencommits gemeinsam. Hat sich das Remote-Ziel zwischenzeitlich verändert, hält er vor dem Push an.
 
-### Freigabe zur Veröffentlichung von v1.0.7
+### Freigabe zur Veröffentlichung von v1.0.8
+
+Der Auftraggeber hat am 21. Dezember 2026 das Release auf `dev` im privaten Repository `cdoehn/shardpacer` genehmigt. Schließe die fünf Pytest-Korrekturen mit dem Nachtrag `108.C` zu `107-16.C` und dem Prüfgrund `release` ab. Verwende den strikten Vollnachweis mit sechs SpecRoad-Jobs. Prüfe den gepushten Commit und seinen Baum. Lege `v1.0.8` nur auf dem geprüften Stand von `origin/dev` an. Ein vorhandener Tag muss auf diesen Commit zeigen. Verschiebe oder lösche ihn niemals automatisch.
+
+Prüfe den GitHub-Entwurf anhand von SP-V-1.0.8, SP-18.07 und AK-156. Die 45 und 48 Teilschritte beider Pläne, 213 umgesetzte Anforderungen, sechs Fachbereiche, alle 148 Produktabnahmen an den Originaldateien, die technischen Prüfungen, die Integritäts- und Lizenzprüfung einschließlich etwaiger Quellpflichten bleiben verbindlich. Vergleiche mit v1.0.7. Veröffentliche erst bei Erfolg und prüfe die veröffentlichten Dateien noch einmal.
+
+Die Ausnahme gilt ausschließlich für diesen Tag. Der Auftraggeber akzeptiert fehlende formale Bestätigungen für Entwürfe, ausstehende Beziehungsreviews, die unveränderten Restrisiken SP-R-01 bis SP-R-03 und eine mögliche Abweichung vom lokalen P99-Ziel von 1 ms. Dokumentiere die Messwerte, den echten SpecRoad-Bericht und die genaue Ausnahme zum Commit. Die paarweisen Vergleiche bleiben Pflicht. Ändere keine Reifegrade oder Einzelreviews. Neue Risiken, negative Reviews, unvollständige Nachweise oder andere Fehler sperren die Veröffentlichung.
+
+### Frühere Veröffentlichung von ShardPacer v1.0.7
 
 Der Auftraggeber hat am 17. Dezember 2026 die automatische Veröffentlichung von `v1.0.7` im privaten Repository `cdoehn/shardpacer` genehmigt. Die Sichtbarkeit bleibt unverändert. Am 18. Dezember 2026 hat er die Ausnahme eigens für v1.0.7 bestätigt. Nur wenn ausschließlich die formalen Bestätigungen fehlen, darf der Worker trotz `result.ready=false` veröffentlichen. Er muss die fehlenden IDs, den unveränderten Reifegrad und den nativen Bericht dokumentieren. Geprüft werden 213 Anforderungen, sechs Fachbereiche und alle 148 Abnahmen einschließlich der 32 Ergänzungen. Ein fehlender technischer Nachweis, ein offener Implementierungsschritt, eine negative Entscheidung oder eine andere fehlgeschlagene Prüfung sperrt die Veröffentlichung. Die Ausnahme erteilt keine Einzelreviews und gilt ausschließlich für diesen Tag.
 

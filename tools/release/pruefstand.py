@@ -527,7 +527,7 @@ def reports(run):
         "history": [
             run / "history.log",
             run / "history/summary.json",
-            *[run / f"history/{v}-{stage}.json" for v in ("1.0.6", "1.0.7") for stage in ("cold", "warm")],
+            *[run / f"history/{v}-{stage}.json" for v in ("1.0.7", pkg.VERSION) for stage in ("cold", "warm")],
         ],
         "live": [
             run / "live.log",

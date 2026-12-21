@@ -9,9 +9,9 @@ from pathlib import Path
 from paarlauf import verify
 from produktlauf import cluster, require, sample, save, sha, source
 
-BASELINE = "/opt/shardpacer/1.0.6/bin/shardpacer"
-BASE_SHA = "47edb2cef1b337e3b820e88669b95cfcd317fa59f6814825f3e517721f0eced4"
-ADAPTER_SHA = "88cf5cbd559afca8bac820766890ad946979e3ab1b4fd51507fe42f8d59dc428"
+BASELINE = "/opt/shardpacer/1.0.7/bin/shardpacer"
+BASE_SHA = "5b0650e4b3d5ef6ffff583b9bf9bae52f3f8865ab0c441eb1912e60eb17f25c5"
+ADAPTER_SHA = "df149a096f596fe3fbffd234a76a6c241f202bbd19943b9322874b3148f17a15"
 
 
 def run(output, candidate, interpreter, size=36):
@@ -25,7 +25,7 @@ def run(output, candidate, interpreter, size=36):
     )
     summary = []
     first = None
-    for label, binary in (("1.0.6", baseline), ("1.0.7", candidate)):
+    for label, binary in (("1.0.7", baseline), ("1.0.8", candidate)):
         require(
             subprocess.check_output([binary, "--version"], text=True).strip() == f"shardpacer {label}",
             "Wrong version",
@@ -39,7 +39,7 @@ def run(output, candidate, interpreter, size=36):
                 row = sample(server, binary, repo, interpreter, "closed", size, grouped=False)
                 end = os.times()
                 metrics = verify(row)
-                # The timing-key and receipt formats changed. Compare the actual test inputs and outcomes.
+                # Compare inputs and outcomes independently of process and batch identifiers.
                 signature = sorted((r[3], r[4], r[7]) for r in row["receipts"])
                 require(
                     first is None or first == signature,

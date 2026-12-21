@@ -1,4 +1,4 @@
-"""AK-156. Only the exact set of missing draft approvals can be excepted."""
+"""AK-156. Only the documented release-specific exceptions may pass."""
 
 import os
 import sys
@@ -51,7 +51,7 @@ class PatchRelease(unittest.TestCase):
     def test_exception_is_bound_to_release_and_to_drafts(self):
         records = {k: dict(self.records[k], maturity="draft") for k in self.ids}
         self.assertTrue(gate.authorized(records, self.cases, self.ids))
-        with patch.object(pkg, "TAG", "v1.0.8"):
+        with patch.object(pkg, "TAG", "v1.0.9"):
             self.assertFalse(gate.authorized(records, self.cases, self.ids))
             with self.assertRaisesRegex(ValueError, "Wrong release version"):
                 check.assignment(records, self.entries, finished=False)
@@ -136,6 +136,46 @@ class PatchRelease(unittest.TestCase):
                 report["summary"]["force"]["used"] = True
             with self.subTest(change=change), self.assertRaises(ValueError):
                 gate.validate_report(3, report, self.cases, "a" * 64, "b" * 64, pending=self.ids)
+
+    def test_owner_exception_requires_matching_risks_and_unreviewed_edges(self):
+        scope = ["source", *gate.RISK_DIGESTS]
+        binding = {"release_scope": {"artifact_ids": sorted(scope)}}
+        expected = {"scope": sorted(scope), "relations": {"edge": ("source", "target")}}
+
+        def blocked(name, subjects, reason):
+            return dict(
+                status="failed", subject_ids=subjects,
+                findings=[dict(gate_id=name, reason=reason, subject_id=i, blocking=True) for i in subjects],
+            )
+
+        rows = {
+            "approval": blocked("approval", scope, "artifact_not_approved"),
+            "risks": blocked("risks", list(gate.RISK_DIGESTS), "risk_status_open"),
+            "relations": blocked("relations", ["source"], "relation_unreviewed"),
+        }
+        rows["relations"]["evidence_bindings"] = [
+            dict(relation_id="edge", source_id="source", target_id="target", status="unreviewed",
+                 selected_review_id=None, matching_review_ids=[], historical_review_ids=[])
+        ]
+        rows["relations"]["findings"][0]["relation_ids"] = ["edge"]
+        gate.validate_exception(rows, binding, expected)
+        for key, value in (("source_id", "other"), ("target_id", "other"), ("status", "rejected"),
+                           ("selected_review_id", "old"), ("historical_review_ids", ["old"]),
+                           ("matching_review_ids", ["other"])):
+            changed = deepcopy(rows)
+            changed["relations"]["evidence_bindings"][0][key] = value
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                gate.validate_exception(changed, binding, expected)
+        for name, changes in (("risks", {"subject_id": "unseen"}),
+                              ("approval", {"reason": "approval_human_review_rejected"}),
+                              ("relations", {"relation_ids": ["missing"]}),
+                              ("relations", {"relation_ids": ["edge", "other"]})):
+            changed = deepcopy(rows)
+            changed[name]["findings"][0].update(changes)
+            with self.subTest(gate=name, changes=changes), self.assertRaises(ValueError):
+                gate.validate_exception(changed, binding, expected)
+        with self.assertRaises(ValueError):
+            gate.validate_exception(rows, {"release_scope": {"artifact_ids": scope + ["other"]}}, expected)
 
     def test_paired_runs_only_use_two_authorized_physical_sites(self):
         hosts = ["node-a", "node-b", "node-c"]

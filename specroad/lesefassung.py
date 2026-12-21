@@ -269,8 +269,8 @@ def review_overview(main, menu, tests, reviews):
     section = node(main, 'section', id='fachreviews')
     node(section, 'h2', title)
     node(section, 'p', 'Fachreviews bewerten die Zuordnung von Anforderungen zu Abnahmefällen. '
-         'Die zugehörigen R-Schritte prüfen das Produkt. Für v1.0.7 folgt die abschließende '
-         'Freigabeprüfung nach 107-16.C.')
+         'Die zugehörigen R-Schritte prüfen das Produkt. Die Übergabe für v1.0.8 steht im '
+         'Nachtrag zu 107-16.C.')
     if not groups:
         node(section, 'p', 'Für den aktuellen Stand liegt noch kein bestandenes Fachreview vor.')
         return
@@ -359,7 +359,9 @@ def release_review_coverage(main, menu, records, plans, reviews, evidence_ids, r
     }
     # Die Freigabe des Updates umfasst auch die bisherigen V1-Abnahmen.
     releases = {release['id']}
-    if version == '1.0.7':
+    if version == '1.0.8':
+        releases.add(next(r['id'] for r in records.values() if r.get('display_id')=='SP-V-1.0.7'))
+    if version in ('1.0.7', '1.0.8'):
         releases.add(next(r['id'] for r in records.values() if r.get('display_id')=='SP-V-01'))
     entries = [r for plan in plans.values() for r in plan['records']]
     steps = {r['id'] for r in entries if r.get('entry_kind') == 'step'

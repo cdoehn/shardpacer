@@ -35,11 +35,11 @@ def verify_series(folder, token):
     series = worker.read(folder / "serie.json")
     step = series["steps"][-1]
     require(
-        step["step"] == "107-16.C"
+        step["step"] == "108.C"
         and "release" in step["strict_reasons"]
         and step["plan_id"] == check.PLAN
         and step["entry_id"] == check.FINAL_ENTRY,
-        "Expected 107-16.C release series",
+        "Expected 108.C release series",
     )
     commit = end["commit"]
     require(
@@ -154,7 +154,7 @@ def handoff(folder, token, update):
             "commit": commit,
             "release": check.RELEASE,
             "tag": pkg.TAG,
-            "exception": "Owner approval 2026-12-18 for v1.0.7 draft approvals only" if exception else None,
+            "exception": "Owner decision 2026-12-21 for v1.0.8 only. Draft approvals, unreviewed relations, SP-R-01 through SP-R-03 and the local 1 ms goal. Technical checks remain mandatory." if exception else None,
             "pending_artifact_ids": pending,
             "missing_approvals": [records[i].get("display_id", i) for i in pending],
             "missing_implementations": [records[i].get("display_id", i) for i in incomplete],
@@ -207,10 +207,15 @@ def handoff(folder, token, update):
         return proof
 
     result = finish(remote, release, originals, gate)
+    native = check.read(destination / "freigabe.json")["result"]
+    missing = {row["gate_id"]: len(row["findings"]) for row in native["gates"]}
     result.update(
         acceptance_passed=len(receipts),
-        formal_approvals_missing=len(pending),
-        native_readiness=check.read(destination / "freigabe.json")["result"]["ready"],
+        formal_approvals_missing=missing["approval"],
+        unreviewed_relations=missing["relations"],
+        open_risks=missing["risks"],
+        native_readiness=native["ready"],
+        exception_sha256=worker.digest(destination / "freigabeausnahme.json") if exception else None,
         decision_sha256=worker.digest(folder / "freigabestand.json"),
     )
     worker.save(destination / "veroeffentlicht.json", result)

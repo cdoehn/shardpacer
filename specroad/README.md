@@ -10,7 +10,11 @@ Für den Wechsel auf SpecRoad 1.1.0 bleibt das unterstützte Projektschema 0.3.0
 
 Der aktive Entwurf verwendet das Projektkürzel `SP`. Die Kurznummer führt im Fließtext zur einzelnen Anforderung mit ihrem Wortlaut, den zugehörigen Abnahmefällen und dem verantwortlichen Implementierungsschritt. In der Leseansicht lassen sich zum Beispiel der [aktive Testaufruf](generated/ShardPacer.html#sp-01), die [SQLite-3-Datenbank](generated/ShardPacer.html#sp-02-01), die [SSH-Hostschlüsselprüfung](generated/ShardPacer.html#sp-02-03) und die [Kopiengrenze je Host](generated/ShardPacer.html#sp-12) direkt öffnen.
 
-## Nächstes Release v1.0.7
+## Release v1.0.8
+
+[SP-V-1.0.8](generated/ShardPacer.html#sp-v-1-0-8) umfasst 213 Anforderungen, sechs Fachbereiche und 148 Produktabnahmen. Die fünf Pytest-Korrekturen betreffen Zeitmessung, ungültige Dauerangaben, DNS im isolierten Prozess, virtuelle Umgebungen und stabile Hashwerte innerhalb eines Batches. Der [Nachtrag zu 107-16.C](generated/ShardPacer-Implementierungsplan-v1.0.7.html#schritt-107-16) beschreibt die Übergabe 108.C. Die vollständige Paketprüfung verwendet v1.0.7 als Vergleichsstand. Die einmalige Entscheidung des Auftraggebers ist in den [Release-Regeln](../AGENTS.md) dokumentiert.
+
+## Grundlage v1.0.7
 
 Die 13 [Beschlüsse für v1.0.7](generated/ShardPacer.html#beschluesse-v1-0-7) vom 17. Dezember 2026 entsprechen SP-DEC-12 bis SP-DEC-24. [Der eigene SpecRoad-Plan](spec/implementation-plans/SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS.md) bindet 43 neue und 12 überarbeitete Anforderungen. Die 16 Schritte enthalten je einen funktionsfähigen Stand (W), eine Prüfung der Grenz- und Fehlerfälle (R) und eine Bereinigung mit Wiederholungsprüfung (C). Den aktuellen Stand der 48 Teile zeigt der [Releaseplan](generated/ShardPacer-Implementierungsplan-v1.0.7.html).
 

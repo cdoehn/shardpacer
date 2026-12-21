@@ -100,15 +100,15 @@ class Loop:
     def release_v1(self, folder, token):
         series = read(folder / "serie.json")
         steps = series.get("steps", [])
-        if not any(step["step"] == "107-16.C" for step in steps):
+        if not any(step["step"] == "108.C" for step in steps):
             return False
-        if steps[-1]["step"] != "107-16.C" or "release" not in steps[-1].get("strict_reasons", []):
-            raise RuntimeError("107-16.C muss die Serie mit dem Prüfgrund release abschließen.")
+        if steps[-1]["step"] != "108.C" or "release" not in steps[-1].get("strict_reasons", []):
+            raise RuntimeError("108.C muss die Serie mit dem Prüfgrund release abschließen.")
         with self.lock():
             state = self.state()
             if not state["aktiv"] or state.get("lauf") != token or state["phase"] != "Prüfung":
                 return False
-            self.publish(state, "Prüfung", "107-16.C bestätigt. Prüfe das private Linux-Release v1.0.7.")
+            self.publish(state, "Prüfung", "108.C bestätigt. Prüfe das private Linux-Release v1.0.8.")
         interpreter = Path(shutil.which("specroad")).resolve().with_name("python3")
         script = self.repo / "tools/release/uebergabe.py"
         with (folder / "release.log").open("ab") as log:
@@ -118,7 +118,7 @@ class Loop:
             raise RuntimeError(f"V1-Veröffentlichung unbestätigt. Siehe {folder / 'release.log'}.")
         receipt = read(folder / "release/veroeffentlicht.json")
         end = read(folder / "serienabschluss.json")
-        if (receipt.get("tag") != "v1.0.7" or receipt.get("commit") != end.get("commit")
+        if (receipt.get("tag") != "v1.0.8" or receipt.get("commit") != end.get("commit")
                 or not end.get("commit") or receipt.get("acceptance_passed") != 148):
             raise RuntimeError("Veröffentlichung passt nicht zum geprüften Commit.")
         return True
@@ -142,7 +142,7 @@ class Loop:
                 return
             message = "Serie auf dev bestätigt." if success else "Pflichtprüfung fehlgeschlagen. " + outcome["grund"]
             if released:
-                self.publish(state, "Abgeschlossen", "v1.0.7 veröffentlicht und überprüft. Auftrag beendet.", aktiv=False)
+                self.publish(state, "Abgeschlossen", "v1.0.8 veröffentlicht und überprüft. Auftrag beendet.", aktiv=False)
                 return
             self.publish(state, "Wartezeit", message, faellig=due)
         time.sleep(max(0, deadline - time.monotonic()))

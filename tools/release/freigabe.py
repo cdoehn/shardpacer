@@ -1,5 +1,6 @@
 """Bind product receipts to original bytes in a private SpecRoad release projection."""
 
+import json
 import shutil
 import tempfile
 from contextlib import redirect_stdout
@@ -161,13 +162,95 @@ def approvals(records, cases):
 
 
 def authorized(records, cases, pending):
-    """Owner decision of 2026-12-18, limited to draft approvals for this release."""
+    """Owner decision of 2026-12-21, limited to this release and missing approvals."""
     return (
-        pkg.TAG == "v1.0.7"
-        and check.RELEASE == "SP-REL-2GX95MKHKV81VVDYZ3MSZAPC1B"
+        pkg.TAG == "v1.0.8"
+        and check.RELEASE == "SP-REL-4WPJT2SPZJ8JVAH5QZW02J51TS"
         and records[check.RELEASE].get("name") == pkg.TAG
         and cases.keys() == check.CASES
         and all(records[i]["maturity"] == "draft" for i in pending)
+    )
+
+
+# The owner accepted these exact residual risks for this tag only.
+RISK_DIGESTS = {
+    "SP-RISK-22J9RVPHYZ86ADRXAEZJKRND6K": ("SP-R-01", "6bfc0ed480363a9009bc5f54448cfdb32370ee6b82b8b491a96e619d9360c0bb"),
+    "SP-RISK-4BC2M0M3WE3W44FNGBWNHBN9CH": ("SP-R-02", "6f6f40542c86a6dcb6d183914923666fccdb2d5feaba998dd2105676b88c9d25"),
+    "SP-RISK-1MB89QP3WDF4N4KPRVA5VHHHGM": ("SP-R-03", "7745c6f27b7732a600632bc6e1e8f77107b31d16827c1495c8205ca1b8da25ec"),
+}
+
+
+def exception_scope(project, cases):
+    """Derive the allowed findings independently from the projected native graph."""
+    root = project / "spec"
+    docs = {p.stem: check.read(p) for p in root.glob("*/*.json") if p.parent.name != "evidence"}
+    sources = {i for c in cases.values() for i in [*c["subjects"], c["test"]]}
+    links = {}
+    evidence = set()
+    for source in sorted(sources):
+        for edge in docs[source]["relations"]:
+            target = edge["target"]
+            key = edge["relation_id"]
+            require(key not in links, "Duplicate relation")
+            links[key] = (source, target)
+            if edge["type"] == "produces":
+                require(target.startswith("SP-EVD-") and target not in evidence, "Duplicate product evidence")
+                record = check.read(root / "evidence" / (pkg.safe(target) + ".json"))
+                require(
+                    record["id"] == target and record["maturity"] == "approved"
+                    and record["run_context"]["test_id"] == source,
+                    "Unbound product evidence",
+                )
+                evidence.add(target)
+    require(len(evidence) == len(cases), "Incomplete product evidence")
+    scope = sources | {check.RELEASE} | {t for s, t in links.values()}
+    require({k for k in docs if k.startswith("SP-RISK-")} == RISK_DIGESTS.keys(), "Unexpected risks")
+    for key, (label, digest) in RISK_DIGESTS.items():
+        require(
+            key in scope and docs[key]["display_id"] == label and docs[key]["risk_status"] == "open"
+            and pkg.digest((root / "risks" / (key + ".json")).read_bytes()) == digest,
+            "Changed risk outside owner decision",
+        )
+    pending = sorted(i for i in scope - evidence if docs[i]["maturity"] != "approved")
+    require(authorized(docs, cases, pending), "Missing release authorization")
+    return {"scope": sorted(scope), "pending": pending, "relations": links}
+
+
+def validate_exception(gates, binding, expected):
+    scope = expected["scope"]
+    require(
+        sorted(binding["release_scope"]["artifact_ids"]) == scope
+        and sorted(gates["approval"]["subject_ids"]) == scope,
+        "Unexpected native approval scope",
+    )
+    for name, reason in (("approval", "artifact_not_approved"), ("risks", "risk_status_open"),
+                         ("relations", "relation_unreviewed")):
+        row = gates[name]
+        require(
+            row["status"] == "failed" and row["findings"]
+            and all(i["gate_id"] == name and i["reason"] == reason and i["blocking"] is True
+                    for i in row["findings"]),
+            f"Unauthorized {name} finding",
+        )
+    risks = gates["risks"]
+    require(
+        sorted(risks["subject_ids"]) == sorted(RISK_DIGESTS)
+        and sorted(i["subject_id"] for i in risks["findings"]) == sorted(RISK_DIGESTS),
+        "Unexpected open risk",
+    )
+    links = expected["relations"]
+    row = gates["relations"]
+    bindings = [r for r in row["evidence_bindings"] if r.get("relation_id")]
+    findings = row["findings"]
+    require(
+        sorted(row["subject_ids"]) == sorted({s for s, t in links.values()})
+        and len(links) == len(bindings) == len(findings)
+        and all(r["status"] == "unreviewed" and r["selected_review_id"] is None
+                and not r["matching_review_ids"] and not r["historical_review_ids"] for r in bindings)
+        and {r["relation_id"]: (r["source_id"], r["target_id"]) for r in bindings} == links
+        and all(len(f["relation_ids"]) == 1 for f in findings)
+        and {f["relation_ids"][0]: f["subject_id"] for f in findings} == {k: v[0] for k, v in links.items()},
+        "Unexpected relation or review",
     )
 
 
@@ -236,7 +319,7 @@ def validate_coverage(gate, binding, cases):
     require(not expected_keys, "Missing verification checks")
 
 
-def validate_report(code, report, cases, configuration_hash, evaluation_hash, *, pending=()):
+def validate_report(code, report, cases, configuration_hash, evaluation_hash, *, pending=(), exception=None):
     from specroad.model.canonical import canonical_json_sha256
 
     summary = report.get("summary") or {}
@@ -249,7 +332,7 @@ def validate_report(code, report, cases, configuration_hash, evaluation_hash, *,
     if pending:
         diagnostics = report["diagnostics"]
         require(
-            pkg.TAG == "v1.0.7"
+            pkg.TAG == "v1.0.8"
             and code == 3
             and report["status"] == "failed"
             and len(diagnostics) == 1
@@ -287,7 +370,12 @@ def validate_report(code, report, cases, configuration_hash, evaluation_hash, *,
         len(result["gates"]) == len(GATES) and gates.keys() == GATES,
         "Incomplete gate list",
     )
+    if exception is not None:
+        require(pending and pending == exception["pending"], "Unexpected draft selection")
+        validate_exception(gates, binding, exception)
     for row in gates.values():
+        if exception is not None and row["gate_id"] in ("relations", "risks"):
+            continue
         if pending and row["gate_id"] == "approval":
             findings = row["findings"]
             require(
@@ -336,6 +424,7 @@ def readiness(folder, records, cases, cfg, manifest):
             ignore=shutil.ignore_patterns(".specroad", "__pycache__"),
         )
         project_runs(project, records, cases, runs, selection, now)
+        exception = exception_scope(project, cases) if approvals(records, cases) else None
         context = InvocationContextBuilder(restore_services=project_code_services(pkg.ROOT, None))
         with report.open("w") as log, redirect_stdout(log):
             code = main(
@@ -354,14 +443,20 @@ def readiness(folder, records, cases, cfg, manifest):
                 ],
                 context_builder=context,
             )
-    pending = approvals(records, cases)
-    require(
-        not pending or authorized(records, cases, pending),
-        "Missing release authorization",
-    )
-    validate_report(code, check.read(report), cases, cfg.sha256, selection.sha256, pending=pending)
+    pending = exception["pending"] if exception else []
+    validate_report(code, check.read(report), cases, cfg.sha256, selection.sha256,
+                    pending=pending, exception=exception)
     require(
         check.receipts(folder, manifest, cases) == runs,
         "Proof changed during evaluation",
     )
-    return pkg.digest(report.read_bytes())
+    digest = pkg.digest(report.read_bytes())
+    if exception:
+        decision = dict(
+            exception, commit=manifest["commit"], tag=pkg.TAG, release_id=check.RELEASE,
+            owner_decision_date="2026-12-21", native_report_sha256=digest, native_ready=False,
+            individual_reviews_granted=False, risks=RISK_DIGESTS, cases=len(cases),
+            comparison_goal_exception="AK-113 local p99 under 1 ms only. Paired checks remain mandatory.",
+        )
+        (folder / "freigabeausnahme.json").write_text(json.dumps(decision, indent=2, sort_keys=True) + "\n")
+    return digest

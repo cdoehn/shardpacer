@@ -34,7 +34,7 @@ default-members = [".", "crates/pytest-hook", "crates/cache-format"]
 resolver = "3"
 
 [workspace.package]
-version = "1.0.7"
+version = "1.0.8"
 
 [profile.release]
 opt-level = 3
