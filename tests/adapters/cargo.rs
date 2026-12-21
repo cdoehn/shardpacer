@@ -4,7 +4,7 @@ use crate::{
 };
 use serde_json::Value;
 use shardpacer::domain::{Finish, Outcome, Runtime, Start};
-use std::fs;
+use std::{fs, process::Command};
 
 #[test]
 fn cargo_lists_targets_and_runs_only_the_selected_rust_test_over_ssh() {
@@ -23,12 +23,8 @@ fn cargo_lists_targets_and_runs_only_the_selected_rust_test_over_ssh() {
         "#[test] fn unit() {}\n#[test] #[ignore] fn manual() { panic!() }",
     )
     .unwrap();
-    fs::write(repo.join("tests/first.rs"),"mod nested { #[test] fn same() {assert!(std::path::Path::new(\"Cargo.toml\").exists());} }").unwrap();
-    fs::write(
-        repo.join("tests/second.rs"),
-        "mod nested { #[test] fn same() { panic!(\"other target\");} }",
-    )
-    .unwrap();
+    fs::write(repo.join("tests/first.rs"), PASS).unwrap();
+    fs::write(repo.join("tests/second.rs"), FAIL).unwrap();
     let invoke = |action: &[&str], options: &[&str]| {
         command(&f, &repo, env!("CARGO"), action)
             .args(["--adapter", "cargo"])
@@ -61,28 +57,10 @@ fn cargo_lists_targets_and_runs_only_the_selected_rust_test_over_ssh() {
         &["batch", "submit"],
         &["--test", selected, "--request-id", "rust"],
     ));
-    assert!(batch.trim().starts_with("b-"));
     await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active=0", 1);
-    let db = database(&f);
-    let (start,finish):(String,String)=db.query_row(
-        "SELECT a.start,r.delivery FROM attempts a JOIN results r USING(attempt_id) WHERE a.batch_id=?",
-        [batch.trim()],|r|Ok((r.get(0)?,r.get(1)?))
-    ).unwrap();
-    let start: Start = serde_json::from_str(&start).unwrap();
-    let finish: Finish = serde_json::from_str(&finish).unwrap();
+    let start = confirmed(&f, &batch, Outcome::Passed);
     assert_eq!(start.identity.adapter, "cargo/v1");
     assert_eq!(start.selector.as_deref(), Some(*selected));
-    assert_eq!(start.key, finish.key);
-    assert_eq!(finish.outcome, Outcome::Passed, "{finish:?}");
-    assert!(matches!(finish.runtime,Runtime::Measured{nanos} if nanos>0));
-    assert_eq!(finish.adapter_report.unwrap()["selector"], *selected);
-    assert!(finish.artifacts.contains_key("stdout") && finish.artifacts.contains_key("stderr"));
-    assert_eq!(
-        db.query_row("SELECT count(*) FROM attempts", [], |r| r
-            .get::<_, usize>(0))
-            .unwrap(),
-        1
-    );
     let request = ["--test", selected, "--request-id", "rust"];
     let switched = command(&f, &repo, env!("CARGO"), &["batch", "submit"])
         .args(request)
@@ -94,6 +72,8 @@ fn cargo_lists_targets_and_runs_only_the_selected_rust_test_over_ssh() {
         "{switched:?}"
     );
     assert_eq!(checked(invoke(&["batch", "submit"], &request)), batch);
+    assert_eq!(confirmed(&f, &batch, Outcome::Passed), start);
+    let db = database(&f);
     let unknown = selected.replace("nested::same", "missing");
     let empty = invoke(&["batch", "submit"], &["--test", &unknown]);
     assert!(!empty.status.success());
@@ -108,4 +88,300 @@ fn cargo_lists_targets_and_runs_only_the_selected_rust_test_over_ssh() {
     );
     assert!(!repo.join("Cargo.lock").exists());
     assert!(!repo.join("target").exists());
+}
+
+/// The reference build must never add a lockfile, bytecode or target tree to the submission.
+fn projects(f: &Fixture, files: &[(&str, &str)]) {
+    for name in ["repo", "reference"] {
+        for (file, contents) in files {
+            let path = f.root.join(name).join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+    }
+}
+
+fn cargo_list(f: &Fixture) -> Vec<String> {
+    let output = command(f, &f.root.join("repo"), env!("CARGO"), &["test", "list"])
+        .args(["--adapter", "cargo"])
+        .output()
+        .unwrap();
+    checked(output).lines().map(str::to_owned).collect()
+}
+
+fn direct(f: &Fixture, package: &str, target: &[&str], test: &str) -> Outcome {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO"))
+            .current_dir(f.root.join("reference"))
+            .env("CARGO_TARGET_DIR", f.root.join("reference-target"))
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .args(["test", "--offline", "-p", package])
+            .args(target)
+            .arg("--")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let listed = checked(run(&["--list", "--format", "terse"]));
+    assert_eq!(
+        listed.lines().collect::<Vec<_>>(),
+        [format!("{test}: test")]
+    );
+    let run = run(&["--exact", test]);
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(stdout.contains(&format!("test {test} ... ")), "{run:?}");
+    match run.status.code() {
+        Some(0) if stdout.contains("1 passed; 0 failed;") => Outcome::Passed,
+        Some(101) if stdout.contains("0 passed; 1 failed;") => Outcome::Failed,
+        _ => panic!("unexpected direct Cargo result: {run:?}"),
+    }
+}
+
+fn confirmed(f: &Fixture, batch: &str, expected: Outcome) -> Start {
+    let batch = batch.trim();
+    assert!(
+        batch.starts_with("b-")
+            && batch
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    );
+    await_value(
+        f,
+        &format!("SELECT count(*) FROM batch_terminal WHERE batch_id='{batch}'"),
+        1,
+    );
+    let db = database(f);
+    let starts: usize = db
+        .query_row(
+            "SELECT count(*) FROM attempts WHERE batch_id=?",
+            [batch],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(starts, 1, "unexpected attempts for {batch}");
+    let (start, finish): (String, String) = db
+        .query_row(
+            "SELECT a.start,r.delivery FROM attempts a JOIN results r USING(attempt_id)
+         JOIN winners w USING(batch_id,test_id,attempt_id)
+         WHERE a.batch_id=? AND r.durable IS NOT NULL AND a.grant_sent IS NOT NULL",
+            [batch],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    let start: Start = serde_json::from_str(&start).unwrap();
+    let finish: Finish = serde_json::from_str(&finish).unwrap();
+    assert_eq!(start.key.batch_id.as_str(), batch);
+    assert_eq!(start.key, finish.key);
+    assert_eq!(finish.outcome, expected, "{finish:?}");
+    assert!(matches!(finish.runtime,Runtime::Measured{nanos} if nanos>0));
+    assert!(finish.artifacts.contains_key("stdout") && finish.artifacts.contains_key("stderr"));
+    if start.identity.adapter == "cargo/v1" {
+        assert_eq!(
+            finish.adapter_report.unwrap()["selector"],
+            start.selector.as_deref().unwrap()
+        );
+    }
+    start
+}
+
+fn compare(
+    f: &Fixture,
+    list: &[String],
+    package: &str,
+    target: &[&str],
+    test: &str,
+    expected: Outcome,
+) -> Start {
+    let (kind, name) = match target {
+        ["--lib"] => ("lib", package),
+        ["--test", name] => ("test", *name),
+        _ => panic!("unexpected fixture target"),
+    };
+    let matches: Vec<_> = list
+        .iter()
+        .filter(|line| {
+            let v: Value = serde_json::from_str(line).unwrap();
+            v["kind"] == serde_json::json!([kind])
+                && v["target"] == name
+                && v["test"] == test
+                && v["package"].as_str().unwrap().contains(package)
+        })
+        .collect();
+    assert_eq!(matches.len(), 1, "{list:?}");
+    let selected = matches[0].as_str();
+    assert_eq!(direct(f, package, target, test), expected);
+    let batch = checked(
+        command(f, &f.root.join("repo"), env!("CARGO"), &["batch", "submit"])
+            .args(["--adapter", "cargo", "--test", selected])
+            .output()
+            .unwrap(),
+    );
+    let start = confirmed(f, &batch, expected);
+    assert_eq!(start.identity.adapter, "cargo/v1");
+    assert_eq!(start.selector.as_deref(), Some(selected));
+    start
+}
+
+const PASS: &str =
+    "mod nested { #[test] fn same() { assert!(std::path::Path::new(\"Cargo.toml\").is_file()); } }";
+const FAIL: &str = "mod nested { #[test] fn same() { panic!(\"expected failure\"); } }";
+const MANIFEST: &str = "[package]\nname='mixed'\nversion='0.1.0'\nedition='2021'\n";
+
+#[test]
+fn mixed_repository_matches_cargo_and_default_pytest_and_rebinds_changed_sources() {
+    let f = Fixture::new(1);
+    f.add();
+    projects(
+        &f,
+        &[
+            ("Cargo.toml", MANIFEST),
+            ("src/lib.rs", "#[test] fn unit() {}"),
+            ("tests/first.rs", PASS),
+            ("tests/second.rs", FAIL),
+            ("test_mix.py", "def test_python():\n    assert True\n"),
+        ],
+    );
+    let list = cargo_list(&f);
+    assert_eq!(list.len(), 3);
+    let unit = compare(&f, &list, "mixed", &["--lib"], "unit", Outcome::Passed);
+    let first = compare(
+        &f,
+        &list,
+        "mixed",
+        &["--test", "first"],
+        "nested::same",
+        Outcome::Passed,
+    );
+    let second = compare(
+        &f,
+        &list,
+        "mixed",
+        &["--test", "second"],
+        "nested::same",
+        Outcome::Failed,
+    );
+    assert_ne!(first.key.test_id, second.key.test_id);
+    assert_eq!(first.snapshot_id, unit.snapshot_id);
+    let repo = f.root.join("repo");
+    let python = "/usr/bin/python3";
+    let pytest = |args: &[&str]| {
+        checked(
+            Command::new(python)
+                .current_dir(f.root.join("reference"))
+                .args(["-m", "pytest", "-q"])
+                .args(args)
+                .output()
+                .unwrap(),
+        )
+    };
+    let listed = checked(
+        command(&f, &repo, python, &["test", "list"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(listed.trim(), "test_mix.py::test_python");
+    assert_eq!(
+        pytest(&["--collect-only"]).lines().next(),
+        Some(listed.trim())
+    );
+    assert!(pytest(&[]).contains("1 passed"));
+    let batch = checked(
+        command(&f, &repo, python, &["batch", "submit"])
+            .arg("--all")
+            .output()
+            .unwrap(),
+    );
+    let py = confirmed(&f, &batch, Outcome::Passed);
+    assert_eq!(py.identity.adapter, "pytest/v1");
+    assert_eq!(py.snapshot_id, unit.snapshot_id);
+    assert_eq!(py.selector.as_deref(), Some(listed.trim()));
+    projects(
+        &f,
+        &[("src/lib.rs", "#[test] fn unit() { panic!(\"changed\"); }")],
+    );
+    let changed = compare(&f, &list, "mixed", &["--lib"], "unit", Outcome::Failed);
+    assert_ne!(changed.snapshot_id, unit.snapshot_id);
+    assert_ne!(changed.key.test_id, unit.key.test_id);
+    for name in ["target", "Cargo.lock", ".pytest_cache", "__pycache__"] {
+        assert!(!repo.join(name).exists());
+    }
+}
+
+#[test]
+fn workspace_separates_packages_with_the_same_target_and_harness_name() {
+    let f = Fixture::new(1);
+    f.add();
+    projects(
+        &f,
+        &[
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers=['one','two']\nresolver='2'\n",
+            ),
+            ("one/Cargo.toml", &MANIFEST.replace("mixed", "alpha")),
+            ("one/tests/shared.rs", PASS),
+            ("two/Cargo.toml", &MANIFEST.replace("mixed", "bravo")),
+            ("two/tests/shared.rs", FAIL),
+        ],
+    );
+    let list = cargo_list(&f);
+    assert_eq!(list.len(), 2);
+    let select = |package, outcome| {
+        compare(
+            &f,
+            &list,
+            package,
+            &["--test", "shared"],
+            "nested::same",
+            outcome,
+        )
+    };
+    let a = select("alpha", Outcome::Passed);
+    let b = select("bravo", Outcome::Failed);
+    assert_ne!(a.key.test_id, b.key.test_id);
+}
+
+#[test]
+fn broken_build_reports_the_snapshot_before_admission() {
+    let f = Fixture::new(1);
+    f.add();
+    projects(
+        &f,
+        &[
+            ("Cargo.toml", MANIFEST),
+            ("src/lib.rs", "compile_error!(\"deliberately broken\");"),
+        ],
+    );
+    let output = command(
+        &f,
+        &f.root.join("repo"),
+        env!("CARGO"),
+        &["batch", "submit"],
+    )
+    .args(["--adapter", "cargo", "--all", "--json"])
+    .output()
+    .unwrap();
+    assert!(!output.status.success());
+    let error: Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
+    assert_eq!(error["type"], "collection_failed");
+    assert_eq!(error["origin"], "cargo");
+    assert!(!error["snapshot"].as_str().unwrap().is_empty());
+    assert!(
+        error["diagnosis"]
+            .as_str()
+            .unwrap()
+            .contains("deliberately broken"),
+        "{error}"
+    );
+    let db = database(&f);
+    for table in ["batches", "attempts", "results"] {
+        assert_eq!(
+            db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
+                .get::<_, usize>(0))
+                .unwrap(),
+            0
+        );
+    }
 }

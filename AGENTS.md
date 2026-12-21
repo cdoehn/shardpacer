@@ -104,7 +104,13 @@ Im privaten `serie.json` stehen die Git-Basis `base`, die mit `specroad version 
 
 Treffen mehrere Gründe auf demselben Stand zusammen, genügt eine vollständige Prüfung. Ein grüner Zwischenstand ersetzt die Prüfung eines späteren Serienendes nicht. Der Vollnachweis umfasst den vollständigen JSON-Bericht, den SpecRoad-Build sowie Git-Commit und Baum. Der Worker prüft Exitcode, Vollständigkeit, Diagnosen und die erwartete Artefaktzahl. Nach einem grünen Serienende pusht er alle lokalen Seriencommits gemeinsam. Hat sich das Remote-Ziel zwischenzeitlich verändert, hält er vor dem Push an.
 
-### Freigabe zur Veröffentlichung von v1.0.8
+### Fortsetzung auf dev bis v1.1.0
+
+Der Auftraggeber hat am 21. Dezember 2026 festgelegt, dass nach dem veröffentlichten v1.0.8 die Schritte 16.R und 16.C sowie 17.W bis 21.C in Reihenfolge auf `dev` umgesetzt werden. V2 und V3 benennen im SpecRoad-Plan die fachlichen Ausbaustufen. Führe sie für die Veröffentlichung in **v1.1.0** zusammen. Zwischen Schritt 16 und dem Abschluss von Schritt 21 gibt es keinen Release und keinen zusätzlichen Tag.
+
+Pflege die Nachweise ab Schritt 16 im nativen SpecRoad-Projekt. Vor dem abschließenden Release müssen die Freigabeprüfung und der Paketnachweis den gesamten zusammengeführten Umfang abdecken. Die Ausnahmen der bisherigen Tags bleiben auf den jeweils genannten Tag beschränkt.
+
+### Frühere Veröffentlichung von ShardPacer v1.0.8
 
 Der Auftraggeber hat am 21. Dezember 2026 das Release auf `dev` im privaten Repository `cdoehn/shardpacer` genehmigt. Schließe die fünf Pytest-Korrekturen mit dem Nachtrag `108.C` zu `107-16.C` und dem Prüfgrund `release` ab. Verwende den strikten Vollnachweis mit sechs SpecRoad-Jobs. Prüfe den gepushten Commit und seinen Baum. Lege `v1.0.8` nur auf dem geprüften Stand von `origin/dev` an. Ein vorhandener Tag muss auf diesen Commit zeigen. Verschiebe oder lösche ihn niemals automatisch.
 

@@ -10,6 +10,10 @@ Für den Wechsel auf SpecRoad 1.1.0 bleibt das unterstützte Projektschema 0.3.0
 
 Der aktive Entwurf verwendet das Projektkürzel `SP`. Die Kurznummer führt im Fließtext zur einzelnen Anforderung mit ihrem Wortlaut, den zugehörigen Abnahmefällen und dem verantwortlichen Implementierungsschritt. In der Leseansicht lassen sich zum Beispiel der [aktive Testaufruf](generated/ShardPacer.html#sp-01), die [SQLite-3-Datenbank](generated/ShardPacer.html#sp-02-01), die [SSH-Hostschlüsselprüfung](generated/ShardPacer.html#sp-02-03) und die [Kopiengrenze je Host](generated/ShardPacer.html#sp-12) direkt öffnen.
 
+## Entwicklung bis v1.1.0
+
+Die [Schritte 16 bis 21](generated/ShardPacer-Implementierungsplan.html#schritt-16) führen nach dem veröffentlichten v1.0.8 zum gemeinsamen Release v1.1.0. V2 und V3 bezeichnen die beiden Ausbaustufen im Plan. Es gibt keinen Tag nach 16.C. Für [AK-100](generated/ShardPacer.html#ak-100) vergleicht 16.R auf Linux die Ergebnisse beider Adapter mit direkten Cargo- und Pytest-Aufrufen. Die Paketprüfung für v1.1.0 folgt erst nach Abschluss aller Adapter.
+
 ## Release v1.0.8
 
 [SP-V-1.0.8](generated/ShardPacer.html#sp-v-1-0-8) umfasst 213 Anforderungen, sechs Fachbereiche und 148 Produktabnahmen. Die fünf Pytest-Korrekturen betreffen Zeitmessung, ungültige Dauerangaben, DNS im isolierten Prozess, virtuelle Umgebungen und stabile Hashwerte innerhalb eines Batches. Der [Nachtrag zu 107-16.C](generated/ShardPacer-Implementierungsplan-v1.0.7.html#schritt-107-16) beschreibt die Übergabe 108.C. Die vollständige Paketprüfung verwendet v1.0.7 als Vergleichsstand. Die einmalige Entscheidung des Auftraggebers ist in den [Release-Regeln](../AGENTS.md) dokumentiert.
@@ -31,7 +35,7 @@ Für AK-156 prüft der [Release-Worker](../tools/release/README.md) die 148 Abna
 | [107-12 bis 107-15](generated/ShardPacer-Implementierungsplan-v1.0.7.html#schritt-107-12) | Englische Ausgabe und README, Einheiten, Navigation und sortierbare Test- und Runnerlisten |
 | [107-16](generated/ShardPacer-Implementierungsplan-v1.0.7.html#schritt-107-16) | Paket, Abnahmen und Freigabeprüfung |
 
-AK-125 bis AK-156 ergänzen die 116 V1-Fälle. Die [R-Schritte](generated/ShardPacer-Implementierungsplan-v1.0.7.html#abnahmekriterien) verknüpfen die 32 neuen Fälle und 21 gezielte Wiederholungen aus V1. Diese betreffen AK-01 bis AK-05, AK-08, AK-25, AK-38, AK-51, AK-69, AK-78, AK-81, AK-88, AK-91, AK-96, AK-110 bis AK-112, AK-114, AK-120 und AK-122. Abschließend sind alle 148 Fälle am unveränderten Kandidaten nachzuweisen. Die acht Fälle AK-100 bis AK-107 für spätere Adapter bleiben außerhalb dieses Releases. Eine Freigabe für v1.0.7 steht aus.
+AK-125 bis AK-156 ergänzen die 116 V1-Fälle. Die [R-Schritte](generated/ShardPacer-Implementierungsplan-v1.0.7.html#abnahmekriterien) verknüpfen die 32 neuen Fälle und 21 gezielte Wiederholungen aus V1. Diese betreffen AK-01 bis AK-05, AK-08, AK-25, AK-38, AK-51, AK-69, AK-78, AK-81, AK-88, AK-91, AK-96, AK-110 bis AK-112, AK-114, AK-120 und AK-122. Abschließend sind alle 148 Fälle am unveränderten Kandidaten nachzuweisen. Die acht Fälle AK-100 bis AK-107 für spätere Adapter bleiben außerhalb dieses Releases. Die tagbezogene Ausnahme ist in den [Release-Regeln](../AGENTS.md) dokumentiert.
 
 ## Aufbau des Projekts
 

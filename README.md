@@ -158,7 +158,7 @@ shardpacer batch wait "$batch"
 shardpacer --json batch results "$batch"
 ```
 
-Each JSON selector includes the Cargo package, target kind, target name and full libtest name. A test with the same name in another target remains distinct. The runner builds in a private workspace using the submitted project's test profile, checks the toolchain, Linux target and lockfile, then selects the exact harness test. Ignored tests are left out. This first implementation builds again for each attempt. The recorded test duration covers harness execution. Build time still affects batch completion.
+Each JSON selector includes the Cargo package, target kind, target name and full libtest name. Even when two workspace packages use the same target and test name, each selection belongs to just one package. Pass the entire JSON line back to the CLI. A compilation failure reports the snapshot and the Cargo diagnostic before admission. Replaying a request ID returns the original batch. Changing adapters under that ID is rejected. The runner builds in a private workspace using the submitted project's test profile, checks the toolchain, Linux target and lockfile, then selects the exact harness test. Ignored tests are left out. This first implementation builds again for each attempt. The recorded test duration covers harness execution. Build time still affects batch completion.
 
 This preview supports individually selected unit and integration tests using the standard harness. Pytest groups, per-test retry overrides and parallel copies are unavailable for Cargo. Omit `--adapter` to use pytest, including in repositories containing both Python and Rust.
 
