@@ -334,7 +334,7 @@ pub(super) fn dispatch_db(
                 free_bytes: super::recovery::clean_acknowledged(root, db, reserve)?,
             }
         }
-        Operation::Fetch { key, name } => {
+        Operation::Fetch { key, name, .. } => {
             let (file, object) = match open_artifact(root, db, &key, &name) {
                 Ok(pair) => pair,
                 Err(e) => return failure(out, &e),
@@ -1287,6 +1287,7 @@ pub fn serve(root: &Path) -> Result<()> {
             metadata_length,
             length,
             incremental,
+            parts,
             max_payload: packet_limit,
             ref reservation,
         } = op
@@ -1299,7 +1300,7 @@ pub fn serve(root: &Path) -> Result<()> {
                     metadata_length,
                     length,
                     reservation.as_ref(),
-                    (packet_limit, &mut input),
+                    (packet_limit, parts, &mut input),
                     &mut out,
                 )
                 .map(|pin| _source_pin = Some(pin))
@@ -1320,6 +1321,32 @@ pub fn serve(root: &Path) -> Result<()> {
                     failure(&mut out, &e)?;
                 }
                 return Ok(());
+            }
+            continue;
+        }
+        if let Operation::Fetch {
+            ref key,
+            ref name,
+            part_limit: Some(maximum),
+        } = op
+        {
+            let pair = open_artifact(root, &database(root)?, key, name);
+            let (mut file, object) = match pair {
+                Ok(pair) => pair,
+                Err(e) => {
+                    failure(&mut out, &e)?;
+                    continue;
+                }
+            };
+            if object.length > crate::artifacts::parts::PART {
+                protocol::write(&mut out, &AgentReply::FileParts(object.clone()))?;
+                crate::artifacts::parts::Wire {
+                    maximum,
+                    stream: None,
+                }
+                .send(&object, &mut file, &mut input, &mut out)?;
+            } else {
+                stream_artifact(file, object, &mut out)?;
             }
             continue;
         }

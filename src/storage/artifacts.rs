@@ -1,3 +1,4 @@
+pub(crate) mod parts;
 use crate::domain::{Artifact, is_digest};
 use crate::{Error, Result};
 use std::collections::BTreeMap;

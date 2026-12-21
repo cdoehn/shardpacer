@@ -79,6 +79,8 @@ pub enum Operation {
         length: u64,
         #[serde(default)]
         incremental: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        parts: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_payload: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,6 +185,8 @@ pub enum Operation {
     Fetch {
         key: AttemptKey,
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part_limit: Option<u64>,
     },
     ConfirmOptional {
         key: AttemptKey,
@@ -254,6 +258,9 @@ pub enum AgentReply {
     SendBlocks,
     SendSource,
     SendManifest,
+    MissingParts {
+        members: Vec<usize>,
+    },
     MissingPackets {
         members: Vec<usize>,
     },
@@ -304,6 +311,7 @@ pub enum AgentReply {
         state: String,
         result: Option<Box<Finish>>,
     },
+    FileParts(Artifact),
     Bytes(Artifact),
     OptionalStored {
         key: AttemptKey,

@@ -482,7 +482,7 @@ pub(crate) fn receive(
         metadata_length,
         length,
         reservation,
-        (None, input),
+        (None, false, input),
         out,
     )
 }
@@ -493,7 +493,7 @@ pub(crate) fn receive_wire(
     metadata_length: u64,
     length: u64,
     reservation: Option<&crate::runner::SourceReservation>,
-    wire: (Option<u64>, &mut impl BufRead),
+    wire: (Option<u64>, bool, &mut impl BufRead),
     out: &mut impl Write,
 ) -> Result<File> {
     let dst = tree(root, id)?;
@@ -506,7 +506,7 @@ pub(crate) fn receive_wire(
         let manifest = dst.with_file_name("manifest");
         if wire.0.is_some() && !manifest.is_file() {
             protocol::write(out, &AgentReply::SendManifest)?;
-            let mut raw = wire.1.take(metadata_length);
+            let mut raw = wire.2.take(metadata_length);
             let snap: Snapshot = serde_json::from_reader(&mut raw)?;
             if raw.limit() != 0 || snap.id != *id {
                 return Err(Error::Conflict("wrong cached manifest".into()));
@@ -556,10 +556,10 @@ fn materialize(
     dst: &Path,
     metadata_length: u64,
     length: u64,
-    wire: (Option<u64>, &mut impl BufRead),
+    wire: (Option<u64>, bool, &mut impl BufRead),
     out: &mut impl Write,
 ) -> Result<SourceBytes> {
-    let (packet_limit, input) = wire;
+    let (packet_limit, parts, input) = wire;
     let cache = root.join("code-cache");
     let _lock = publication_lock(&cache, id)?;
     if let Some(saved) = binding(dst, id)? {
@@ -587,6 +587,34 @@ fn materialize(
         }
     }
     let members = std::mem::take(&mut selection.members);
+    if let Some(maximum) = packet_limit
+        && parts
+        && selection
+            .missing
+            .iter()
+            .any(|o| o.length > crate::artifacts::parts::PART)
+    {
+        protocol::write(out, &AgentReply::MissingParts { members })?;
+        let wire = crate::artifacts::parts::Wire {
+            maximum,
+            stream: None,
+        };
+        let mut saved = 0;
+        selection.provision(&snap, &objects, dst.parent().unwrap(), |object| {
+            let mode = Some(fs::Permissions::from_mode(0o644));
+            if object.length > crate::artifacts::parts::PART {
+                saved += object.length - objects.receive_parts(object, &wire, input, out, mode)?;
+            } else {
+                let mut packets =
+                    crate::transport::packets::PacketReader::new(input, maximum, object.length);
+                objects.receive_with_permissions(object, &mut packets, mode)?;
+            }
+            Ok(true)
+        })?;
+        selection.bytes.transferred -= saved;
+        selection.bytes.reused += saved;
+        return Ok(selection.bytes);
+    }
     let missing = if packet_limit.is_some() {
         AgentReply::MissingPackets { members }
     } else {

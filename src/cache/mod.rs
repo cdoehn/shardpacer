@@ -65,6 +65,15 @@ pub fn identity_digest(mode: u32, sha: &str) -> String {
         digest(format!("git-mode-{mode:o}/{sha}").as_bytes())
     }
 }
+impl Member {
+    pub(crate) fn send(&self, pack: &mut File, output: &mut impl Write) -> Result<u64> {
+        let (length, sha256) = transfer(&mut Read::by_ref(pack).take(self.length), output)?;
+        if length != self.length || sha256 != self.digest {
+            return Err(error("source pack differs from its manifest"));
+        }
+        Ok(length)
+    }
+}
 impl Snapshot {
     pub(crate) fn load(root: &Path, id: &SnapshotId) -> Result<Self> {
         if !is_digest(id.as_str()) {
@@ -108,19 +117,23 @@ impl Snapshot {
         requested: &[usize],
         output: &mut impl Write,
     ) -> Result<u64> {
+        self.send_selected(pack, requested, |member, pack| member.send(pack, output))
+    }
+
+    pub(crate) fn send_selected(
+        &self,
+        pack: &mut File,
+        requested: &[usize],
+        mut send: impl FnMut(&Member, &mut File) -> Result<u64>,
+    ) -> Result<u64> {
         let mut offset = 0u64;
         let mut sent = 0u64;
         let mut indices = requested.iter().copied().peekable();
         for (index, member) in self.manifest.files.values().enumerate() {
             if indices.next_if_eq(&index).is_some() {
                 pack.seek(SeekFrom::Start(offset))?;
-                let (length, sha256) =
-                    transfer(&mut Read::by_ref(pack).take(member.length), output)?;
-                if length != member.length || sha256 != member.digest {
-                    return Err(error("source pack differs from its manifest"));
-                }
                 sent = sent
-                    .checked_add(member.length)
+                    .checked_add(send(member, pack)?)
                     .ok_or_else(|| error("source length overflow"))?;
             }
             offset = offset

@@ -343,6 +343,7 @@ fn interrupted_source_is_invisible_and_a_second_agent_reuses_only_verified_bytes
                 metadata_length: header.len() as u64,
                 length: snap.manifest.files.values().map(|m| m.length).sum(),
                 incremental: true,
+                parts: false,
                 max_payload: None,
                 reservation: (snap.id == first.id).then(|| shardpacer::runner::SourceReservation {
                     token: token.clone(),

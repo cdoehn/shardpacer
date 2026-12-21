@@ -1,5 +1,6 @@
 //! Exercise the real submission, SSH, runner cache, ACK and download paths.
 //! Set SHARDPACER_TEST_STREAM_MIB=5120 for the 5 GiB variant on a large disk.
+mod resume;
 use super::{Fixture, Outcome, checked, cli, detail, receipt, script, submit};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -18,11 +19,12 @@ fn hash(path: &Path) -> String {
     format!("{:x}", sha.finalize())
 }
 
-fn input_file(path: &Path) -> (String, String, u64) {
-    let mib = std::env::var("SHARDPACER_TEST_STREAM_MIB")
-        .map_or(1, |v| v.parse::<u64>().expect("positive MiB count"));
+fn input_file(path: &Path, default_mib: u64) -> (String, String, u64) {
+    let mib = std::env::var("SHARDPACER_TEST_STREAM_MIB").map_or(default_mib, |v| {
+        v.parse::<u64>().expect("positive MiB count")
+    });
     assert!((1..=5120).contains(&mib));
-    let length = mib * 1024 * 1024 + 17;
+    let length = mib.max(default_mib) * 1024 * 1024 + 17;
     let mut file = File::create(path).unwrap();
     let mut source = File::open("/dev/urandom").unwrap().take(length);
     let mut original = Sha256::new();
@@ -57,7 +59,7 @@ fn streamed_script_output_is_a_cached_input_for_a_new_attempt() {
     let f = Fixture::new(1);
     f.add();
     script(&f, PROGRAM);
-    let (source, changed, length) = input_file(&f.root.join("source"));
+    let (source, changed, length) = input_file(&f.root.join("source"), 1);
     let setting = "transfer_buffer_budget";
     assert_eq!(
         cli(&f, &["config", "set", setting, "131071"]).status.code(),

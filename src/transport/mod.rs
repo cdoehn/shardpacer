@@ -145,6 +145,25 @@ impl Confirmations {
     }
 }
 
+// Source delivery happens before the durable start grant. A disconnected
+// channel can be retried without invoking the submitted process twice.
+fn source_error(error: Error) -> Error {
+    use std::io::ErrorKind;
+    match error {
+        Error::Io(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::BrokenPipe
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::UnexpectedEof
+            ) =>
+        {
+            Error::SshRetry(e.to_string())
+        }
+        other => other,
+    }
+}
 struct Channel {
     observation: Option<capacity::Session>,
     resource_observation: bool,
@@ -668,6 +687,7 @@ impl Runners {
             metadata_length: raw.metadata()?.len(),
             length: bytes.metadata()?.len(),
             incremental: true,
+            parts: true,
             max_payload: Some(maximum),
             reservation: Some(lease.message.clone()),
         };
@@ -681,14 +701,35 @@ impl Runners {
             channel.input.flush()?;
             reply = protocol::read(&mut channel.output)?
                 .ok_or_else(|| Error::Conflict("source manifest transfer interrupted".into()))?;
-            if let AgentReply::MissingPackets { members } | AgentReply::MissingSource { members } =
-                &reply
+            if let AgentReply::MissingParts { members }
+            | AgentReply::MissingPackets { members }
+            | AgentReply::MissingSource { members } = &reply
             {
                 if let (Some(span), Some(t)) = (&lookup, target) {
                     span.record(&self.store, t, "cache_lookup", Default::default());
                 }
                 streamed = target.map(|_| self.store.span());
-                transferred = if matches!(reply, AgentReply::MissingPackets { .. }) {
+                transferred = if matches!(reply, AgentReply::MissingParts { .. }) {
+                    let wire = crate::artifacts::parts::Wire {
+                        maximum,
+                        stream: Some(&stream),
+                    };
+                    source
+                        .send_selected(&mut bytes, members, |member, file| {
+                            if member.length > crate::artifacts::parts::PART {
+                                let object = crate::domain::Artifact {
+                                    length: member.length,
+                                    sha256: member.digest.clone(),
+                                };
+                                wire.send(&object, file, &mut channel.output, &mut channel.input)
+                            } else {
+                                let mut packets =
+                                    packets::PacketWriter::new(&mut channel.input, maximum);
+                                member.send(file, &mut stream.sender(&mut packets))
+                            }
+                        })
+                        .map_err(source_error)?
+                } else if matches!(reply, AgentReply::MissingPackets { .. }) {
                     let mut packets = packets::PacketWriter::new(&mut channel.input, maximum);
                     source.send_members(&mut bytes, members, &mut stream.sender(&mut packets))?
                 } else {
@@ -698,9 +739,10 @@ impl Runners {
                         &mut stream.sender(&mut channel.input),
                     )?
                 };
-                channel.input.flush()?;
-                reply = protocol::read(&mut channel.output)?
-                    .ok_or_else(|| Error::Conflict("source object transfer interrupted".into()))?;
+                channel.input.flush().map_err(|e| source_error(e.into()))?;
+                reply = protocol::read(&mut channel.output)
+                    .map_err(source_error)?
+                    .ok_or_else(|| Error::SshRetry("source object transfer interrupted".into()))?;
             }
         } else if matches!(reply, AgentReply::SendSource) {
             let stream = self.store.transfers.stream();
@@ -1930,20 +1972,47 @@ impl Runners {
                 );
             }
             let data = channel.as_mut().unwrap();
-            let stream = self.store.transfers.stream();
-            let response = data.exchange(&Operation::Fetch {
-                key: grant.key.clone(),
-                name: name.clone(),
-            })?;
-            if let AgentReply::Failure { message } = response {
-                return Err(Error::Conflict(message));
-            }
-            if !matches!(response,AgentReply::Bytes(ref meta) if meta==object) {
-                return Err(Error::Conflict("unexpected runner artifact".into()));
-            }
-            objects.receive(object, &mut stream.receiver(&mut data.output))?;
+            self.fetch_object(data, &grant.key, name, Some(object))?;
         }
         Ok(())
+    }
+
+    fn fetch_object(
+        &self,
+        data: &mut Channel,
+        key: &crate::domain::AttemptKey,
+        name: &str,
+        expected: Option<&crate::domain::Artifact>,
+    ) -> Result<crate::domain::Artifact> {
+        let stream = self.store.transfers.stream();
+        let maximum = self.store.transfers.block_limits().max_bytes;
+        let response = data.exchange(&Operation::Fetch {
+            key: key.clone(),
+            name: name.to_owned(),
+            part_limit: Some(maximum),
+        })?;
+        let (object, parts) = match response {
+            AgentReply::Bytes(object) => (object, false),
+            AgentReply::FileParts(object) if object.length > crate::artifacts::parts::PART => {
+                (object, true)
+            }
+            AgentReply::Failure { message } => return Err(Error::Conflict(message)),
+            _ => return Err(Error::Conflict("unexpected runner artifact".into())),
+        };
+        if expected.is_some_and(|meta| meta != &object) {
+            return Err(Error::Conflict("unexpected runner artifact binding".into()));
+        }
+        let objects = self.store.objects();
+        if parts {
+            let wire = crate::artifacts::parts::Wire {
+                maximum,
+                stream: Some(&stream),
+            };
+            objects.receive_parts(&object, &wire, &mut data.output, &mut data.input, None)?;
+        } else {
+            objects.receive(&object, &mut stream.receiver(&mut data.output))?;
+        }
+        Ok(object)
     }
     pub fn complete_observation(&self, grant: &Start, observed: AgentReply) -> Result<AgentReply> {
         self.complete_member(grant, observed, &mut Confirmations::default())

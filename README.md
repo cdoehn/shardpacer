@@ -203,6 +203,10 @@ Relative input files resolve beside the descriptor, or in the caller's working d
 
 The runner keeps sealed script results in its disk cache. A new job can use a previous output as an input by its SHA-256 digest. The runner verifies the content before reuse. Every new request still runs the process and waits for its own confirmation.
 
+When an SSH connection drops during a file transfer, ShardPacer can resume from verified 16 MiB parts on the same host. The last part may be shorter. The receiver checks the stored parts again and requests only missing or damaged ranges. It checks the full length and SHA-256 before making the file available. Files up to 16 MiB use a single transfer. Keep both endpoints on the same version for resumption.
+
+A dropped connection while returning an output retries delivery for the original attempt. It never authorizes another process execution. A lost confirmation can be replayed. The runner retains the original result until the controller acknowledges durable storage.
+
 In `--json batch show BATCH`, `completion.server_transfer_buffers` reports the shared payload budget, current and peak reservations, active and waiting streams, and cumulative SSH bytes sent and received by the controller. The counters cover all batches since the controller started. They exclude control frames, cached bytes and client downloads. A budget change resets the peak reservation. The separate prefetch setting covers RAM used for staging future work.
 
 A zero exit and durable delivery of every required output make `batch wait` return 0. A nonzero process exit or a missing output returns 1 after the available required files have arrived. An unrecoverable infrastructure error returns 3. Use `--json attempt show` for the exit code and missing paths, `--json attempt artifacts` for logs and available files under `results/`, and `artifact get` to download a file by digest. A fresh request ID runs the process again.
@@ -1211,7 +1215,7 @@ cargo test --locked --workspace
 
 The installed-layout test exercises a controller, SSH runner and ordinary Git checkout without the development repository or SpecRoad on the execution path. It traces file access with `strace`. The [README check](tools/validation/check_readme.py) walks public help pages and checks command headings, usage, switches, examples and local links.
 
-The script transfer test sends a file through a real SSH runner, verifies the transformed result and uses it as input to another job. It uses 1 MiB plus 17 bytes by default. To exercise offsets beyond 4 GiB, use a test filesystem with at least 50 GiB free for the runner, controller, working copies and disk reserve.
+The script transfer tests send data through a real SSH runner. The reuse test checks a transformed result and uses it as input to another job. It uses 1 MiB plus 17 bytes by default. The recovery test uses at least 33 MiB plus 17 bytes. A test-only relay disconnects both directions, the test damages a stored part in each, and the relay drops the final confirmation. The test checks the exact requested ranges and counts process starts. To exercise offsets beyond 4 GiB, use a test filesystem with at least 50 GiB free for the runner, controller, working copies and disk reserve.
 
     SHARDPACER_TEST_STREAM_MIB=5120 cargo test --release --locked --test runners adapters::script::streams:: -- --nocapture
 

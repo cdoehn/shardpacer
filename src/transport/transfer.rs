@@ -5,6 +5,7 @@ use std::sync::{Condvar, Mutex};
 
 mod buffers;
 pub use buffers::BufferStatus;
+pub(crate) use buffers::Stream;
 
 const KEY: &str = "transfer_concurrency_limit";
 const DEFAULT: u32 = 4;
