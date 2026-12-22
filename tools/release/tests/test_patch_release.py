@@ -30,13 +30,14 @@ class PatchRelease(unittest.TestCase):
     def test_patch_cases_and_all_completed_phases_are_required(self):
         self.assertEqual(len(check.PATCH_CASES), 32)
         self.assertEqual(len(check.PATCH_STEPS), 48)
-        self.assertEqual(len(self.ids), 368)
+        self.assertEqual(len(check.BASE_STEPS), 63)
+        self.assertEqual(len(self.ids), 389)
         rows = deepcopy(self.entries)
         for row in rows:
             row["implemented"] = True
         self.assertEqual(check.assignment(self.records, rows, finished=True), self.cases)
         for row in rows:
-            if row["display_id"] not in check.PATCH_STEPS:
+            if row["display_id"] not in check.STEPS:
                 continue
             with self.subTest(step=row["display_id"]):
                 row["implemented"] = False
@@ -48,10 +49,15 @@ class PatchRelease(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             check.assignment(self.records, rows, finished=True)
 
+    def test_no_exception_without_a_recorded_owner_decision(self):
+        with patch.object(gate, "OWNER_DECISION_DATE", None):
+            self.assertFalse(gate.authorized(self.records, self.cases, self.ids))
+
+    @patch.object(gate, "OWNER_DECISION_DATE", "fixture")
     def test_exception_is_bound_to_release_and_to_drafts(self):
         records = {k: dict(self.records[k], maturity="draft") for k in self.ids}
         self.assertTrue(gate.authorized(records, self.cases, self.ids))
-        with patch.object(pkg, "TAG", "v1.0.9"):
+        with patch.object(pkg, "TAG", "v1.0.8"):
             self.assertFalse(gate.authorized(records, self.cases, self.ids))
             with self.assertRaisesRegex(ValueError, "Wrong release version"):
                 check.assignment(records, self.entries, finished=False)
@@ -143,10 +149,10 @@ class PatchRelease(unittest.TestCase):
         expected = {"scope": sorted(scope), "relations": {"edge": ("source", "target")}}
 
         def blocked(name, subjects, reason):
-            return dict(
-                status="failed", subject_ids=subjects,
-                findings=[dict(gate_id=name, reason=reason, subject_id=i, blocking=True) for i in subjects],
-            )
+            return {
+                "status": "failed", "subject_ids": subjects,
+                "findings": [{"gate_id": name, "reason": reason, "subject_id": i, "blocking": True} for i in subjects],
+            }
 
         rows = {
             "approval": blocked("approval", scope, "artifact_not_approved"),
@@ -154,8 +160,8 @@ class PatchRelease(unittest.TestCase):
             "relations": blocked("relations", ["source"], "relation_unreviewed"),
         }
         rows["relations"]["evidence_bindings"] = [
-            dict(relation_id="edge", source_id="source", target_id="target", status="unreviewed",
-                 selected_review_id=None, matching_review_ids=[], historical_review_ids=[])
+            {"relation_id": "edge", "source_id": "source", "target_id": "target", "status": "unreviewed",
+                 "selected_review_id": None, "matching_review_ids": [], "historical_review_ids": []}
         ]
         rows["relations"]["findings"][0]["relation_ids"] = ["edge"]
         gate.validate_exception(rows, binding, expected)

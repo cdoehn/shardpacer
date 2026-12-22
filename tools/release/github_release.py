@@ -1,4 +1,4 @@
-"""GitHub draft transport. Only the local, verified handoff can publish V1."""
+"""GitHub draft transport. Only the local, verified handoff can publish the release."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import paket as pkg
 from paket import require
 
 REPO = "cdoehn/shardpacer"
+REPO_ID = 1478152172
 BASE = "repos/" + REPO
 
 
@@ -41,9 +42,18 @@ def api(endpoint, *, method="GET", body=None, raw=False, pages=False):
     return result if raw or not result else json.loads(result)
 
 
-def private_repo():
+def verify_release_repository():
+    """Only the public original can receive the product tag or its assets."""
     repo = api(BASE)
-    require(repo["full_name"] == REPO and repo["private"] is True, "Wrong repository or visibility")
+    require(
+        repo.get("full_name") == REPO
+        and repo.get("id") == REPO_ID
+        and repo.get("visibility") == "public"
+        and repo.get("private") is False
+        and repo.get("fork") is False
+        and repo.get("archived") is False,
+        "Expected the public ShardPacer release repository",
+    )
 
 
 class GitHub:
@@ -56,7 +66,7 @@ class GitHub:
             self.marker += "\n\n" + notes.read_text(encoding="utf-8").strip()
 
     def check_target(self):
-        private_repo()
+        verify_release_repository()
         ref = api(BASE + "/git/ref/tags/" + self.tag)["object"]
         if ref["type"] == "tag":
             ref = api(BASE + "/git/tags/" + ref["sha"])["object"]
@@ -162,6 +172,8 @@ def workflow(action, directory):
     commit = os.environ["GITHUB_SHA"]
     require(
         os.environ["GITHUB_REPOSITORY"] == REPO
+        and os.environ.get("GITHUB_REPOSITORY_ID") == str(REPO_ID)
+        and os.environ.get("GITHUB_EVENT_NAME") == "push"
         and os.environ["GITHUB_REF"] == "refs/tags/" + pkg.TAG
         and pkg.output("git", "rev-parse", "HEAD") == commit,
         "Unexpected workflow context",

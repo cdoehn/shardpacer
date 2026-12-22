@@ -7,7 +7,9 @@ import json
 import os
 import platform
 import pty
+import re
 import select
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -85,6 +87,30 @@ def process(args, **opts):
                 child.wait()
 
 
+def bubblewrap_directory(env):
+    directory = env.get("SHARDPACER_RELEASE_BWRAP_DIR")
+    if directory:
+        require(
+            re.fullmatch(r"/[a-zA-Z0-9_./-]+", directory) and ".." not in Path(directory).parts,
+            "Invalid Bubblewrap directory",
+        )
+    return directory
+
+
+def loopback_path(env):
+    """The temporary SSH servers do not inherit the measurement process's PATH."""
+    path = "/usr/local/bin:/usr/bin:/bin"
+    directory = bubblewrap_directory(env)
+    if directory and os.access(Path(directory) / "bwrap", os.X_OK):
+        path = f"{directory}:{path}"
+    binary = shutil.which("bwrap", path=path)
+    require(
+        binary and b"--overlay-src" in subprocess.check_output([binary, "--help"]),
+        "Need Bubblewrap with --overlay-src for local SSH measurements",
+    )
+    return path
+
+
 def local_endpoints(stack, root, runtime, env):
     """Three separate sshd instances, pinned test keys and a disposable agent."""
 
@@ -93,6 +119,7 @@ def local_endpoints(stack, root, runtime, env):
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", dest], check=True)
         return dest
 
+    path = loopback_path(env)
     user = getpass.getuser()
     client = key("client")
     agent = runtime / "agent"
@@ -116,6 +143,7 @@ AuthorizedKeysFile {client}.pub
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 UsePAM no
+SetEnv PATH={path}
 AllowTcpForwarding no
 X11Forwarding no
 """)

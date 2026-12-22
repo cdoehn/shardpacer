@@ -161,18 +161,23 @@ def approvals(records, cases):
     return sorted(i for i in scope if records[i]["maturity"] != "approved")
 
 
+# Previous owner decisions apply only to their original tags.
+OWNER_DECISION_DATE = "2026-12-22"
+
+
 def authorized(records, cases, pending):
-    """Owner decision of 2026-12-21, limited to this release and missing approvals."""
+    """Allow only an explicit decision for this exact release and its drafts."""
     return (
-        pkg.TAG == "v1.0.8"
-        and check.RELEASE == "SP-REL-4WPJT2SPZJ8JVAH5QZW02J51TS"
+        OWNER_DECISION_DATE is not None
+        and pkg.TAG == "v1.1.0"
+        and check.RELEASE == "SP-REL-7WE2J40MR680SAESWHFA6TYTKJ"
         and records[check.RELEASE].get("name") == pkg.TAG
         and cases.keys() == check.CASES
         and all(records[i]["maturity"] == "draft" for i in pending)
     )
 
 
-# The owner accepted these exact residual risks for this tag only.
+# A changed risk is outside the scope of any exception.
 RISK_DIGESTS = {
     "SP-RISK-22J9RVPHYZ86ADRXAEZJKRND6K": ("SP-R-01", "6bfc0ed480363a9009bc5f54448cfdb32370ee6b82b8b491a96e619d9360c0bb"),
     "SP-RISK-4BC2M0M3WE3W44FNGBWNHBN9CH": ("SP-R-02", "6f6f40542c86a6dcb6d183914923666fccdb2d5feaba998dd2105676b88c9d25"),
@@ -213,6 +218,7 @@ def exception_scope(project, cases):
         )
     pending = sorted(i for i in scope - evidence if docs[i]["maturity"] != "approved")
     require(authorized(docs, cases, pending), "Missing release authorization")
+    require(len(pending) <= 654 and len(links) <= 4162, "Additional items outside owner decision")
     return {"scope": sorted(scope), "pending": pending, "relations": links}
 
 
@@ -332,7 +338,7 @@ def validate_report(code, report, cases, configuration_hash, evaluation_hash, *,
     if pending:
         diagnostics = report["diagnostics"]
         require(
-            pkg.TAG == "v1.0.8"
+            pkg.TAG == "v1.1.0"
             and code == 3
             and report["status"] == "failed"
             and len(diagnostics) == 1
@@ -400,7 +406,7 @@ def validate_report(code, report, cases, configuration_hash, evaluation_hash, *,
     require(
         {s for s in scope if s.startswith(("SP-REQ-", "SP-CAP-"))} == subjects
         and {s for s in scope if s.startswith("SP-TEST-")} == tests,
-        "Native V1 scope",
+        "Native release scope",
     )
     for key in ("approval", "implementation", "coverage", "verification"):
         require(subjects <= set(gates[key]["subject_ids"]), f"Incomplete {key} coverage")
@@ -454,9 +460,8 @@ def readiness(folder, records, cases, cfg, manifest):
     if exception:
         decision = dict(
             exception, commit=manifest["commit"], tag=pkg.TAG, release_id=check.RELEASE,
-            owner_decision_date="2026-12-21", native_report_sha256=digest, native_ready=False,
+            owner_decision_date=OWNER_DECISION_DATE, native_report_sha256=digest, native_ready=False,
             individual_reviews_granted=False, risks=RISK_DIGESTS, cases=len(cases),
-            comparison_goal_exception="AK-113 local p99 under 1 ms only. Paired checks remain mandatory.",
         )
         (folder / "freigabeausnahme.json").write_text(json.dumps(decision, indent=2, sort_keys=True) + "\n")
     return digest

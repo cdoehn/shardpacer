@@ -1,7 +1,7 @@
-name: ShardPacer Linux V1
+name: ShardPacer Linux
 on:
   push:
-    tags: ['v1.0.8']
+    tags: ['v1.1.0']
 
 permissions:
   contents: write
@@ -12,7 +12,12 @@ concurrency:
 
 jobs:
   draft:
-    if: github.repository == 'cdoehn/shardpacer' && github.event.repository.private && !github.event.deleted
+    if: >-
+      github.repository == 'cdoehn/shardpacer' &&
+      github.event.repository.id == 1478152172 &&
+      github.event.repository.private == false &&
+      github.event.repository.fork == false &&
+      !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

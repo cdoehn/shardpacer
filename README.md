@@ -3,7 +3,7 @@
 </h1>
 
 [![Tests on Ubuntu 24.04 and 26.04](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml/badge.svg?branch=dev&event=workflow_dispatch)](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml?query=branch%3Adev)
-[![Release v1.0.8](https://img.shields.io/badge/release-v1.0.8-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.8)
+[![Release v1.1.0](https://img.shields.io/badge/release-v1.1.0-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.1.0)
 [![Linux x86-64](https://img.shields.io/badge/Linux-x86__64-444444?logo=linux&logoColor=white)](#requirements)
 [![Ubuntu CI targets](https://img.shields.io/badge/Ubuntu_CI-24.04_%7C_26.04-E95420?logo=ubuntu&logoColor=white)](#ci)
 [![Rust toolchain](https://img.shields.io/badge/Rust-1.97.1-95522b?logo=rust&logoColor=white)](rust-toolchain.toml)
@@ -13,7 +13,7 @@ ShardPacer distributes a batch of tests across Linux machines over SSH. One cont
 
 A **batch** is one request to run a selection against one snapshot. If you send the same 500 tests again as a new request, the two runs have independent IDs and priorities. Raise the priority of an urgent batch while the others are running. Already started tests keep their slots until they finish.
 
-ShardPacer v1.0.8 supports pytest. The [Cargo preview](#cargo-preview) can discover and run individual Rust tests. The development branch also includes a [CTest preview](#ctest-preview), a [Flutter preview](#flutter-preview), an [Android JVM preview](#android-preview) and external script jobs. Both the controller and the native pytest adapter are written in Rust.
+ShardPacer v1.1.0 supports pytest, [Rust tests with Cargo](#cargo-preview), [C and C++ tests with CTest](#ctest-preview), [Flutter unit and widget tests](#flutter-preview), [local Android JVM tests](#android-preview) and [external script jobs](#script-jobs). The controller and adapters are written in Rust. Each runner needs the toolchain for the selected workload.
 
 **Source** · [Rust entry point](src/main.rs) · [Library](src/lib.rs) · [Scheduler](src/scheduler/) · [Runner](src/runner/) · [Adapters](src/adapters/) · [Helper crates](crates/) · [Integration tests](tests/) · [Benchmarks](benches/)
 
@@ -23,7 +23,7 @@ ShardPacer v1.0.8 supports pytest. The [Cargo preview](#cargo-preview) can disco
 ## Contents
 
 1. [Quickstart](#quickstart) · [Requirements](#requirements) · [Installation](#install) · [First batch](#first-batch)
-2. [Operator’s guide](#operations) · [Groups and retries](#groups) · [Scheduling and data](#scheduling) · [Cargo preview](#cargo-preview) · [CTest preview](#ctest-preview) · [Flutter preview](#flutter-preview) · [Android JVM preview](#android-preview)
+2. [Operator’s guide](#operations) · [Groups and retries](#groups) · [Scheduling and data](#scheduling) · [Cargo](#cargo-preview) · [CTest](#ctest-preview) · [Flutter](#flutter-preview) · [Android JVM](#android-preview)
 3. [Automation](#automation) · [Exit codes](#exit-codes) · [Settings](#settings)
 4. [Command reference](#commands) · [Global options](#global-options) · [Internal processes](#internal)
 5. [Testing and CI](#ci) · [Troubleshooting](#troubleshooting) · [Project documents and licenses](#documents)
@@ -40,10 +40,11 @@ ShardPacer v1.0.8 supports pytest. The [Cargo preview](#cargo-preview) can disco
 | Each runner | Linux, the same ShardPacer build, an SSH server accepting your key without a password prompt, and a trusted SSH host key on the controller. A controller can also register its own machine over SSH. |
 | Isolation and disk | Bubblewrap with `--overlay-src` and `--overlay`, working unprivileged user and PID namespaces, and a disk-backed state directory. The default free-space reserve is 10,000,000,000 bytes per runner. Leave extra space for the snapshot, build files and outputs. |
 | pytest runner | CPython 3.10 or later with `pytest >=9.0.0,<10`, project dependencies and required plugins already available. Use a matching environment on each eligible runner. The compatibility checks use pytest 9.0.0 and 9.2.0. |
-| Cargo runner on `dev` | An installed Linux Rust toolchain with Cargo, rustc, a linker and the dependencies needed by the submitted project. See [Cargo preview](#cargo-preview). |
-| CTest runner on `dev` | CMake and CTest 3.21 or newer, Make or Ninja, a suitable C/C++ toolchain and the project dependencies. See [CTest preview](#ctest-preview). |
-| Android JVM runner on `dev` | A Linux JDK, Android platform and Build Tools matching the Gradle project, and a [runner profile](#android-preview). |
-| Flutter runner on `dev` | A prepared Linux Flutter SDK with Dart and the local test engine, plus access to the project dependencies. See [Flutter preview](#flutter-preview). |
+| Cargo runner | An installed Linux Rust toolchain with Cargo, rustc, a linker and the dependencies needed by the submitted project. See [Cargo](#cargo-preview). |
+| CTest runner | CMake and CTest 3.21 or newer, Make or Ninja, a suitable C/C++ toolchain and the project dependencies. See [CTest](#ctest-preview). |
+| Android JVM runner | A Linux JDK, Android platform and Build Tools matching the Gradle project, and a [runner profile](#android-preview). |
+| Script runner | The executable, libraries and configuration required by the job. See [external script jobs](#script-jobs). |
+| Flutter runner | A prepared Linux Flutter SDK with Dart and the local test engine, plus access to the project dependencies. See [Flutter](#flutter-preview). |
 
 The [manual CI workflow](#ci) targets Ubuntu 24.04 LTS and 26.04 LTS on x86-64. Check Bubblewrap capabilities on each machine. The package shipped by an older distribution may need an upgrade. Test the actual runner with `runner check` before sending a batch.
 
@@ -60,11 +61,11 @@ bwrap --unshare-user --unshare-pid --ro-bind / / /usr/bin/true
 Sign in with `gh` using an account that can read the repository. Run these commands in a new directory on each machine, or copy the verified installation tree to each runner. The checksum file covers the complete set of downloads.
 
 ```sh
-gh release download v1.0.8 --repo cdoehn/shardpacer --dir downloads
+gh release download v1.1.0 --repo cdoehn/shardpacer --dir downloads
 (cd downloads && sha256sum -c SHA256SUMS)
-prefix="$HOME/.local/opt/shardpacer-1.0.8"
+prefix="$HOME/.local/opt/shardpacer-1.1.0"
 mkdir -p "$prefix"
-tar -xzf downloads/shardpacer-1.0.8-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
+tar -xzf downloads/shardpacer-1.1.0-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
 export PATH="$prefix/bin:$PATH"
 shardpacer --version
 ```
@@ -96,7 +97,7 @@ Start in a pytest repository. Replace the example SSH destination, executable an
 shardpacer server start
 shardpacer server status
 shardpacer runner add worker-a --ssh ci@worker-a.example.org --slots 2 \
-  --binary /home/ci/.local/opt/shardpacer-1.0.8/bin/shardpacer \
+  --binary /home/ci/.local/opt/shardpacer-1.1.0/bin/shardpacer \
   --known-hosts "$HOME/.ssh/known_hosts"
 shardpacer runner check worker-a
 
@@ -149,9 +150,9 @@ A retry replaces an interrupted attempt. A parallel copy is an explicit opt-in f
 - **Maintenance.** Preview any cleanup first. Read the protected and unreachable entries. Add `--apply` to submit the operation and use `clean status` with its ID to follow work on each host. Reset requires an idle installation.
 
 <a id="cargo-preview"></a>
-### Run a Rust test on the development branch
+### Run a Rust test
 
-Install the [development build](#build) on the controller and runner. From an ordinary Cargo project with at least one standard Rust test, run the following in a shell. The first selector is passed back as a single quoted argument.
+Install the same ShardPacer release on the controller and runner. From an ordinary Cargo project with at least one standard Rust test, run the following in a shell. The first selector is passed back as a single quoted argument.
 
 ```sh
 selectors=$(shardpacer test list --adapter cargo --repo . --snapshot WORKTREE --env cargo)
@@ -165,10 +166,10 @@ shardpacer --json batch results "$batch"
 
 Each JSON selector includes the Cargo package, target kind, target name and full libtest name. Even when two workspace packages use the same target and test name, each selection belongs to just one package. Pass the entire JSON line back to the CLI. A compilation failure reports the snapshot and the Cargo diagnostic before admission. Replaying a request ID returns the original batch. Changing adapters under that ID is rejected. The runner builds in a private workspace using the submitted project's test profile, checks the toolchain, Linux target and lockfile, then selects the exact harness test. Ignored tests are left out. This first implementation builds again for each attempt. The recorded test duration covers harness execution. Build time still affects batch completion.
 
-This preview supports individually selected unit and integration tests using the standard harness. Pytest groups, per-test retry overrides and parallel copies are unavailable for Cargo. Omit `--adapter` to use pytest, including in repositories containing both Python and Rust.
+Cargo supports individually selected unit and integration tests using the standard harness. Pytest groups, per-test retry overrides and parallel copies are unavailable for Cargo. Omit `--adapter` to use pytest, including in repositories containing both Python and Rust.
 
 <a id="ctest-preview"></a>
-### Select C and C++ tests on the development branch
+### Select C and C++ tests
 
 Use a normal CMake project that registers its tests with CTest. The repository needs no ShardPacer configuration. Use the same profile on every eligible runner. Run the following in a project with at least one registered test.
 
@@ -182,7 +183,7 @@ shardpacer batch wait "$batch"
 shardpacer --json batch results "$batch"
 ```
 
-Use the exact registration names, one per line. Repeat `--test` to select multiple names or use `--all`. CTest adds required fixture setup and cleanup. A dependency only orders selected tests. Shared fixtures, dependencies and resource locks keep related registrations in one native invocation. Independent registrations can run on separate workers. Discovery and each invocation build from the snapshot in a private directory. The preview uses one build job and one CTest job per slot. Each result includes the native status and duration. The first member also records any helper results.
+Use the exact registration names, one per line. Repeat `--test` to select multiple names or use `--all`. CTest adds required fixture setup and cleanup. A dependency only orders selected tests. Shared fixtures, dependencies and resource locks keep related registrations in one native invocation. Independent registrations can run on separate workers. Discovery and each invocation build from the snapshot in a private directory. ShardPacer uses one build job and one CTest job per slot. Each result includes the native status and duration. The first member also records any helper results.
 
 Use `shardpacer --json attempt show ATTEMPT_ID` to inspect `record.result.adapter_report.ctest`. A disabled test or an intentional skip keeps its native status without supplying a measured runtime. If fixture setup fails, affected tests have status `notrun` and CTest still runs cleanup. A failed cleanup makes `batch wait` exit with code 1 even when every selected program passed. The report marks `invocation_failed` and preserves each program's actual outcome. A build failure during discovery identifies the snapshot, build configuration and compiler diagnostic.
 
@@ -200,7 +201,7 @@ The environment `ctest` selects `/usr/bin/ctest`, Unix Makefiles and `Release`. 
 Omit `ninja` for Unix Makefiles. The optional `compiler_prefix` is an absolute path to an installed compiler tree with `bin/cc` or `bin/c++` and its support files. ShardPacer mounts the tools read-only. Keep the compiler versions, build configuration and test registrations consistent between discovery and execution.
 
 <a id="flutter-preview"></a>
-### Run Flutter unit and widget tests on the development branch
+### Run Flutter unit and widget tests
 
 Use a normal Flutter package with a `pubspec.yaml`. Each `*_test.dart` file under `test/` is one selectable unit. Paths are relative to the package root. The adapter runs `flutter test --machine --no-pub` once per selected file. This keeps groups and their shared setup and teardown together. Cases with the same name in different files remain distinct. The adapter skips AppleDouble metadata and leaves `integration_test/` to device-based testing.
 
@@ -228,9 +229,9 @@ With `pub_cache` set, ShardPacer uses `pub get --offline`. Omit the field to all
 `shardpacer --json attempt show ATTEMPT_ID` includes the exact file and the counts under `record.result.adapter_report.flutter`. The mandatory `stdout` artifact retains the complete machine stream, including individual results, skips and failure diagnostics. A failed case fails its file while the other cases remain visible in that stream.
 
 <a id="android-preview"></a>
-### Run local Android JVM tests on the development branch
+### Run local Android JVM tests
 
-Use a regular Android Gradle project with an executable `gradlew`, its wrapper JAR and properties. The Linux runner uses the project's local unit test task for one module and variant. No emulator, connected device or ShardPacer file in the project is needed. The wrapper must support `--test-dry-run`. The preview has been tested with Gradle 8.10.2, Android Gradle Plugin 8.8.2, JDK 17, Kotlin 2.1.10 and JUnit 4.13.2.
+Use a regular Android Gradle project with an executable `gradlew`, its wrapper JAR and properties. The Linux runner uses the project's local unit test task for one module and variant. No emulator, connected device or ShardPacer file in the project is needed. The wrapper must support `--test-dry-run`. The adapter has been tested with Gradle 8.10.2, Android Gradle Plugin 8.8.2, JDK 17, Kotlin 2.1.10 and JUnit 4.13.2.
 
 Create `environments/mobile/android-jvm.json` under each eligible runner's state directory. Use absolute paths to a matching JDK and Android SDK. The module uses its Gradle path and the variant uses lower camel case. For example, `:app` and `debug` select `:app:testDebugUnitTest`.
 
@@ -256,9 +257,10 @@ batch=$(shardpacer batch submit --adapter android-jvm --repo . --snapshot HEAD \
 shardpacer batch wait "$batch"
 ```
 
-Copy the exact selector from the list. Each selected method gets a separate wrapper invocation. The preview expects a standard module directory and Gradle JUnit XML reports under `build/test-results/<task>`. The adapter checks the task and tool fingerprints again before execution. An extra, missing or different case cannot count as a pass. A JUnit failure still fails the test when Gradle returns zero with `ignoreFailures` enabled. The adapter report preserves the wrapper exit code. Inspect `record.result.adapter_report.android_jvm` in `shardpacer --json attempt show ATTEMPT_ID` for the native name, duration, skip flag and failure message. The `stdout` and `stderr` artifacts retain the Gradle diagnostics.
+Copy the exact selector from the list. Each selected method gets a separate wrapper invocation. The adapter expects a standard module directory and Gradle JUnit XML reports under `build/test-results/<task>`. The adapter checks the task and tool fingerprints again before execution. An extra, missing or different case cannot count as a pass. A JUnit failure still fails the test when Gradle returns zero with `ignoreFailures` enabled. The adapter report preserves the wrapper exit code. Inspect `record.result.adapter_report.android_jvm` in `shardpacer --json attempt show ATTEMPT_ID` for the native name, duration, skip flag and failure message. The `stdout` and `stderr` artifacts retain the Gradle diagnostics.
 
-### External script jobs on the development branch
+<a id="script-jobs"></a>
+### External script jobs
 
 Submit a Linux process with an external JSON file. The following example assumes that `solve.sh` reads the first argument and writes its result to the second. Save the descriptor as `job.json` next to `data/mesh.dat`, outside the code repository.
 
@@ -606,7 +608,7 @@ shardpacer test list --repo . --snapshot HEAD --env "$python_env"
 | `--repo <REPO>` | Path to the repository on the submitting computer. A dot means the current directory. |
 | `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
 | `--env <ENV>` | Select a runner toolchain, interpreter, virtual environment or named profile. |
-| `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter` or `android-jvm` (development build). Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
+| `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter` or `android-jvm`. Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
 
 ### Batch
 
@@ -733,7 +735,7 @@ shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all --pri
 | `--repo <REPO>` | Path to the repository on the submitting computer. A dot means the current directory. |
 | `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
 | `--env <ENV>` | Select a runner toolchain, interpreter, virtual environment or named profile. |
-| `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter`, `android-jvm` or `script` (development build). Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
+| `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter`, `android-jvm` or `script`. Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
 | `--all` | Select every test discovered for the submitted snapshot. |
 | `--test <TEST>` | Supply one exact selector from `test list`. Repeat the option to select several tests. |
 | `--job-from <JOB_FROM>` | Read a version 1 script job from a JSON file or from standard input with `-`. Use `--adapter script` and select the runner executable or profile with `--env`. |
@@ -914,7 +916,7 @@ shardpacer artifact get "$sha256" --output ./test.log
 
 ### Timing
 
-**Upgrading from v1.0.7.** Let batches finish and upgrade the controller, runners and adapter together. ShardPacer v1.0.8 keeps the v1.0.7 scheduling history.
+**Upgrading from v1.0.8.** Let running batches finish, stop the services and back up controller and runner state. Upgrade the controller, all runners and the pytest extension together. Check the profiles for the adapters you plan to use before submitting a batch.
 
 **Upgrading from v1.0.6 or earlier.** The controller starts a new scheduling history once. Earlier results and individual timings remain available for inspection. Old measurements, pending deliveries from previous attempts and prior learning decisions cannot seed the new predictions. Subsequent restarts preserve the new history. No manual database cleanup is needed.
 
@@ -1281,7 +1283,7 @@ These hidden entry points implement the controller and runner protocol. ShardPac
 | `shardpacer runner-android-jvm` | Discover local JVM tests or run an exact test through the project wrapper in a private workspace. |
 | `shardpacer runner-flutter` | Resolve a Flutter package and discover test files or run a bound file in the private workspace. |
 | `shardpacer runner-ctest` | Build and discover registrations or run a bound CTest selection inside the private workspace. |
-| `shardpacer runner-cargo [BUILD] [SELECTOR]` | In the development build, collect Rust tests without arguments or run the exact selector for the supplied build fingerprint. |
+| `shardpacer runner-cargo [BUILD] [SELECTOR]` | Collect Rust tests without arguments or run the exact selector for the supplied build fingerprint. |
 
 <a id="ci"></a>
 ## 5. Testing and CI
@@ -1365,4 +1367,4 @@ The [native ShardPacer SpecRoad project](specroad/README.md) is the sole source 
 - [SpecRoad project, acceptance cases and decisions](specroad/README.md) · [Development instructions](AGENTS.md)
 - [Feasibility study](phase0/specroad/generated/Machbarkeitsstudie.html) · [Measurement report](phase0/ShardPacer_Machbarkeitsstudie_Ergebnisse.md)
 
-The project documents are maintained in German. Download the HTML files to view them locally. The [v1.0.8 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.8) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.
+The project documents are maintained in German. Download the HTML files to view them locally. The [v1.1.0 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.1.0) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.

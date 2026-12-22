@@ -17,6 +17,8 @@ import standorte
 import uebergabe
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "measurements"))
+import auswertung
+import produktlauf
 import vergleich
 from kontrollen import profile_guidance
 from paarlauf import schedule
@@ -40,6 +42,66 @@ def sample_files(run):
 
 
 class ReleaseSchedule(unittest.TestCase):
+    def test_local_target_matches_ak113(self):
+        case = check.read(check.PROJECT / "spec/tests/SP-TEST-4RGGZ89DKSN0GGP07Q5R0KPTRX.json")
+        self.assertEqual(auswertung.LOCAL_P99_TARGET_NS, 600_000_000)
+        self.assertIn("p99 unter 600 ms", case["oracle"])
+
+    def test_local_target_counts_each_linux_batch_without_rounding(self):
+        target = auswertung.LOCAL_P99_TARGET_NS
+        rows = [{"build": "linux", "p99_start_ns": target - 1}, {"build": "cargo", "p99_start_ns": target * 2}]
+        self.assertTrue(auswertung.local_reference(rows)["met"])
+        rows.extend({"build": "linux", "p99_start_ns": value} for value in (target, target + 1))
+        self.assertEqual(
+            auswertung.local_reference(rows),
+            {"target_ns": target, "maximum_ns": target + 1, "runs": 3, "misses": 2, "met": False},
+        )
+
+    def test_release_enforces_both_targets_independently(self):
+        for paired, ns in ((False, 1), (True, 599_999_999), (True, 600_000_000)):
+            local = auswertung.local_reference([{"build": "linux", "p99_start_ns": ns}])
+            result = {"local_reference_p99": local, "paired_targets": paired}
+            with self.subTest(paired=paired, ns=ns):
+                if not paired:
+                    for release in (False, True):
+                        with self.assertRaisesRegex(ValueError, "paired target"):
+                            auswertung.require_targets(result, release=release)
+                elif local["met"]:
+                    auswertung.require_targets(result, release=True)
+                else:
+                    auswertung.require_targets(result, release=False)
+                    with self.assertRaisesRegex(ValueError, "AK-113"):
+                        auswertung.require_targets(result, release=True)
+
+    def test_local_target_needs_valid_linux_samples(self):
+        for rows in ([], [{"build": "cargo", "p99_start_ns": 10}], [{"build": "linux", "p99_start_ns": -1}]):
+            with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, "local p99"):
+                auswertung.local_reference(rows)
+
+    def test_loopback_ssh_uses_configured_bubblewrap_for_both_measurement_arms(self):
+        with tempfile.TemporaryDirectory() as path:
+            binary = Path(path) / "bwrap"
+            binary.write_text("#!/bin/sh\necho --overlay-src\n")
+            binary.chmod(0o700)
+            env = {"SHARDPACER_RELEASE_BWRAP_DIR": path}
+            self.assertEqual(produktlauf.loopback_path(env).split(":")[0], path)
+            binary.write_text("#!/bin/sh\necho old\n")
+            with self.assertRaisesRegex(ValueError, "overlay-src"):
+                produktlauf.loopback_path(env)
+
+    def test_loopback_config_rejects_non_paths_and_handles_missing_optional_tool(self):
+        for value in ("relative", "/tmp/../other", "/opt/one:/tmp", "/opt/one\nPort 1000"):
+            with self.assertRaisesRegex(ValueError, "Invalid Bubblewrap"):
+                produktlauf.loopback_path({"SHARDPACER_RELEASE_BWRAP_DIR": value})
+        with (
+            patch("produktlauf.shutil.which", return_value="/usr/bin/bwrap"),
+            patch("produktlauf.subprocess.check_output", return_value=b"--overlay-src"),
+        ):
+            self.assertEqual(
+                produktlauf.loopback_path({"SHARDPACER_RELEASE_BWRAP_DIR": "/missing/optional"}),
+                produktlauf.loopback_path({}),
+            )
+
     def test_fixed_comparison_size_and_order(self):
         order = list(schedule(["monitor"]))
         self.assertEqual(order[:15], [("reference", i, ("ref", "ref")) for i in range(15)])
@@ -226,8 +288,8 @@ class AcceptanceRegister(unittest.TestCase):
             with self.assertRaises(ValueError):
                 execution.verify_cargo(data, names)
 
-    def test_register_needs_a_product_path_and_all_v1_checks(self):
-        self.assertEqual(len(self.plan), 148)
+    def test_register_needs_a_product_path_and_all_release_checks(self):
+        self.assertEqual(len(self.plan), 156)
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             execution.registration({k: v for k, v in self.cases.items() if k != "AK-116"})
         with (
@@ -300,8 +362,8 @@ class AcceptanceRegister(unittest.TestCase):
 
     def test_registration_is_repeatable_and_bound_to_each_original(self):
         rows = self.record()
-        self.assertEqual(len(rows), 148)
-        self.assertEqual(len({r["run_id"] for r in rows.values()}), 148)
+        self.assertEqual(len(rows), 156)
+        self.assertEqual(len({r["run_id"] for r in rows.values()}), 156)
         self.assertEqual(rows, self.validate())
         self.extra["protocol"][0].write_text("different bytes")
         with self.assertRaisesRegex(ValueError, "Changed raw log"):
@@ -344,7 +406,7 @@ class AcceptanceRegister(unittest.TestCase):
                     patch.object(uebergabe, "verify_series", return_value="a" * 40),
                     patch.object(check, "load", return_value=(records, [])),
                     patch.object(check, "assignment", return_value=cases),
-                    patch.object(uebergabe.github, "private_repo") as remote,
+                    patch.object(uebergabe.github, "verify_release_repository") as remote,
                     patch.object(uebergabe, "ensure_tag") as tag,
                     self.assertRaisesRegex(ValueError, "1 formale SpecRoad"),
                 ):

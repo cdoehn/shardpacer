@@ -91,8 +91,8 @@ class LoopTest(unittest.TestCase):
         folder = self.folder("produkt", "gruen")
         token = self.loop.claim(folder)
         self.assertFalse(self.loop.release_v1(folder, token))
-        step = {"step": "108.C", "strict_reasons": ["release"]}
-        for steps in [[{"step": "108.C"}], [step, {"step": "16.W"}]]:
+        step = {"step": "110.C", "strict_reasons": ["release"]}
+        for steps in [[{"step": "110.C"}], [step, {"step": "16.W"}]]:
             dev.save(folder / "serie.json", {"steps": steps})
             with self.assertRaises(RuntimeError):
                 self.loop.release_v1(folder, token)
@@ -103,7 +103,7 @@ class LoopTest(unittest.TestCase):
                 self.loop.release_v1(folder, token)
             (folder / "release").mkdir()
             dev.save(folder / "serienabschluss.json", {"commit": "a" * 40})
-            dev.save(folder / "release/veroeffentlicht.json", {"tag": "v1.0.8", "commit": "a" * 40, "acceptance_passed": 148})
+            dev.save(folder / "release/veroeffentlicht.json", {"tag": "v1.1.0", "commit": "a" * 40, "acceptance_passed": 156})
             self.assertTrue(self.loop.release_v1(folder, token))
             self.assertEqual(run.call_args.args[0][-2:], [str(folder), token])
             self.loop.stop("manuell")
@@ -113,12 +113,12 @@ class LoopTest(unittest.TestCase):
     def test_only_a_matching_receipt_closes_the_release_and_prevents_another_turn(self):
         folder = self.folder("abschluss", "gruen")
         token = self.loop.claim(folder)
-        dev.save(folder / "serie.json", {"steps": [{"step": "108.C", "strict_reasons":["release"]}]})
+        dev.save(folder / "serie.json", {"steps": [{"step": "110.C", "strict_reasons":["release"]}]})
         dev.save(folder / "pruefausgang.json", {"lauf": token, "ausgang": "gruen"})
         dev.save(folder / "serienabschluss.json", {"commit": "a" * 40})
         (folder / "release").mkdir()
         path = folder / "release/veroeffentlicht.json"
-        valid = {"tag": "v1.0.8", "commit": "a" * 40, "acceptance_passed": 148}
+        valid = {"tag": "v1.1.0", "commit": "a" * 40, "acceptance_passed": 156}
         with (mock.patch.object(dev.shutil, "which", return_value=sys.executable),
               mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0)),
               mock.patch.object(self.loop, "resume") as resume, mock.patch.object(dev.time, "sleep") as sleep):

@@ -1,4 +1,4 @@
-"""V1 case assignment, installed test inputs and receipts for the native release gate."""
+"""Release case assignment, installed test inputs and receipts for the native release gate."""
 
 import json
 import re
@@ -9,16 +9,16 @@ import paket as pkg
 from paket import require
 
 PROJECT = pkg.ROOT / "specroad"
-RELEASE = "SP-REL-4WPJT2SPZJ8JVAH5QZW02J51TS"
+RELEASE = "SP-REL-7WE2J40MR680SAESWHFA6TYTKJ"
 CONFIG = "SP-CFG-0S8PDFD5HR8QVTDPEPWAWKA7SQ"
 BASE_PLAN = "SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2"
 PLAN = "SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS"
-FINAL_ENTRY = "SP-PENTRY-4PQAFWJ8T08CRBG6A0DW0E77QR"
-BASE_STEPS = {f"{i:02}.{s}" for i in range(1, 16) for s in "WRC"}
+FINAL_ENTRY = "SP-PENTRY-5DTWMM68X299JFTTTGVVEGYZ7Q"
+BASE_STEPS = {f"{i:02}.{s}" for i in range(1, 22) for s in "WRC"}
 PATCH_STEPS = {f"107-{i:02}.{s}" for i in range(1, 17) for s in "WRC"}
 STEPS = BASE_STEPS | PATCH_STEPS
 PATCH_CASES = {f"AK-{i}" for i in range(125, 157)}
-CASES = PATCH_CASES | {f"AK-{i:02}" for i in [*range(1, 100), *range(108, 125)]}
+CASES = {f"AK-{i:02}" for i in range(1, 157)}
 STANDARD = {
     "opt-level": "3",
     "lto": "thin",
@@ -74,12 +74,12 @@ def assignment(records, rows, *, finished):
     selected = [s for s in rows if s["display_id"] in STEPS]
     require(
         len(selected) == len(STEPS) and {s["display_id"] for s in selected} == STEPS,
-        "V1 steps",
+        "Release steps",
     )
-    last = next(s for s in selected if s["display_id"] == "107-16.C")
+    last = next(s for s in selected if s["display_id"] == "21.C")
     require(last["id"] == FINAL_ENTRY, "Wrong final entry")
     if finished:
-        require(all(s["implemented"] is True for s in selected), "Unfinished V1 step")
+        require(all(s["implemented"] is True for s in selected), "Unfinished Release step")
     cases = {}
     regressions = []
     for step in selected:
@@ -97,7 +97,7 @@ def assignment(records, rows, *, finished):
             require((label in PATCH_STEPS) == (case in PATCH_CASES), "Wrong case owner")
             require(case not in cases, f"Two responsible R steps for {case}")
             cases[case] = {"test": test["id"], "step": label}
-    require(cases.keys() == CASES, "Incomplete V1 test coverage")
+    require(cases.keys() == CASES, "Incomplete Release test coverage")
     require(
         all(c in cases and cases[c]["test"] == t for c, t in regressions),
         "Wrong regression case",
@@ -109,7 +109,7 @@ def assignment(records, rows, *, finished):
         and any(e["type"] == "scheduled_for" and e["target"] == RELEASE for e in r["relations"])
     }
     caps = {i for i, r in records.items() if r["artifact_type"] == "capability"}
-    require(len(reqs) == 213 and len(caps) == 6, "V1 requirements and capabilities")
+    require(len(reqs) == 226 and len(caps) == 6, "Release requirements and capabilities")
     owners = defaultdict(set)
     for subject in sorted(reqs | caps):
         tests = {e["target"] for e in records[subject]["relations"] if e["type"] == "verified_by"}
@@ -121,9 +121,9 @@ def assignment(records, rows, *, finished):
         "Plan and verification disagree",
     )
     require(
-        sum(len(r & reqs) for r in owners.values()) == 462
+        sum(len(r & reqs) for r in owners.values()) == 482
         and sum(len(r & caps) for r in owners.values()) == 190,
-        "Changed V1 verification graph",
+        "Changed Release verification graph",
     )
     for item in cases.values():
         item["subjects"] = sorted(owners[item["test"]])

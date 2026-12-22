@@ -992,6 +992,73 @@
       "runner::blocks::tests::manifest_preserves_an_opaque_adapter_selector_on_the_wire"
     ]
   },
+  "AK-100": {
+    "runners": [
+      "adapters::cargo::broken_build_reports_the_snapshot_before_admission",
+      "adapters::cargo::cargo_lists_targets_and_runs_only_the_selected_rust_test_over_ssh",
+      "adapters::cargo::exit_zero_without_a_harness_result_stops_the_batch_without_a_winner",
+      "adapters::cargo::mixed_repository_matches_cargo_and_default_pytest_and_rebinds_changed_sources",
+      "adapters::cargo::workspace_separates_packages_with_the_same_target_and_harness_name"
+    ]
+  },
+  "AK-101": {
+    "runners": [
+      "adapters::script::external_job_over_ssh_confirms_binary_output_and_reuses_content_by_digest",
+      "adapters::script::identity_distinguishes_each_binding_and_preserves_equivalent_origins",
+      "adapters::script::invalid_submissions_do_not_create_batches_and_result_links_never_escape",
+      "adapters::script::missing_outputs_and_nonzero_exit_keep_diagnostics_and_present_files",
+      "adapters::script::pending_script_survives_restart_then_binds_a_live_runners_programs_libraries_and_configuration",
+      "adapters::script::wait_keeps_passed_and_failed_jobs_open_until_the_declared_bytes_are_durable"
+    ]
+  },
+  "AK-102": {
+    "runners": [
+      "adapters::script::batch_retry_veto_overrides_both_positive_descriptor_permissions",
+      "adapters::script::missing_outputs_and_nonzero_exit_keep_diagnostics_and_present_files",
+      "adapters::script::only_joint_permission_allows_one_measurably_faster_copy_on_another_host",
+      "adapters::script::retry_is_explicit_requires_release_and_never_reuses_previous_output",
+      "adapters::script::wait_keeps_passed_and_failed_jobs_open_until_the_declared_bytes_are_durable"
+    ]
+  },
+  "AK-103": {
+    "runners": [
+      "adapters::script::streams::streamed_script_output_is_a_cached_input_for_a_new_attempt"
+    ],
+    "extra": [
+      "script_transfer"
+    ]
+  },
+  "AK-104": {
+    "runners": [
+      "adapters::script::streams::resume::lost_offer_manifest_and_small_source_receipts_reuse_the_original_submission",
+      "adapters::script::streams::resume::reconnect_repairs_only_bad_and_missing_ranges_and_replays_one_receipt"
+    ],
+    "extra": [
+      "script_resume"
+    ]
+  },
+  "AK-105": {
+    "runners": [
+      "adapters::ctest::fixture_helpers_stay_native_and_depends_does_not_expand_a_subset",
+      "adapters::ctest::lists_and_runs_registered_c_and_cpp_programs_in_an_unchanged_snapshot",
+      "adapters::ctest::reference::a_disabled_registration_or_intentional_skip_is_not_a_runner_failure",
+      "adapters::ctest::reference::broken_build_reports_the_snapshot_configuration_and_compiler_diagnostic",
+      "adapters::ctest::reference::failed_fixture_cleanup_fails_the_batch_without_changing_passed_results",
+      "adapters::ctest::reference::matches_parallel_ctest_for_real_starts_locks_order_failures_and_fixture_expansion"
+    ]
+  },
+  "AK-106": {
+    "runners": [
+      "adapters::flutter::lists_and_runs_only_selected_unit_and_widget_files_over_ssh",
+      "adapters::flutter::reference::matches_direct_flutter_including_group_lifetime_failure_and_unselected_file"
+    ]
+  },
+  "AK-107": {
+    "runners": [
+      "adapters::android::lists_and_runs_local_kotlin_and_java_without_device_tests_over_ssh",
+      "adapters::android::reference::matches_direct_gradle_for_the_same_local_test_in_two_modules_and_a_native_failure"
+    ]
+  },
   "AK-108": {
     "lib": [
       "scheduler::availability::tests::later_condition_wins_and_new_generation_drops_prior_wait",

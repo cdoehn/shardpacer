@@ -63,7 +63,7 @@ def run_series(run, python, host, variant, live):
     )
     require(bool(machine), "Unknown comparison host")
     live()
-    print("V1", variant, host, flush=True)
+    print(pkg.TAG, variant, host, flush=True)
     folder = "vergleich-" + variant
     params = [
         "python3",
@@ -80,6 +80,9 @@ def run_series(run, python, host, variant, live):
         "--python",
         python,
     ]
+    launcher = os.environ.get("SHARDPACER_RELEASE_BWRAP_DIR")
+    if launcher:
+        params = ["env", f"SHARDPACER_RELEASE_BWRAP_DIR={launcher}", *params]
     with (run / (variant + ".log")).open("xb") as log:
         log.write(hashes.encode())
         log.flush()

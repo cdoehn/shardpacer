@@ -1,4 +1,4 @@
-"""Repeat the V1 acceptance checks against an unpacked, immutable Linux build."""
+"""Repeat the Linux acceptance checks against an unpacked, immutable Linux build."""
 
 import os
 import re
@@ -29,6 +29,8 @@ SPECIAL = {
     "profile",
     "cpu",
     "license",
+    "script_transfer",
+    "script_resume",
 }
 SPECIAL.update({"manifest", "artifacts", "english", "live", "history"})
 MATRIX = {"AK-20", "AK-46", "AK-47", "AK-83", "AK-98"}
@@ -54,6 +56,12 @@ def registration(cases):
                 "Bad test name",
             )
     require(names_in(plan, "extra") == SPECIAL, "Incomplete product controls")
+    for case, control in (("AK-103", "script_transfer"), ("AK-104", "script_resume")):
+        require(plan[case].get("extra") == [control], f"Missing large transfer for {case}")
+    require(
+        all(plan[f"AK-{i}"].get("runners") for i in range(100, 108)),
+        "Missing adapter checks",
+    )
     return plan
 
 
@@ -87,7 +95,7 @@ def verify_cargo(body, expected):
 
 
 def invoke(path, args, env):
-    print("V1", path.stem, flush=True)
+    print(pkg.TAG, path.stem, flush=True)
     with path.open("xb") as log:
         proc = subprocess.run(
             args,
@@ -103,6 +111,14 @@ def invoke(path, args, env):
 
 def environment(folder):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SHARDPACER_")}
+    for setting in (
+        "SHARDPACER_RELEASE_BASELINE", "SHARDPACER_TEST_CTEST", "SHARDPACER_TEST_NINJA",
+        "SHARDPACER_TEST_COMPILER_PREFIX", "SHARDPACER_TEST_FLUTTER", "SHARDPACER_TEST_PUB_CACHE",
+        "SHARDPACER_TEST_JDK", "SHARDPACER_TEST_ANDROID_SDK", "SHARDPACER_TEST_GRADLE_HOME",
+        "SHARDPACER_TEST_GRADLE_WRAPPER",
+    ):
+        if setting in os.environ:
+            env[setting] = os.environ[setting]
     if "SHARDPACER_RELEASE_BWRAP_DIR" in os.environ:
         env["SHARDPACER_RELEASE_BWRAP_DIR"] = os.environ["SHARDPACER_RELEASE_BWRAP_DIR"]
     env.update(CARGO_TERM_COLOR="never", PYTHONDONTWRITEBYTECODE="1")
@@ -498,8 +514,61 @@ def specials(run, env, live):
                 "--python",
                 local_python,
             )
-    measure("vergleich", "auswertung.py", run, "--builds", run)
+    measure("vergleich", "auswertung.py", run, "--builds", run, "--release")
+    # Keep disk-heavy measurements sequential, away from the paired timing runs.
+    transfer_hosts = sites or hosts
+    require(len(transfer_hosts) >= 2, "Two transfer hosts required")
+    for case, host in (("script_transfer", transfer_hosts[0]), ("script_resume", transfer_hosts[1])):
+        measure(case, "release_transfer.py", run, program, case, host)
+        check_transfer(run, program, case, host)
     return reports(run)
+
+
+def check_transfer(run, program, case, host):
+    """Reject small pilot runs, mixed binaries or incomplete round trips."""
+    summary = check.read(run / (case + ".json"))
+    rows = summary["metrics"]
+    length = 5 * 1024**3 + 17
+    part = 16 * 1024**2
+    resume = case == "script_resume"
+    modes = ["resume"] if resume else ["cold", "warm", "input-only", "return"]
+    require(
+        summary["host"] == host
+        and summary["length"] == length
+        and summary["cut"] == (258 * part if resume else 0)
+        and [row["mode"] for row in rows] == modes
+        and len({row["attempt"] for row in rows}) == len(modes)
+        and len({row["batch"] for row in rows}) == len(modes),
+        "Incomplete transfer sequence",
+    )
+    for file in (pkg.BINARY, pkg.PLUGIN):
+        require(
+            pkg.digest((program.parent.parent / file).read_bytes()) == summary["files"][file],
+            "Unexpected transfer executable",
+        )
+    for index, row in enumerate(rows):
+        expected = length + (part if resume else 0)
+        sent = row["bytes_sent"]
+        received = row["bytes_received"]
+        require(
+            row["controller_cpu_us"] > 0
+            and row["runner_cpu_us"] > 0
+            and row["server_seconds"] > 0
+            and row["peak_bytes"] == 131072
+            and re.fullmatch("[0-9a-f]{64}", row["final_sha256"]),
+            "Missing resource or integrity measurement",
+        )
+        if index == 0:
+            require(
+                expected <= sent < expected + 4096 and received == expected + len("a diagnostic"),
+                "Unexpected transferred byte count",
+            )
+        else:
+            require(sent == 0 and received == (length if index == 2 else 0), "Unexpected cache traffic")
+            require(
+                (row["final_sha256"] == rows[0]["final_sha256"]) == (index == 1),
+                "Incorrect cache result",
+            )
 
 
 def reports(run):
@@ -527,7 +596,7 @@ def reports(run):
         "history": [
             run / "history.log",
             run / "history/summary.json",
-            *[run / f"history/{v}-{stage}.json" for v in ("1.0.7", pkg.VERSION) for stage in ("cold", "warm")],
+            *[run / f"history/{v}-{stage}.json" for v in ("1.0.8", pkg.VERSION) for stage in ("cold", "warm")],
         ],
         "live": [
             run / "live.log",
@@ -560,6 +629,8 @@ def reports(run):
             )
         ],
         "license": [run / "testtags.log"],
+        "script_transfer": [run / "script_transfer.log", run / "script_transfer.json"],
+        "script_resume": [run / "script_resume.log", run / "script_resume.json", run / "resume-parts.log"],
     }
 
 

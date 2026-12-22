@@ -19,7 +19,7 @@ python3 -B "$P/kontrollen.py" "$M/cpu" --binary "$APP" --python "$PY" --emulator
 "$SPECROAD_PYTHON" -B tools/release/tests/releaseprobe.py "$M/linux" "$M/cargo"
 ```
 
-Der Test für AK-118 und AK-119 legt je Variante ein temporäres lokales Bare-Repository mit eigenem Tag an und bedient eine kontrollierte Release-API. Die 116 künstlichen Laufbelege sind ausschließlich Positiv- und Negativkontrollen der Kandidatenbindung. Der echte Freigabeprozess braucht die Produktnachweise für den konkreten Releasekandidaten.
+Der Test für AK-118 und AK-119 legt je Variante ein temporäres lokales Bare-Repository mit eigenem Tag an und bedient eine kontrollierte Release-API. Die 156 künstlichen Laufbelege sind ausschließlich Positiv- und Negativkontrollen der Kandidatenbindung. Der echte Freigabeprozess braucht die Produktnachweise für den konkreten Releasekandidaten.
 
 ## Zeitreihen erheben
 
@@ -47,7 +47,7 @@ python3 -B "$P/transport.py" "$M/ssh" --binary "$APP" --python "$PY" --hosts "$H
 python3 -B "$P/auswertung.py" "$M" --builds "$M"
 ```
 
-Die Auswertung bindet alle Programme und den Adapter an ihre SHA-256-Werte und prüft die Rohzeiten, Ergebnisgleichheit, Monitorbeobachtung und Grenzwerte erneut. Sie schreibt auswertung.json und meldet verfehlte Paarvergleiche mit einem Fehlerstatus. Das lokale Vergleichsziel p99 unter einer Millisekunde wird separat ausgewiesen. Für reale SSH-Verbindungen gibt es daraus keinen pauschalen Grenzwert.
+Die Auswertung bindet alle Programme und den Adapter an ihre SHA-256-Werte und prüft die Rohzeiten, Ergebnisgleichheit, Monitorbeobachtung und Grenzwerte erneut. Sie schreibt auswertung.json und meldet verfehlte Paarvergleiche mit einem Fehlerstatus. AK-113 setzt für jeden lokalen Referenzbatch im Linux-Standardprofil das Ziel p99 unter 600 ms. Bei 30 Startfreigaben für je 50 Tests entspricht p99 nach der Rangregel dem größten Einzelwert. Die Auswertung vergleicht ungerundete Nanosekunden und meldet Ziel, Maximum, Anzahl der Batches, Zielverfehlungen und Gesamtbefund separat unter local_reference_p99. Ab 600 ms ist das Ziel verfehlt. Die Paarvergleiche für Startlatenz und Batchdauer bleiben eigenständig verbindlich. Beim Paketlauf sperrt die Option `--release` zusätzlich die Freigabe, sobald ein lokaler Linux-Referenzbatch das Ziel verfehlt. Der Messbericht wird auch dann gespeichert. Für reale SSH-Verbindungen gibt es daraus keinen pauschalen Grenzwert.
 
 ## AK-01 und AK-115 wiederholen
 

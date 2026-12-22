@@ -35,11 +35,11 @@ def verify_series(folder, token):
     series = worker.read(folder / "serie.json")
     step = series["steps"][-1]
     require(
-        step["step"] == "108.C"
+        step["step"] == "110.C"
         and "release" in step["strict_reasons"]
-        and step["plan_id"] == check.PLAN
+        and step["plan_id"] == check.BASE_PLAN
         and step["entry_id"] == check.FINAL_ENTRY,
-        "Expected 108.C release series",
+        "Expected 110.C release series",
     )
     commit = end["commit"]
     require(
@@ -154,7 +154,7 @@ def handoff(folder, token, update):
             "commit": commit,
             "release": check.RELEASE,
             "tag": pkg.TAG,
-            "exception": "Owner decision 2026-12-21 for v1.0.8 only. Draft approvals, unreviewed relations, SP-R-01 through SP-R-03 and the local 1 ms goal. Technical checks remain mandatory." if exception else None,
+            "exception": f"Owner decision {freigabe.OWNER_DECISION_DATE} for {pkg.TAG} only. Formal draft approvals, unreviewed relations and SP-R-01 through SP-R-03. Technical checks remain mandatory." if exception else None,
             "pending_artifact_ids": pending,
             "missing_approvals": [records[i].get("display_id", i) for i in pending],
             "missing_implementations": [records[i].get("display_id", i) for i in incomplete],
@@ -163,11 +163,11 @@ def handoff(folder, token, update):
     if incomplete or (pending and not exception):
         raise ValueError(
             f"Vor dem Produkt-Tag fehlen {len(pending)} formale SpecRoad-Freigaben und "
-            f"{len(incomplete)} Umsetzungen im V1-Mindestumfang. [Offene IDs](freigabestand.json)"
+            f"{len(incomplete)} Umsetzungen im Releaseumfang. [Offene IDs](freigabestand.json)"
         )
     cfg = check.configuration(records)
     pruefstand.registration(cases)
-    github.private_repo()
+    github.verify_release_repository()
     ensure_tag(commit)
     remote = github.GitHub(commit)
     destination = folder / "release"
@@ -184,10 +184,10 @@ def handoff(folder, token, update):
     release = wait_for_linux(remote, live)
     originals = remote.fetch(release)
     manifest = check.prepare(destination, originals, commit, cases, cfg)
-    print("Originaldateien und 148 Laufzuordnungen bereit", flush=True)
+    print("Originaldateien und 156 Laufzuordnungen bereit", flush=True)
     update(
         "Release · Produktabnahme",
-        "Prüfe 148 Produktfälle. [Laufprotokoll](release.log)",
+        "Prüfe 156 Produktfälle. [Laufprotokoll](release.log)",
     )
     receipts = pruefstand.product(destination, manifest, cases, live)
 

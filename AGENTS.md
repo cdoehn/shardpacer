@@ -110,6 +110,12 @@ Der Auftraggeber hat am 21. Dezember 2026 festgelegt, dass nach dem veröffentli
 
 Pflege die Nachweise ab Schritt 16 im nativen SpecRoad-Projekt. Vor dem abschließenden Release müssen die Freigabeprüfung und der Paketnachweis den gesamten zusammengeführten Umfang abdecken. Die Ausnahmen der bisherigen Tags bleiben auf den jeweils genannten Tag beschränkt.
 
+### Veröffentlichung von ShardPacer v1.1.0
+
+Am 2026-12-22 erteilte der Auftraggeber eine einmalige Ausnahme ausschließlich für ShardPacer v1.1.0 im öffentlichen Repository cdoehn/shardpacer. Sie gilt für die 654 formalen Entwurfsbestätigungen, die erwarteten 4.162 Beziehungsreviews nach der Paketprüfung und die unveränderten Restrisiken SP-R-01 bis SP-R-03. Keine Ausnahme gilt für die technischen Prüfungen, das lokale Ziel p99 unter 600 ms, die 156 Produktabnahmen, die Versionsvergleiche oder die Lizenzprüfung. Neue Risiken und ablehnende Reviews sperren die Veröffentlichung. Die tatsächlich fehlenden Freigaben bleiben im unveränderten SpecRoad-Bericht sichtbar.
+
+Prüfe für 110.C den vollständigen Rust-Workspace und das native Modell mit sechs Jobs. Der lokale Worker und GitHub Actions prüfen vor der Übergabe das öffentliche Originalrepository mit der ID 1478152172. Lege den Tag nur am bestätigten Commit auf `origin/dev` an. GitHub erzeugt zunächst einen Entwurf. Vergleiche die heruntergeladenen Dateien mit den Prüfsummen, prüfe alle 156 Abnahmen sowie die Leistung gegenüber v1.0.8 und bestätige die Lizenzpflichten. Veröffentliche erst bei Erfolg und bestätige die veröffentlichten Dateien nochmals.
+
 ### Frühere Veröffentlichung von ShardPacer v1.0.8
 
 Der Auftraggeber hat am 21. Dezember 2026 das Release auf `dev` im privaten Repository `cdoehn/shardpacer` genehmigt. Schließe die fünf Pytest-Korrekturen mit dem Nachtrag `108.C` zu `107-16.C` und dem Prüfgrund `release` ab. Verwende den strikten Vollnachweis mit sechs SpecRoad-Jobs. Prüfe den gepushten Commit und seinen Baum. Lege `v1.0.8` nur auf dem geprüften Stand von `origin/dev` an. Ein vorhandener Tag muss auf diesen Commit zeigen. Verschiebe oder lösche ihn niemals automatisch.

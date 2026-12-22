@@ -66,8 +66,58 @@ class ReleaseTest(unittest.TestCase):
         workflow = (pkg.ROOT / ".github/workflows/release.yml").read_text()
         self.assertIn(f"tags: ['{pkg.TAG}']", workflow)
         self.assertNotIn("runner.temp", workflow)
+        self.assertIn(f"github.repository == '{gh.REPO}'", workflow)
+        self.assertIn(f"github.event.repository.id == {gh.REPO_ID}", workflow)
+        self.assertIn("github.event.repository.private == false", workflow)
+        self.assertIn("github.event.repository.fork == false", workflow)
+        self.assertIn("!github.event.deleted", workflow)
         for action in ("draft", "build", "upload"):
             self.assertIn(f'"$WORKER" {action} "$RUNNER_TEMP/shardpacer-release"', workflow)
+
+    def test_public_release_requires_original_repository(self):
+        repo = {
+            "id": 1478152172,
+            "full_name": "cdoehn/shardpacer",
+            "visibility": "public",
+            "private": False,
+            "archived": False,
+            "fork": False,
+        }
+        with patch.object(gh, "api", return_value=repo) as api:
+            gh.verify_release_repository()
+            api.assert_called_once_with(gh.BASE)
+        for key, value in (
+            ("id", 1), ("full_name", "copy/shardpacer"), ("visibility", "private"),
+            ("private", True), ("archived", True), ("fork", True), ("id", None),
+        ):
+            with self.subTest(key=key, value=value), patch.object(
+                gh, "api", return_value={**repo, key: value}
+            ) as api:
+                with self.assertRaisesRegex(ValueError, "release repository"):
+                    gh.GitHub(COMMIT).start()
+                api.assert_called_once_with(gh.BASE)
+
+    def test_workflow_binds_repository_event_tag_and_checkout_before_any_write(self):
+        ctx = {
+            "GITHUB_REPOSITORY": gh.REPO,
+            "GITHUB_REPOSITORY_ID": str(gh.REPO_ID),
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REF": "refs/tags/" + pkg.TAG,
+            "GITHUB_SHA": COMMIT,
+        }
+        with patch.dict(gh.os.environ, ctx), patch.object(pkg, "output", return_value=COMMIT):
+            with patch.object(gh.GitHub, "start", return_value={"draft": True}) as start:
+                gh.workflow("draft", Path("."))
+                start.assert_called_once()
+            for key, value in (
+                ("GITHUB_REPOSITORY", "copy/shardpacer"), ("GITHUB_REPOSITORY_ID", "1"),
+                ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_REF", "refs/tags/v1.0.8"),
+                ("GITHUB_SHA", "a" * 40),
+            ):
+                with self.subTest(key=key), patch.dict(gh.os.environ, {key: value}), patch.object(gh, "api") as api:
+                    with self.assertRaisesRegex(ValueError, "workflow context"):
+                        gh.workflow("draft", Path("."))
+                    api.assert_not_called()
 
     def test_upload_exact_bytes_and_reject_failed_request(self):
         remote = gh.GitHub(COMMIT)
@@ -144,9 +194,11 @@ class ReleaseTest(unittest.TestCase):
             pkg.sqlite_version(b"#define SQLITE_VERSION_NUMBER 3055000")
 
     def test_license_inventory_requires_bundled_sqlite(self):
-        with patch.object(pkg, "runtime_graph", return_value=[]):
-            with self.assertRaisesRegex(ValueError, "Bundled SQLite missing"):
-                pkg.licenses()
+        with (
+            patch.object(pkg, "runtime_graph", return_value=[]),
+            self.assertRaisesRegex(ValueError, "Bundled SQLite missing"),
+        ):
+            pkg.licenses()
 
     def test_exact_license_annex_without_unrelated_sources(self):
         files = self.files()

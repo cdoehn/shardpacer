@@ -6,13 +6,13 @@
 
 Das native [SpecRoad-Projekt ShardPacer](specroad.json) ist die einzige verbindliche Quelle der Produktspezifikation. Der Einstieg ist das [Produktdokument](spec/documents/SP-DOC-7Y83HF8RKFKTQ5B7GM467H5GNF.json). Inhalte, Anforderungen, Abnahmen, Entscheidungen, Risiken und Planbindungen liegen in [spec/](spec/). Pflege sie dort und erzeuge die Leseansichten anschließend neu. Die HTML- und Markdown-Dateien in `generated/` sind abgeleitete Ausgaben.
 
-Für den Wechsel auf SpecRoad 1.1.0 bleibt das unterstützte Projektschema 0.3.0 erhalten. Die bestehenden Artefakte und Profile verwenden weiterhin ihre eigenen Versionen. Projektkennung, Kurznummern und Plan-IDs bleiben stabil.
+Für den Wechsel auf SpecRoad 1.2.0 bleibt das unterstützte Projektschema 0.3.0 erhalten. Die bestehenden Artefakte und Profile verwenden weiterhin ihre eigenen Versionen. Projektkennung, Kurznummern und Plan-IDs bleiben stabil.
 
 Der aktive Entwurf verwendet das Projektkürzel `SP`. Die Kurznummer führt im Fließtext zur einzelnen Anforderung mit ihrem Wortlaut, den zugehörigen Abnahmefällen und dem verantwortlichen Implementierungsschritt. In der Leseansicht lassen sich zum Beispiel der [aktive Testaufruf](generated/ShardPacer.html#sp-01), die [SQLite-3-Datenbank](generated/ShardPacer.html#sp-02-01), die [SSH-Hostschlüsselprüfung](generated/ShardPacer.html#sp-02-03) und die [Kopiengrenze je Host](generated/ShardPacer.html#sp-12) direkt öffnen.
 
-## Entwicklung bis v1.1.0
+## Release v1.1.0
 
-Die [Schritte 16 bis 21](generated/ShardPacer-Implementierungsplan.html#schritt-16) führen nach dem veröffentlichten v1.0.8 zum gemeinsamen Release v1.1.0. V2 und V3 bezeichnen die beiden Ausbaustufen im Plan. Es gibt keinen Tag nach 16.C. Für [AK-100](generated/ShardPacer.html#ak-100) vergleicht 16.R auf Linux die Ergebnisse beider Adapter mit direkten Cargo- und Pytest-Aufrufen. Die Paketprüfung für v1.1.0 folgt erst nach Abschluss aller Adapter.
+Der Umfang von [SP-V-1.1.0](generated/ShardPacer.html#sp-v-1-1-0) enthält 226 Anforderungen, sechs Fachbereiche und 156 Abnahmen. Die [Schritte 16 bis 21](generated/ShardPacer-Implementierungsplan.html#schritt-16) führen nach dem veröffentlichten v1.0.8 zum gemeinsamen Release v1.1.0. V2 und V3 bezeichnen die beiden Ausbaustufen im Plan. Es gibt keinen Tag nach 16.C. Für [AK-100](generated/ShardPacer.html#ak-100) vergleicht 16.R auf Linux die Ergebnisse beider Adapter mit direkten Cargo- und Pytest-Aufrufen. Die Paketprüfung für v1.1.0 folgt erst nach Abschluss aller Adapter.
 
 ## Release v1.0.8
 
@@ -24,7 +24,7 @@ Die 13 [Beschlüsse für v1.0.7](generated/ShardPacer.html#beschluesse-v1-0-7) v
 
 Für [v1.0.7](generated/ShardPacer.html#sp-v-1-0-7) gelten 213 Anforderungen. Die 158 unveränderten V1-Anforderungen behalten ihre bisherigen Planbezüge. Bei den zwölf überarbeiteten Regeln setzt auch die Abdeckung im bisherigen Plan die zugehörigen W/R/C-Teile im neuen Plan voraus. Alte Häkchen allein reichen dafür nicht aus.
 
-Für AK-156 prüft der [Release-Worker](../tools/release/README.md) die 148 Abnahmen am unveränderten Paket. SpecRoad 1.1.0 liefert dafür den kompakten Bericht `release-readiness-v2`. Die gemeinsamen historischen Ausschlüsse bleiben über Verweise für jede Prüfzuordnung nachvollziehbar. Der Worker prüft die Vollständigkeit unter `summary.complete` und die Prüfsummen der kompakten Darstellung. Ein unvollständiger Bericht sperrt die Veröffentlichung.
+Für AK-156 prüft der [Release-Worker](../tools/release/README.md) die 156 Abnahmen am unveränderten Paket von v1.1.0. SpecRoad 1.2.0 liefert dafür den kompakten Bericht `release-readiness-v2`. Die gemeinsamen historischen Ausschlüsse bleiben über Verweise für jede Prüfzuordnung nachvollziehbar. Der Worker prüft die Vollständigkeit unter `summary.complete` und die Prüfsummen der kompakten Darstellung. Ein unvollständiger Bericht sperrt die Veröffentlichung.
 
 | Schritte | Inhalt |
 |---|---|
@@ -79,7 +79,7 @@ Die Machbarkeitsstudie liefert historischen Kontext. [Studienspezifikation](../p
 
 ## Quellcode im Repository prüfen
 
-Alle Codepfade beginnen am Stamm des Git-Checkouts. Das SpecRoad-Modell bleibt in `specroad/`. Die strikte Prüfung mit `./specroad/pruefen` nutzt SpecRoad 1.1.0, sechs Jobs und den Quellleser des Checkouts. Der Release-Worker verwendet dieselben Quelldateien, auch wenn er das Modell zum Bewerten in ein temporäres Verzeichnis kopiert.
+Alle Codepfade beginnen am Stamm des Git-Checkouts. Das SpecRoad-Modell bleibt in `specroad/`. Die strikte Prüfung mit `./specroad/pruefen` nutzt SpecRoad 1.2.0, sechs Jobs und den Quellleser des Checkouts. Der Release-Worker verwendet dieselben Quelldateien, auch wenn er das Modell zum Bewerten in ein temporäres Verzeichnis kopiert.
 
 Für einzelne Codeverweise starte den folgenden Befehl im Repository-Stamm. Das Werkzeug stellt SpecRoad die echten Quelldateien über schreibgeschützte Bind-Mounts mit Bubblewrap bereit. Dadurch beziehen sich `capture`, `check` und `refresh` auf denselben Pfad wie die Vollprüfung. Die Zugriffs- und Freigaberegeln der installierten CLI gelten weiterhin.
 

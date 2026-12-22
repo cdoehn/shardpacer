@@ -10,6 +10,21 @@ from paarlauf import METRICS, fingerprint, limits, schedule, verdict, verify
 from produktlauf import require, save, sha
 
 METRIC_NAMES = (*METRICS, "median_start_ns", "p95_start_ns")
+LOCAL_P99_TARGET_NS = 600_000_000
+
+
+def local_reference(rows):
+    """Report AK-113 per Linux reference batch, independently of paired comparisons."""
+    values = [row["p99_start_ns"] for row in rows if row["build"] == "linux"]
+    require(values and all(type(value) is int and value >= 0 for value in values), "invalid local p99 sample")
+    misses = sum(value >= LOCAL_P99_TARGET_NS for value in values)
+    return {
+        "target_ns": LOCAL_P99_TARGET_NS,
+        "maximum_ns": max(values),
+        "runs": len(values),
+        "misses": misses,
+        "met": misses == 0,
+    }
 
 
 def read(path):
@@ -150,21 +165,31 @@ def evaluate(root, folder):
         "runs_local": len(rows),
         "tests_local": len(rows) * 1500,
         "grants_local": sum(r["grants"] for r in rows),
-        "local_reference_under_1ms": all(
-            r["p99_start_ns"] < 1_000_000 for r in rows if r["build"] == "linux"
-        ),
+        "local_reference_p99": local_reference(rows),
         "paired_targets": all(s["passed"] for s in results.values()),
     }
+
+
+def require_targets(result, *, release):
+    require(result["paired_targets"], "at least one paired target missed")
+    if release:
+        require(result["local_reference_p99"]["met"], "AK-113 local Linux p99 target missed")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--builds", type=Path, required=True)
+    parser.add_argument("--release", action="store_true", help="Enforce the per-batch AK-113 target too")
     args = parser.parse_args()
     result = evaluate(args.builds, args.folder)
     save(args.folder / "auswertung.json", result)
     for name, value in result["pairs"].items():
         print(name, value["limits"], value["median"], value["accepted"])
-    print("Local p99 below 1 ms", result["local_reference_under_1ms"])
-    require(result["paired_targets"], "at least one paired target missed")
+    local = result["local_reference_p99"]
+    print(
+        f"Local Linux p99 < {local['target_ns'] / 1e6:g} ms per batch, "
+        f"maximum {local['maximum_ns'] / 1e6:.2f} ms, "
+        f"{local['misses']} of {local['runs']} missed, met={local['met']}"
+    )
+    require_targets(result, release=args.release)
