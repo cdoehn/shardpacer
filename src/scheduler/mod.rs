@@ -9,7 +9,7 @@ pub(crate) mod prediction;
 mod results;
 pub(crate) mod retry;
 mod script;
-use crate::adapter::{Collected, Collection, Item};
+use crate::adapter::{Collected, Item};
 use crate::batch::{Submission, Upload};
 use crate::clock::{Clock, Stamp};
 use crate::domain::*;
@@ -957,23 +957,18 @@ impl Engine {
                     selectors: col.items.into_iter().map(|i| i.nodeid).collect(),
                 });
             };
-            let selected = select(&col, q.selection.as_deref())?;
-            // Only mandatory groups have a process boundary at admission.
-            let mut groups = col.required_groups;
-            groups.extend_from_slice(&q.groups);
-            let units = crate::pytest::units(&selected, &groups, q.single_session)?;
-            let resolved = selected.iter().map(|i| i.nodeid.clone()).collect();
+            let selection = col.bind(q.selection.as_deref(), &q.groups, q.single_session)?;
             let upload = Upload {
                 sequence: seq,
                 header: b,
                 requested: requested(q),
-                resolved,
+                resolved: selection.selectors,
                 received: w.submitted.clone(),
             };
             let program = Program {
                 snapshot: snapshot.id.clone(),
                 python,
-                fingerprint: col.environment,
+                fingerprint: selection.environment,
                 occurrence: id.clone(),
             };
             let prefix = crate::domain::IdentityPrefix::new(
@@ -981,8 +976,10 @@ impl Engine {
                 &source.identity,
                 program.fingerprint.adapter().id(),
             )?;
-            let identities = selected
+            let identities = selection
+                .units
                 .iter()
+                .flatten()
                 .map(|item| {
                     Ok((
                         item.nodeid.clone(),
@@ -1000,7 +997,7 @@ impl Engine {
                     calibration: None,
                     identities,
                     program,
-                    units,
+                    units: selection.units,
                     optional_sessions: Default::default(),
                 }),
             )?;
@@ -1157,20 +1154,4 @@ fn header(q: &Inquiry) -> Submission {
 }
 fn requested(q: &Inquiry) -> Vec<String> {
     q.selection.clone().unwrap_or_else(|| vec!["--all".into()])
-}
-fn select(col: &Collection, selected: Option<&[String]>) -> Result<Vec<Item>> {
-    let Some(wanted) = selected else {
-        return Ok(col.items.clone());
-    };
-    let names: BTreeSet<_> = wanted.iter().map(String::as_str).collect();
-    let items: Vec<_> = col
-        .items
-        .iter()
-        .filter(|i| names.contains(i.nodeid.as_str()))
-        .cloned()
-        .collect();
-    if items.is_empty() || items.len() != names.len() {
-        return Err(Error::Invalid("empty or unknown test selection".into()));
-    }
-    Ok(items)
 }

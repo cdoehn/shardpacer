@@ -846,40 +846,9 @@ fn outcome(reports: &[Report]) -> &'static str {
     "passed"
 }
 
-/// Merge explicit groups transitively and emit members in pytest collection order.
+/// Retain the public pytest API for callers with a borrowed collection.
 pub fn units(items: &[Item], groups: &[Vec<String>], single: bool) -> Result<Vec<Vec<Item>>> {
-    let bound = crate::batch::normalized_groups(groups)?;
-    let names: std::collections::BTreeSet<_> = items.iter().map(|i| i.nodeid.as_str()).collect();
-    if bound
-        .iter()
-        .flatten()
-        .any(|id| !names.contains(id.as_str()))
-    {
-        return Err(Error::Invalid("group member is outside collection".into()));
-    }
-    if single {
-        return Ok(vec![items.to_vec()]);
-    }
-    let mut membership = BTreeMap::new();
-    for (n, g) in bound.iter().enumerate() {
-        for id in g {
-            membership.insert(id.as_str(), n);
-        }
-    }
-    let mut output: Vec<Vec<Item>> = vec![];
-    let mut placed = BTreeMap::new();
-    for item in items {
-        if let Some(g) = membership.get(item.nodeid.as_str()) {
-            let i = *placed.entry(*g).or_insert_with(|| {
-                output.push(vec![]);
-                output.len() - 1
-            });
-            output[i].push(item.clone());
-        } else {
-            output.push(vec![item.clone()]);
-        }
-    }
-    Ok(output)
+    crate::adapter::execution_units(items.to_vec(), groups, single)
 }
 
 /// Preserve the original pairing entry point for callers that request pairs.

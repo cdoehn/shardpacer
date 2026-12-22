@@ -60,6 +60,8 @@ pub trait TestAdapter {
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub(crate) mod execution;
+mod selection;
+pub(crate) use selection::execution_units;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]

@@ -203,8 +203,9 @@ impl Engine {
             reserve,
             "verified-source/private-bytecode",
         ))?;
-        let resolved = items.iter().map(|i| i.nodeid.clone()).collect();
-        let units = crate::pytest::units(&items, &[], false)?;
+        let resolved: Vec<_> = items.iter().map(|i| i.nodeid.clone()).collect();
+        let identities = resolved.iter().cloned().zip(identities).collect();
+        let units = crate::adapter::execution_units(items, &[], false)?;
         let upload = Upload {
             sequence: self.store.next_sequence(),
             received: started.clone(),
@@ -230,11 +231,7 @@ impl Engine {
             upload,
             c.snapshot.clone(),
             Some(Prepared {
-                identities: items
-                    .iter()
-                    .map(|i| i.nodeid.clone())
-                    .zip(identities)
-                    .collect(),
+                identities,
                 calibration: Some(Binding {
                     candidate: c.clone(),
                     conditions,

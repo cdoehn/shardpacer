@@ -68,7 +68,7 @@ def test_two(subtests,shared):
         assert False
 "#;
     std::fs::write(repo.join("test_values.py"), source).unwrap();
-    let env = "/usr/bin/python3";
+    let env = &crate::common::pytest_python();
     let direct = Command::new(env)
         .args(["-m", "pytest", "--collect-only", "-q"])
         .current_dir(&repo)
@@ -205,7 +205,7 @@ fn inquiry_priority_selects_the_next_free_slot_and_list_uses_residual_capacity()
             std::fs::write(dir.join("conftest.py"),format!("{setup}\ndef pytest_collection_finish(session):\n    if session.config.option.collectonly: tick('collect-{name}')\n")).unwrap();
         }
         let start = |dir: &Path, action: &[&str], extra: &[&str]| {
-            command(&f, dir, "/usr/bin/python3", action)
+            command(&f, dir, &crate::common::pytest_python(), action)
                 .args(extra)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -255,10 +255,15 @@ fn short_tests_start_cold_then_share_a_session_with_individual_grants() {
     .unwrap();
     fn submit(f: &Fixture, repo: &Path) {
         checked(
-            command(f, repo, "/usr/bin/python3", &["batch", "submit"])
-                .arg("--all")
-                .output()
-                .unwrap(),
+            command(
+                f,
+                repo,
+                &crate::common::pytest_python(),
+                &["batch", "submit"],
+            )
+            .arg("--all")
+            .output()
+            .unwrap(),
         );
     }
     submit(&f, &repo);
