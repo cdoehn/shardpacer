@@ -212,12 +212,6 @@ fn respects_project_configuration_cache_during_discovery_and_execution() {
     let _guard = GRADLE_CACHE.lock().unwrap();
     let f = Fixture::new(1);
     let dir = project(&f);
-    // The native comparison uses task listeners, which are incompatible with
-    // configuration caching. Use the same libraries without those observers.
-    let (build, _) = include_str!("../fixtures/android/build.gradle")
-        .split_once("// Independent task")
-        .unwrap();
-    fs::write(dir.join("build.gradle"), build).unwrap();
     fs::write(
         dir.join("gradle.properties"),
         // The offline fixture ships aapt2 with Build Tools, not as a Maven artifact.
@@ -230,4 +224,5 @@ fn respects_project_configuration_cache_during_discovery_and_execution() {
     let results = reports(&f, &batch, 0);
     assert_eq!(results.len(), 1);
     assert_eq!(results[JAVA].1.outcome, Outcome::Passed);
+    assert!(!dir.join("alpha/build").exists() && !dir.join(".gradle").exists());
 }

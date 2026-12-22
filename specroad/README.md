@@ -97,7 +97,7 @@ Für den Einstiegspunkt muss die Antwort `src/main.rs` und `current` enthalten. 
 
 ## Lesen, prüfen und erneut exportieren
 
-Änderungen an der Spezifikation erfolgen direkt auf dem Git-Branch `dev` im ShardPacer-Repository. Zum Prüfen und Exportieren wird der Befehl `specroad` benötigt. Die folgenden Befehle beginnen im Projektstamm. Die beiden Pläne stammen aus den jeweiligen nativen JSON-Exporten. Die HTML-Leseansicht übernimmt das gerenderte SpecRoad-Dokument und ergänzt kurze Sprungziele, einen Themenindex sowie Links zwischen Regel, Abnahme und Plan. Der unveränderte native Markdown-Export steht in [generated/ShardPacer.md](generated/ShardPacer.md).
+Änderungen an der Spezifikation erfolgen direkt auf dem Git-Branch `dev` im ShardPacer-Repository. Zum Prüfen und Exportieren wird der Befehl `specroad` benötigt. Die folgenden Befehle beginnen im Projektstamm. Die drei Pläne stammen aus den jeweiligen nativen JSON-Exporten. Die HTML-Erzeugung bricht ab, falls eine Anforderung fehlt oder doppelt vorkommt. Die HTML-Leseansicht übernimmt das gerenderte SpecRoad-Dokument und ergänzt kurze Sprungziele, einen Themenindex sowie Links zwischen Regel, Abnahme und Plan. Der unveränderte native Markdown-Export steht in [generated/ShardPacer.md](generated/ShardPacer.md).
 
 ```bash
 cd specroad

@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 02787b1e59787d2b59b19ce2333f9b1b68663c40483bf0c6390a74e2c0c69e5d
+model\_root\_sha256: faaed20f2977becb2d5c20eea8ee2efaf55706cbbca4d6dd1d35d3a1f0d98e73
 
 tool\_version: 1\.2\.0
 
@@ -2763,7 +2763,7 @@ Für lokale JVM\-Tests übernimmt der Adapter bei Ermittlung und Ausführung die
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d31585831573453303833395931415752454e35455836425a4d38"></a>
 

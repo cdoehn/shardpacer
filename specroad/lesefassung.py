@@ -455,6 +455,7 @@ def document_view(root, records, plans, reviews, evidence_ids=None):
     node(meta,'summary','SpecRoad-Exportdaten')
     known = {r['display_id'] for r in records.values() if r['artifact_type'] in ('requirement', 'goal')}
     cases_seen = set()
+    requirements_seen = set()
     for index, block in enumerate(blocks):
         preceding = lookup.get(blocks[index - 1].get('id'), {}) if index else {}
         if block.tag=='p':
@@ -500,6 +501,9 @@ def document_view(root, records, plans, reviews, evidence_ids=None):
                     case = next(test for test in tests.values() if test['display_id'] == d)
                     show_review(li, case, reviews)
         elif typ=='requirement':
+            if r['id'] in requirements_seen:
+                raise ValueError(f"Doppelte Anforderung im Dokumentexport: {r['display_id']}")
+            requirements_seen.add(r['id'])
             label=r['display_id']; block.set('id',short_anchor(label));block.set('class','requirement')
             heading=next(c for c in block if re.fullmatch('h[1-6]',c.tag))
             heading.text=label+' · '+r['title']
@@ -551,6 +555,9 @@ def document_view(root, records, plans, reviews, evidence_ids=None):
                     item.set('href', url)
                     item.text = 'SpecRoad '+url.rsplit('/', 1)[1].removeprefix('v')+' auf GitHub'
         add_key_links(block,known)
+    if missing := reqs.keys() - requirements_seen:
+        labels = sorted((reqs[key]['display_id'] for key in missing), key=display_order)
+        raise ValueError('Fehlende Anforderungen im Dokumentexport: ' + ', '.join(labels))
     assert cases_seen=={r['display_id'] for r in tests.values()}
     review_coverage(main, menu, records, plans, reviews, evidence_ids)
     review_overview(main, menu, tests, reviews)

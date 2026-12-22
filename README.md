@@ -233,6 +233,8 @@ With `pub_cache` set, ShardPacer uses `pub get --offline`. Omit the field to all
 
 Use a regular Android Gradle project with an executable `gradlew`, its wrapper JAR and properties. The Linux runner uses the project's local unit test task for one module and variant. No emulator, connected device or ShardPacer file in the project is needed. The wrapper must support `--test-dry-run`. The adapter has been tested with Gradle 8.10.2, Android Gradle Plugin 8.8.2, JDK 17, Kotlin 2.1.10 and JUnit 4.13.2.
 
+On the development branch, ShardPacer honors the project's Gradle configuration cache setting for both discovery and execution. Each call uses a private workspace, disables the build cache and reruns the selected test task. Supply any required offline artifacts in the runner profile.
+
 Create `environments/mobile/android-jvm.json` under each eligible runner's state directory. Use absolute paths to a matching JDK and Android SDK. The module uses its Gradle path and the variant uses lower camel case. For example, `:app` and `debug` select `:app:testDebugUnitTest`.
 
 ```json
