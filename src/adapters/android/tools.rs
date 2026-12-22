@@ -14,67 +14,6 @@ struct Profile {
     build_tools: String,
 }
 
-#[derive(Serialize, Deserialize)]
-pub(super) struct Context {
-    pub module: String,
-    pub variant: String,
-    pub platform: u32,
-    pub build_tools: String,
-}
-
-impl Context {
-    pub fn task(&self) -> Result<String> {
-        let path = self
-            .module
-            .strip_prefix(':')
-            .ok_or_else(|| invalid("expected :module"))?;
-        if !path.is_empty()
-            && path.split(':').any(|part| {
-                part.is_empty()
-                    || matches!(part, "." | "..")
-                    || !part
-                        .chars()
-                        .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
-            })
-        {
-            return Err(invalid("invalid Gradle module"));
-        }
-        let mut variant = self.variant.chars();
-        let initial = variant
-            .next()
-            .filter(char::is_ascii_lowercase)
-            .ok_or_else(|| invalid("expected a lower camel case variant"))?;
-        if !variant
-            .as_str()
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_')
-            || self.platform == 0
-            || self.build_tools.split('.').count() != 3
-            || self
-                .build_tools
-                .split('.')
-                .any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return Err(invalid(
-                "invalid variant, SDK platform or build tools revision",
-            ));
-        }
-        Ok(format!(
-            "{}:test{}{}UnitTest",
-            self.module.trim_end_matches(':'),
-            initial.to_ascii_uppercase(),
-            variant.as_str()
-        ))
-    }
-
-    pub fn reports(&self, task: &str) -> PathBuf {
-        let mut base = PathBuf::from("/work");
-        base.extend(self.module.split(':').filter(|part| !part.is_empty()));
-        base.join("build/test-results")
-            .join(task.rsplit(':').next().unwrap_or_default())
-    }
-}
-
 fn directory(path: &Path) -> Result<PathBuf> {
     if !path.is_absolute() || !path.is_dir() {
         return Err(invalid(format!(
@@ -140,7 +79,7 @@ pub(super) fn mount(
     let p: Profile = serde_json::from_reader(
         File::open(&file).map_err(|e| invalid(format!("profile {}: {e}", file.display())))?,
     )?;
-    let profile = Context {
+    let profile = selection::Context {
         module: p.module,
         variant: p.variant,
         platform: p.platform,
@@ -259,36 +198,5 @@ mod tests {
         fs::create_dir_all(home.path().join("caches/9.0")).unwrap();
         std::os::unix::fs::symlink(home.path(), home.path().join("caches/9.0/transforms")).unwrap();
         assert!(cache_parts(home.path()).is_err());
-    }
-
-    #[test]
-    fn local_task_accepts_nested_modules_and_rejects_path_and_task_injection() {
-        let mut profile = Context {
-            module: ":shop:app".into(),
-            variant: "demoDebug".into(),
-            platform: 35,
-            build_tools: "35.0.0".into(),
-        };
-        let task = profile.task().unwrap();
-        assert_eq!(task, ":shop:app:testDemoDebugUnitTest");
-        assert_eq!(
-            profile.reports(&task),
-            Path::new("/work/shop/app/build/test-results/testDemoDebugUnitTest")
-        );
-        for name in [
-            ":shop:..",
-            ":app/../../run",
-            ":app::tool",
-            "--tests",
-            "app",
-            ":app --tests",
-        ] {
-            profile.module = name.into();
-            assert!(profile.task().is_err());
-        }
-        profile.module = ":".into();
-        assert_eq!(profile.task().unwrap(), ":testDemoDebugUnitTest");
-        profile.variant = "debug:connectedAndroidTest".into();
-        assert!(profile.task().is_err());
     }
 }

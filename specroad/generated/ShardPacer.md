@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: c6ece71ea46b53f7eb93a28d0e206a64ef196fd7789b6b4cb79ad48c865e4928
+model\_root\_sha256: 942b2fa1d40873b1d048fad6b0378e5718ec8fe93e257e01a34de5719fee446c
 
 tool\_version: 1\.1\.0
 
@@ -2667,7 +2667,7 @@ Mit \-\-adapter android\-jvm listet test list lokale Kotlin\- und Java\-Tests ei
 
 artifact\_type: requirement
 
-revision: 49
+revision: 50
 
 <a id="artifact-53502d424c4f434b2d344d4831584b38333244384836394e50324246393137524b5153"></a>
 

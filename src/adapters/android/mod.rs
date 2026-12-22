@@ -1,6 +1,7 @@
 //! Select a local test by Gradle task and JVM class/method. Device tasks are outside this adapter.
 mod native;
 mod report;
+mod selection;
 mod tools;
 
 use super::{Collected, Collection, CollectionError, Environment, Item, Kind, MemberResult};
@@ -30,7 +31,7 @@ pub struct Build {
 
 #[derive(Serialize, Deserialize)]
 struct Request {
-    profile: tools::Context,
+    profile: selection::Context,
     offline: bool,
     run: Option<(String, Build)>,
 }
@@ -111,6 +112,7 @@ pub(crate) fn prepare(
                 && **s == grant.identity.logical_path
         })
         .ok_or_else(|| invalid("missing or changed test selection"))?;
+    selection::name(&build.task, name)?;
     tools::mount(cmd, root, dir, job, Some((name.clone(), build.clone())))?;
     Ok(name.clone())
 }

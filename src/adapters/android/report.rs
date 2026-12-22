@@ -12,13 +12,6 @@ pub(super) struct Case {
     seconds: f64,
 }
 
-pub(super) fn selectable(name: &str) -> bool {
-    name.contains('.')
-        && !name.starts_with('-')
-        && !name.contains(['*', '#'])
-        && !name.chars().any(char::is_control)
-}
-
 fn files(dir: &Path) -> Result<Vec<PathBuf>> {
     if dir.canonicalize()? != dir {
         return Err(invalid("unexpected report directory link"));
@@ -59,7 +52,7 @@ fn parse(xml: &str, cases: &mut BTreeMap<String, Case>) -> Result<()> {
         let class = test.attribute("classname").unwrap_or_default();
         let method = test.attribute("name").unwrap_or_default();
         let name = format!("{class}.{method}");
-        if class.is_empty() || method.is_empty() || !selectable(&name) {
+        if class.is_empty() || method.is_empty() || !selection::selectable(&name) {
             return Err(invalid("missing or ambiguous Gradle test name"));
         }
         let seconds = test
@@ -151,7 +144,7 @@ pub(super) fn selected(dir: &Path, name: &str) -> Result<Case> {
 
 pub(super) fn result(r: Receipt) -> Result<MemberResult> {
     let failed = r.case.failure.is_some();
-    if r.selector != format!("{}#{}", r.build.task, r.case.name)
+    if selection::name(&r.build.task, &r.selector)? != r.case.name
         // Gradle's ignoreFailures can leave a failed XML case with exit code zero.
         || !matches!(r.exit_code, 0 | 1)
         || (r.exit_code == 1 && !failed)

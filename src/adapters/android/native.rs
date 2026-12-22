@@ -19,7 +19,7 @@ fn fingerprint(root: &Path, files: &[&str]) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn binding(context: &tools::Context) -> Result<Build> {
+fn binding(context: &selection::Context) -> Result<Build> {
     let task = context.task()?;
     let platform =
         Path::new("/tools/android/platforms").join(format!("android-{}", context.platform));
@@ -89,10 +89,7 @@ pub(super) fn run(request: Request) -> Result<()> {
             "wrapper, JDK, SDK or task changed since collection",
         ));
     }
-    let name = selector
-        .strip_prefix(&format!("{}#", build.task))
-        .filter(|n| report::selectable(n))
-        .ok_or_else(|| invalid("invalid selection for the bound task"))?;
+    let name = selection::name(&build.task, &selector)?;
     let mut events = File::create(EVENTS)?;
     let mut journal = |kind: &str| -> Result<()> {
         writeln!(
