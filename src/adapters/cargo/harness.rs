@@ -52,7 +52,6 @@ pub(super) fn compile(expected: Option<&Build>) -> Result<(Build, BTreeMap<Targe
             "test",
             "--workspace",
             "--no-run",
-            "--tests",
             "--profile",
             &build.profile,
             "--target",
@@ -89,6 +88,15 @@ pub(super) fn compile(expected: Option<&Build>) -> Result<(Build, BTreeMap<Targe
             .parent()
             .ok_or_else(|| Error::Invalid("missing package root".into()))?
             .to_owned();
+        // Cargo can mark example and benchmark artifacts as test harnesses.
+        // Prepare them with the workspace, but never expand our test selection.
+        if key
+            .kind
+            .iter()
+            .any(|kind| matches!(kind.as_str(), "example" | "bench"))
+        {
+            continue;
+        }
         if targets
             .insert(
                 key,

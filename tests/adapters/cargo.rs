@@ -467,3 +467,65 @@ fn exit_zero_without_a_harness_result_stops_the_batch_without_a_winner() {
         )
     );
 }
+
+#[test]
+fn cargo_builds_examples_and_exposes_the_selected_toolchains_formatters() {
+    let f = Fixture::new(1);
+    f.add();
+    projects(
+        &f,
+        &[
+            ("Cargo.toml", MANIFEST),
+            ("src/lib.rs", ""),
+            (
+                "examples/ordinary.rs",
+                r#"fn main() { println!("built"); }"#,
+            ),
+            (
+                "tests/consumer.rs",
+                r#"
+                use std::process::Command;
+
+                #[test]
+                fn uses_example() {
+                    let exe = std::env::current_exe().unwrap();
+                    let example = exe.parent().unwrap().parent().unwrap()
+                        .join("examples/ordinary");
+                    let output = Command::new(example).output().unwrap();
+                    assert!(output.status.success());
+                    assert_eq!(output.stdout, b"built\n");
+                    for (tool, args) in [
+                        ("rustfmt", &["--version"][..]),
+                        ("cargo", &["fmt", "--version"][..]),
+                    ] {
+                        let out = Command::new(tool).args(args).output().unwrap();
+                        assert!(out.status.success(), "{tool}: {out:?}");
+                        assert!(String::from_utf8_lossy(&out.stdout).contains("rustfmt"));
+                    }
+                }
+            "#,
+            ),
+        ],
+    );
+    // The subsequent exact --test call consumes the normal test build.
+    checked(
+        Command::new(env!("CARGO"))
+            .current_dir(f.root.join("reference"))
+            .env("CARGO_TARGET_DIR", f.root.join("reference-target"))
+            .args(["test", "--workspace", "--offline", "--no-run"])
+            .output()
+            .unwrap(),
+    );
+    let list = cargo_list(&f);
+    assert_eq!(list.len(), 1);
+    compare(
+        &f,
+        &list,
+        "mixed",
+        &["--test", "consumer"],
+        "uses_example",
+        Outcome::Passed,
+    );
+    assert!(!f.root.join("repo/target").exists());
+    assert!(!f.root.join("repo/Cargo.lock").exists());
+}

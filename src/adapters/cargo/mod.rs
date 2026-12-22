@@ -123,6 +123,20 @@ fn mount(cmd: &mut Command, area: &Path, job: &Job, test: Option<(&Build, &str)>
             .arg(prefix.join(path))
             .arg(Path::new("/toolchain").join(path));
     }
+    for name in ["rustfmt", "cargo-fmt"] {
+        let path = prefix.join("bin").join(name);
+        if path.is_file() {
+            let source = path.canonicalize()?;
+            if !source.starts_with(&prefix) {
+                return Err(Error::Invalid(format!(
+                    "{name} escapes the Cargo toolchain"
+                )));
+            }
+            cmd.arg("--ro-bind")
+                .arg(source)
+                .arg(Path::new("/toolchain/bin").join(name));
+        }
+    }
     for (name, key) in [
         ("PATH", "/toolchain/bin:/usr/bin:/bin"),
         ("CARGO_HOME", "/cache/cargo"),
