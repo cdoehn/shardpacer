@@ -43,3 +43,51 @@ pub(super) struct Ndk {
     pub revision: String,
     pub sha256: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn exact_api_numbers_round_trip_without_conflating_revisions() {
+        for value in [json!(35), json!("37.0"), json!("37.1"), json!("37.10")] {
+            let platform = serde_json::from_value::<Platform>(value.clone()).unwrap();
+            assert!(platform.valid());
+            assert_eq!(serde_json::to_value(platform).unwrap(), value);
+        }
+        for value in [
+            json!(0),
+            json!(-1),
+            json!(37.1),
+            json!("37"),
+            json!("37."),
+            json!(".1"),
+            json!("37..1"),
+            json!("37.0.1"),
+            json!("0.1"),
+            json!("37.+1"),
+            json!("037.1"),
+            json!("37.01"),
+            json!("37.1/../37"),
+            json!("37.4294967296"),
+        ] {
+            assert!(
+                !serde_json::from_value::<Platform>(value.clone()).is_ok_and(|p| p.valid()),
+                "{value}"
+            );
+        }
+        for bad in [
+            "",
+            "..",
+            "1./.3",
+            "2.3",
+            "1.2.3.4",
+            "29.0.1/../2",
+            "1.2.\n",
+            "1.2.-1",
+        ] {
+            assert!(!revision(bad), "{bad}");
+        }
+    }
+}

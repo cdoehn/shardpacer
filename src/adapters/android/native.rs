@@ -19,70 +19,113 @@ fn fingerprint(root: &Path, files: &[&str]) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn ndk(revision: &str) -> Result<sdk::Ndk> {
-    let path = Path::new("/tools/android/ndk").join(revision);
-    let properties = fs::read_to_string(path.join("source.properties"))?;
-    let revisions = properties.lines().filter_map(|line| {
-        let (key, value) = line.split_once('=')?;
-        (key.trim() == "Pkg.Revision").then(|| value.trim())
+fn component(root: &Path, file: &str) -> Result<std::path::PathBuf> {
+    let path = root.join(file);
+    if !path.is_file() || path.canonicalize()? != path {
+        return Err(invalid(format!(
+            "missing or linked SDK file {}",
+            path.display()
+        )));
+    }
+    Ok(path)
+}
+
+fn property(root: &Path, key: &str) -> Result<String> {
+    let data = fs::read_to_string(component(root, "source.properties")?)?;
+    let mut values = data.lines().filter_map(|line| {
+        let (name, value) = line.split_once('=')?;
+        (name.trim() == key).then(|| value.trim())
     });
-    if !revisions.eq([revision]) {
+    match (values.next(), values.next()) {
+        (Some(value), None) => Ok(value.to_owned()),
+        _ => Err(invalid(format!(
+            "missing or duplicate {key} in {}",
+            root.display()
+        ))),
+    }
+}
+
+fn ndk(sdk: &Path, revision: &str) -> Result<sdk::Ndk> {
+    let path = sdk.join("ndk").join(revision);
+    if property(&path, "Pkg.Revision")? != revision {
         return Err(invalid("unexpected NDK revision"));
+    }
+    let files = [
+        "source.properties",
+        "ndk-build",
+        "build/ndk-build",
+        "build/cmake/android.toolchain.cmake",
+    ];
+    for name in files {
+        component(&path, name)?;
     }
     Ok(sdk::Ndk {
         revision: revision.to_owned(),
-        sha256: fingerprint(
-            &path,
-            &[
-                "source.properties",
-                "ndk-build",
-                "build/ndk-build",
-                "build/cmake/android.toolchain.cmake",
-            ],
-        )?,
+        sha256: fingerprint(&path, &files)?,
     })
 }
 
-fn binding(context: &selection::Context) -> Result<Build> {
+fn binding(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> Result<Build> {
+    let context = &request.profile;
     let task = context.task()?;
-    let platform =
-        Path::new("/tools/android/platforms").join(format!("android-{}", context.platform));
-    let tools = Path::new("/tools/android/build-tools").join(&context.build_tools);
-    let version = fs::read_to_string(tools.join("source.properties"))?;
-    if !version.lines().any(|line| {
-        line.split_once('=').is_some_and(|(key, value)| {
-            key.trim() == "Pkg.Revision" && value.trim() == context.build_tools
-        })
-    }) {
+    let platform = sdk.join(format!("platforms/android-{}", context.platform));
+    let tools = sdk.join("build-tools").join(&context.build_tools);
+    component(&platform, "android.jar")?;
+    if platform.join("source.properties").try_exists()? {
+        let api = property(&platform, "AndroidVersion.ApiLevel")?;
+        // The SDK manager can describe android-37 as API 37.0.
+        if api != context.platform.to_string()
+            && !matches!(context.platform, sdk::Platform::Api(n) if api == format!("{n}.0"))
+        {
+            return Err(invalid("unexpected Android platform version"));
+        }
+    }
+    if property(&tools, "Pkg.Revision")? != context.build_tools {
         return Err(invalid("unexpected build tools revision"));
     }
-    Ok(Build {
+    let build = Build {
         task,
         wrapper_sha256: fingerprint(
-            Path::new("/work"),
+            work,
             &[
                 "gradlew",
                 "gradle/wrapper/gradle-wrapper.jar",
                 "gradle/wrapper/gradle-wrapper.properties",
             ],
         )?,
-        jdk_sha256: fingerprint(
-            Path::new("/tools/jdk"),
-            &["release", "bin/java", "bin/javac"],
-        )?,
+        jdk_sha256: fingerprint(jdk, &["release", "bin/java", "bin/javac"])?,
         platform: context.platform.clone(),
-        ndk: context.ndk.as_deref().map(ndk).transpose()?,
+        ndk: context
+            .ndk
+            .as_deref()
+            .map(|revision| ndk(sdk, revision))
+            .transpose()?,
         android_jar_sha256: fingerprint(&platform, &["android.jar"])?,
         build_tools: context.build_tools.clone(),
         build_tools_sha256: fingerprint(
             &tools,
             &["source.properties", "aapt2", "core-lambda-stubs.jar"],
         )?,
-    })
+    };
+    if request
+        .run
+        .as_ref()
+        .is_some_and(|(_, expected)| &build != expected)
+    {
+        return Err(invalid(
+            "wrapper, JDK, SDK, NDK or task changed since collection",
+        ));
+    }
+    Ok(build)
 }
 
 pub(super) fn run(request: Request) -> Result<()> {
-    let build = binding(&request.profile)?;
+    let build = binding(
+        &request,
+        Path::new("/work"),
+        Path::new("/tools/jdk"),
+        Path::new("/tools/android"),
+    )?;
     let reports = request.profile.reports(&build.task);
     let mut gradle = Command::new("./gradlew");
     gradle.stdin(Stdio::null()).args([
@@ -99,7 +142,7 @@ pub(super) fn run(request: Request) -> Result<()> {
     }
     gradle.args([&build.task, "--rerun"]);
     report::clear(&reports)?;
-    let Some((selector, expected)) = request.run else {
+    let Some((selector, _)) = request.run else {
         let status = gradle.arg("--test-dry-run").status()?;
         if !status.success() {
             return Err(invalid(format!("Gradle discovery {status}")));
@@ -108,11 +151,6 @@ pub(super) fn run(request: Request) -> Result<()> {
         serde_json::to_writer(File::create(RESULT)?, &Discovery { build, tests })?;
         return Ok(());
     };
-    if build != expected {
-        return Err(invalid(
-            "wrapper, JDK, SDK, NDK or task changed since collection",
-        ));
-    }
     let name = selection::name(&build.task, &selector)?;
     let mut events = File::create(EVENTS)?;
     let mut journal = |kind: &str| -> Result<()> {
@@ -144,4 +182,81 @@ pub(super) fn run(request: Request) -> Result<()> {
         },
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_changed_bindings_before_invoking_gradle() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let write = |name: &str, data: &str| {
+            let file = base.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, data).unwrap();
+        };
+        for file in [
+            "gradlew",
+            "gradle/wrapper/gradle-wrapper.jar",
+            "gradle/wrapper/gradle-wrapper.properties",
+            "release",
+            "bin/java",
+            "bin/javac",
+            "build-tools/35.0.0/aapt2",
+            "build-tools/35.0.0/core-lambda-stubs.jar",
+            "platforms/android-37.1/android.jar",
+            "platforms/android-37/android.jar",
+            "ndk/29.0.1/ndk-build",
+            "ndk/29.0.1/build/ndk-build",
+            "ndk/29.0.1/build/cmake/android.toolchain.cmake",
+        ] {
+            write(file, "original");
+        }
+        write(
+            "build-tools/35.0.0/source.properties",
+            "Pkg.Revision = 35.0.0",
+        );
+        write(
+            "platforms/android-37/source.properties",
+            "AndroidVersion.ApiLevel=37.0",
+        );
+        write(
+            "platforms/android-37.1/source.properties",
+            "AndroidVersion.ApiLevel=37.1",
+        );
+        write("ndk/29.0.1/source.properties", "Pkg.Revision=29.0.1");
+        let mut req = Request {
+            profile: selection::Context {
+                module: ":app".into(),
+                variant: "debug".into(),
+                platform: sdk::Platform::Minor("37.1".into()),
+                ndk: Some("29.0.1".into()),
+                build_tools: "35.0.0".into(),
+            },
+            offline: true,
+            run: None,
+        };
+        let check = |r: &Request| binding(r, &base, &base, &base);
+        let build = check(&req).unwrap();
+        req.run = Some((":app:testDebugUnitTest#probe.Test.method".into(), build));
+        assert!(check(&req).is_ok());
+        req.profile.platform = sdk::Platform::Api(37);
+        assert!(check(&req).is_err());
+        req.profile.platform = sdk::Platform::Minor("37.1".into());
+        req.profile.ndk = None;
+        assert!(check(&req).is_err());
+        req.profile.ndk = Some("29.0.1".into());
+        for file in [
+            "platforms/android-37.1/android.jar",
+            "ndk/29.0.1/ndk-build",
+            "ndk/29.0.1/build/cmake/android.toolchain.cmake",
+        ] {
+            write(file, "replaced");
+            assert!(check(&req).is_err(), "{file}");
+            write(file, "original");
+            assert!(check(&req).is_ok());
+        }
+    }
 }
