@@ -9,11 +9,72 @@ fn number(value: &Value) -> Result<u64> {
     value.as_u64().ok_or_else(|| invalid("missing event ID"))
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Counts {
     passed: u64,
     failed: u64,
     skipped: u64,
+}
+
+impl Counts {
+    fn empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    fn exit_code(&self) -> i32 {
+        if self.empty() {
+            79
+        } else {
+            i32::from(self.failed != 0)
+        }
+    }
+
+    fn outcome(&self) -> (Outcome, Option<&'static str>) {
+        if self.failed != 0 {
+            (Outcome::Failed, None)
+        } else if self.passed != 0 {
+            (Outcome::Passed, None)
+        } else if self.empty() {
+            (
+                Outcome::Skipped,
+                Some("No runnable Flutter VM tests in this file"),
+            )
+        } else {
+            (
+                Outcome::Skipped,
+                Some("All Flutter tests in this file were skipped"),
+            )
+        }
+    }
+}
+
+// Skips are terminal and can affect batch exit status. Check the same native
+// counts and selector again when accepting the delivery on the controller.
+pub(crate) fn validate_skip(start: &Start, finish: &crate::domain::Finish) -> Result<()> {
+    let report = finish
+        .adapter_report
+        .as_ref()
+        .ok_or_else(|| invalid("missing skip report"))?;
+    let data = &report["flutter"];
+    let counts = Counts::deserialize(data)?;
+    let (outcome, reason) = counts.outcome();
+    if start.identity.adapter != Kind::Flutter.id()
+        || start.selector.as_deref() != Some(&start.identity.logical_path)
+        || report["selector"] != start.identity.logical_path
+        || outcome != finish.outcome
+        || reason != finish.reason.as_deref()
+        || report["exit_code"] != counts.exit_code()
+        || data.get("no_vm_tests") != counts.empty().then_some(&Value::Bool(true))
+        || !matches!(
+            finish.runtime,
+            Runtime::Incomplete {
+                lower_bound_nanos: 0
+            }
+        )
+    {
+        return Err(invalid("inconsistent skipped file report"));
+    }
+    Ok(())
 }
 
 fn summarize(input: impl BufRead, selector: &str, exit_code: i32) -> Result<Counts> {
@@ -103,8 +164,13 @@ fn summarize(input: impl BufRead, selector: &str, exit_code: i32) -> Result<Coun
             None => return Err(invalid("missing event type")),
         }
     }
+    let counts = Counts {
+        passed,
+        failed,
+        skipped,
+    };
     let ok = failed == 0;
-    let empty = passed + failed + skipped == 0;
+    let empty = counts.empty();
     // A platform filter can remove the suite entirely. An empty main() leaves
     // the successful hidden loader as the only test. Both return exit 79.
     let complete = match (suite, suite_count) {
@@ -113,52 +179,29 @@ fn summarize(input: impl BufRead, selector: &str, exit_code: i32) -> Result<Coun
         (Some(_), None) => !empty && !seen.is_empty(),
         _ => false,
     };
-    let expected = if empty { 79 } else { i32::from(!ok) };
     if !complete
         || !running.is_empty()
         || success != Some(ok)
         || (empty && !started)
         || (error && ok)
-        || exit_code != expected
+        || exit_code != counts.exit_code()
     {
         return Err(invalid("incomplete report or conflicting process outcome"));
     }
-    Ok(Counts {
-        passed,
-        failed,
-        skipped,
-    })
+    Ok(counts)
 }
 
 pub(super) fn read(input: File, receipt: Receipt) -> Result<MemberResult> {
-    let Counts {
-        passed,
-        failed,
-        skipped,
-    } = summarize(BufReader::new(input), &receipt.selector, receipt.exit_code)?;
-    let empty = passed + failed + skipped == 0;
-    let (outcome, reason) = if failed > 0 {
-        (Outcome::Failed, None)
-    } else if passed > 0 {
-        (Outcome::Passed, None)
-    } else if empty {
-        (
-            Outcome::Skipped,
-            Some("No runnable Flutter VM tests in this file".into()),
-        )
-    } else {
-        (
-            Outcome::Skipped,
-            Some("All Flutter tests in this file were skipped".into()),
-        )
-    };
-    let mut flutter = json!({"passed":passed,"failed":failed,"skipped":skipped,"events":"stdout"});
-    if empty {
+    let counts = summarize(BufReader::new(input), &receipt.selector, receipt.exit_code)?;
+    let (outcome, reason) = counts.outcome();
+    let mut flutter = serde_json::to_value(&counts)?;
+    flutter["events"] = "stdout".into();
+    if counts.empty() {
         flutter["no_vm_tests"] = true.into();
     }
     Ok(MemberResult {
         outcome,
-        runtime: if passed + failed == 0 {
+        runtime: if outcome == Outcome::Skipped {
             Runtime::Incomplete {
                 lower_bound_nanos: 0,
             }
@@ -168,7 +211,7 @@ pub(super) fn read(input: File, receipt: Receipt) -> Result<MemberResult> {
             }
         },
         phases: vec![],
-        reason,
+        reason: reason.map(str::to_owned),
         adapter_report: Some(json!({
             "selector":receipt.selector,"build":receipt.build,"exit_code":receipt.exit_code,
             "flutter":flutter

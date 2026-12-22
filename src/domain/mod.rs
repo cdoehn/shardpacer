@@ -275,14 +275,8 @@ impl Finish {
                 ));
             }
         }
-        if self.outcome == Outcome::Skipped
-            && (start.identity.adapter != crate::adapter::Kind::Flutter.id()
-                || !matches!(self.runtime, Runtime::Incomplete { .. })
-                || self.reason.as_deref().is_none_or(str::is_empty))
-        {
-            return Err(Error::Invalid(
-                "invalid Flutter skip binding or runtime".into(),
-            ));
+        if self.outcome == Outcome::Skipped {
+            crate::adapter::flutter::validate_skip(start, self)?;
         }
         if self.outcome.is_test_result() {
             if start.identity.adapter == crate::adapter::Kind::Script.id() {

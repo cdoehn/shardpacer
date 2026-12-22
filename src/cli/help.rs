@@ -191,7 +191,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
             "The selected tests must collect successfully. On acceptance stdout contains the batch ID. Retry a lost reply using the same --request-id and inputs."
         }
         "shardpacer batch cancel" | "shardpacer batch wait" => {
-            "The first durable batch outcome determines the exit code. A second client can wait again using the same batch ID."
+            "The first durable batch outcome determines the exit code. A second client can wait again using the same batch ID. If Flutter finds no runnable VM cases in any selected file, the batch returns 2 with a diagnosis."
         }
         "shardpacer attempt logs" => {
             "Read confirmed stdout and stderr. With --json, inspect their stored hashes and sizes."

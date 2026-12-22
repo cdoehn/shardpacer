@@ -71,10 +71,29 @@ fn blocked(seconds: u64, crash: bool) {
             other => panic!("resource reply {other:?}"),
         }
     };
-    std::thread::sleep(Duration::from_millis(seconds * 1000 + 120));
-    let state = report();
+    // The marker is visible before directory fsync and SQLite's first busy callback.
+    // Use the writer's own wait time for both the pause threshold and longer probes.
+    let target_ms = seconds.max(1) * 1000;
+    let deadline = Instant::now() + Duration::from_secs(seconds + 30);
+    let state = loop {
+        let state = report();
+        assert!(
+            Instant::now() < deadline,
+            "writer did not observe the lock: {state:?}"
+        );
+        assert_eq!(state.paused, state.waiting_ms >= 1000, "{state:?}");
+        if state.waiting_ms >= target_ms {
+            break state;
+        }
+        let delay_ms = match state.waiting_ms {
+            0 => 10,
+            ms @ 1..=999 => 1000 - ms,
+            ms => target_ms - ms,
+        };
+        std::thread::sleep(Duration::from_millis(delay_ms));
+    };
     assert!(
-        state.paused && state.retries > 1 && state.contentions > 0,
+        state.connected && state.paused && state.retries > 1 && state.contentions > 0,
         "{state:?}"
     );
     assert_eq!(

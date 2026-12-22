@@ -232,6 +232,8 @@ With `pub_cache` set, ShardPacer uses `pub get --offline`. Omit the field to all
 
 `shardpacer --json attempt show ATTEMPT_ID` includes the exact file and the counts under `record.result.adapter_report.flutter`. The mandatory `stdout` artifact retains the complete machine stream, including individual results, skips and failure diagnostics. A failed case fails its file while the other cases remain visible in that stream.
 
+On the development branch, a file with no runnable VM cases (for example a browser-only suite) is marked `skipped` when the SDK returns 79 with a complete, successful empty report. Other files continue. Check `batch tests` for the reason or `record.result.adapter_report.flutter.no_vm_tests` for the flag. If every selected file is empty, `batch wait` returns 2 with a diagnosis. A visible test skipped by the suite still counts as a case. A file with only such skips returns 0. Neither kind of skip supplies a runtime sample.
+
 <a id="android-preview"></a>
 ### Run local Android JVM tests
 
@@ -341,7 +343,7 @@ Use `--json` for structured output. For example, `shardpacer --json status` repo
 | --- | --- | --- |
 | 0 | Command succeeded or the batch passed | Read the result or continue. |
 | 1 | A test failed | Inspect `batch results` and `attempt logs`. |
-| 2 | Invalid input, rejected submission or discovery failure | Correct the input or build error before resubmitting. |
+| 2 | Invalid input, rejected submission, discovery failure or empty Flutter VM selection | Check the selection, inputs and build diagnostics. |
 | 3 | Infrastructure or connection failure | Check the controller and runner. Recover an uncertain submission with the original request ID. |
 | 4 | Confirmed cancellation | Inspect the stored terminal decision before starting a new batch. |
 
@@ -784,7 +786,7 @@ shardpacer batch tests "$batch"
 <a id="cmd-batch-wait"></a>
 #### `shardpacer batch wait`
 
-Wait for the durable terminal decision of `BATCH`. In a script, preserve its exit code before collecting diagnostic output.
+Wait for the durable terminal decision of `BATCH`. An empty Flutter VM selection returns 2 and a `diagnosis`. In a script, preserve the exit code before collecting diagnostic output.
 
 **Usage** `shardpacer batch wait [OPTIONS] <BATCH>`
 

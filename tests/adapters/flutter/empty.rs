@@ -36,7 +36,22 @@ fn empty_and_browser_files_do_not_block_other_files_or_teach_a_runtime() {
         1
     );
     for file in [EMPTY, BROWSER] {
-        let finish = &results[file].1;
+        let (start, finish, _) = &results[file];
+        for (field, value) in [
+            ("passed", json!(1)),
+            ("skipped", json!(1)),
+            ("no_vm_tests", json!(false)),
+        ] {
+            let mut altered = finish.clone();
+            altered.adapter_report.as_mut().unwrap()["flutter"][field] = value;
+            assert!(altered.validate_for(start).is_err());
+        }
+        let mut measured = finish.clone();
+        measured.runtime = Runtime::Measured { nanos: 100 };
+        assert!(measured.validate_for(start).is_err());
+        let mut wrong_file = finish.clone();
+        wrong_file.adapter_report.as_mut().unwrap()["selector"] = json!(UNIT);
+        assert!(wrong_file.validate_for(start).is_err());
         assert_eq!(finish.outcome, Outcome::Skipped);
         let report = finish.adapter_report.as_ref().unwrap();
         assert_eq!(report["exit_code"], 79);
@@ -141,4 +156,11 @@ void main() {test('visible', () {}, skip:true);}
     assert_eq!(report["flutter"]["skipped"], 1);
     assert!(report["flutter"].get("no_vm_tests").is_none());
     assert_eq!(query(&f, "wait", &id, 0)["diagnosis"], Value::Null);
+    assert_eq!(
+        database(&f)
+            .query_row("SELECT count(*) FROM learning_latest", [], |row| row
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
 }

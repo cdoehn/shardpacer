@@ -5,6 +5,8 @@ mod report;
 mod selection;
 mod tools;
 
+pub(crate) use report::validate_skip;
+
 use super::{Collected, Collection, CollectionError, Environment, Item, Kind, MemberResult};
 use crate::domain::{Outcome, Runtime, SnapshotId, Start};
 use crate::runner::{Job, sandbox};
