@@ -138,3 +138,29 @@ fn rejects_changed_parent_and_substituted_workspace_paths_without_repairing_them
     remove_tree(&area).unwrap();
     assert_eq!(fs::read(outside.join("keep")).unwrap(), b"foreign");
 }
+
+#[test]
+fn discovery_removes_locked_overlay_work_after_success_and_error() {
+    let dir = tempfile::tempdir_in(std::env::var_os("HOME").unwrap()).unwrap();
+    let outside = dir.path().join("preserved");
+    fs::write(&outside, b"keep").unwrap();
+    for fails in [false, true] {
+        let result = with_collection(dir.path(), |area| {
+            let work = area.join("overlay-work/work");
+            fs::create_dir(&work)?;
+            symlink(&outside, work.join("link"))?;
+            fs::set_permissions(work, fs::Permissions::from_mode(0o000))?;
+            if fails {
+                return Err(Error::Invalid("failed collection".into()));
+            }
+            Ok(17)
+        });
+        if fails {
+            assert!(matches!(result,Err(Error::Invalid(message)) if message=="failed collection"));
+        } else {
+            assert_eq!(result.unwrap(), 17);
+        }
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_eq!(fs::read(&outside).unwrap(), b"keep");
+    }
+}

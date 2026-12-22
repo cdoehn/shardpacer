@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Prepare an isolated Gradle wrapper and dependency cache for the SSH tests.
+set -euo pipefail
+umask 077
+fixture="$(cd "$(dirname "$0")/../../tests/fixtures/android" && pwd -P)"
+: "${ANDROID_HOME:?Set ANDROID_HOME to an Android SDK with platform 35 and Build Tools 35.0.0}"
+: "${JAVA_HOME:?Set JAVA_HOME to a Linux JDK 17}"
+test -x "$JAVA_HOME/bin/javac"
+test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+test -f "$ANDROID_HOME/build-tools/35.0.0/core-lambda-stubs.jar"
+mkdir "${1:?Pass a new directory outside the checkout}"
+cd "$1"
+root=$(pwd -P)
+export GRADLE_USER_HOME="$root/gradle-home" ANDROID_SDK_ROOT="$ANDROID_HOME"
+export ANDROID_USER_HOME="$root/android-home"
+export PATH="$JAVA_HOME/bin:$PATH"
+sha=31c55713e40233a8303827ceb42ca48a47267a0ad4bab9177123121e71524c26
+curl --fail --show-error --silent --retry 3 -L -o gradle.zip \
+  https://services.gradle.org/distributions/gradle-8.10.2-bin.zip
+echo "$sha  gradle.zip" | sha256sum --check
+unzip -q gradle.zip
+mkdir project
+cd project
+echo "rootProject.name = 'wrapper'" > settings.gradle
+"$root/gradle-8.10.2/bin/gradle" --no-daemon --max-workers=2 wrapper \
+  --gradle-version 8.10.2 --distribution-type bin --gradle-distribution-sha256-sum "$sha"
+cp "$fixture/"*.gradle "$fixture/gradle.properties" .
+for module in alpha beta; do
+  mkdir "$module"
+  cp -R "$fixture/src" "$module/"
+done
+./gradlew --no-daemon --max-workers=2 :alpha:testDebugUnitTest --test-dry-run
+grep -q 'tests="2" skipped="2"' alpha/build/test-results/testDebugUnitTest/TEST-probe.KotlinTest.xml
+grep -q 'tests="1" skipped="1"' alpha/build/test-results/testDebugUnitTest/TEST-probe.JavaTest.xml
+{
+  echo "SHARDPACER_TEST_JDK=$JAVA_HOME"
+  echo "SHARDPACER_TEST_ANDROID_SDK=$ANDROID_HOME"
+  echo "SHARDPACER_TEST_GRADLE_HOME=$GRADLE_USER_HOME"
+  echo "SHARDPACER_TEST_GRADLE_WRAPPER=$root/project"
+} > "$root/android.env"

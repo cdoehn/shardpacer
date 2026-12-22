@@ -46,7 +46,7 @@ impl Source {
 pub struct Discovery {
     #[command(flatten)]
     source: Source,
-    /// Use pytest (default), cargo, ctest, flutter or script (submit only). CTest and Flutter accept --env ctest or --env flutter respectively, a tool path or a runner profile.
+    /// Use pytest (default), cargo, ctest, flutter, android-jvm or script (submit only). Android JVM needs a named --env profile. CTest and Flutter accept --env ctest or --env flutter respectively, a tool path or a runner profile.
     #[arg(long, value_enum, default_value = "pytest")]
     adapter: shardpacer::adapter::Kind,
 }

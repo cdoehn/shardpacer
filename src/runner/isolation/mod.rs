@@ -292,6 +292,19 @@ pub fn remove_tree(path: &Path) -> std::io::Result<()> {
     fs::remove_dir(path)
 }
 
+/// OverlayFS may leave mode-000 work directories after the namespace exits.
+/// Clean them on either outcome, before releasing the discovery slot.
+pub(crate) fn with_collection<T>(root: &Path, run: impl FnOnce(PathBuf) -> Result<T>) -> Result<T> {
+    free_bytes(root)?;
+    let temp = tempfile::Builder::new()
+        .prefix("collect-")
+        .tempdir_in(root)?;
+    let area = temp.path().join("attempt");
+    let result = create(&area).and_then(|()| run(area));
+    remove_tree(temp.path())?;
+    result
+}
+
 pub fn probe(root: &Path) -> Result<()> {
     free_bytes(root)?;
     let temp = tempfile::Builder::new().prefix("probe-").tempdir_in(root)?;

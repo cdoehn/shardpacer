@@ -60,12 +60,7 @@ fn invalid(message: impl std::fmt::Display) -> Error {
 }
 
 pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -> Collected {
-    let run = || -> Result<Collection> {
-        let temp = tempfile::Builder::new()
-            .prefix("collect-")
-            .tempdir_in(root)?;
-        let area = temp.path().join("attempt");
-        sandbox::create(&area)?;
+    let result = sandbox::with_collection(root, |area| {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         tools::mount(&mut cmd, root, &area, job, None)?;
         let output = cmd.stdin(Stdio::null()).output()?;
@@ -92,8 +87,8 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
                 })
                 .collect(),
         })
-    };
-    match run() {
+    });
+    match result {
         Ok(collection) => Collected::Ready(collection),
         Err(e) => Collected::Failed(CollectionError {
             collection_id: id.into(),

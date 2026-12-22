@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 52846abb50093b196d02352490680739ff11cf6f859b65f8b56e4d7d523b9226
+model\_root\_sha256: ef474d2d564b14cb82e0afca041cdc7a79b61a18c5855e6598e4342df5db4272
 
 tool\_version: 1\.1\.0
 
@@ -2577,7 +2577,7 @@ Der Rust\-Scheduler verwendet für Zuteilungen die vom Adapter gelieferten Testi
 
 artifact\_type: requirement
 
-revision: 58
+revision: 59
 
 <a id="artifact-53502d424c4f434b2d34434e4248525632424548574132565746574453315a4b5a4441"></a>
 
@@ -2667,7 +2667,7 @@ Mit \-\-adapter android\-jvm listet test list lokale Kotlin\- und Java\-Tests ei
 
 artifact\_type: requirement
 
-revision: 48
+revision: 49
 
 <a id="artifact-53502d424c4f434b2d344d4831584b38333244384836394e50324246393137524b5153"></a>
 

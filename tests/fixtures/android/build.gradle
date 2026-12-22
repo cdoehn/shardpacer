@@ -1,0 +1,24 @@
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.8.2'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.10'
+    }
+}
+subprojects {
+    apply plugin: 'com.android.library'
+    apply plugin: 'kotlin-android'
+    repositories { google(); mavenCentral() }
+    android {
+        namespace "example." + project.name
+        kotlinOptions { jvmTarget = "1.8" }
+        compileSdkVersion 35
+        buildToolsVersion "35.0.0"
+        defaultConfig { minSdkVersion 21; targetSdkVersion 35 }
+    }
+    dependencies {
+        implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.1.10'
+        testImplementation 'junit:junit:4.13.2'
+        androidTestImplementation 'junit:junit:4.13.2'
+    }
+}

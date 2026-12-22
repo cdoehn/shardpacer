@@ -1,0 +1,208 @@
+//! Accept only a fresh Gradle JUnit XML report for the requested local task.
+use super::*;
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct Case {
+    name: String,
+    skipped: bool,
+    failure: Option<String>,
+    seconds: f64,
+}
+
+pub(super) fn selectable(name: &str) -> bool {
+    name.contains('.')
+        && !name.starts_with('-')
+        && !name.contains(['*', '#'])
+        && !name.chars().any(char::is_control)
+}
+
+fn files(dir: &Path) -> Result<Vec<PathBuf>> {
+    if dir.canonicalize()? != dir {
+        return Err(invalid("unexpected report directory link"));
+    }
+    let mut xml = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let filename = entry.file_name();
+        let name = filename.to_string_lossy();
+        if name.starts_with("TEST-") && name.ends_with(".xml") {
+            if !entry.file_type()?.is_file() {
+                return Err(invalid("unexpected report file type"));
+            }
+            xml.push(entry.path());
+        }
+    }
+    Ok(xml)
+}
+
+// Only the private overlay is writable. Never consume a checked-in test result.
+pub(super) fn clear(dir: &Path) -> Result<()> {
+    if dir.try_exists()? {
+        for file in files(dir)? {
+            fs::remove_file(file)?;
+        }
+    }
+    Ok(())
+}
+
+fn parse(xml: &str, cases: &mut BTreeMap<String, Case>) -> Result<()> {
+    let doc = roxmltree::Document::parse(xml).map_err(invalid)?;
+    let suite = doc.root_element();
+    if !suite.has_tag_name("testsuite") {
+        return Err(invalid("expected a JUnit testsuite"));
+    }
+    let mut counts = [0usize; 4];
+    for test in suite.children().filter(|n| n.has_tag_name("testcase")) {
+        let class = test.attribute("classname").unwrap_or_default();
+        let method = test.attribute("name").unwrap_or_default();
+        let name = format!("{class}.{method}");
+        if class.is_empty() || method.is_empty() || !selectable(&name) {
+            return Err(invalid("missing or ambiguous Gradle test name"));
+        }
+        let seconds = test
+            .attribute("time")
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|s| s.is_finite() && *s >= 0.0)
+            .ok_or_else(|| invalid("invalid case duration"))?;
+        let mut case = Case {
+            name: name.clone(),
+            skipped: false,
+            failure: None,
+            seconds,
+        };
+        counts[0] += 1;
+        for node in test.children().filter(|n| n.is_element()) {
+            let kind = node.tag_name().name();
+            if matches!(kind, "system-out" | "system-err") {
+                continue;
+            }
+            if case.skipped || case.failure.is_some() {
+                return Err(invalid("conflicting case results"));
+            }
+            match kind {
+                "skipped" => {
+                    case.skipped = true;
+                    counts[1] += 1;
+                }
+                "failure" | "error" => {
+                    counts[if kind == "failure" { 2 } else { 3 }] += 1;
+                    case.failure = Some(
+                        node.attribute("message")
+                            .or_else(|| node.text())
+                            .unwrap_or(kind)
+                            .chars()
+                            .take(2048)
+                            .collect(),
+                    );
+                }
+                _ => return Err(invalid("unexpected case element")),
+            }
+        }
+        if cases.insert(name, case).is_some() {
+            return Err(invalid("duplicate case"));
+        }
+    }
+    for (field, count) in ["tests", "skipped", "failures", "errors"]
+        .into_iter()
+        .zip(counts)
+    {
+        if suite.attribute(field).and_then(|n| n.parse::<usize>().ok()) != Some(count) {
+            return Err(invalid(format!("inconsistent report field {field}")));
+        }
+    }
+    Ok(())
+}
+
+fn read(dir: &Path) -> Result<BTreeMap<String, Case>> {
+    let mut cases = BTreeMap::new();
+    for path in files(dir)? {
+        parse(&fs::read_to_string(path)?, &mut cases)?;
+    }
+    if cases.is_empty() {
+        return Err(invalid("no local JVM tests reported"));
+    }
+    Ok(cases)
+}
+
+pub(super) fn discover(dir: &Path, task: &str) -> Result<Vec<String>> {
+    read(dir)?
+        .into_values()
+        .map(|case| {
+            if !case.skipped {
+                return Err(invalid("Gradle did not perform a test dry run"));
+            }
+            Ok(format!("{task}#{}", case.name))
+        })
+        .collect()
+}
+
+pub(super) fn selected(dir: &Path, name: &str) -> Result<Case> {
+    let mut cases = read(dir)?;
+    if cases.len() != 1 {
+        return Err(invalid("Gradle ran extra tests"));
+    }
+    cases
+        .remove(name)
+        .ok_or_else(|| invalid("Gradle ran a different test"))
+}
+
+pub(super) fn result(r: Receipt) -> Result<MemberResult> {
+    let failed = r.case.failure.is_some();
+    if r.selector != format!("{}#{}", r.build.task, r.case.name)
+        || r.exit_code != i32::from(failed)
+        || (r.case.skipped && failed)
+    {
+        return Err(invalid("Gradle exit or report disagrees with selection"));
+    }
+    Ok(MemberResult {
+        outcome: if failed {
+            Outcome::Failed
+        } else {
+            Outcome::Passed
+        },
+        runtime: if r.case.skipped {
+            Runtime::Incomplete {
+                lower_bound_nanos: 0,
+            }
+        } else {
+            Runtime::Measured { nanos: r.nanos }
+        },
+        phases: vec![],
+        reason: r.case.failure.clone(),
+        adapter_report: Some(
+            json!({"selector":r.selector,"build":r.build,"exit_code":r.exit_code,"android_jvm":r.case}),
+        ),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_checked_in_report_or_an_extra_case_cannot_satisfy_a_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("TEST-example.xml");
+        let body = r#"<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase name="price" classname="shop.Test" time="0.002"/></testsuite>"#;
+        fs::write(&file, body).unwrap();
+        clear(dir.path()).unwrap();
+        assert!(selected(dir.path(), "shop.Test.price").is_err());
+        fs::write(&file, body).unwrap();
+        assert!(selected(dir.path(), "shop.Test.price").is_ok());
+        assert!(selected(dir.path(), "shop.Test.other").is_err());
+        assert!(discover(dir.path(), ":app:testDebugUnitTest").is_err());
+        let extra = dir.path().join("TEST-more.xml");
+        for text in [
+            body.into(),
+            body.replace("price", "other"),
+            body.replace("price", "*"),
+            body.replace("0.002", "NaN"),
+            body.replace("failures=\"0\"", "failures=\"1\""),
+        ] {
+            fs::write(&extra, text).unwrap();
+            assert!(selected(dir.path(), "shop.Test.price").is_err());
+        }
+    }
+}

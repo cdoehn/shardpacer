@@ -625,13 +625,7 @@ pub(crate) fn collect_with_cache(
     shared_bytecode: bool,
     hash_seed: Option<std::num::NonZeroU32>,
 ) -> Result<Collected> {
-    sandbox::free_bytes(root)?;
-    let temp = tempfile::Builder::new()
-        .prefix("collect-")
-        .tempdir_in(root)?;
-    let area = temp.path().join("attempt");
-    sandbox::create(&area)?;
-    let run = (|| -> Result<Collected> {
+    sandbox::with_collection(root, |area| {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         mount_environment(&mut cmd, &area, &job.python)?;
         set_hash_seed(&mut cmd, hash_seed);
@@ -685,9 +679,7 @@ pub(crate) fn collect_with_cache(
             origin,
             diagnostic,
         }))
-    })();
-    sandbox::remove_tree(temp.path())?;
-    run
+    })
 }
 impl Session {
     pub fn for_grant(

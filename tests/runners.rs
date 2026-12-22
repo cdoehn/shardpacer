@@ -4,6 +4,7 @@ mod fixtures {
     pub(crate) mod ssh;
 }
 mod adapters {
+    mod android;
     mod cargo;
     pub(crate) mod collection;
     mod ctest;

@@ -1,0 +1,202 @@
+use crate::{
+    Fixture, binary,
+    collection::{checked, command, database},
+};
+use serde_json::{Value, json};
+use shardpacer::domain::{Finish, Outcome, Runtime, Start};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const JAVA: &str = ":alpha:testDebugUnitTest#probe.JavaTest.sameName";
+const KOTLIN: &str = ":alpha:testDebugUnitTest#probe.KotlinTest.sameName";
+const BROKEN: &str = ":alpha:testDebugUnitTest#probe.KotlinTest.intentionalFailure";
+
+fn env(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("missing Android test prerequisite {name}"))
+}
+
+fn project(f: &Fixture) -> PathBuf {
+    let dir = f.root.join("Android library");
+    fs::create_dir_all(dir.join("gradle/wrapper")).unwrap();
+    let wrapper = PathBuf::from(env("SHARDPACER_TEST_GRADLE_WRAPPER"));
+    for file in [
+        "gradlew",
+        "gradle/wrapper/gradle-wrapper.jar",
+        "gradle/wrapper/gradle-wrapper.properties",
+    ] {
+        fs::copy(wrapper.join(file), dir.join(file)).unwrap();
+    }
+    for (name, data) in [
+        (
+            "settings.gradle",
+            include_str!("../fixtures/android/settings.gradle"),
+        ),
+        (
+            "build.gradle",
+            include_str!("../fixtures/android/build.gradle"),
+        ),
+        (
+            "gradle.properties",
+            include_str!("../fixtures/android/gradle.properties"),
+        ),
+    ] {
+        fs::write(dir.join(name), data).unwrap();
+    }
+    for module in ["alpha", "beta"] {
+        let src = dir.join(module).join("src");
+        for (path, text) in [
+            (
+                "main/AndroidManifest.xml",
+                include_str!("../fixtures/android/src/main/AndroidManifest.xml"),
+            ),
+            (
+                "test/java/probe/JavaTest.java",
+                include_str!("../fixtures/android/src/test/java/probe/JavaTest.java"),
+            ),
+            (
+                "test/kotlin/probe/KotlinTest.kt",
+                include_str!("../fixtures/android/src/test/kotlin/probe/KotlinTest.kt"),
+            ),
+            (
+                "androidTest/java/probe/DeviceTest.java",
+                include_str!("../fixtures/android/src/androidTest/java/probe/DeviceTest.java"),
+            ),
+        ] {
+            let path = src.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+    }
+    for module in ["alpha", "beta"] {
+        let profile = f.root.join("runner/environments").join(module);
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(
+            profile.join("android-jvm.json"),
+            json!({
+               "version":1,"module":format!(":{module}"),"variant":"debug","platform":35,
+               "build_tools":"35.0.0","jdk":env("SHARDPACER_TEST_JDK"),
+               "android_sdk":env("SHARDPACER_TEST_ANDROID_SDK"),
+               "gradle_user_home":env("SHARDPACER_TEST_GRADLE_HOME")
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    f.add();
+    dir
+}
+
+fn invoke(f: &Fixture, dir: &Path, module: &str, action: &[&str], options: &[&str]) -> String {
+    checked(
+        command(f, dir, module, action)
+            .args(["--adapter", "android-jvm"])
+            .args(options)
+            .output()
+            .unwrap(),
+    )
+}
+fn reports(f: &Fixture, batch: &str, exit: i32) -> BTreeMap<String, (Start, Finish, String)> {
+    let batch = batch.trim();
+    let status = Command::new(binary())
+        .arg("--server")
+        .arg(&f.socket)
+        .args(["--json", "batch", "wait", batch])
+        .output()
+        .unwrap();
+    let db = database(f);
+    let mut query = db
+        .prepare(
+            "SELECT a.start,r.delivery FROM attempts a JOIN results r USING(attempt_id)
+        WHERE a.batch_id=? AND r.durable IS NOT NULL AND a.grant_sent IS NOT NULL",
+        )
+        .unwrap();
+    let mut reports = BTreeMap::new();
+    for row in query
+        .query_map([batch], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .unwrap()
+    {
+        let (start, delivery) = row.unwrap();
+        let start: Start = serde_json::from_str(&start).unwrap();
+        let finish: Finish = serde_json::from_str(&delivery).unwrap();
+        let file = start.selector.clone().unwrap();
+        assert_eq!(start.identity.adapter, "android-jvm/v1");
+        assert_eq!(file, start.identity.logical_path);
+        finish.validate_for(&start).unwrap();
+        let content = |name: &str| {
+            finish.artifacts.get(name).and_then(|a| {
+                fs::read_to_string(f.root.join("controller/objects").join(&a.sha256)).ok()
+            })
+        };
+        assert!(
+            finish.outcome.is_test_result(),
+            "{file} {finish:?}, diagnostics {:?}",
+            content("stderr")
+        );
+        let stdout = content("stdout").unwrap();
+        let report = finish.adapter_report.as_ref().unwrap();
+        assert_eq!(report["selector"], file);
+        assert_eq!(report["build"]["task"], file.split_once('#').unwrap().0);
+        assert_eq!(
+            report["android_jvm"]["name"],
+            file.split_once('#').unwrap().1
+        );
+        assert_eq!(report["build"]["platform"], 35);
+        assert_eq!(report["build"]["build_tools"], "35.0.0");
+        for field in [
+            "wrapper_sha256",
+            "android_jar_sha256",
+            "jdk_sha256",
+            "build_tools_sha256",
+        ] {
+            assert_eq!(report["build"][field].as_str().unwrap().len(), 64);
+        }
+        assert!(matches!(finish.runtime,Runtime::Measured{nanos} if nanos>0));
+        assert!(reports.insert(file, (start, finish, stdout)).is_none());
+    }
+    assert_eq!(status.status.code(), Some(exit), "{status:?} {reports:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&status.stdout).unwrap()["batch_id"],
+        batch
+    );
+    reports
+}
+
+#[test]
+fn lists_and_runs_local_kotlin_and_java_without_device_tests_over_ssh() {
+    let f = Fixture::new(1);
+    let dir = project(&f);
+    let files = invoke(&f, &dir, "alpha", &["test", "list"], &[]);
+    assert_eq!(files.lines().collect::<Vec<_>>(), [JAVA, BROKEN, KOTLIN]);
+    assert!(
+        !fs::read_dir(f.root.join("runner")).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(b"collect-")),
+        "Gradle discovery left a private workspace behind"
+    );
+    let batch = invoke(
+        &f,
+        &dir,
+        "alpha",
+        &["batch", "submit"],
+        &["--test", JAVA, "--test", KOTLIN],
+    );
+    let result = reports(&f, &batch, 0);
+    assert_eq!(result.len(), 2);
+    for name in [JAVA, KOTLIN] {
+        let (_, finish, stdout) = &result[name];
+        assert_eq!(finish.outcome, Outcome::Passed);
+        assert_eq!(
+            finish.adapter_report.as_ref().unwrap()["android_jvm"]["skipped"],
+            false
+        );
+        assert!(stdout.contains("> Task :alpha:testDebugUnitTest"));
+        assert!(!stdout.contains(":beta:") && !stdout.contains("AndroidTest"));
+    }
+    assert!(!dir.join("alpha/build").exists() && !dir.join(".gradle").exists());
+}

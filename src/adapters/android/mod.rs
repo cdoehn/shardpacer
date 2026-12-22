@@ -1,0 +1,153 @@
+//! Select a local test by Gradle task and JVM class/method. Device tasks are outside this adapter.
+mod native;
+mod report;
+mod tools;
+
+use super::{Collected, Collection, CollectionError, Environment, Item, Kind, MemberResult};
+use crate::domain::{Outcome, Runtime, SnapshotId, Start};
+use crate::runner::{Job, sandbox};
+use crate::{Error, Result};
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::path::Path;
+use std::process::{Command, ExitStatus, Stdio};
+
+const REQUEST: &str = "/run/android-request.json";
+const RESULT: &str = "/run/android-result.json";
+const EVENTS: &str = "/run/shardpacer-events";
+const REPORT: &str = "android-result.json";
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Build {
+    task: String,
+    wrapper_sha256: String,
+    jdk_sha256: String,
+    platform: u32,
+    android_jar_sha256: String,
+    build_tools: String,
+    build_tools_sha256: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Request {
+    profile: tools::Context,
+    offline: bool,
+    run: Option<(String, Build)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Discovery {
+    build: Build,
+    tests: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Receipt {
+    selector: String,
+    build: Build,
+    exit_code: i32,
+    case: report::Case,
+    nanos: u64,
+}
+
+fn invalid(message: impl std::fmt::Display) -> Error {
+    Error::Invalid(format!("Android JVM: {message}"))
+}
+
+pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -> Collected {
+    let result = sandbox::with_collection(root, |area| {
+        let mut cmd = sandbox::command(&area, &job.checkout)?;
+        tools::mount(&mut cmd, root, &area, job, None)?;
+        let output = cmd.stdin(Stdio::null()).output()?;
+        if !output.status.success() {
+            return Err(invalid(format!(
+                "discovery {}: {}\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(&output.stdout)
+            )));
+        }
+        let discovery: Discovery = serde_json::from_reader(File::open(area.join(REPORT))?)?;
+        Ok(Collection {
+            environment: Environment::AndroidJvm(Box::new(discovery.build)),
+            required_groups: vec![],
+            items: discovery
+                .tests
+                .into_iter()
+                .map(|nodeid| Item {
+                    logical_path: nodeid.clone(),
+                    nodeid,
+                    compatible_module: None,
+                    parameters: Default::default(),
+                })
+                .collect(),
+        })
+    });
+    match result {
+        Ok(collection) => Collected::Ready(collection),
+        Err(e) => Collected::Failed(CollectionError {
+            collection_id: id.into(),
+            snapshot_id: snapshot.clone(),
+            origin: "android".into(),
+            diagnostic: e.to_string(),
+        }),
+    }
+}
+
+pub(crate) fn prepare(
+    cmd: &mut Command,
+    root: &Path,
+    dir: &Path,
+    job: &Job,
+    build: &Build,
+    grant: &Start,
+) -> Result<String> {
+    let name = grant
+        .selector
+        .as_ref()
+        .filter(|s| {
+            job.adapter == Kind::AndroidJvm
+                && grant.identity.adapter == Kind::AndroidJvm.id()
+                && **s == grant.identity.logical_path
+        })
+        .ok_or_else(|| invalid("missing or changed test selection"))?;
+    tools::mount(cmd, root, dir, job, Some((name.clone(), build.clone())))?;
+    Ok(name.clone())
+}
+
+pub(crate) fn result(
+    dir: &Path,
+    file: String,
+    build: &Build,
+    child: (ExitStatus, Option<String>, u64),
+) -> Result<MemberResult> {
+    let (status, aborted, elapsed) = child;
+    if aborted.is_some() || !status.success() {
+        return Ok(MemberResult {
+            outcome: if aborted.is_some() {
+                Outcome::Aborted
+            } else {
+                Outcome::InfrastructureError
+            },
+            reason: Some(aborted.unwrap_or_else(|| format!("Android JVM execution {status}"))),
+            runtime: Runtime::Incomplete {
+                lower_bound_nanos: 0,
+            },
+            phases: vec![],
+            adapter_report: None,
+        });
+    }
+    let receipt: Receipt = serde_json::from_reader(File::open(dir.join(REPORT))?)?;
+    if receipt.selector != file || &receipt.build != build || receipt.nanos > elapsed {
+        return Err(invalid("unexpected result binding or duration"));
+    }
+    report::result(receipt)
+}
+
+/// Internal command, invoked in the isolated checkout for both phases.
+pub fn inside() -> Result<()> {
+    if !Path::new(RESULT).is_file() || std::env::current_dir()? != Path::new("/work") {
+        return Err(invalid("missing runner namespace"));
+    }
+    native::run(serde_json::from_reader(File::open(REQUEST)?)?)
+}

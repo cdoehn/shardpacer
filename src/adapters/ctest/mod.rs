@@ -56,12 +56,7 @@ pub(crate) fn collect(
     snapshot: &SnapshotId,
     selectors: Vec<String>,
 ) -> Collected {
-    let run = || -> Result<Collection> {
-        let temp = tempfile::Builder::new()
-            .prefix("collect-")
-            .tempdir_in(root)?;
-        let area = temp.path().join("attempt");
-        sandbox::create(&area)?;
+    let result = sandbox::with_collection(root, |area| {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         let request = tools::mount(&mut cmd, root, &area, job, selectors, None)?;
         let output = cmd.stdin(Stdio::null()).output()?;
@@ -93,8 +88,8 @@ pub(crate) fn collect(
                 })
                 .collect(),
         })
-    };
-    match run() {
+    });
+    match result {
         Ok(collection) => Collected::Ready(collection),
         Err(e) => Collected::Failed(CollectionError {
             collection_id: id.into(),

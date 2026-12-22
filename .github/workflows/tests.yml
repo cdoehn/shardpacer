@@ -117,6 +117,13 @@ jobs:
           echo "SHARDPACER_TEST_FLUTTER=$root/flutter/bin/flutter" >> "$GITHUB_ENV"
           echo "SHARDPACER_TEST_PUB_CACHE=$PUB_CACHE" >> "$GITHUB_ENV"
 
+      - name: Prepare offline local Android JVM tests
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          tools/validation/prepare-android "$RUNNER_TEMP/android-jvm"
+          cat "$RUNNER_TEMP/android-jvm/android.env" >> "$GITHUB_ENV"
+
       - name: Check formatting and lint all targets
         run: |
           rustup show active-toolchain

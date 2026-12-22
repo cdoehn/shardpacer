@@ -71,6 +71,8 @@ pub enum Kind {
     Cargo,
     Ctest,
     Flutter,
+    #[serde(rename = "android-jvm")]
+    AndroidJvm,
     Script,
 }
 impl Kind {
@@ -80,6 +82,7 @@ impl Kind {
             Self::Cargo => "cargo/v1",
             Self::Ctest => "ctest/v1",
             Self::Flutter => "flutter/v1",
+            Self::AndroidJvm => "android-jvm/v1",
             Self::Script => "script/v1",
         }
     }
@@ -95,6 +98,7 @@ impl Kind {
             Self::Cargo => Some("cargo_infrastructure_error"),
             Self::Ctest => Some("ctest_infrastructure_error"),
             Self::Flutter => Some("flutter_infrastructure_error"),
+            Self::AndroidJvm => Some("android_jvm_infrastructure_error"),
             Self::Script => Some("script_infrastructure_error"),
         }
     }
@@ -111,6 +115,7 @@ pub enum Environment {
     Cargo(crate::cargo::Build),
     Ctest(ctest::Build),
     Flutter(flutter::Build),
+    AndroidJvm(Box<android::Build>),
     Script(script::Profile),
 }
 impl From<crate::pytest::Environment> for Environment {
@@ -125,13 +130,18 @@ impl Environment {
             Self::Cargo(_) => Kind::Cargo,
             Self::Ctest(_) => Kind::Ctest,
             Self::Flutter(_) => Kind::Flutter,
+            Self::AndroidJvm(_) => Kind::AndroidJvm,
             Self::Script(_) => Kind::Script,
         }
     }
     pub fn maxfail(&self) -> u64 {
         match self {
             Self::Pytest(py) => py.maxfail,
-            Self::Cargo(_) | Self::Ctest(_) | Self::Flutter(_) | Self::Script(_) => 0,
+            Self::Cargo(_)
+            | Self::Ctest(_)
+            | Self::Flutter(_)
+            | Self::AndroidJvm(_)
+            | Self::Script(_) => 0,
         }
     }
 }
@@ -242,6 +252,7 @@ mod tests {
     }
 }
 
+pub mod android;
 pub mod cargo;
 pub mod ctest;
 pub mod flutter;

@@ -193,13 +193,7 @@ pub(crate) fn result(
 }
 
 pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -> Collected {
-    let run = || -> Result<Collection> {
-        sandbox::free_bytes(root)?;
-        let temp = tempfile::Builder::new()
-            .prefix("collect-")
-            .tempdir_in(root)?;
-        let area = temp.path().join("attempt");
-        sandbox::create(&area)?;
+    let result = sandbox::with_collection(root, |area| {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         mount(&mut cmd, &area, job, None)?;
         let out = cmd.stdin(Stdio::null()).output()?;
@@ -225,8 +219,8 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
                 })
                 .collect(),
         })
-    };
-    match run() {
+    });
+    match result {
         Ok(c) => Collected::Ready(c),
         Err(e) => Collected::Failed(CollectionError {
             collection_id: id.into(),
