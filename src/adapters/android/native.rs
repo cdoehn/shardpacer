@@ -64,7 +64,6 @@ pub(super) fn run(request: Request) -> Result<()> {
         "--no-daemon",
         "--max-workers=1",
         "--no-build-cache",
-        "--no-configuration-cache",
         "--console=plain",
         "-Pandroid.builder.sdkDownload=false",
         "-Dorg.gradle.java.home=/tools/jdk",

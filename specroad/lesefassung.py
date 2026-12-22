@@ -359,6 +359,9 @@ def release_review_coverage(main, menu, records, plans, reviews, evidence_ids, r
     }
     # Die Freigabe des Updates umfasst auch die bisherigen V1-Abnahmen.
     releases = {release['id']}
+    if version in ('1.1.0', '1.2.0'):
+        included = {'SP-V-01', 'SP-V-02', 'SP-V-03', 'SP-V-1.0.7', 'SP-V-1.0.8'}
+        releases.update(r['id'] for r in records.values() if r.get('display_id') in included)
     if version == '1.0.8':
         releases.add(next(r['id'] for r in records.values() if r.get('display_id')=='SP-V-1.0.7'))
     if version in ('1.0.7', '1.0.8'):
@@ -694,6 +697,7 @@ def main():
     parser.add_argument('dokumentexport',type=Path,help='HTML aus specroad render')
     parser.add_argument('planexport',type=Path,help='JSON aus specroad render --plan')
     parser.add_argument('releaseplan',type=Path,help='JSON des Plans für v1.0.7')
+    parser.add_argument('compatibility_plan',type=Path,help='JSON des Plans für v1.2.0')
     args=parser.parse_args()
     project=Path(__file__).resolve().parent
     records, hashes = {}, {}
@@ -704,6 +708,7 @@ def main():
     evidence_ids = current_review_evidence(project, records)
     reviews = review_index(records, hashes, selected_evidence=evidence_ids or set())
     plans = {
+        'ShardPacer-Implementierungsplan-v1.2.0.html': json.loads(args.compatibility_plan.read_bytes()),
         'ShardPacer-Implementierungsplan-v1.0.7.html': json.loads(args.releaseplan.read_bytes()),
         'ShardPacer-Implementierungsplan.html': json.loads(args.planexport.read_bytes()),
     }

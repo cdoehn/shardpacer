@@ -2,11 +2,11 @@
 
 Arbeite direkt für den Branch `dev` dieses Repositories mit Git und SpecRoad. PatchHarbor und ein Apply-Workflow gehören nicht zu diesem Projekt. ShardPacers eigener Produktcode einschließlich aller Testadapter wird in Rust entwickelt. Auf einem Runner führen Python und Pytest die eingereichten Python-Tests aus. Formatierung und statische Prüfungen der ShardPacer-Entwicklung gelten für den eigenen Quellcode. Eingereichte Repositories werden unverändert getestet.
 
-Einzige verbindliche Quelle für die ShardPacer-Produktspezifikation ist das [native SpecRoad-Projekt](specroad/README.md) mit seiner [Projektdatei](specroad/specroad.json) und den Artefakten in [specroad/spec/](specroad/spec/). Ändere Anforderungen, Inhalte, Entscheidungen, Abnahmen und Risiken dort. Pflege den [WRC-Plan für v1.0.7](specroad/spec/implementation-plans/SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS.md) und die weiterhin benötigten Bindungen des [Plans für V1 bis V3](specroad/spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md) im selben Projekt.
+Einzige verbindliche Quelle für die ShardPacer-Produktspezifikation ist das [native SpecRoad-Projekt](specroad/README.md) mit seiner [Projektdatei](specroad/specroad.json) und den Artefakten in [specroad/spec/](specroad/spec/). Ändere Anforderungen, Inhalte, Entscheidungen, Abnahmen und Risiken dort. Pflege den [WRC-Plan für v1.2.0](specroad/spec/implementation-plans/SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK.md), den [WRC-Plan für v1.0.7](specroad/spec/implementation-plans/SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS.md) und die weiterhin benötigten Bindungen des [Plans für V1 bis V3](specroad/spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md) im selben Projekt.
 
 Erzeuge HTML und Markdown unter `specroad/generated/` aus diesem Modell. Bei Abweichungen gilt das native Modell. Auch Tests und Prüfwerkzeuge müssen ihre fachlichen Vorgaben aus diesem Modell beziehen. Historische Dokumente, frühere Reviews, vergangene Release-Notizen und die gesonderte Machbarkeitsstudie unter `phase0/` dienen der Nachvollziehbarkeit. Erhalte historische Nachweise getrennt. Verlinke die frühere Spezifikation weder im aktiven Projekt noch in seinen Leseansichten oder Plänen. Prüfe, dass sich das Produktmodell auch ohne Archiv validieren und exportieren lässt.
 
-Für alle Arbeiten an ShardPacer sind bis auf Weiteres ausschließlich `Blade-15`, `ThinkPad-T450s`, `elitedesk` und `elitedesk1` freigegeben. Bis zur ausdrücklichen Freigabe durch den Auftraggeber bleibt `elitedesk2` gesperrt. Das gilt auch für automatische Läufe, SSH-Abfragen, Tests, Installationen, Messungen, Releases, Überwachung und SpecRoad-Prüfungen. Übernimm diese Einschränkung bei jeder Wiederaufnahme und in die Hostlisten der Worker.
+Der Auftraggeber hat am 22. Dezember 2026 für Entwicklung und Tests alle fünf Rechner freigegeben. Das sind `Blade-15`, `ThinkPad-T450s`, `elitedesk`, `elitedesk1` und `elitedesk2`. Verwende getrennte Arbeitsbereiche und erhalte die laufende Installation.
 
 Verteile längere, teilbare Aufgaben wie Builds, Prüfungen und Messreihen auf alle jeweils freigegebenen Rechner. Prüfe die Freigabe vor jeder Zuteilung. Gib dem langsameren `ThinkPad-T450s` zunächst kleinere Pakete. Teile freie Arbeit nach dem gemessenen Durchsatz neu zu, damit die schnelleren Rechner mehr übernehmen und das ThinkPad am Ende keinen langen Rest allein abarbeiten muss. Auf `Blade-15` dürfen höchstens drei ShardPacer-Worker laufen, damit Kapazität für Steuerung und Entwicklung bleibt.
 
@@ -104,13 +104,21 @@ Im privaten `serie.json` stehen die Git-Basis `base`, die mit `specroad version 
 
 Treffen mehrere Gründe auf demselben Stand zusammen, genügt eine vollständige Prüfung. Ein grüner Zwischenstand ersetzt die Prüfung eines späteren Serienendes nicht. Der Vollnachweis umfasst den vollständigen JSON-Bericht, den SpecRoad-Build sowie Git-Commit und Baum. Der Worker prüft Exitcode, Vollständigkeit, Diagnosen und die erwartete Artefaktzahl. Nach einem grünen Serienende pusht er alle lokalen Seriencommits gemeinsam. Hat sich das Remote-Ziel zwischenzeitlich verändert, hält er vor dem Push an.
 
-### Fortsetzung auf dev bis v1.1.0
+### Entwicklung und Veröffentlichung von ShardPacer v1.2.0
+
+Am 2026-12-22 erteilte der Auftraggeber die Freigabe zur automatischen Entwicklung und Veröffentlichung von v1.2.0 im öffentlichen Originalrepository cdoehn/shardpacer mit der ID 1478152172. Bearbeite 120-01.W bis 120-13.C auf dev. Wiederhole die inoffiziellen Vergleichsläufe zum Schluss separat auf dem neuen Stand. Diese Projekte und ihre Ergebnisse bleiben außerhalb von Spezifikation, Plänen, Paketnachweis und Repository.
+
+Die einmalige Ausnahme für v1.2.0 betrifft ausschließlich ausstehende formale SpecRoad-Bestätigungen, fehlende Beziehungsreviews und die unveränderten Restrisiken SP-R-01 bis SP-R-03. Dokumentiere den tatsächlichen Befund mit unverändertem Bericht, ohne Freigaben vorzutäuschen. Neue oder veränderte Risiken, ablehnende Reviews und fehlende technische Nachweise sperren die Veröffentlichung.
+
+Prüfe für 120-13.C mit Prüfgrund `release` alle drei Pläne, 243 Anforderungen, sechs Fachbereiche, den Rust-Workspace und die strikte SpecRoad-Prüfung mit sechs Jobs. Lege v1.2.0 ausschließlich am geprüften Commit von origin/dev an. Prüfe am unveränderten GitHub-Entwurf alle 173 Paketabnahmen, AK-113 mit p99 unter 600 ms, Versionsvergleiche gegen v1.1.0, Prüfsummen und Lizenzunterlagen einschließlich etwaiger Quellpflichten. Veröffentliche erst bei Erfolg. Verifiziere Tag und veröffentlichte Anhänge erneut. Stelle danach das angeforderte Upgrade-Skript für den manuellen Start bereit.
+
+### Frühere Fortsetzung auf dev bis v1.1.0
 
 Der Auftraggeber hat am 21. Dezember 2026 festgelegt, dass nach dem veröffentlichten v1.0.8 die Schritte 16.R und 16.C sowie 17.W bis 21.C in Reihenfolge auf `dev` umgesetzt werden. V2 und V3 benennen im SpecRoad-Plan die fachlichen Ausbaustufen. Führe sie für die Veröffentlichung in **v1.1.0** zusammen. Zwischen Schritt 16 und dem Abschluss von Schritt 21 gibt es keinen Release und keinen zusätzlichen Tag.
 
 Pflege die Nachweise ab Schritt 16 im nativen SpecRoad-Projekt. Vor dem abschließenden Release müssen die Freigabeprüfung und der Paketnachweis den gesamten zusammengeführten Umfang abdecken. Die Ausnahmen der bisherigen Tags bleiben auf den jeweils genannten Tag beschränkt.
 
-### Veröffentlichung von ShardPacer v1.1.0
+### Frühere Veröffentlichung von ShardPacer v1.1.0
 
 Am 2026-12-22 erteilte der Auftraggeber eine einmalige Ausnahme ausschließlich für ShardPacer v1.1.0 im öffentlichen Repository cdoehn/shardpacer. Sie gilt für die 654 formalen Entwurfsbestätigungen, die erwarteten 4.162 Beziehungsreviews nach der Paketprüfung und die unveränderten Restrisiken SP-R-01 bis SP-R-03. Keine Ausnahme gilt für die technischen Prüfungen, das lokale Ziel p99 unter 600 ms, die 156 Produktabnahmen, die Versionsvergleiche oder die Lizenzprüfung. Neue Risiken und ablehnende Reviews sperren die Veröffentlichung. Die tatsächlich fehlenden Freigaben bleiben im unveränderten SpecRoad-Bericht sichtbar.
 

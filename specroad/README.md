@@ -10,6 +10,12 @@ Für den Wechsel auf SpecRoad 1.2.0 bleibt das unterstützte Projektschema 0.3.0
 
 Der aktive Entwurf verwendet das Projektkürzel `SP`. Die Kurznummer führt im Fließtext zur einzelnen Anforderung mit ihrem Wortlaut, den zugehörigen Abnahmefällen und dem verantwortlichen Implementierungsschritt. In der Leseansicht lassen sich zum Beispiel der [aktive Testaufruf](generated/ShardPacer.html#sp-01), die [SQLite-3-Datenbank](generated/ShardPacer.html#sp-02-01), die [SSH-Hostschlüsselprüfung](generated/ShardPacer.html#sp-02-03) und die [Kopiengrenze je Host](generated/ShardPacer.html#sp-12) direkt öffnen.
 
+## Entwicklung für v1.2.0
+
+[SP-V-1.2.0](generated/ShardPacer.html#sp-v-1-2-0) führt 243 Anforderungen und 173 Abnahmen zusammen. Die [17 neuen Abnahmefälle](generated/ShardPacer.html#ak-157) prüfen unveränderte Repositories, die Eignung der Werkzeuge, die Lernphase und getrennte Zeitmessungen. Die zusätzlichen Einstellungen liegen außerhalb des Repositories unter Test.
+
+Der [Plan für v1.2.0](generated/ShardPacer-Implementierungsplan-v1.2.0.html) umfasst 13 Schritte mit 39 WRC-Teilen. Die [native Planquelle](spec/implementation-plans/SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK.md) bindet 17 neue und sieben bestehende Anforderungen. Die beiden älteren Pläne bleiben für den bisherigen Umfang gültig.
+
 ## Release v1.1.0
 
 Der Umfang von [SP-V-1.1.0](generated/ShardPacer.html#sp-v-1-1-0) enthält 226 Anforderungen, sechs Fachbereiche und 156 Abnahmen. Die [Schritte 16 bis 21](generated/ShardPacer-Implementierungsplan.html#schritt-16) führen nach dem veröffentlichten v1.0.8 zum gemeinsamen Release v1.1.0. V2 und V3 bezeichnen die beiden Ausbaustufen im Plan. Es gibt keinen Tag nach 16.C. Für [AK-100](generated/ShardPacer.html#ak-100) vergleicht 16.R auf Linux die Ergebnisse beider Adapter mit direkten Cargo- und Pytest-Aufrufen. Die Paketprüfung für v1.1.0 folgt erst nach Abschluss aller Adapter.
@@ -41,7 +47,7 @@ AK-125 bis AK-156 ergänzen die 116 V1-Fälle. Die [R-Schritte](generated/ShardP
 
 Alle Produktkomponenten einschließlich der Pytest-Anbindung werden in Rust entwickelt. Version 1 führt die eingereichten Python-Tests mit der zum Snapshot gehörenden Python-/Pytest-Umgebung auf Linux aus. Der Rust-Scheduler erhält die Testauswahl, Gruppengrenzen und Ergebnisse über eine gemeinsame Adapterschnittstelle. AK-98 prüft den echten Linux-/Pytest-Pfad, AK-99 die Austauschbarkeit mit einem Testdouble. [Linux-Plattform](generated/ShardPacer.html#sp-02-11) · [Adaptervertrag](generated/ShardPacer.html#sp-03-17) · [Abnahme](generated/ShardPacer.html#ak-99) Version 2 ergänzt den Cargo-Adapter für Rust, seine explizite Auswahl und die Abnahme AK-100 in 16.R. [Rust in Version 2](generated/ShardPacer.html#sp-03-18) · [Cargo-Abnahme](generated/ShardPacer.html#ak-100)
 
-Version 3 plant Skriptaufträge mit Gigabyte-Ein- und Ausgaben im Code-Cache, CTest für C/C++, Flutter-Unit- und Widget-Tests und lokale Kotlin-/Java-Tests für Android auf der Linux-JVM. AK-101 bis AK-107 prüfen die vier Erweiterungen. [Version 3](generated/ShardPacer.html#sp-v-03) · [Code-Cache](generated/ShardPacer.html#sp-06-06) · [Android-Abnahme](generated/ShardPacer.html#ak-107)
+Version 3 umfasst Skriptaufträge mit Gigabyte-Ein- und Ausgaben im Code-Cache, CTest für C/C++, Flutter-Unit- und Widget-Tests und lokale Kotlin-/Java-Tests für Android auf der Linux-JVM. AK-101 bis AK-107 prüfen die vier Erweiterungen. [Version 3](generated/ShardPacer.html#sp-v-03) · [Code-Cache](generated/ShardPacer.html#sp-06-06) · [Android-Abnahme](generated/ShardPacer.html#ak-107)
 
 Ab Version 1 gilt die tatsächliche Batchdauer als Geschwindigkeitsziel. SP-DEC-08 bis SP-DEC-10 legen die Bibliothekswahl, die eigene Greedy-Planung mit lokaler Suche und die Bibliotheken für den Datenpfad und die Bedienung fest. AK-108 bis AK-115 prüfen die zugehörigen Produktpfade. [Geschwindigkeitsziel](generated/ShardPacer.html#sp-18) · [Messgrenzen](generated/ShardPacer.html#sp-18-02) · [Produktabnahme](generated/ShardPacer.html#ak-113) · [Vorabmessungen](../phase0/results/20261209-vorabmessungen/Auswertung.html)
 
@@ -49,9 +55,9 @@ ShardPacer wird standardmäßig mit Optimierungsstufe 3, ThinLTO und 16 Codegen-
 
 Ein Batch ist ein einzelner Test- oder ab V3 auch Rechenauftrag mit eigener, live änderbarer Priorität. Seine Codequelle wird bei der Einreichung angegeben. In der Endphase starten freie Runner bereits Tests des nächsten Auftrags. Laufzeiten werden über wiederkehrende Batches erlernt. Jede Codeänderung erzeugt eine eigene Ausführungsidentität. Für die Planung gilt ab v1.0.7 der [stabile Laufzeitschlüssel](generated/ShardPacer.html#sp-17-10) über Commits hinweg. Die neue Historie beginnt einmalig leer. Je Runner und Vergleichsprofil zählt danach ausschließlich die jüngste gültige Laufzeit. [Priorität je Batch](generated/ShardPacer.html#sp-01-02)
 
-226 Anforderungen sind sechs fachlichen Bereichen zugeordnet. Die Kurznummern SP-01 bis SP-15 sowie SP-17 bis SP-19 bezeichnen jeweils eine Kernregel ihres Themas. Weitere eigenständig prüfbare Regeln tragen Nummern wie SP-02.01. Die sechs Bereiche sind native SpecRoad-Fähigkeiten und Dokumentabschnitte. Jede Anforderung verweist über `refines` auf ihren Bereich. Bei einer fachlichen Verfeinerung verweist sie zusätzlich auf die übergeordnete Anforderung.
+243 Anforderungen sind sechs fachlichen Bereichen zugeordnet. Die Kurznummern SP-01 bis SP-15 sowie SP-17 bis SP-19 bezeichnen jeweils eine Kernregel ihres Themas. Weitere eigenständig prüfbare Regeln tragen Nummern wie SP-02.01. Die sechs Bereiche sind native SpecRoad-Fähigkeiten und Dokumentabschnitte. Jede Anforderung verweist über `refines` auf ihren Bereich. Bei einer fachlichen Verfeinerung verweist sie zusätzlich auf die übergeordnete Anforderung.
 
-Das Dokument enthält 59 Abschnitte. Der erzählende Text, Beispiele, Tabellen und Pseudocode bleiben neben den verbindlichen Regeln lesbar. Die 156 geplanten Abnahmefälle sind über 482 Beziehungen vom Typ `verified_by` zugeordnet. Ein Abnahmefall kann mehrere Regeln prüfen. AK-80 prüft den vorgezogenen Start des nächsten Batches. AK-81 prüft die Identität über Batches und bei Codeänderungen. [AK-82](generated/ShardPacer.html#ak-82) prüft, dass ein über die CLI neu aufgenommener Runner einen wartenden Test des laufenden Batches übernimmt. [AK-83 bis AK-86](generated/ShardPacer.html#ak-83) prüfen unveränderte Pytest-Repositories, Standardverteilung, gemeinsame Aufrufe und die optionale Gruppeneingabe. AK-75 bis AK-79 prüfen SSH, SQLite, Disk, Laufzeitdaten und die Planungswerte im Speicher.
+Das Dokument enthält 59 Abschnitte. Der erzählende Text, Beispiele, Tabellen und Pseudocode bleiben neben den verbindlichen Regeln lesbar. Die 173 geplanten Abnahmefälle sind über 499 Beziehungen vom Typ `verified_by` zugeordnet. Ein Abnahmefall kann mehrere Regeln prüfen. AK-80 prüft den vorgezogenen Start des nächsten Batches. AK-81 prüft die Identität über Batches und bei Codeänderungen. [AK-82](generated/ShardPacer.html#ak-82) prüft, dass ein über die CLI neu aufgenommener Runner einen wartenden Test des laufenden Batches übernimmt. [AK-83 bis AK-86](generated/ShardPacer.html#ak-83) prüfen unveränderte Pytest-Repositories, Standardverteilung, gemeinsame Aufrufe und die optionale Gruppeneingabe. AK-75 bis AK-79 prüfen SSH, SQLite, Disk, Laufzeitdaten und die Planungswerte im Speicher.
 
 [AK-87](generated/ShardPacer.html#ak-87) prüft den JSON-Lines-Austausch mit dem Pytest-Adapter nach einer unterbrochenen Nachricht oder einem verlorenen ACK. [AK-88](generated/ShardPacer.html#ak-88) prüft eine Pytest-Sitzung über mehrere Transportblöcke. [AK-89](generated/ShardPacer.html#ak-89) prüft die Nachforderung bei einer Verlangsamung und die nächste Startfreigabe nach einem Prioritätswechsel. [Messbericht zur Batchlaufzeit](../phase0/results/20261208-batchlaufzeit/Auswertung.html)
 
@@ -63,7 +69,7 @@ Das Fachregister führt die drei Ziele aus der Einleitung auf. Es enthält auße
 
 Wer den Nachrichtenvertrag ändert, kann mit der unten aufgeführten `impact`-Abfrage zu SP-03.16 die betroffenen Verweise einsehen. Der Hinweis `SRV025` kennzeichnet eine Beziehung, deren formale Bestätigung durch einen menschlichen Reviewer noch aussteht.
 
-Der bisherige Implementierungsplan enthält 15 Schritte für Version 1, einen Cargo-Schritt für Version 2 und fünf Schritte für Version 3. Jeder Schritt hat drei W/R/C-Teile. W liefert den ersten funktionsfähigen Stand. R prüft Korrektheit, Grenzfälle und Wiederanlauf. C bereinigt die Umsetzung und wiederholt die W- und R-Abnahmen. Den Fortschritt der 45 V1-Teilaufgaben zeigt der [bisherige Plan](generated/ShardPacer-Implementierungsplan.html). 16.W ist umgesetzt. In V2 sind 16.R und 16.C offen, in V3 alle 15 Teilaufgaben. [Nativer Plan](spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md)
+Der bisherige Implementierungsplan enthält 15 Schritte für Version 1, einen Cargo-Schritt für Version 2 und fünf Schritte für Version 3. Jeder Schritt hat drei W/R/C-Teile. W liefert den ersten funktionsfähigen Stand. R prüft Korrektheit, Grenzfälle und Wiederanlauf. C bereinigt die Umsetzung und wiederholt die W- und R-Abnahmen. Den Fortschritt der 45 V1-Teilaufgaben zeigt der [bisherige Plan](generated/ShardPacer-Implementierungsplan.html). Seit v1.1.0 sind alle 63 Teilschritte dieses Plans umgesetzt. [Nativer Plan](spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md)
 
 Der bisherige Plan deckt die 170 Anforderungen für Version 1, die zwei zusätzlichen Anforderungen für Version 2 und die elf für Version 3 ab. Jeder der ursprünglichen 124 Abnahmefälle hat genau einen verantwortlichen R-Schritt. Für AK-01 sind drei reale Hosts und eine getrennte Simulation mit fünf Hosts eingeplant. 04.R setzt für den Identitätsnachweis über zwei Aufträge auch 02.C voraus. 11.W sichert Slot und Kopienrecht bereits vor dem ersten SSH-Start. 11.R prüft konkurrierende und wiederholte Zustellungen.
 
@@ -103,14 +109,17 @@ specroad trace --project . --direction in --depth 1 SP-RISK-1MB89QP3WDF4N4KPRVA5
 specroad impact --project . SP-REQ-28ZDYJ3XG3GPJYT35D2TJ3K1QT
 specroad plan coverage --project . SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2
 specroad plan coverage --project . SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS
+specroad plan coverage --project . SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK
 specroad plan progress --project . SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2
 specroad plan progress --project . SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS
+specroad plan progress --project . SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK
 specroad query --project . --type issue --select /display_id --select /issue_status --sort /display_id:asc
 
 sr_export=$(mktemp -d)
 specroad render --project . SP-DOC-7Y83HF8RKFKTQ5B7GM467H5GNF --output-format html --format json > "$sr_export/dokument.json"
 specroad render --project . --plan SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2 --output-format json --output-root "$sr_export" --output plan.json
 specroad render --project . --plan SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS --output-format json --output-root "$sr_export" --output plan107.json
+specroad render --project . --plan SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK --output-format json --output-root "$sr_export" --output plan120.json
 specroad render --project . SP-DOC-7Y83HF8RKFKTQ5B7GM467H5GNF --output-format markdown --format json > "$sr_export/dokument-md.json"
 python3 - "$sr_export" <<'PYEXPORT'
 import json
@@ -127,7 +136,7 @@ for receipt, target in [
         raise SystemExit(result["diagnostics"])
     target.write_bytes(result["result"]["rendered"]["utf8"].encode())
 PYEXPORT
-python3 lesefassung.py "$sr_export/dokument.html" "$sr_export/plan.json" "$sr_export/plan107.json"
+python3 lesefassung.py "$sr_export/dokument.html" "$sr_export/plan.json" "$sr_export/plan107.json" "$sr_export/plan120.json"
 ```
 
 ## Historisches Archiv der Fachreviews und der Freigabe des V1-Ausgangsstands
