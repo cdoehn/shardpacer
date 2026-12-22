@@ -1,4 +1,6 @@
-# ShardPacer
+<h1 align="center">
+  <img src="docs/branding/shardpacer.svg" alt="ShardPacer" width="560">
+</h1>
 
 [![Tests on Ubuntu 24.04 and 26.04](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml/badge.svg?branch=dev&event=workflow_dispatch)](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml?query=branch%3Adev)
 [![Release v1.0.8](https://img.shields.io/badge/release-v1.0.8-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.0.8)
