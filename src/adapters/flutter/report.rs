@@ -9,14 +9,21 @@ fn number(value: &Value) -> Result<u64> {
     value.as_u64().ok_or_else(|| invalid("missing event ID"))
 }
 
-pub(super) fn read(input: File, receipt: Receipt) -> Result<MemberResult> {
-    let path = Path::new("/work").join(&receipt.selector);
+#[derive(Debug, Default, PartialEq)]
+struct Counts {
+    passed: u64,
+    failed: u64,
+    skipped: u64,
+}
+
+fn summarize(input: impl BufRead, selector: &str, exit_code: i32) -> Result<Counts> {
+    let path = Path::new("/work").join(selector);
     let mut suite = None;
     let mut seen = BTreeSet::new();
     let mut running = BTreeSet::new();
     let (mut passed, mut failed, mut skipped) = (0u64, 0u64, 0u64);
     let mut success = None;
-    for line in BufReader::new(input).lines() {
+    for line in input.lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
@@ -49,12 +56,18 @@ pub(super) fn read(input: File, receipt: Receipt) -> Result<MemberResult> {
                 if !running.remove(&number(&event["testID"])?) {
                     return Err(invalid("unexpected test completion"));
                 }
-                match event["result"].as_str() {
-                    Some("failure" | "error") => failed += 1,
-                    Some("success") if event["hidden"] == true => (),
-                    Some("success") if event["skipped"] == true => skipped += 1,
-                    Some("success") => passed += 1,
-                    _ => return Err(invalid("unknown native result")),
+                // The SDK reports skips as successes. A missing flag must never
+                // turn a skip or a hidden loader into a measured passing test.
+                match (
+                    event["result"].as_str(),
+                    event["hidden"].as_bool(),
+                    event["skipped"].as_bool(),
+                ) {
+                    (Some("failure" | "error"), Some(_), Some(false)) => failed += 1,
+                    (Some("success"), Some(true), Some(_)) => (),
+                    (Some("success"), Some(false), Some(true)) => skipped += 1,
+                    (Some("success"), Some(false), Some(false)) => passed += 1,
+                    _ => return Err(invalid("invalid native completion")),
                 }
             }
             Some("done") => {
@@ -73,12 +86,29 @@ pub(super) fn read(input: File, receipt: Receipt) -> Result<MemberResult> {
         || seen.is_empty()
         || !running.is_empty()
         || success != Some(ok)
-        || receipt.exit_code != i32::from(!ok)
+        || exit_code != i32::from(!ok)
     {
         return Err(invalid("incomplete report or conflicting process outcome"));
     }
+    Ok(Counts {
+        passed,
+        failed,
+        skipped,
+    })
+}
+
+pub(super) fn read(input: File, receipt: Receipt) -> Result<MemberResult> {
+    let Counts {
+        passed,
+        failed,
+        skipped,
+    } = summarize(BufReader::new(input), &receipt.selector, receipt.exit_code)?;
     Ok(MemberResult {
-        outcome: if ok { Outcome::Passed } else { Outcome::Failed },
+        outcome: if failed == 0 {
+            Outcome::Passed
+        } else {
+            Outcome::Failed
+        },
         runtime: if passed + failed == 0 {
             Runtime::Incomplete {
                 lower_bound_nanos: 0,
@@ -95,4 +125,57 @@ pub(super) fn read(input: File, receipt: Receipt) -> Result<MemberResult> {
             "flutter":{"passed":passed,"failed":failed,"skipped":skipped,"events":"stdout"}
         })),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VALID: &str = r#"{"type":"suite","suite":{"id":0,"path":"/work/test/a_test.dart"}}
+{"type":"testStart","test":{"suiteID":0,"id":1}}
+{"type":"testDone","testID":1,"result":"success","hidden":false,"skipped":false}
+{"type":"done","success":true}"#;
+
+    fn parse(text: &str) -> Result<Counts> {
+        summarize(text.as_bytes(), "test/a_test.dart", 0)
+    }
+
+    #[test]
+    fn completion_flags_cannot_turn_a_damaged_result_into_a_pass() {
+        assert_eq!(
+            parse(VALID).unwrap(),
+            Counts {
+                passed: 1,
+                ..Counts::default()
+            }
+        );
+        for broken in [
+            VALID.replace(r#","hidden":false"#, ""),
+            VALID.replace(r#","skipped":false"#, ""),
+            VALID.replace(r#""skipped":false"#, r#""skipped":"false""#),
+        ] {
+            assert!(parse(&broken).is_err(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn rejects_incomplete_misbound_and_contradictory_reports() {
+        let mut lines: Vec<_> = VALID.lines().collect();
+        let done = lines.pop().unwrap();
+        assert!(parse(&lines.join("\n")).is_err());
+        let close = lines.pop().unwrap();
+        let start = lines.join("\n");
+        for broken in [
+            format!("{start}\n{done}"),
+            format!("{start}\n{close}\n{close}\n{done}"),
+            format!("{VALID}\n{done}"),
+            VALID.replace("a_test.dart", "other_test.dart"),
+            VALID.replace(r#""testID":1"#, r#""testID":2"#),
+            VALID.replace(r#""suiteID":0"#, r#""suiteID":1"#),
+            VALID.replace(r#""success":true"#, r#""success":false"#),
+        ] {
+            assert!(parse(&broken).is_err(), "{broken}");
+        }
+        assert!(summarize(VALID.as_bytes(), "test/a_test.dart", 1).is_err());
+    }
 }

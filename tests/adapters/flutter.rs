@@ -1,3 +1,5 @@
+mod reference;
+
 use crate::{
     Fixture, binary,
     collection::{checked, command, database},
