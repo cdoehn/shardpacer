@@ -254,7 +254,7 @@ batch=$(shardpacer batch submit --adapter android-jvm --repo . --snapshot HEAD \
 shardpacer batch wait "$batch"
 ```
 
-Copy the exact selector from the list. Each selected method gets a separate wrapper invocation. The preview expects a standard module directory and Gradle JUnit XML reports under `build/test-results/<task>`. The adapter checks the task and tool fingerprints again before execution. An extra, missing or different case cannot count as a pass. Inspect `record.result.adapter_report.android_jvm` in `shardpacer --json attempt show ATTEMPT_ID` for the native name, duration, skip flag and failure message. The `stdout` and `stderr` artifacts retain the Gradle diagnostics.
+Copy the exact selector from the list. Each selected method gets a separate wrapper invocation. The preview expects a standard module directory and Gradle JUnit XML reports under `build/test-results/<task>`. The adapter checks the task and tool fingerprints again before execution. An extra, missing or different case cannot count as a pass. A JUnit failure still fails the test when Gradle returns zero with `ignoreFailures` enabled. The adapter report preserves the wrapper exit code. Inspect `record.result.adapter_report.android_jvm` in `shardpacer --json attempt show ATTEMPT_ID` for the native name, duration, skip flag and failure message. The `stdout` and `stderr` artifacts retain the Gradle diagnostics.
 
 ### External script jobs on the development branch
 

@@ -152,7 +152,9 @@ pub(super) fn selected(dir: &Path, name: &str) -> Result<Case> {
 pub(super) fn result(r: Receipt) -> Result<MemberResult> {
     let failed = r.case.failure.is_some();
     if r.selector != format!("{}#{}", r.build.task, r.case.name)
-        || r.exit_code != i32::from(failed)
+        // Gradle's ignoreFailures can leave a failed XML case with exit code zero.
+        || !matches!(r.exit_code, 0 | 1)
+        || (r.exit_code == 1 && !failed)
         || (r.case.skipped && failed)
     {
         return Err(invalid("Gradle exit or report disagrees with selection"));
@@ -181,6 +183,42 @@ pub(super) fn result(r: Receipt) -> Result<MemberResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignore_failures_does_not_hide_a_failure_or_excuse_a_build_error() {
+        let receipt = |exit_code, skipped, failed: bool| Receipt {
+            selector: ":app:testDebugUnitTest#shop.Test.price".into(),
+            build: Build {
+                task: ":app:testDebugUnitTest".into(),
+                wrapper_sha256: "a".repeat(64),
+                jdk_sha256: "b".repeat(64),
+                platform: 35,
+                android_jar_sha256: "c".repeat(64),
+                build_tools: "35.0.0".into(),
+                build_tools_sha256: "d".repeat(64),
+            },
+            exit_code,
+            case: Case {
+                name: "shop.Test.price".into(),
+                skipped,
+                failure: failed.then(|| "incorrect price".into()),
+                seconds: 0.1,
+            },
+            nanos: 100_000_000,
+        };
+        for code in [0, 1] {
+            let actual = result(receipt(code, false, true)).unwrap();
+            assert_eq!(actual.outcome, Outcome::Failed);
+            assert_eq!(actual.adapter_report.unwrap()["exit_code"], code);
+            assert!(result(receipt(code, true, true)).is_err());
+        }
+        assert!(result(receipt(1, false, false)).is_err());
+        assert!(result(receipt(1, true, false)).is_err());
+        for code in [-1, 2, 137] {
+            assert!(result(receipt(code, false, true)).is_err());
+        }
+    }
+
     #[test]
     fn a_checked_in_report_or_an_extra_case_cannot_satisfy_a_selection() {
         let dir = tempfile::tempdir().unwrap();

@@ -1,3 +1,5 @@
+mod reference;
+
 use crate::{
     Fixture, binary,
     collection::{checked, command, database},
@@ -8,6 +10,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+// The direct Gradle comparison writes to the shared offline cache.
+static GRADLE_CACHE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const JAVA: &str = ":alpha:testDebugUnitTest#probe.JavaTest.sameName";
 const KOTLIN: &str = ":alpha:testDebugUnitTest#probe.KotlinTest.sameName";
@@ -167,6 +172,7 @@ fn reports(f: &Fixture, batch: &str, exit: i32) -> BTreeMap<String, (Start, Fini
 
 #[test]
 fn lists_and_runs_local_kotlin_and_java_without_device_tests_over_ssh() {
+    let _guard = GRADLE_CACHE.lock().unwrap();
     let f = Fixture::new(1);
     let dir = project(&f);
     let files = invoke(&f, &dir, "alpha", &["test", "list"], &[]);

@@ -22,3 +22,22 @@ subprojects {
         androidTestImplementation 'junit:junit:4.13.2'
     }
 }
+
+// Independent task and test events for comparison with the native JUnit reports.
+gradle.taskGraph.beforeTask { task ->
+    logger.lifecycle("task-start " + task.path)
+}
+subprojects {
+    tasks.withType(Test).configureEach {
+        ignoreFailures = project.name == "alpha"
+        doFirst {
+            logger.lifecycle("test-jvm " + javaLauncher.get().metadata.installationPath)
+            logger.lifecycle("gradle-version " + gradle.gradleVersion)
+            logger.lifecycle("android-sdk " + android.sdkDirectory)
+            logger.lifecycle("android-tools " + android.compileSdkVersion + " " + android.buildToolsVersion)
+        }
+        afterTest { test, result ->
+            logger.lifecycle("case-end " + test.className + "." + test.name + " " + result.resultType)
+        }
+    }
+}
