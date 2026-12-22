@@ -1,6 +1,7 @@
 //! Select a local test by Gradle task and JVM class/method. Device tasks are outside this adapter.
 mod native;
 mod report;
+mod sdk;
 mod selection;
 mod tools;
 
@@ -23,10 +24,12 @@ pub struct Build {
     task: String,
     wrapper_sha256: String,
     jdk_sha256: String,
-    platform: u32,
+    platform: sdk::Platform,
     android_jar_sha256: String,
     build_tools: String,
     build_tools_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ndk: Option<sdk::Ndk>,
 }
 
 #[derive(Serialize, Deserialize)]

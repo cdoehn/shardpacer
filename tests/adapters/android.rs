@@ -1,4 +1,5 @@
 mod reference;
+mod sdk;
 
 use crate::{
     Fixture, binary,
@@ -103,6 +104,14 @@ fn invoke(f: &Fixture, dir: &Path, module: &str, action: &[&str], options: &[&st
     )
 }
 fn reports(f: &Fixture, batch: &str, exit: i32) -> BTreeMap<String, (Start, Finish, String)> {
+    reports_for(f, batch, exit, json!(35))
+}
+fn reports_for(
+    f: &Fixture,
+    batch: &str,
+    exit: i32,
+    platform: Value,
+) -> BTreeMap<String, (Start, Finish, String)> {
     let batch = batch.trim();
     let status = Command::new(binary())
         .arg("--server")
@@ -149,7 +158,7 @@ fn reports(f: &Fixture, batch: &str, exit: i32) -> BTreeMap<String, (Start, Fini
             report["android_jvm"]["name"],
             file.split_once('#').unwrap().1
         );
-        assert_eq!(report["build"]["platform"], 35);
+        assert_eq!(report["build"]["platform"], platform);
         assert_eq!(report["build"]["build_tools"], "35.0.0");
         for field in [
             "wrapper_sha256",

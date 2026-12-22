@@ -6,7 +6,8 @@ use std::path::PathBuf;
 pub(super) struct Context {
     pub module: String,
     pub variant: String,
-    pub platform: u32,
+    pub platform: sdk::Platform,
+    pub ndk: Option<String>,
     pub build_tools: String,
 }
 
@@ -36,15 +37,15 @@ impl Context {
             .as_str()
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_')
-            || self.platform == 0
-            || self.build_tools.split('.').count() != 3
+            || !self.platform.valid()
+            || !sdk::revision(&self.build_tools)
             || self
-                .build_tools
-                .split('.')
-                .any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()))
+                .ndk
+                .as_deref()
+                .is_some_and(|value| !sdk::revision(value))
         {
             return Err(invalid(
-                "invalid variant, SDK platform or build tools revision",
+                "invalid variant, SDK platform, build tools or NDK revision",
             ));
         }
         Ok(format!(
@@ -123,7 +124,8 @@ mod tests {
         let mut profile = Context {
             module: ":shop:app".into(),
             variant: "demoDebug".into(),
-            platform: 35,
+            platform: sdk::Platform::Api(35),
+            ndk: None,
             build_tools: "35.0.0".into(),
         };
         let task = profile.task().unwrap();

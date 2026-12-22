@@ -10,7 +10,8 @@ struct Profile {
     gradle_user_home: Option<PathBuf>,
     module: String,
     variant: String,
-    platform: u32,
+    platform: sdk::Platform,
+    ndk: Option<String>,
     build_tools: String,
 }
 
@@ -83,6 +84,7 @@ pub(super) fn mount(
         module: p.module,
         variant: p.variant,
         platform: p.platform,
+        ndk: p.ndk,
         build_tools: p.build_tools,
     };
     let task = profile.task()?;
@@ -101,10 +103,14 @@ pub(super) fn mount(
     for part in [
         format!("platforms/android-{}", profile.platform),
         format!("build-tools/{}", profile.build_tools),
-    ] {
-        let source = directory(&sdk.join(&part))?;
-        if !source.starts_with(&sdk) {
-            return Err(invalid("component escapes the SDK"));
+    ]
+    .into_iter()
+    .chain(profile.ndk.as_ref().map(|version| format!("ndk/{version}")))
+    {
+        let requested = sdk.join(&part);
+        let source = directory(&requested)?;
+        if source != requested {
+            return Err(invalid(format!("unexpected SDK component link: {part}")));
         }
         cmd.arg("--ro-bind")
             .arg(source)

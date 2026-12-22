@@ -19,6 +19,30 @@ fn fingerprint(root: &Path, files: &[&str]) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+fn ndk(revision: &str) -> Result<sdk::Ndk> {
+    let path = Path::new("/tools/android/ndk").join(revision);
+    let properties = fs::read_to_string(path.join("source.properties"))?;
+    let revisions = properties.lines().filter_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "Pkg.Revision").then(|| value.trim())
+    });
+    if !revisions.eq([revision]) {
+        return Err(invalid("unexpected NDK revision"));
+    }
+    Ok(sdk::Ndk {
+        revision: revision.to_owned(),
+        sha256: fingerprint(
+            &path,
+            &[
+                "source.properties",
+                "ndk-build",
+                "build/ndk-build",
+                "build/cmake/android.toolchain.cmake",
+            ],
+        )?,
+    })
+}
+
 fn binding(context: &selection::Context) -> Result<Build> {
     let task = context.task()?;
     let platform =
@@ -46,7 +70,8 @@ fn binding(context: &selection::Context) -> Result<Build> {
             Path::new("/tools/jdk"),
             &["release", "bin/java", "bin/javac"],
         )?,
-        platform: context.platform,
+        platform: context.platform.clone(),
+        ndk: context.ndk.as_deref().map(ndk).transpose()?,
         android_jar_sha256: fingerprint(&platform, &["android.jar"])?,
         build_tools: context.build_tools.clone(),
         build_tools_sha256: fingerprint(
@@ -85,7 +110,7 @@ pub(super) fn run(request: Request) -> Result<()> {
     };
     if build != expected {
         return Err(invalid(
-            "wrapper, JDK, SDK or task changed since collection",
+            "wrapper, JDK, SDK, NDK or task changed since collection",
         ));
     }
     let name = selection::name(&build.task, &selector)?;
