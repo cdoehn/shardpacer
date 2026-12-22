@@ -217,19 +217,13 @@ fn respects_project_configuration_cache_during_discovery_and_execution() {
     let (build, _) = include_str!("../fixtures/android/build.gradle")
         .split_once("// Independent task")
         .unwrap();
-    fs::write(
-        dir.join("build.gradle"),
-        format!("{build}\nassert gradle.startParameter.configurationCacheRequested\n"),
-    )
-    .unwrap();
+    fs::write(dir.join("build.gradle"), build).unwrap();
     fs::write(
         dir.join("gradle.properties"),
-        concat!(
-            include_str!("../fixtures/android/gradle.properties"),
-            "\norg.gradle.configuration-cache=true\n",
-            // The offline fixture ships aapt2 with Build Tools, not as a Maven artifact.
-            "android.aapt2FromMavenOverride=/tools/android/build-tools/35.0.0/aapt2\n",
-        ),
+        // The offline fixture ships aapt2 with Build Tools, not as a Maven artifact.
+        include_str!("../fixtures/android/gradle.properties")
+            .replace("configuration-cache=false", "configuration-cache=true")
+            + "android.aapt2FromMavenOverride=/tools/android/build-tools/35.0.0/aapt2\n",
     )
     .unwrap();
     let batch = invoke(&f, &dir, "alpha", &["batch", "submit"], &["--test", JAVA]);

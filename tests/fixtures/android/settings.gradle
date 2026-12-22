@@ -1,2 +1,6 @@
 rootProject.name = 'AndroidLocal'
 include ':alpha', ':beta'
+
+// Both runs must use the value declared in the submitted project.
+assert gradle.startParameter.configurationCacheRequested ==
+    providers.gradleProperty('org.gradle.configuration-cache').get().toBoolean()
