@@ -45,59 +45,21 @@ fn prepare(offline: bool) -> Result<Build> {
     })
 }
 
-// Match flutter test's default file selection. Never load a suite to list
-// it: a project's setup and test code belong to its granted invocation.
-fn files() -> Result<Vec<String>> {
-    let mut stack = vec![Path::new("test").to_owned()];
-    let mut names = vec![];
-    if !Path::new("test").symlink_metadata()?.is_dir() {
-        return Err(invalid("expected a test directory"));
-    }
-    while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else { continue };
-            if !name.ends_with("_test.dart") || name.starts_with("._") {
-                continue;
-            }
-            if kind.is_symlink() && !path.canonicalize()?.starts_with("/work") {
-                return Err(invalid("test link outside snapshot"));
-            }
-            if path.is_file() {
-                let key = path
-                    .to_str()
-                    .filter(|k| !k.contains(['\n', '\r']))
-                    .ok_or_else(|| invalid("invalid test file name"))?;
-                names.push(key.to_owned());
-            }
-        }
-    }
-    if names.is_empty() {
-        return Err(invalid("no *_test.dart files under test/"));
-    }
-    names.sort_unstable();
-    Ok(names)
-}
-
 pub(super) fn run(request: Request) -> Result<()> {
-    let files = files()?;
-    let build = prepare(request.offline)?;
+    let root = Path::new("/work");
     let Some((selector, expected)) = request.run else {
+        let files = selection::files(root)?;
+        let build = prepare(request.offline)?;
         serde_json::to_writer(File::create(RESULT)?, &Discovery { build, files })?;
         return Ok(());
     };
-    if build != expected || files.binary_search(&selector).is_err() {
+    let build = prepare(request.offline)?;
+    if build != expected {
         return Err(invalid(
-            "file, SDK or dependency resolution changed since discovery",
+            "SDK or dependency resolution changed since discovery",
         ));
     }
+    selection::verify(root, &selector)?;
     let mut events = File::create(EVENTS)?;
     let mut journal = |kind: &str| -> Result<()> {
         writeln!(

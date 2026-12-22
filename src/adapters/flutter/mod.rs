@@ -2,6 +2,7 @@
 //! lifecycle, diagnostic messages and per-case outcomes within each file.
 mod native;
 mod report;
+mod selection;
 mod tools;
 
 use super::{Collected, Collection, CollectionError, Environment, Item, Kind, MemberResult};
