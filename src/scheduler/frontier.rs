@@ -28,8 +28,8 @@ fn endphase(db: &Connection, batch: &str) -> Result<bool> {
           WHERE p.batch_id=u.batch_id AND p.unit_no=u.unit_no AND p.attempt=p.leader AND (
             EXISTS(SELECT 1 FROM execution_starts s WHERE s.attempt=p.leader)
             OR NOT EXISTS(SELECT 1 FROM runner_parts m WHERE m.leader=p.leader AND NOT EXISTS(
-              SELECT 1 FROM results r WHERE r.attempt_id=m.attempt AND json_extract(r.delivery,'$.outcome') IN ('passed','failed')
-              UNION ALL SELECT 1 FROM pending_deliveries d WHERE d.attempt_id=m.attempt AND json_extract(d.delivery,'$.outcome') IN ('passed','failed')))))))")?
+              SELECT 1 FROM results r WHERE r.attempt_id=m.attempt AND json_extract(r.delivery,'$.outcome') IN ('passed','failed','skipped')
+              UNION ALL SELECT 1 FROM pending_deliveries d WHERE d.attempt_id=m.attempt AND json_extract(d.delivery,'$.outcome') IN ('passed','failed','skipped')))))))")?
         .query_row([batch],|r|r.get(0))?)
 }
 

@@ -1,3 +1,4 @@
+mod empty;
 mod reference;
 
 use crate::{
@@ -122,7 +123,16 @@ fn reports(f: &Fixture, batch: &str, exit: i32) -> BTreeMap<String, (Start, Fini
         assert!(report["build"]["flutter"]["engineRevision"].is_string());
         assert_eq!(report["build"]["lock_sha256"].as_str().unwrap().len(), 64);
         assert_eq!(report["flutter"]["events"], "stdout");
-        assert!(matches!(finish.runtime,Runtime::Measured{nanos} if nanos>0));
+        if finish.outcome == Outcome::Skipped {
+            assert!(matches!(
+                finish.runtime,
+                Runtime::Incomplete {
+                    lower_bound_nanos: 0
+                }
+            ));
+        } else {
+            assert!(matches!(finish.runtime,Runtime::Measured{nanos} if nanos>0));
+        }
         assert!(reports.insert(file, (start, finish, stdout)).is_none());
     }
     assert_eq!(status.status.code(), Some(exit), "{status:?} {reports:?}");

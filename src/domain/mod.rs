@@ -181,6 +181,7 @@ pub struct Artifact {
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Passed,
+    Skipped,
     Failed,
     Aborted,
     InfrastructureError,
@@ -258,7 +259,7 @@ impl Runtime {
 
 impl Outcome {
     pub fn is_test_result(self) -> bool {
-        matches!(self, Self::Passed | Self::Failed)
+        matches!(self, Self::Passed | Self::Failed | Self::Skipped)
     }
 }
 impl Finish {
@@ -273,6 +274,15 @@ impl Finish {
                     "artifact declared as both required and optional".into(),
                 ));
             }
+        }
+        if self.outcome == Outcome::Skipped
+            && (start.identity.adapter != crate::adapter::Kind::Flutter.id()
+                || !matches!(self.runtime, Runtime::Incomplete { .. })
+                || self.reason.as_deref().is_none_or(str::is_empty))
+        {
+            return Err(Error::Invalid(
+                "invalid Flutter skip binding or runtime".into(),
+            ));
         }
         if self.outcome.is_test_result() {
             if start.identity.adapter == crate::adapter::Kind::Script.id() {

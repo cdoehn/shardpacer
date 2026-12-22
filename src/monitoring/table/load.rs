@@ -211,6 +211,7 @@ impl TestRow {
         self.status = match outcome.as_deref() {
             Some("failed" | "infrastructure_error") => "Failed",
             Some("aborted") => "Cancelled",
+            Some("skipped") => "Skipped",
             Some("passed") if matches!(code.as_deref(), Some("skipped" | "xfailed")) => "Skipped",
             Some("passed") => "Passed",
             _ => "Unknown",

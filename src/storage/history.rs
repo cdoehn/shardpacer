@@ -153,7 +153,7 @@ pub(crate) fn attempts(
                     WHEN allowed.attempt IS NOT NULL THEN 'permitted' WHEN l.grant_sent IS NOT NULL THEN 'accepted'
                     ELSE 'reserved' END,
                 CASE WHEN l.revoked OR l.draft THEN 0 WHEN e.attempt IS NOT NULL
-                    OR json_extract(r.delivery,'$.outcome') IN ('passed','failed') THEN 1 END,
+                    OR json_extract(r.delivery,'$.outcome') IN ('passed','failed','skipped') THEN 1 END,
                 json_extract(r.delivery,'$.outcome'),l.origin,w.attempt_id,l.original_remaining_ns,l.copy_ns,
                 l.grant_sent,r.durable,r.binding,coalesce(t.runtime,json_extract(r.delivery,'$.runtime')),json_extract(r.delivery,'$.phases'),NOT k.active
             FROM ledger l LEFT JOIN winners w ON w.batch_id=?1 AND w.test_id=l.test_id

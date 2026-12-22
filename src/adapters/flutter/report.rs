@@ -18,7 +18,10 @@ struct Counts {
 
 fn summarize(input: impl BufRead, selector: &str, exit_code: i32) -> Result<Counts> {
     let path = Path::new("/work").join(selector);
+    let mut started = false;
+    let mut suite_count = None;
     let mut suite = None;
+    let mut error = false;
     let mut seen = BTreeSet::new();
     let mut running = BTreeSet::new();
     let (mut passed, mut failed, mut skipped) = (0u64, 0u64, 0u64);
@@ -37,6 +40,18 @@ fn summarize(input: impl BufRead, selector: &str, exit_code: i32) -> Result<Coun
             return Err(invalid("unexpected event after completion"));
         }
         match event["type"].as_str() {
+            Some("start") => {
+                if started || suite.is_some() || suite_count.is_some() {
+                    return Err(invalid("unexpected protocol start"));
+                }
+                started = true;
+            }
+            Some("allSuites") => {
+                if suite_count.replace(number(&event["count"])?).is_some() {
+                    return Err(invalid("duplicate suite count"));
+                }
+            }
+            Some("error") => error = true,
             Some("suite") => {
                 let value = &event["suite"];
                 if suite.is_some() || value["path"].as_str() != path.to_str() {
@@ -82,11 +97,22 @@ fn summarize(input: impl BufRead, selector: &str, exit_code: i32) -> Result<Coun
         }
     }
     let ok = failed == 0;
-    if suite.is_none()
-        || seen.is_empty()
+    let empty = passed + failed + skipped == 0;
+    // A platform filter can remove the suite entirely. An empty main() leaves
+    // the successful hidden loader as the only test. Both return exit 79.
+    let complete = match (suite, suite_count) {
+        (None, Some(0)) => seen.is_empty() && empty,
+        (Some(_), Some(1)) => !seen.is_empty(),
+        (Some(_), None) => !empty && !seen.is_empty(),
+        _ => false,
+    };
+    let expected = if empty { 79 } else { i32::from(!ok) };
+    if !complete
         || !running.is_empty()
         || success != Some(ok)
-        || exit_code != i32::from(!ok)
+        || (empty && !started)
+        || (error && ok)
+        || exit_code != expected
     {
         return Err(invalid("incomplete report or conflicting process outcome"));
     }
@@ -103,12 +129,28 @@ pub(super) fn read(input: File, receipt: Receipt) -> Result<MemberResult> {
         failed,
         skipped,
     } = summarize(BufReader::new(input), &receipt.selector, receipt.exit_code)?;
+    let empty = passed + failed + skipped == 0;
+    let (outcome, reason) = if failed > 0 {
+        (Outcome::Failed, None)
+    } else if passed > 0 {
+        (Outcome::Passed, None)
+    } else if empty {
+        (
+            Outcome::Skipped,
+            Some("No runnable Flutter VM tests in this file".into()),
+        )
+    } else {
+        (
+            Outcome::Skipped,
+            Some("All Flutter tests in this file were skipped".into()),
+        )
+    };
+    let mut flutter = json!({"passed":passed,"failed":failed,"skipped":skipped,"events":"stdout"});
+    if empty {
+        flutter["no_vm_tests"] = true.into();
+    }
     Ok(MemberResult {
-        outcome: if failed == 0 {
-            Outcome::Passed
-        } else {
-            Outcome::Failed
-        },
+        outcome,
         runtime: if passed + failed == 0 {
             Runtime::Incomplete {
                 lower_bound_nanos: 0,
@@ -119,10 +161,10 @@ pub(super) fn read(input: File, receipt: Receipt) -> Result<MemberResult> {
             }
         },
         phases: vec![],
-        reason: None,
+        reason,
         adapter_report: Some(json!({
             "selector":receipt.selector,"build":receipt.build,"exit_code":receipt.exit_code,
-            "flutter":{"passed":passed,"failed":failed,"skipped":skipped,"events":"stdout"}
+            "flutter":flutter
         })),
     })
 }
