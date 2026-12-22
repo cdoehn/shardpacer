@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 7248e236cb0dea8bc516888b69c7468a699c3116bb1849a24801a310eba302c0
+model\_root\_sha256: 402a0d6aa02fa4741dcfd584cfa390e1f99bc3c47978737f04cb964278cabc9a
 
 tool\_version: 1\.2\.0
 
@@ -2781,7 +2781,7 @@ Das Android\-Profil akzeptiert die bisherige positive ganzzahlige Plattform und 
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d344442443336535757483835513837423858573733423754474b"></a>
 
@@ -2799,7 +2799,7 @@ Ein Android\-Profil darf genau eine lokale NDK\-Revision angeben\. Der Adapter p
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d34525a46484654385933394a4d424d3933485835393232375633"></a>
 

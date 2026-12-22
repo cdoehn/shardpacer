@@ -254,6 +254,18 @@ Create `environments/mobile/android-jvm.json` under each eligible runner's state
 }
 ```
 
+Use an integer for a whole API level such as `35`. For a minor version, use a string. For example, change the SDK fields above to the following values to select `platforms/android-37.1` and `ndk/29.0.14206865` under the registered SDK.
+
+```json
+{
+  "platform": "37.1",
+  "build_tools": "37.0.0",
+  "ndk": "29.0.14206865"
+}
+```
+
+Omit `ndk` for projects without a native toolchain. Install the exact components on each eligible runner. Both discovery and execution mount only the selected components, read-only. ShardPacer checks the platform JAR, tool revisions and build inputs before invoking Gradle. A missing minor version or NDK stops the run. The adapter disables Gradle SDK downloads.
+
 To prepare the optional `gradle_user_home`, run the project's wrapper with that `GRADLE_USER_HOME` and the selected local task once on each runner. The adapter exposes private writable views of `wrapper/dists` and `caches/modules-2`, plus existing dependency transforms under `caches/<version>/transforms`. It passes `--offline` to Gradle. Cache the exact wrapper distribution too, as the wrapper starts before Gradle processes this flag. Omit the field for a fresh Gradle home with online dependency resolution.
 
 ```bash

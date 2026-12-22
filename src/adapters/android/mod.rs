@@ -1,4 +1,5 @@
 //! Select a local test by Gradle task and JVM class/method. Device tasks are outside this adapter.
+mod binding;
 mod native;
 mod report;
 mod sdk;
