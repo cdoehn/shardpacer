@@ -166,6 +166,10 @@ shardpacer --json batch results "$batch"
 
 Each JSON selector includes the Cargo package, target kind, target name and full libtest name. Even when two workspace packages use the same target and test name, each selection belongs to just one package. Pass the entire JSON line back to the CLI. A compilation failure reports the snapshot and the Cargo diagnostic before admission. Replaying a request ID returns the original batch. Changing adapters under that ID is rejected. The runner builds in a private workspace using the submitted project's test profile, checks the toolchain, Linux target and lockfile, then selects the exact harness test. Ignored tests are left out. This first implementation builds again for each attempt. The recorded test duration covers harness execution. Build time still affects batch completion.
 
+On the development branch, the runner prepares the workspace with `cargo test --workspace --no-run`. This also builds ordinary examples that integration tests may need. An example that fails to compile stops collection. Example and benchmark harnesses stay out of the list of selectable tests, even when their manifest sets `test = true`.
+
+If your tests run `rustfmt` or `cargo fmt`, install the `rustfmt` component for the selected toolchain on each eligible runner. ShardPacer exposes `rustfmt` and `cargo-fmt` from that toolchain as read-only executables. Projects that do not use them can run with a minimal toolchain.
+
 Cargo supports individually selected unit and integration tests using the standard harness. Pytest groups, per-test retry overrides and parallel copies are unavailable for Cargo. Omit `--adapter` to use pytest, including in repositories containing both Python and Rust.
 
 <a id="ctest-preview"></a>

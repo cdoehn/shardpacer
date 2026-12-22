@@ -82,12 +82,6 @@ pub(super) fn compile(expected: Option<&Build>) -> Result<(Build, BTreeMap<Targe
             kind: serde_json::from_value(message["target"]["kind"].clone())?,
             target: serde_json::from_value(message["target"]["name"].clone())?,
         };
-        let binary: PathBuf = serde_json::from_value(message["executable"].clone())?;
-        let manifest: PathBuf = serde_json::from_value(message["manifest_path"].clone())?;
-        let package_dir = manifest
-            .parent()
-            .ok_or_else(|| Error::Invalid("missing package root".into()))?
-            .to_owned();
         // Cargo can mark example and benchmark artifacts as test harnesses.
         // Prepare them with the workspace, but never expand our test selection.
         if key
@@ -97,6 +91,12 @@ pub(super) fn compile(expected: Option<&Build>) -> Result<(Build, BTreeMap<Targe
         {
             continue;
         }
+        let binary: PathBuf = serde_json::from_value(message["executable"].clone())?;
+        let manifest: PathBuf = serde_json::from_value(message["manifest_path"].clone())?;
+        let package_dir = manifest
+            .parent()
+            .ok_or_else(|| Error::Invalid("missing package root".into()))?
+            .to_owned();
         if targets
             .insert(
                 key,

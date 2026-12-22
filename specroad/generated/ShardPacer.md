@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 7e2bc409f29f59ebb7c68a765a75f0fb10d5e8562ff93db621f234e5b1b3de33
+model\_root\_sha256: 13b096a49f5a81b47e91a3723f45b2e3fc734c02b29d108f4ad7c3b26434565b
 
 tool\_version: 1\.2\.0
 
@@ -2871,7 +2871,7 @@ Beim Vorbereiten des Cargo\-Testprofils baut der Adapter die von der normalen Te
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d34445a38474833394a50394b41385a4b38564e3346584e324b45"></a>
 
