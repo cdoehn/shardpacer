@@ -582,6 +582,22 @@ fn restore_retry_policy(db: &Connection, id: &str) -> Result<()> {
 const FAILED_RESULT: &str = "(json_extract(r.delivery,'$.outcome')='failed'
     OR json_type(r.delivery,'$.adapter_report.invocation_failed')='true')";
 
+// A Flutter file can be selected before the SDK has applied its VM filter.
+// A batch made up solely of such files is an empty selection (exit 2).
+// Use the same rule for normal completion and reconstruction of terminal rows.
+// The first nonempty winner ends the second check, even for large batches.
+fn terminal_code_sql(batch: &str) -> String {
+    format!("CASE
+        WHEN EXISTS(SELECT 1 FROM winners w JOIN results r USING(attempt_id)
+                WHERE w.batch_id={batch} AND {FAILED_RESULT})
+             OR EXISTS(SELECT 1 FROM batch_failfast WHERE batch_id={batch} AND stopped) THEN 1
+        WHEN EXISTS(SELECT 1 FROM winners WHERE batch_id={batch})
+             AND NOT EXISTS(SELECT 1 FROM winners w JOIN results r USING(attempt_id)
+                WHERE w.batch_id={batch} AND (json_extract(r.delivery,'$.outcome') IS NOT 'skipped'
+                    OR json_extract(r.delivery,'$.adapter_report.flutter.no_vm_tests') IS NOT 1)) THEN 2
+        ELSE 0 END")
+}
+
 pub(crate) fn upgrade(db: &Connection) -> Result<i64> {
     let legacy: bool = db.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('batch_members') WHERE name='retry_allowed')",
@@ -647,10 +663,10 @@ pub(crate) fn upgrade(db: &Connection) -> Result<i64> {
     }
     db.execute_batch(&format!(
         "INSERT OR IGNORE INTO batch_terminal
-         SELECT b.batch_id, EXISTS(SELECT 1 FROM winners w JOIN results r USING(attempt_id)
-                WHERE w.batch_id=b.batch_id AND {FAILED_RESULT})
+         SELECT b.batch_id, {}
          FROM batches b WHERE b.open=0 AND NOT EXISTS(
-             SELECT 1 FROM batch_terminal t WHERE t.batch_id=b.batch_id)"
+             SELECT 1 FROM batch_terminal t WHERE t.batch_id=b.batch_id)",
+        terminal_code_sql("b.batch_id")
     ))?;
     rerank(db, "controller_recovered")?;
     Ok(
@@ -902,9 +918,8 @@ pub(crate) fn complete_count(db: &Connection, b: &str, count: usize) -> Result<(
     if remaining == Some(0) {
         db.prepare_cached(&format!(
             "INSERT OR IGNORE INTO batch_terminal
-             SELECT ?1, EXISTS(SELECT 1 FROM winners w JOIN results r USING(attempt_id)
-                       WHERE w.batch_id=?1 AND {FAILED_RESULT})
-                    OR EXISTS(SELECT 1 FROM batch_failfast WHERE batch_id=?1 AND stopped)"
+             SELECT ?1, {}",
+            terminal_code_sql("?1")
         ))?
         .execute([b])?;
         db.prepare_cached("UPDATE batches SET open=0 WHERE batch_id=?")?

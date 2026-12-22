@@ -41,7 +41,11 @@ fn summarize(input: impl BufRead, selector: &str, exit_code: i32) -> Result<Coun
         }
         match event["type"].as_str() {
             Some("start") => {
-                if started || suite.is_some() || suite_count.is_some() {
+                if started
+                    || suite.is_some()
+                    || suite_count.is_some()
+                    || event["protocolVersion"].as_str().is_none_or(str::is_empty)
+                {
                     return Err(invalid("unexpected protocol start"));
                 }
                 started = true;
@@ -54,7 +58,10 @@ fn summarize(input: impl BufRead, selector: &str, exit_code: i32) -> Result<Coun
             Some("error") => error = true,
             Some("suite") => {
                 let value = &event["suite"];
-                if suite.is_some() || value["path"].as_str() != path.to_str() {
+                if suite.is_some()
+                    || value["path"].as_str() != path.to_str()
+                    || value.get("platform").is_some_and(|p| p != "vm")
+                {
                     return Err(invalid("unselected or duplicate suite"));
                 }
                 suite = Some(number(&value["id"])?);
@@ -219,5 +226,48 @@ mod tests {
             assert!(parse(&broken).is_err(), "{broken}");
         }
         assert!(summarize(VALID.as_bytes(), "test/a_test.dart", 1).is_err());
+    }
+
+    #[test]
+    fn only_a_complete_empty_vm_run_matches_exit_79() {
+        let start = r#"{"type":"start","protocolVersion":"0.1.1"}"#;
+        let none = r#"{"type":"allSuites","count":0}"#;
+        let one = r#"{"type":"allSuites","count":1}"#;
+        let done = r#"{"type":"done","success":true}"#;
+        let filtered = format!("{start}\n{none}\n{done}");
+        let hidden = format!(
+            "{start}\n{}",
+            VALID
+                .replace(r#""hidden":false"#, r#""hidden":true"#)
+                .replace(done, &format!("{one}\n{done}"))
+        );
+        let at = |s: &str, code| summarize(s.as_bytes(), "test/a_test.dart", code);
+        for stream in [&filtered, &hidden] {
+            assert_eq!(at(stream, 79).unwrap(), Counts::default());
+            for code in [0, 1, 2, -1] {
+                assert!(at(stream, code).is_err());
+            }
+        }
+        let visible = VALID.replace(r#""skipped":false"#, r#""skipped":true"#);
+        assert_eq!(at(&visible, 0).unwrap().skipped, 1);
+        for broken in [
+            format!("{start}\n{none}"),
+            format!("{start}\n{done}"),
+            format!("{none}\n{done}"),
+            filtered.replace(none, one),
+            hidden.replace(one, none),
+            format!("{start}\n{none}\n{none}\n{done}"),
+            filtered.replace(
+                done,
+                &format!("{}\n{done}", r#"{"type":"error","error":"load failed"}"#),
+            ),
+            hidden.replace(r#""result":"success""#, r#""result":"error""#),
+            hidden.replace("a_test.dart", "other_test.dart"),
+            hidden.replace(r#""success":true"#, r#""success":false"#),
+            hidden.replace(r#""hidden":true"#, r#""hidden":false"#),
+            visible,
+        ] {
+            assert!(at(&broken, 79).is_err(), "{broken}");
+        }
     }
 }

@@ -60,3 +60,85 @@ fn empty_and_browser_files_do_not_block_other_files_or_teach_a_runtime() {
         .unwrap();
     assert_eq!(samples, 1);
 }
+
+fn query(f: &Fixture, command: &str, batch: &str, exit: i32) -> Value {
+    let output = Command::new(binary())
+        .arg("--server")
+        .arg(&f.socket)
+        .args(["--json", "batch", command, batch.trim()])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn empty_selection_is_explicit_and_survives_terminal_reconstruction() {
+    let f = Fixture::new(2);
+    let dir = project(&f);
+    files(&dir);
+    let id = invoke(
+        &f,
+        &dir,
+        &["batch", "submit"],
+        &["--test", EMPTY, "--test", BROWSER],
+    );
+    let first = query(&f, "wait", &id, 2);
+    assert_eq!(
+        first["diagnosis"],
+        "No runnable Flutter VM tests in the selection"
+    );
+    let tests = query(&f, "tests", &id, 0);
+    let rows = tests["tests"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row["status"], "skipped");
+        assert_eq!(row["reason"], "No runnable Flutter VM tests in this file");
+    }
+    let results = query(&f, "results", &id, 0);
+    let rows = results["results"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row["outcome"] == "skipped"));
+    f.stop_controller();
+    // Simulate an upgrade from a state containing winners but no terminal cache.
+    let db = database(&f);
+    assert_eq!(
+        db.execute("DELETE FROM batch_terminal WHERE batch_id=?", [id.trim()])
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM learning_latest", [], |row| row
+            .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+    drop(db);
+    f.start_controller();
+    assert_eq!(query(&f, "wait", &id, 2), first);
+    assert_eq!(query(&f, "tests", &id, 0), tests);
+    assert_eq!(query(&f, "results", &id, 0), results);
+}
+
+#[test]
+fn visible_skip_is_different_from_an_empty_file() {
+    let f = Fixture::new(1);
+    let dir = project(&f);
+    fs::write(
+        dir.join(UNIT),
+        r#"
+import 'package:flutter_test/flutter_test.dart';
+void main() {test('visible', () {}, skip:true);}
+"#,
+    )
+    .unwrap();
+    let id = invoke(&f, &dir, &["batch", "submit"], &["--test", UNIT]);
+    let results = reports(&f, &id, 0);
+    let finish = &results[UNIT].1;
+    assert_eq!(finish.outcome, Outcome::Skipped);
+    let report = finish.adapter_report.as_ref().unwrap();
+    assert_eq!(report["exit_code"], 0);
+    assert_eq!(report["flutter"]["skipped"], 1);
+    assert!(report["flutter"].get("no_vm_tests").is_none());
+    assert_eq!(query(&f, "wait", &id, 0)["diagnosis"], Value::Null);
+}

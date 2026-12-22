@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 7e8743189450316ea121498a5f66459137813c394416df74c138653de9b136fd
+model\_root\_sha256: 5eed4cae39211e2f7f1dbeeb299031cfee74093ebef54dfe58aa2956c890b04f
 
 tool\_version: 1\.2\.0
 
@@ -2831,11 +2831,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Bei einem regulär abgeschlossenen Flutter\-Maschinenprotokoll ohne sichtbaren Test und mit dem passenden nativen Leerbefund kennzeichnet der Adapter die Datei als ohne ausführbaren VM\-Fall\. Das gilt auch für plattformgebundene Dateien\. Andere Dateien laufen weiter\. Eine solche Datei erzeugt weder einen bestandenen Test noch eine Lernzeit\. Für eine insgesamt leere Auswahl meldet der Adapter den Leerbefund ausdrücklich\.
+Bei einem regulär abgeschlossenen Flutter\-Maschinenprotokoll ohne sichtbaren Test und mit dem passenden nativen Leerbefund kennzeichnet der Adapter die Datei als ohne ausführbaren VM\-Fall\. Das gilt auch für plattformgebundene Dateien\. Andere Dateien laufen weiter\. Eine solche Datei erzeugt weder einen bestandenen Test noch eine Lernzeit\. Der Dateistatus lautet skipped\. Enthält die eingereichte Dateiauswahl ausschließlich solche Leerbefunde, meldet batch wait ausdrücklich die leere VM\-Auswahl mit Exitcode 2 gemäß SP\-15\.13\. Ein sichtbarer, vom Test selbst übersprungener Fall zählt als vorhandener Fall\.
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d3531355435314131594e38394439564147454350524a594b4339"></a>
 
@@ -5888,7 +5888,7 @@ text\_direction: auto
 158. **SDK\-Unterversion exakt binden\.** Prüfe 37 und 37\.1 mit unterscheidbaren Bibliotheken\. Vergleiche den eingebundenen Pfad und die Kennung bei beiden Aufrufen\. Eine fehlende Unterversion, leere Segmente, Pfadbestandteile oder ein ausgetauschtes android\.jar führen zur Ablehnung ohne Rückfall auf 37\.
 159. **Ein installiertes Android\-NDK bereitstellen\.** Verwende ein SDK mit zwei NDK\-Revisionen\. Nur die gewählte ist lesbar\. Ein Schreibversuch, ein ausbrechender Link, falsche Versionsdaten, Austausch und eine fehlende Revision führen zu keinem erfolgreichen Ersatz oder Download\. Wiederhole ohne NDK\-Vorgabe\.
 160. **CMake\-Konfiguration aus dem Profil verwenden\.** Aktiviere die Tests eines unveränderten Projekts über eine boolesche Definition und über ein Preset\. Vergleiche Registrierung und Teilmenge mit dem nativen Aufruf\. Prüfe Standardprofil, unbekanntes Preset, doppelte Schlüssel, geschützte Optionen, versuchten Pfadausbruch und abweichende Optionen beim Start\.
-161. **Flutter\-Dateien ohne VM\-Fälle ausweisen\.** Kombiniere eine reguläre, eine leere und eine plattformfremde Datei\. Prüfe den nativen Leerbefund mit Exit 79, vollständigem erfolgreichem Abschluss und null sichtbaren Fällen\. Vergleiche die sichtbaren Fälle mit dem direkten Lauf\. Prüfe zusätzlich ausschließlich leere Dateien, echten Fehler, fehlenden Abschluss, sichtbaren Skip und widersprüchlichen Exitcode\.
+161. **Flutter\-Dateien ohne VM\-Fälle ausweisen\.** Kombiniere eine reguläre, eine leere und eine plattformfremde Datei\. Prüfe den nativen Leerbefund mit Exit 79, vollständigem erfolgreichem Abschluss und null sichtbaren Fällen\. Vergleiche die sichtbaren Fälle mit dem direkten Lauf\. Prüfe zusätzlich ausschließlich leere Dateien, echten Fehler, fehlenden Abschluss, sichtbaren Skip und widersprüchlichen Exitcode\. Ein rein leerer Batch behält die Diagnose und Exitcode 2 auch nach einem Neustart\. Bei ausschließlich sichtbaren Skips ohne Fehler bleibt der Batch\-Exitcode 0\. Beide Fälle bleiben ohne Lernzeit\.
 162. **Pytest\-Konfiguration über Teilaufrufe erhalten\.** Ermittle aus der Wurzel und starte eine Teilmenge in einem Unterordner mit konkurrierender Konfiguration\. Vergleiche Optionen, Marker, Fehlergrenze und IDs mit der Gesamtermittlung\. Prüfe auch einen Lauf ohne Konfigurationsdatei, einen anderen Runner\-Pfad und eine unzulässige Datei außerhalb des Snapshots\.
 163. **Cargo\-Beispiele und Formatierungswerkzeuge berücksichtigen\.** Lasse einen Integrationstest ein gebautes Beispiel verwenden und die beiden Formatierungswege prüfen\. Vergleiche mit cargo test \-\-workspace \-\-no\-run und der direkten Harness\-Liste\. Prüfe, dass ein reines Beispiel keine zusätzliche Test\-ID erzeugt, ein fehlerhaftes Beispiel den Build scheitern lässt und eine Toolchain ohne optionale Programme weiterhin ein einfaches Projekt ausführt\.
 164. **Benötigte Buildwerkzeuge vor der Verteilung prüfen\.** Vergleiche ein funktionierendes Profil mit fehlendem Zusatzwerkzeug, inkompatiblem Assembler und gewechseltem Compiler\. Die erste Zuteilung verwendet nur geprüfte Profile\. Prüfe die nachvollziehbare Werkzeugdiagnose und ein erfolgreiches Profil ohne Coverage\-Bedarf\.

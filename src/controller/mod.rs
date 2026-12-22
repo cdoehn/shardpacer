@@ -29,6 +29,14 @@ pub struct Service {
     clean: crate::clean::Worker,
     restart: AtomicBool,
 }
+fn batch_finished(batch_id: crate::domain::BatchId, exit_code: i32) -> Reply {
+    Reply::BatchFinished {
+        batch_id,
+        exit_code,
+        diagnosis: (exit_code == 2).then(|| "No runnable Flutter VM tests in the selection".into()),
+    }
+}
+
 impl Service {
     fn connection(&self, mut output: UnixStream) -> Result<()> {
         let mut reader = BufReader::new(output.try_clone()?);
@@ -335,10 +343,7 @@ impl Service {
             Request::BatchCancel { batch_id } => {
                 let exit_code = self.store.cancel_batch(batch_id.clone())?;
                 self.engine.inventory_changed();
-                Ok(Reply::BatchFinished {
-                    batch_id,
-                    exit_code,
-                })
+                Ok(batch_finished(batch_id, exit_code))
             }
             Request::BatchResults { batch_id, test } => Ok(Reply::Results {
                 results: self.store.logical_results(&batch_id, test.as_deref())?,
@@ -362,10 +367,10 @@ impl Service {
                 tests: self.store.batch_tests(&batch_id)?,
                 batch_id,
             }),
-            Request::BatchWait { batch_id } => Ok(Reply::BatchFinished {
-                exit_code: self.store.wait_batch(&batch_id)?,
-                batch_id,
-            }),
+            Request::BatchWait { batch_id } => {
+                let code = self.store.wait_batch(&batch_id)?;
+                Ok(batch_finished(batch_id, code))
+            }
             Request::BatchShow { batch_id } => Ok(Reply::Batch {
                 batch: Box::new(self.store.batch_status(&batch_id, &self.engine)?),
             }),

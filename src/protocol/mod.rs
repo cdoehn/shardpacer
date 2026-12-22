@@ -217,6 +217,8 @@ pub enum Reply {
     BatchFinished {
         batch_id: BatchId,
         exit_code: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diagnosis: Option<String>,
     },
     PrioritySet {
         batch_id: BatchId,

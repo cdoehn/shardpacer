@@ -424,7 +424,8 @@ impl Store {
         let db = self.read()?;
         self.batch_exit(id)?;
         let mut stmt=db.prepare("SELECT j.value,o.reason,a.attempt_id,json_extract(s.delivery,'$.outcome'),(p.attempt IS NOT NULL),
-            coalesce(f.retry_block, CASE WHEN u.state='blocked' AND u.reason IN ('pytest_retry_excluded','required_group_cannot_retry_intact')
+            coalesce(f.retry_block,CASE WHEN json_extract(s.delivery,'$.outcome')='skipped' THEN json_extract(s.delivery,'$.reason') END,
+                CASE WHEN u.state='blocked' AND u.reason IN ('pytest_retry_excluded','required_group_cannot_retry_intact')
                   AND json_extract(s.delivery,'$.outcome') IN ('aborted','infrastructure_error') THEN u.reason END),coalesce(a.test_id,original.test_id,identity.test_id),EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=a.attempt_id)
             FROM batches b,json_each(b.selection) j LEFT JOIN batch_omissions o ON o.batch_id=b.batch_id AND o.selector=j.value LEFT JOIN reservations r ON r.batch_id=b.batch_id AND r.selector=j.value LEFT JOIN attempts original ON original.attempt_id=r.attempt_id
             LEFT JOIN batch_identities identity ON identity.batch_id=b.batch_id AND identity.selector=j.value

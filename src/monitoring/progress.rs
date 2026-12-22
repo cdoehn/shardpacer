@@ -158,7 +158,7 @@ impl Store {
         };
         if !open {
             status.remaining_ms = Some(0);
-            let receipt:Option<(Option<String>,Option<u64>)>=db.query_row("SELECT r.durable,r.observed_at_ms FROM winners w JOIN results r USING(attempt_id) JOIN batch_terminal t ON t.batch_id=w.batch_id WHERE w.batch_id=? AND t.exit_code IN (0,1) ORDER BY r.rowid DESC LIMIT 1",[batch],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+            let receipt:Option<(Option<String>,Option<u64>)>=db.query_row("SELECT r.durable,r.observed_at_ms FROM winners w JOIN results r USING(attempt_id) JOIN batch_terminal t ON t.batch_id=w.batch_id WHERE w.batch_id=? AND t.exit_code IN (0,1,2) ORDER BY r.rowid DESC LIMIT 1",[batch],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
             if let Some((stamp, finish)) = receipt {
                 status.last_required_result =
                     stamp.map(|s| serde_json::from_str(&s)).transpose()?;
