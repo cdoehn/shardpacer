@@ -185,3 +185,5 @@ set_tests_properties(one two PROPERTIES FIXTURES_REQUIRED store RESOURCE_LOCK re
     assert!(u.adapter_report.as_ref().unwrap().get("fixtures").is_none());
     assert_eq!(fs::read_dir(repo).unwrap().count(), 1);
 }
+
+mod reference;

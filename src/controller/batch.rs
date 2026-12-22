@@ -576,6 +576,12 @@ fn restore_retry_policy(db: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
+// An adapter may report an invocation error (for example failed fixture
+// cleanup) independently of a successful member. Only winning deliveries
+// contribute, both on normal completion and on controller recovery.
+const FAILED_RESULT: &str = "(json_extract(r.delivery,'$.outcome')='failed'
+    OR json_type(r.delivery,'$.adapter_report.invocation_failed')='true')";
+
 pub(crate) fn upgrade(db: &Connection) -> Result<i64> {
     let legacy: bool = db.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('batch_members') WHERE name='retry_allowed')",
@@ -639,7 +645,13 @@ pub(crate) fn upgrade(db: &Connection) -> Result<i64> {
             &groups,
         )?;
     }
-    db.execute_batch("INSERT OR IGNORE INTO batch_terminal SELECT b.batch_id,EXISTS(SELECT 1 FROM winners w JOIN results r USING(attempt_id) WHERE w.batch_id=b.batch_id AND json_extract(r.delivery,'$.outcome')='failed') FROM batches b WHERE b.open=0;")?;
+    db.execute_batch(&format!(
+        "INSERT OR IGNORE INTO batch_terminal
+         SELECT b.batch_id, EXISTS(SELECT 1 FROM winners w JOIN results r USING(attempt_id)
+                WHERE w.batch_id=b.batch_id AND {FAILED_RESULT})
+         FROM batches b WHERE b.open=0 AND NOT EXISTS(
+             SELECT 1 FROM batch_terminal t WHERE t.batch_id=b.batch_id)"
+    ))?;
     rerank(db, "controller_recovered")?;
     Ok(
         db.query_row("SELECT COALESCE(max(seq),0) FROM batches", [], |row| {
@@ -888,7 +900,13 @@ pub(crate) fn complete_count(db: &Connection, b: &str, count: usize) -> Result<(
     }
     let remaining:Option<i64>=db.prepare_cached("UPDATE batch_work SET remaining=remaining-?2 WHERE batch_id=?1 AND remaining>=?2 RETURNING remaining")?.query_row(params![b,count],|r|r.get(0)).optional()?;
     if remaining == Some(0) {
-        db.execute("INSERT OR IGNORE INTO batch_terminal SELECT ?1, EXISTS(SELECT 1 FROM winners w JOIN results r USING(attempt_id) WHERE w.batch_id=?1 AND json_extract(r.delivery,'$.outcome')='failed') OR EXISTS(SELECT 1 FROM batch_failfast WHERE batch_id=?1 AND stopped)",[b])?;
+        db.prepare_cached(&format!(
+            "INSERT OR IGNORE INTO batch_terminal
+             SELECT ?1, EXISTS(SELECT 1 FROM winners w JOIN results r USING(attempt_id)
+                       WHERE w.batch_id=?1 AND {FAILED_RESULT})
+                    OR EXISTS(SELECT 1 FROM batch_failfast WHERE batch_id=?1 AND stopped)"
+        ))?
+        .execute([b])?;
         db.prepare_cached("UPDATE batches SET open=0 WHERE batch_id=?")?
             .execute([b])?;
         rerank(db, "batch_completed")?;

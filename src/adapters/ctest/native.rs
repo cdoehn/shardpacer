@@ -296,15 +296,11 @@ pub(super) fn run(request: Request) -> Result<()> {
         }
         Ok(events.flush()?)
     };
+    // A nonempty selection can consist entirely of disabled tests. CTest's
+    // --no-tests=error would turn that valid result into an infrastructure
+    // failure. Require the exact nonempty set in the JUnit report instead.
     let mut child = command(&build, true)
-        .args([
-            "--no-tests=error",
-            "--output-on-failure",
-            "--output-junit",
-            JUNIT,
-            "-j",
-            "1",
-        ])
+        .args(["--output-on-failure", "--output-junit", JUNIT, "-j", "1"])
         .spawn()?;
     journal("started")?;
     let status = child.wait()?;

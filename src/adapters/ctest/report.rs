@@ -66,7 +66,8 @@ pub(super) fn read(
             .or(skipped)
             .and_then(|n| n.attribute("message"))
             .map(str::to_owned);
-        if (failure.is_some() && status != "fail")
+        if node.children().any(|c| c.has_tag_name("error"))
+            || (failure.is_some() && status != "fail")
             || (skipped.is_some() && status != "notrun")
             || cases
                 .insert(
@@ -95,12 +96,7 @@ pub(super) fn read(
 }
 
 impl Run {
-    pub(super) fn bind(
-        mut self,
-        grants: &[Start],
-        build: &Build,
-        elapsed: u64,
-    ) -> Result<Vec<MemberResult>> {
+    fn validate(&self, build: &Build, elapsed: u64) -> Result<()> {
         let mut failed = false;
         for case in self.cases.values() {
             if case.nanos > elapsed {
@@ -111,6 +107,16 @@ impl Run {
         if &self.build != build || !matches!((self.exit_code, failed), (0, false) | (8, true)) {
             return Err(invalid("JUnit status differs from build or process exit"));
         }
+        Ok(())
+    }
+
+    pub(super) fn bind(
+        mut self,
+        grants: &[Start],
+        build: &Build,
+        elapsed: u64,
+    ) -> Result<Vec<MemberResult>> {
+        self.validate(build, elapsed)?;
         let selected = grants
             .iter()
             .map(|g| {
@@ -129,18 +135,102 @@ impl Run {
             .cases
             .values()
             .any(|case| matches!(case.failed(), Ok(true)));
-        selected.into_iter().enumerate().map(|(index,(name,case))| {
-            // Keep the entire fixture outcome once per invocation. A failed
-            // teardown must not leave the containing batch green.
-            let outcome=if case.failed()? || (index==0 && helper_failed){Outcome::Failed}else{Outcome::Passed};
-            let runtime=if matches!(case.status.as_str(),"run"|"fail"){
-                Runtime::Measured{nanos:case.nanos}
-            }else{
-                Runtime::Incomplete{lower_bound_nanos:0}
+        let mut results = Vec::with_capacity(selected.len());
+        for (index, (name, case)) in selected.into_iter().enumerate() {
+            let outcome = if case.failed()? {
+                Outcome::Failed
+            } else {
+                Outcome::Passed
             };
-            let mut report=serde_json::json!({"selector":name,"ctest":case,"exit_code":self.exit_code,"build":build});
-            if index==0 {report["fixtures"]=serde_json::to_value(&self.cases)?;}
-            Ok(MemberResult{outcome,runtime,reason:None,phases:Vec::new(),adapter_report:Some(report)})
-        }).collect()
+            let runtime = if matches!(case.status.as_str(), "run" | "fail") {
+                Runtime::Measured { nanos: case.nanos }
+            } else {
+                Runtime::Incomplete {
+                    lower_bound_nanos: 0,
+                }
+            };
+            let mut report = serde_json::json!({
+                "selector": name, "ctest": case, "exit_code": self.exit_code, "build": build
+            });
+            // A helper is not a selected test. Keep its failure on the
+            // invocation, even if a different member wins the delivery race.
+            if helper_failed {
+                report["invocation_failed"] = true.into();
+            }
+            if index == 0 {
+                report["fixtures"] = serde_json::to_value(&self.cases)?;
+            }
+            results.push(MemberResult {
+                outcome,
+                runtime,
+                reason: None,
+                phases: Vec::new(),
+                adapter_report: Some(report),
+            });
+        }
+        Ok(results)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build() -> Build {
+        Build {
+            ctest: "ctest version 3.21.0".into(),
+            cmake: "cmake version 3.21.0".into(),
+            configuration: "Debug".into(),
+            toolchain: BTreeMap::from([("C.id".into(), "GNU".into())]),
+            registry_sha256: "a".repeat(64),
+        }
+    }
+
+    fn parse(body: &str, code: i32) -> Result<Run> {
+        read(
+            build(),
+            BTreeSet::from(["example".into()]),
+            Some(code),
+            &format!("<testsuite>{body}</testsuite>"),
+        )
+    }
+
+    const PASS: &str = r#"<testcase name="example" status="run" time="0.125"/>"#;
+
+    #[test]
+    fn exact_nonempty_registration_set_and_consistent_junit_are_required() {
+        assert!(parse("", 0).is_err());
+        assert!(parse(&PASS.repeat(2), 0).is_err());
+        assert!(parse(&PASS.replace("example", "unknown"), 0).is_err());
+        assert!(parse(&PASS.replace("0.125", "NaN"), 0).is_err());
+        assert!(parse(&PASS.replace("0.125", "-1"), 0).is_err());
+        assert!(parse(PASS, 2).is_err());
+        for tag in ["failure", "skipped", "error"] {
+            assert!(parse(&PASS.replace("/>", &format!("><{tag}/></testcase>")), 0).is_err());
+        }
+    }
+
+    #[test]
+    fn result_binding_rejects_build_drift_wrong_exit_and_impossible_duration() {
+        let run = parse(PASS, 0).unwrap();
+        let elapsed = 125_000_000;
+        run.validate(&build(), elapsed).unwrap();
+        assert!(run.validate(&build(), elapsed - 1).is_err());
+        assert!(parse(PASS, 8).unwrap().validate(&build(), elapsed).is_err());
+        let release = Build {
+            configuration: "Release".into(),
+            ..build()
+        };
+        let clang = Build {
+            toolchain: BTreeMap::from([("C.id".into(), "Clang".into())]),
+            ..build()
+        };
+        let changed = Build {
+            registry_sha256: "b".repeat(64),
+            ..build()
+        };
+        for mismatch in [release, clang, changed] {
+            assert!(run.validate(&mismatch, elapsed).is_err());
+        }
     }
 }

@@ -108,10 +108,33 @@ pub(crate) fn pin(root: &Path, id: &SnapshotId) -> Result<File> {
     Ok(file)
 }
 
-pub(crate) fn transfer(root: &Path) -> Result<File> {
-    let f = lock_file(&root.join("code-cache/transfers.lock"))?;
-    f.lock_shared()?;
-    Ok(f)
+pub(crate) struct TransferGate(File);
+
+impl Drop for TransferGate {
+    fn drop(&mut self) {
+        // A concurrent spawn may still hold a duplicate between fork and
+        // exec. Release our flock now, even if this isn't the last close.
+        let _ = self.0.unlock();
+    }
+}
+
+fn transfer_file(root: &Path) -> Result<File> {
+    lock_file(&root.join("code-cache/transfers.lock"))
+}
+
+pub(crate) fn transfer(root: &Path) -> Result<TransferGate> {
+    let file = transfer_file(root)?;
+    file.lock_shared()?;
+    Ok(TransferGate(file))
+}
+
+fn try_maintenance(root: &Path) -> Result<Option<TransferGate>> {
+    let file = transfer_file(root)?;
+    if exclusive(&file)? {
+        Ok(Some(TransferGate(file)))
+    } else {
+        Ok(None)
+    }
 }
 
 fn exclusive(file: &File) -> Result<bool> {
@@ -288,10 +311,9 @@ pub(crate) fn reclaim_with(
     }
     // A transfer can reference verified objects before its tree exists. Other transfers
     // proceed concurrently. Reclamation retries later if one still owns this lock.
-    let gate = lock_file(&cache.join("transfers.lock"))?;
-    if !exclusive(&gate)? {
+    let Some(_gate) = try_maintenance(root)? else {
         return Ok(free);
-    }
+    };
     // A killed publisher may have left private staging files. The exclusive gate
     // proves that no producer can still be writing these names.
     for (subdir, prefix, dirs) in [
@@ -566,11 +588,10 @@ pub(crate) fn clean_frozen(
     if matched == 0 {
         return Ok(n);
     }
-    let gate = lock_file(&cache.join("transfers.lock"))?;
-    if !exclusive(&gate)? {
+    let Some(_gate) = try_maintenance(root)? else {
         n.protected = matched;
         return Ok(n);
-    }
+    };
     for item in &items.legacy_sources {
         let id: SnapshotId = item.id.clone().try_into()?;
         let tree = crate::snapshot::source_dir(root, &id)?;
@@ -729,6 +750,27 @@ mod cleanup_recovery {
     use super::*;
     use crate::clean::{FileItem, Items, stamp};
     use crate::domain::digest;
+
+    #[test]
+    fn inherited_descriptor_does_not_extend_a_finished_transfer() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let gate = transfer(root).unwrap();
+        // Like a concurrent spawn between fork and exec, the duplicate
+        // keeps the same open file description alive after our close.
+        let inherited = gate.0.try_clone().unwrap();
+        let other_reader = transfer(root).unwrap();
+        assert!(try_maintenance(root).unwrap().is_none());
+        drop(gate);
+        assert!(try_maintenance(root).unwrap().is_none());
+        drop(other_reader);
+        let cleanup = try_maintenance(root).unwrap().unwrap();
+        let inherited_cleanup = cleanup.0.try_clone().unwrap();
+        assert!(try_maintenance(root).unwrap().is_none());
+        drop(cleanup);
+        assert!(try_maintenance(root).unwrap().is_some());
+        drop((inherited, inherited_cleanup));
+    }
 
     #[test]
     fn replay_removes_partly_erased_trees_and_keeps_a_replacement_with_the_same_id() {

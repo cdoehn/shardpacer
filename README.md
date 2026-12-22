@@ -180,6 +180,8 @@ shardpacer --json batch results "$batch"
 
 Use the exact registration names, one per line. Repeat `--test` to select multiple names or use `--all`. CTest adds required fixture setup and cleanup. A dependency only orders selected tests. Shared fixtures, dependencies and resource locks keep related registrations in one native invocation. Independent registrations can run on separate workers. Discovery and each invocation build from the snapshot in a private directory. The preview uses one build job and one CTest job per slot. Each result includes the native status and duration. The first member also records any helper results.
 
+Use `shardpacer --json attempt show ATTEMPT_ID` to inspect `record.result.adapter_report.ctest`. A disabled test or an intentional skip keeps its native status without supplying a measured runtime. If fixture setup fails, affected tests have status `notrun` and CTest still runs cleanup. A failed cleanup makes `batch wait` exit with code 1 even when every selected program passed. The report marks `invocation_failed` and preserves each program's actual outcome. A build failure during discovery identifies the snapshot, build configuration and compiler diagnostic.
+
 The environment `ctest` selects `/usr/bin/ctest`, Unix Makefiles and `Release`. An absolute path to the native `bin/ctest` executable selects another CMake installation. For a different configuration, place a profile on the runner under `environments/native/ctest.json` within its state directory and select `--env native`.
 
 ```json
