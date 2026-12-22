@@ -377,13 +377,23 @@ fn workspace_separates_packages_with_the_same_target_and_harness_name() {
 
 #[test]
 fn broken_build_reports_the_snapshot_before_admission() {
+    assert_build_failure("src/lib.rs");
+}
+
+#[test]
+fn broken_example_fails_during_collection() {
+    assert_build_failure("examples/broken.rs");
+}
+
+fn assert_build_failure(source: &str) {
     let f = Fixture::new(1);
     f.add();
     projects(
         &f,
         &[
             ("Cargo.toml", MANIFEST),
-            ("src/lib.rs", "compile_error!(\"deliberately broken\");"),
+            ("src/lib.rs", PASS),
+            (source, "compile_error!(\"deliberately broken\");"),
         ],
     );
     let output = command(
@@ -528,4 +538,51 @@ fn cargo_builds_examples_and_exposes_the_selected_toolchains_formatters() {
     );
     assert!(!f.root.join("repo/target").exists());
     assert!(!f.root.join("repo/Cargo.lock").exists());
+}
+
+#[test]
+fn a_minimal_toolchain_lists_only_normal_tests_even_with_an_example_harness() {
+    use std::path::Path;
+    let f = Fixture::new(1);
+    f.add();
+    projects(
+        &f,
+        &[
+            (
+                "Cargo.toml",
+                &format!("{MANIFEST}[[example]]\nname='opted'\ntest=true\n"),
+            ),
+            ("src/lib.rs", PASS),
+            (
+                "examples/opted.rs",
+                "#[test] fn example_only() { panic!() }",
+            ),
+        ],
+    );
+    // Supply a minimal toolchain using the same compiler and libraries.
+    let cargo = Path::new(env!("CARGO")).canonicalize().unwrap();
+    let bin = cargo.parent().unwrap();
+    let tools = f.root.join("minimal");
+    fs::create_dir_all(tools.join("bin")).unwrap();
+    for program in ["rustc", "cargo"] {
+        fs::copy(bin.join(program), tools.join("bin").join(program)).unwrap();
+    }
+    std::os::unix::fs::symlink(bin.parent().unwrap().join("lib"), tools.join("lib")).unwrap();
+    let runner_cargo = tools.join("bin/cargo");
+    let submit = |action: &[&str]| {
+        let mut cmd = command(
+            &f,
+            &f.root.join("repo"),
+            runner_cargo.to_str().unwrap(),
+            action,
+        );
+        cmd.args(["--adapter", "cargo"]);
+        cmd
+    };
+    let list = checked(submit(&["test", "list"]).output().unwrap());
+    let selector: Value = serde_json::from_str(&list).unwrap();
+    assert_eq!(selector["kind"], serde_json::json!(["lib"]));
+    assert_eq!(selector["test"], "nested::same");
+    let batch = checked(submit(&["batch", "submit"]).arg("--all").output().unwrap());
+    confirmed(&f, &batch, Outcome::Passed);
 }

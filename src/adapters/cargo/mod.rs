@@ -116,6 +116,25 @@ pub(crate) fn prepare<'a>(
     Ok(selector)
 }
 
+fn mount_formatters(cmd: &mut Command, prefix: &Path) -> Result<()> {
+    for name in ["rustfmt", "cargo-fmt"] {
+        let path = prefix.join("bin").join(name);
+        if !path.try_exists()? {
+            continue;
+        }
+        let source = path.canonicalize()?;
+        if !source.starts_with(prefix) || !source.is_file() {
+            return Err(Error::Invalid(format!(
+                "invalid {name} in the Cargo toolchain"
+            )));
+        }
+        cmd.arg("--ro-bind")
+            .arg(source)
+            .arg(Path::new("/toolchain/bin").join(name));
+    }
+    Ok(())
+}
+
 fn mount(cmd: &mut Command, area: &Path, job: &Job, test: Option<(&Build, &str)>) -> Result<()> {
     let prefix = toolchain(&job.python)?;
     for path in ["bin/cargo", "bin/rustc", "lib"] {
@@ -123,20 +142,7 @@ fn mount(cmd: &mut Command, area: &Path, job: &Job, test: Option<(&Build, &str)>
             .arg(prefix.join(path))
             .arg(Path::new("/toolchain").join(path));
     }
-    for name in ["rustfmt", "cargo-fmt"] {
-        let path = prefix.join("bin").join(name);
-        if path.is_file() {
-            let source = path.canonicalize()?;
-            if !source.starts_with(&prefix) {
-                return Err(Error::Invalid(format!(
-                    "{name} escapes the Cargo toolchain"
-                )));
-            }
-            cmd.arg("--ro-bind")
-                .arg(source)
-                .arg(Path::new("/toolchain/bin").join(name));
-        }
-    }
+    mount_formatters(cmd, &prefix)?;
     for (name, key) in [
         ("PATH", "/toolchain/bin:/usr/bin:/bin"),
         ("CARGO_HOME", "/cache/cargo"),
@@ -293,6 +299,23 @@ mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
+
+    #[test]
+    fn formatters_are_optional_and_cannot_expose_another_toolchain() {
+        let root = tempfile::tempdir().unwrap();
+        let prefix = root.path().join("selected");
+        let bin = prefix.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let mut cmd = Command::new("bwrap");
+        mount_formatters(&mut cmd, &prefix).unwrap();
+        assert_eq!(cmd.get_args().len(), 0);
+
+        let other = root.path().join("unrelated");
+        std::fs::write(&other, "not part of this toolchain").unwrap();
+        std::os::unix::fs::symlink(other, bin.join("cargo-fmt")).unwrap();
+        assert!(mount_formatters(&mut cmd, &prefix).is_err());
+        assert_eq!(cmd.get_args().len(), 0);
+    }
 
     #[test]
     fn only_a_matching_complete_harness_result_can_confirm_a_grant() {
