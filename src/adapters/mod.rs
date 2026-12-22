@@ -70,6 +70,7 @@ pub enum Kind {
     Pytest,
     Cargo,
     Ctest,
+    Flutter,
     Script,
 }
 impl Kind {
@@ -78,6 +79,7 @@ impl Kind {
             Self::Pytest => "pytest/v1",
             Self::Cargo => "cargo/v1",
             Self::Ctest => "ctest/v1",
+            Self::Flutter => "flutter/v1",
             Self::Script => "script/v1",
         }
     }
@@ -92,6 +94,7 @@ impl Kind {
             Self::Pytest => None,
             Self::Cargo => Some("cargo_infrastructure_error"),
             Self::Ctest => Some("ctest_infrastructure_error"),
+            Self::Flutter => Some("flutter_infrastructure_error"),
             Self::Script => Some("script_infrastructure_error"),
         }
     }
@@ -107,6 +110,7 @@ pub enum Environment {
     Pytest(crate::pytest::Environment),
     Cargo(crate::cargo::Build),
     Ctest(ctest::Build),
+    Flutter(flutter::Build),
     Script(script::Profile),
 }
 impl From<crate::pytest::Environment> for Environment {
@@ -120,13 +124,14 @@ impl Environment {
             Self::Pytest(_) => Kind::Pytest,
             Self::Cargo(_) => Kind::Cargo,
             Self::Ctest(_) => Kind::Ctest,
+            Self::Flutter(_) => Kind::Flutter,
             Self::Script(_) => Kind::Script,
         }
     }
     pub fn maxfail(&self) -> u64 {
         match self {
             Self::Pytest(py) => py.maxfail,
-            Self::Cargo(_) | Self::Ctest(_) | Self::Script(_) => 0,
+            Self::Cargo(_) | Self::Ctest(_) | Self::Flutter(_) | Self::Script(_) => 0,
         }
     }
 }
@@ -239,5 +244,6 @@ mod tests {
 
 pub mod cargo;
 pub mod ctest;
+pub mod flutter;
 pub mod pytest;
 pub mod script;

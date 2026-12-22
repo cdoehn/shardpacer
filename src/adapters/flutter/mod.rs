@@ -1,0 +1,162 @@
+//! Flutter distributes whole files. The SDK owns the native groups, test
+//! lifecycle, diagnostic messages and per-case outcomes within each file.
+mod native;
+mod report;
+mod tools;
+
+use super::{Collected, Collection, CollectionError, Environment, Item, Kind, MemberResult};
+use crate::domain::{Outcome, Runtime, SnapshotId, Start};
+use crate::runner::{Job, sandbox};
+use crate::{Error, Result};
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::path::Path;
+use std::process::{Command, ExitStatus, Stdio};
+
+const REQUEST: &str = "/run/flutter-request.json";
+const RESULT: &str = "/run/flutter-result.json";
+const EVENTS: &str = "/run/shardpacer-events";
+const SDK: &str = "/tools/flutter/bin/flutter";
+const REPORT: &str = "flutter-result.json";
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct Version {
+    framework_version: String,
+    framework_revision: String,
+    engine_revision: String,
+    dart_sdk_version: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Build {
+    flutter: Version,
+    lock_sha256: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Request {
+    offline: bool,
+    run: Option<(String, Build)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Discovery {
+    build: Build,
+    files: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Receipt {
+    selector: String,
+    build: Build,
+    exit_code: i32,
+    nanos: u64,
+}
+
+fn invalid(message: impl std::fmt::Display) -> Error {
+    Error::Invalid(format!("Flutter: {message}"))
+}
+
+pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -> Collected {
+    let run = || -> Result<Collection> {
+        let temp = tempfile::Builder::new()
+            .prefix("collect-")
+            .tempdir_in(root)?;
+        let area = temp.path().join("attempt");
+        sandbox::create(&area)?;
+        let mut cmd = sandbox::command(&area, &job.checkout)?;
+        tools::mount(&mut cmd, root, &area, job, None)?;
+        let output = cmd.stdin(Stdio::null()).output()?;
+        if !output.status.success() {
+            return Err(invalid(format!(
+                "discovery {}: {}\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(&output.stdout)
+            )));
+        }
+        let discovery: Discovery = serde_json::from_reader(File::open(area.join(REPORT))?)?;
+        Ok(Collection {
+            environment: Environment::Flutter(discovery.build),
+            required_groups: vec![],
+            items: discovery
+                .files
+                .into_iter()
+                .map(|nodeid| Item {
+                    logical_path: nodeid.clone(),
+                    nodeid,
+                    compatible_module: None,
+                    parameters: Default::default(),
+                })
+                .collect(),
+        })
+    };
+    match run() {
+        Ok(collection) => Collected::Ready(collection),
+        Err(e) => Collected::Failed(CollectionError {
+            collection_id: id.into(),
+            snapshot_id: snapshot.clone(),
+            origin: "flutter".into(),
+            diagnostic: e.to_string(),
+        }),
+    }
+}
+
+pub(crate) fn prepare(
+    cmd: &mut Command,
+    root: &Path,
+    dir: &Path,
+    job: &Job,
+    build: &Build,
+    grant: &Start,
+) -> Result<String> {
+    let name = grant
+        .selector
+        .as_ref()
+        .filter(|s| {
+            job.adapter == Kind::Flutter
+                && grant.identity.adapter == Kind::Flutter.id()
+                && **s == grant.identity.logical_path
+        })
+        .ok_or_else(|| invalid("missing or changed file selection"))?;
+    tools::mount(cmd, root, dir, job, Some((name.clone(), build.clone())))?;
+    Ok(name.clone())
+}
+
+pub(crate) fn result(
+    dir: &Path,
+    file: String,
+    build: &Build,
+    child: (ExitStatus, Option<String>, u64),
+) -> Result<MemberResult> {
+    let (status, aborted, elapsed) = child;
+    if aborted.is_some() || !status.success() {
+        return Ok(MemberResult {
+            outcome: if aborted.is_some() {
+                Outcome::Aborted
+            } else {
+                Outcome::InfrastructureError
+            },
+            reason: Some(aborted.unwrap_or_else(|| format!("Flutter execution {status}"))),
+            runtime: Runtime::Incomplete {
+                lower_bound_nanos: 0,
+            },
+            phases: vec![],
+            adapter_report: None,
+        });
+    }
+    let receipt: Receipt = serde_json::from_reader(File::open(dir.join(REPORT))?)?;
+    if receipt.selector != file || &receipt.build != build || receipt.nanos > elapsed {
+        return Err(invalid("unexpected result binding or duration"));
+    }
+    report::read(File::open(dir.join("stdout"))?, receipt)
+}
+
+/// Internal command, invoked in the isolated checkout for both phases.
+pub fn inside() -> Result<()> {
+    if !Path::new(RESULT).is_file() || std::env::current_dir()? != Path::new("/work") {
+        return Err(invalid("missing runner namespace"));
+    }
+    native::run(serde_json::from_reader(File::open(REQUEST)?)?)
+}

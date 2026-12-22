@@ -38,8 +38,8 @@ jobs:
           echo "$PRETTY_NAME on $(uname -r)"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            apparmor bubblewrap build-essential cmake git openssh-client openssh-server \
-            python3-dev python3-venv rsync strace util-linux
+            apparmor bubblewrap build-essential cmake curl git openssh-client openssh-server \
+            python3-dev python3-venv rsync strace unzip util-linux xz-utils zip
           sudo install -d -m 0755 /run/sshd
           if ! bwrap --help | grep -q -- '--overlay-src'; then
             # The older Ubuntu package lacks the disk overlay used by every attempt.
@@ -94,6 +94,28 @@ jobs:
           /usr/bin/python3 -c 'import pytest; assert pytest.__version__ == "9.2.0"'
           echo "SHARDPACER_TEST_PYTEST_MIN=$RUNNER_TEMP/pytest-9.0.0/bin/python" >> "$GITHUB_ENV"
           echo "SHARDPACER_TEST_PYTEST_REF=$RUNNER_TEMP/pytest-9.2.0/bin/python" >> "$GITHUB_ENV"
+
+      - name: Prepare the Flutter SDK and offline test dependencies
+        env:
+          FLUTTER_SUPPRESS_ANALYTICS: "true"
+          DART_SUPPRESS_ANALYTICS: "true"
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/flutter-linux"
+          mkdir -p "$root/sample"
+          cp tests/fixtures/flutter/pubspec.yaml "$root/sample/"
+          cd "$root"
+          curl --fail --show-error --silent --retry 3 -o flutter.tar.xz \
+            'https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.4-stable.tar.xz'
+          echo '42e2c5ae1fb14b1653570b17d5f7b30d11cc3fb412d03e695ef8150bb8abf468  flutter.tar.xz' | sha256sum --check
+          tar -xJf flutter.tar.xz
+          rm flutter.tar.xz
+          export PUB_CACHE="$root/pub"
+          cd sample
+          "$root/flutter/bin/flutter" --no-version-check --version
+          "$root/flutter/bin/flutter" --no-version-check pub get
+          echo "SHARDPACER_TEST_FLUTTER=$root/flutter/bin/flutter" >> "$GITHUB_ENV"
+          echo "SHARDPACER_TEST_PUB_CACHE=$PUB_CACHE" >> "$GITHUB_ENV"
 
       - name: Check formatting and lint all targets
         run: |

@@ -86,6 +86,8 @@ enum Action {
     #[command(hide = true)]
     RunnerCtest,
     #[command(hide = true)]
+    RunnerFlutter,
+    #[command(hide = true)]
     RunnerCargo {
         build: Option<String>,
         selector: Option<String>,
@@ -432,6 +434,10 @@ fn run(cli: Cli) -> Result<i32> {
         }
         Action::RunnerScript { argv } => {
             shardpacer::adapter::script::inside(argv)?;
+            return Ok(0);
+        }
+        Action::RunnerFlutter => {
+            shardpacer::adapter::flutter::inside()?;
             return Ok(0);
         }
         Action::RunnerCtest => {

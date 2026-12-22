@@ -185,6 +185,17 @@ pub(super) fn dispatch_db(
             if job.adapter == crate::adapter::Kind::Script {
                 return Err(Error::Invalid("script jobs do not collect tests".into()));
             }
+            if job.adapter == crate::adapter::Kind::Flutter {
+                return protocol::write(
+                    out,
+                    &AgentReply::Collected(Box::new(crate::adapter::flutter::collect(
+                        root,
+                        &job,
+                        &collection_id,
+                        &snapshot,
+                    ))),
+                );
+            }
             if job.adapter == crate::adapter::Kind::Ctest {
                 return protocol::write(
                     out,
@@ -482,7 +493,9 @@ fn accept(
     }) || (!job.adapter.is_pytest() && environment.is_none())
         || (matches!(
             job.adapter,
-            crate::adapter::Kind::Cargo | crate::adapter::Kind::Script
+            crate::adapter::Kind::Cargo
+                | crate::adapter::Kind::Flutter
+                | crate::adapter::Kind::Script
         ) && grants.len() != 1)
     {
         return Err(Error::Conflict(
@@ -988,6 +1001,13 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             let child = run_child(cmd, namespace_lease, &dir, &db, &grant, false)?;
             let (result, files) = crate::adapter::script::finish(&dir, &task, child)?;
             return seal_files(&db, &grant, &dir, result, &files);
+        }
+        if let Some(crate::adapter::Environment::Flutter(build)) = &expected {
+            use crate::adapter::flutter;
+            let file = flutter::prepare(&mut cmd, root, &dir, &job, build, &grant)?;
+            let child = run_child(cmd, namespace_lease, &dir, &db, &grant, false)?;
+            let result = flutter::result(&dir, file, build, child)?;
+            return seal(&db, &grant, &dir, result);
         }
         if let Some(crate::adapter::Environment::Ctest(build)) = &expected {
             use crate::adapter::ctest;
