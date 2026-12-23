@@ -36,6 +36,12 @@ if sys.argv[1:] == ["app-server", "daemon", "version"]:
     sys.exit(0)
 with Path(os.environ["CALLS"]).open("a") as out:
     print(json.dumps([sys.argv[1:], str(Path.cwd()), time.monotonic()]), file=out)
+if os.environ.get("TEST_BUSY"):
+    print("Error: remote thread already has an active turn", file=sys.stderr)
+    if os.environ.get("TEST_ACCEPTED"):
+        print(json.dumps({"type":"thread.started", "thread_id":sys.argv[-2]}))
+        print(json.dumps({"type":"turn.started"}))
+    sys.exit(1)
 if os.environ.get("TEST_CODEX_EXIT"):
     sys.exit(int(os.environ["TEST_CODEX_EXIT"]))
 if os.environ.get("TEST_MISSING_ACK"):
@@ -175,6 +181,47 @@ class LoopTest(unittest.TestCase):
                     self.loop.run(self.folder(case, case))
                 self.assertFalse(self.loop.state()["aktiv"])
         self.assertEqual(self.calls.read_text(), "")
+
+    def test_busy_thread_keeps_one_reservation_until_free_or_stopped(self):
+        for stop in (False, True):
+            with self.subTest(stop=stop):
+                self.loop.start()
+                self.calls.write_text("")
+                folder = self.folder("busy-" + str(stop), "gruen")
+
+                def wait(seconds, folder=folder, stop=stop):
+                    if seconds != dev.BUSY_SECONDS:
+                        return
+                    self.assertEqual(self.loop.state()["phase"], "Wartezeit")
+                    if dev.read(folder / "fortsetzung.json")["belegt"] == 2:
+                        if stop:
+                            self.loop.stop("Manuell")
+                        os.environ.pop("TEST_BUSY")
+
+                with (mock.patch.object(dev, "WAIT_SECONDS", 0),
+                      mock.patch.object(dev, "__file__", str(self.root / "loop.py")),
+                      mock.patch.dict(os.environ, {"TEST_BUSY": "1"}),
+                      mock.patch.object(dev.time, "sleep", side_effect=wait)):
+                    self.loop.run(folder)
+                self.assertEqual(len(self.calls.read_text().splitlines()), 2 if stop else 3)
+                receipt = dev.read(folder / "fortsetzung.json")
+                self.assertEqual(receipt["phase"], "reserviert" if stop else "angenommen")
+                self.assertEqual(receipt["belegt"], 2)
+
+    def test_busy_message_cannot_override_a_started_turn_or_a_later_unrelated_error(self):
+        for accepted in (False, True):
+            self.loop.start()
+            self.calls.write_text("")
+            folder = self.folder("late-" + str(accepted), "gruen")
+            (folder / "fortsetzung.log").write_text("Error: remote thread already has an active turn\n")
+            flags = {"TEST_BUSY": "1", "TEST_ACCEPTED": "1"} if accepted else {"TEST_CODEX_EXIT": "1"}
+            with (mock.patch.object(dev, "WAIT_SECONDS", 0),
+                  mock.patch.object(dev, "__file__", str(self.root / "loop.py")),
+                  mock.patch.dict(os.environ, flags),
+                  self.assertRaisesRegex(RuntimeError, "Exitcode 1")):
+                self.loop.run(folder)
+            self.assertEqual(len(self.calls.read_text().splitlines()), 1)
+            self.assertFalse(self.loop.state()["aktiv"])
 
     def test_failed_codex_dispatch_halts_and_prevents_reuse(self):
         folder = self.folder("codex-fehler", "gruen")

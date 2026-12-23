@@ -18,6 +18,7 @@ sys.dont_write_bytecode = True
 from pruefworker import atomic, git, now, read, save
 
 WAIT_SECONDS = 120
+BUSY_SECONDS = 30
 PROMPT = "setze fort."
 
 
@@ -151,39 +152,62 @@ class Loop:
     def resume(self, folder, token):
         # A previous automatic turn may still be closing its handoff to this worker.
         with self.lock("codex.lock"):
+            while self.dispatch(folder, token):
+                time.sleep(BUSY_SECONDS)
+
+    def dispatch(self, folder, token):
+        with self.lock():
+            state = self.state()
+            if not state["aktiv"] or state.get("lauf") != token or state["phase"] != "Wartezeit":
+                return
+            receipt = read(folder / "fortsetzung.json")
+            if receipt["lauf"] != token or receipt["phase"] != "reserviert" or receipt["thread"] != state["thread"]:
+                raise RuntimeError("Die einmalige Fortsetzung ist bereits verbraucht oder ungültig.")
+            thread = state["thread"]
+            command = [state["codex"], "exec", "--remote", "unix://" + state["socket"],
+                       "--json", "resume", thread, PROMPT]
+            log = folder / "fortsetzung.log"
+            # An ambiguous interruption after dispatch must never send a second prompt.
+            receipt.update(phase="angefordert", zeit=now())
+            save(folder / "fortsetzung.json", receipt)
+            with log.open("ab") as errors:
+                offset = errors.tell()
+                proc = subprocess.Popen(command, cwd=self.repo, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, stderr=errors)
+            self.publish(state, "Zustellung", "Warte auf die Startbestätigung des Codex-App-Servers.",
+                         codex_pid=proc.pid)
+        try:
+            busy = self.observe_turn(proc, folder, token, thread, offset)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+            proc.stdout.close()
+            proc.wait()
+        if busy:
             with self.lock():
                 state = self.state()
-                if not state["aktiv"] or state.get("lauf") != token or state["phase"] != "Wartezeit":
-                    return
+                if not state["aktiv"] or state.get("lauf") != token or state["phase"] != "Zustellung":
+                    return False
                 receipt = read(folder / "fortsetzung.json")
-                if receipt["lauf"] != token or receipt["phase"] != "reserviert":
-                    raise RuntimeError("Die einmalige Fortsetzung ist bereits verbraucht oder ungültig.")
-                thread = state["thread"]
-                command = [state["codex"], "exec", "--remote", "unix://" + state["socket"],
-                           "--json", "resume", thread, PROMPT]
-                log = folder / "fortsetzung.log"
-                # An ambiguous interruption after dispatch must never send a second prompt.
-                receipt.update(phase="angefordert", zeit=now())
+                if receipt["lauf"] != token or receipt["phase"] != "angefordert" or receipt["thread"] != thread:
+                    raise RuntimeError("Die Rückmeldung passt nicht zum Zustellversuch.")
+                receipt.update(phase="reserviert", belegt=receipt.get("belegt", 0) + 1)
                 save(folder / "fortsetzung.json", receipt)
-                with log.open("ab") as errors:
-                    proc = subprocess.Popen(command, cwd=self.repo, stdin=subprocess.DEVNULL,
-                                            stdout=subprocess.PIPE, stderr=errors)
-                self.publish(state, "Zustellung", "Warte auf die Startbestätigung des Codex-App-Servers.",
-                             codex_pid=proc.pid)
-            try:
-                self.observe_turn(proc, folder, token, thread)
-            finally:
-                if proc.poll() is None:
-                    proc.terminate()
-                proc.stdout.close()
-                proc.wait()
-            self.halt_run(token, "Der Dev-Turn ist ohne Übergabe einer neuen Prüfserie beendet.")
+                due = datetime.fromtimestamp(time.time() + BUSY_SECONDS).astimezone().isoformat(timespec="seconds")
+                self.publish(state, "Wartezeit", "Der Thread ist belegt. Codex hat den Aufruf abgewiesen.",
+                             faellig=due, codex_pid=None)
+            return True
+        self.halt_run(token, "Der Dev-Turn ist ohne Übergabe einer neuen Prüfserie beendet.")
+        return False
 
-    def observe_turn(self, proc, folder, token, thread):
+    def observe_turn(self, proc, folder, token, thread, offset):
+        preflight_only = True
         attached = started = completed = False
         for line in proc.stdout:
             event = json.loads(line)
             kind = event.get("type")
+            if kind != "thread.started":
+                preflight_only = False
             if kind == "thread.started":
                 if event.get("thread_id") != thread:
                     raise RuntimeError("Codex hat einen anderen Thread bestätigt.")
@@ -205,6 +229,16 @@ class Loop:
                 with (folder / "fortsetzung.log").open("a") as log:
                     print(json.dumps(event, ensure_ascii=False), file=log)
         code = proc.wait()
+        # This specific CLI refusal precedes turn creation. Never retry
+        # an unknown outcome, a stale diagnostic or an accepted turn.
+        if code == 1 and preflight_only:
+            with (folder / "fortsetzung.log").open("rb") as errors:
+                errors.seek(offset)
+                lines = errors.read().strip().splitlines()
+            busy = b"Error: remote thread already has an active turn"
+            notice = b"Reading additional input from stdin. Close stdin to start the turn."
+            if lines and lines[-1] == busy and all(line == notice or line.startswith(b"WARNING: ") for line in lines[:-1]):
+                return True
         if code:
             raise RuntimeError(f"Codex endete mit Exitcode {code}. Siehe fortsetzung.log.")
         if not completed:

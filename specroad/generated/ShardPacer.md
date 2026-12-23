@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 40d3d3db9ce181d5090fec9ac6a1160d4326bfeed05c87a7536e009924c9dc57
+model\_root\_sha256: 1f2eb0a4724da87b67c5cfaa72c9e453be4f4de7955803f3062b70b9600ee1d8
 
 tool\_version: 1\.2\.0
 
@@ -342,7 +342,7 @@ Die Obergrenze beträgt standardmäßig **1\.000 Tests pro Bündel**\. Jede ganz
 
 1. Der Scheduler addiert in der geplanten Reihenfolge die prognostizierten Laufzeiten der nächsten gemeinsam ausführbaren Tests dieses Workers\. Maßgeblich sind die Werte für den Zielhost gemäß Entscheidung 07\. Vorbereitung, Python\-Start, Testermittlung und Übertragung zählen nicht zur Summe\.
 2. Er nimmt so viele aufeinanderfolgende Tests auf, wie innerhalb der eingestellten Testzahl und des Zeitrichtwerts Platz haben\. Der Worker wartet nie auf weitere Tests, um ein Bündel zu füllen\.
-3. Passt kein zweiter Test ins Bündel oder überschreitet bereits der erste den Zeitrichtwert, startet der erste einzeln\. Tests ohne gültige Messung laufen standardmäßig einzeln\. Die Option aus SP\-10\.14 erlaubt ab v1\.2\.0 Erstlaufbündel für Parameter derselben Funktion\. Der Zeitrichtwert steuert nur die Bündelbildung\. Eine längere tatsächliche Laufzeit löst keinen Abbruch aus\.
+3. Passt kein zweiter Test ins Bündel oder überschreitet bereits der erste den Zeitrichtwert, startet der erste einzeln\. Tests ohne gültige Messung laufen standardmäßig einzeln\. Die Diensteinstellung <code>bundle_unmeasured_parameters</code> aus SP\-10\.14 erlaubt ab v1\.2\.0 Erstlaufbündel für Parameter derselben Funktion\. Der Zeitrichtwert steuert nur die Bündelbildung\. Eine längere tatsächliche Laufzeit löst keinen Abbruch aus\.
 
 **Während der Ausführung** zählt die tatsächlich aufgelaufene reine Testzeit\. Sobald der Richtwert erreicht oder überschritten ist, endet das automatische Bündel an der nächsten sicheren Testgrenze\. Der Scheduler plant den noch nicht begonnenen Rest erneut ein\. Laufende Tests und zwingend gemeinsame Gruppen dürfen fertig werden\.
 
@@ -3988,11 +3988,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Bei mehreren geeigneten Runnern darf der Scheduler einen noch ungemessenen Runner zurückstellen, wenn seine prognostizierte Fertigstellung einschließlich bereits zugeteilter Arbeit den regulären Batchabschluss deutlich verzögern würde\. Er verwendet die vorhandenen Prognosen und hält den Lernbedarf offen\. Ohne belastbare Unterscheidung oder ohne verfügbare Alternative blockiert dieser Schutz keine Arbeit\.
+Bei mehreren geeigneten Runnern darf der Scheduler einen noch ungemessenen Runner zurückstellen, wenn seine prognostizierte Fertigstellung einschließlich bereits zugeteilter Arbeit den regulären Batchabschluss deutlich verzögern würde\. Er verwendet die vorhandenen Prognosen und hält den Lernbedarf offen\. Ohne belastbare Unterscheidung oder ohne verfügbare Alternative blockiert dieser Schutz keine Arbeit\. Beim automatischen Lernvorrang gilt als deutliche Verzögerung eine Überschreitung der regulären Restdauer um mehr als zehn Prozent und zugleich mehr als eine Sekunde\. Die bereits eingeplante Arbeit zählt je Slot genau einmal\. Eine bloß vorläufige Übernahme fremder Zeiten ohne Hostfaktor löst den Schutz für diesen Vergleich nicht aus\. Eine ausdrücklich angeforderte Nachmessung behält Vorrang\.
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 text\_direction: auto
 
@@ -4219,11 +4219,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Eine ausdrückliche Option erlaubt bei kurzen parametrisierten Pytest\-Fällen ohne Messung ein Erstlaufbündel derselben Funktion und Datei\. Ohne die Option gilt die Einzelausführung\. Es gelten die eingestellte Anzahl, die tatsächlich verbrauchte Testzeit, Isolation, Priorität und Startprüfung an jeder sicheren Grenze\. Jeder Fall hat sein eigenes Ergebnis, seine eigene Zeit und sein eigenes ACK\. Eine unbekannte Dauer wird nicht als gemessener Wert behandelt\.
+Eine ausdrückliche Option erlaubt bei kurzen parametrisierten Pytest\-Fällen ohne Messung ein Erstlaufbündel derselben Funktion und Datei\. Ohne die Option gilt die Einzelausführung\. Es gelten die eingestellte Anzahl, die tatsächlich verbrauchte Testzeit, Isolation, Priorität und Startprüfung an jeder sicheren Grenze\. Jeder Fall hat sein eigenes Ergebnis, seine eigene Zeit und sein eigenes ACK\. Eine unbekannte Dauer wird nicht als gemessener Wert behandelt\. Die persistente Diensteinstellung bundle\_unmeasured\_parameters ist ab Werk aus\. config set bundle\_unmeasured\_parameters true aktiviert sie für neue Zuteilungen\. Der Scheduler verbindet ausschließlich unabhängige Parameter derselben qualifizierten Funktion der gleichen Datei\. Mehrere freie Slots teilen die offenen Erstläufe untereinander auf\. Eine erneute Einzelausführung nach einem Fehler bleibt einzeln\.
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 text\_direction: auto
 
@@ -5898,8 +5898,8 @@ text\_direction: auto
 168. **Mehrere Android\-Module gemeinsam einreichen\.** Ermittle zwei Module mit gleichnamigen Methoden und unterschiedlichen Varianten\. Vergleiche die Vereinigung der direkten Listen und die Ergebnisse einer modulübergreifenden Teilmenge\. Prüfe Doppelangabe, fehlenden zweiten Task, eine fehlerhafte Methode, Grenzen der Profile und ein altes Einzelmodulprofil\. Prüfe auch die umgekehrte Reihenfolge derselben Paare, eine gemischte Schreibweise und eine leere Liste\. Vergleiche den vollständigen Task im Ergebnis mit der Auswahl und stelle sicher, dass eine fehlende Task\-Ausgabe keinen unvollständigen Batch erzeugt\.
 169. **Große Pytest\-Auswahlen innerhalb einer Datei filtern\.** Vergleiche bei 1\.000 ausgewählten Parametern in einer größeren Datei den Filter mit direkter Auswahl\. Prüfe jede ID und ihre Phasen genau einmal, Sonderzeichen, umgekehrte Reihenfolge, fehlende und doppelte IDs, Plugin\-Abwahl und Dateigrenzen\. Messe die Ermittlung beider Varianten getrennt\. Ein Widerspruch darf keinen fremden Test starten\. Prüfe auch die Grenze von 127 zu 128 Fällen sowie unterschiedliche Sitzungen\. Bei einer Abwahl, einem ausgetauschten Fall oder einer Duplizierung darf kein Test aus der widersprüchlichen Auswahl starten\. Prüfe eine späte Plugin\-Abwahl auch am Ende von pytest\_collection\_finish\. Sowohl die direkte als auch die gefilterte gebundene Auswahl müssen nach der letzten Abwahl und vor der Ausführung vollständig geprüft sein\.
 170. **Weitere eindeutige Parameter zum Lernen verwenden\.** Vergleiche identische verschachtelte Dictionaries über zwei Prozesse, dann geänderte Schlüsseltypen, Werte und Reihenfolgen\. Prüfe boolesche Werte gegen Zahlen, Bytes gegen Text und uneindeutige Objekte innerhalb der Struktur\. Nur eindeutig gleiche Parameter teilen bei sonst gleicher Identität die jüngste Lernzeit\. Prüfe Zyklen, zu große Strukturen, abgeleitete Klassen und mehrfach referenzierte Teilwerte\. Nicht eindeutig abbildbare Parameter bleiben ausführbar und liefern keine wiederverwendbare Lernzeit\.
-171. **Lernvorrang bei drohender Überlast begrenzen\.** Vergleiche mit fest vorgegebenen Laufzeiten einen bereits belasteten langsamen und einen freien schnellen Runner\. Der vermeidbare lange Nachlauf entfällt\. Bei späterer Entlastung erhält der langsame Runner wieder Lernarbeit\. Prüfe auch unbekannte Geschwindigkeiten, nur einen verfügbaren Runner, Prioritätswechsel und genau einen Erstlauf\.
-172. **Unvermessene Parameter optional bündeln\.** Vergleiche den Standard mit aktivierter Option, Anzahlgrenze eins und mehreren Fällen derselben und verschiedener Funktionen\. Prüfe Abbruch, Prioritätswechsel, unerwartet langen ersten Fall, Pflichtgruppe und Einzelisolation\. Bereits bestätigte Fälle laufen nicht zweimal, nur der sicher freigegebene Rest wird neu verteilt\.
+171. **Lernvorrang bei drohender Überlast begrenzen\.** Vergleiche mit fest vorgegebenen Laufzeiten einen bereits belasteten langsamen und einen freien schnellen Runner\. Der vermeidbare lange Nachlauf entfällt\. Bei späterer Entlastung erhält der langsame Runner wieder Lernarbeit\. Prüfe auch unbekannte Geschwindigkeiten, nur einen verfügbaren Runner, Prioritätswechsel und genau einen Erstlauf\. Prüfe die Grenze und ihre Überschreitung, bereits laufende Arbeit und wartende Einheiten\. Bei bloß vorläufiger Schätzung, ausdrücklicher Nachmessung oder fehlender Alternative muss eine Zuteilung weiterhin möglich sein\.
+172. **Unvermessene Parameter optional bündeln\.** Vergleiche den Standard mit aktivierter Option, Anzahlgrenze eins und mehreren Fällen derselben und verschiedener Funktionen\. Prüfe Abbruch, Prioritätswechsel, unerwartet langen ersten Fall, Pflichtgruppe und Einzelisolation\. Bereits bestätigte Fälle laufen nicht zweimal, nur der sicher freigegebene Rest wird neu verteilt\. Prüfe die persistente Einstellung bundle\_unmeasured\_parameters, parallele freie Slots, Ausführungen in verschiedenen Dateien, Abbruch, Einzelwiederholung und Wiederanlauf bei verlorenem ACK\.
 173. **Start, Ermittlung und Ausführung getrennt messen\.** Verwende einen Einzeltest, ein Bündel mit mehreren Fällen, zwei überlappende Aufrufe und eine abgebrochene Ermittlung\. Vergleiche die Phasengrenzen mit vorgegebenen monotonen Zeitpunkten\. Prüfe unvollständige Messung, Anzeige, Rohdaten und einmalige Zählung gemeinsamer Kosten ohne Veränderung der gelernten Einzelzeiten\.
 
 text\_direction: auto

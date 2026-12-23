@@ -73,6 +73,46 @@ pub(super) fn forecast(
     Some((total, last?))
 }
 
+impl super::Agenda {
+    // A cold parameter has no estimated duration. Keep the existing grant,
+    // boundary and ACK protocol, including the actual time limit.
+    pub(super) fn first_run(&mut self, limits: BundleLimits, free: usize) -> Option<Pick> {
+        let cap = self
+            .cold
+            .len()
+            .div_ceil(free.max(1))
+            .min(limits.tests as usize);
+        let unit = self.cold.pop_first()?;
+        let i = self.remaining.remove(&unit)?;
+        let head = &self.entries[i];
+        debug_assert!(head.cold);
+        let mut ids = head.ids.clone();
+        let mut additional = Vec::new();
+        if let Some(function) = &head.cold_function {
+            while ids.len() < cap {
+                let Some(&next) = self.cold.first() else {
+                    break;
+                };
+                let entry = &self.entries[self.remaining[&next]];
+                if entry.cold_function.as_ref() != Some(function) {
+                    break;
+                }
+                self.cold.pop_first();
+                self.remaining.remove(&next);
+                ids.extend_from_slice(&entry.ids);
+                additional.push(next);
+            }
+        }
+        Some(Pick {
+            unit,
+            ids,
+            additional,
+            known: None,
+            estimates: None,
+        })
+    }
+}
+
 impl Pick {
     /// The caller commits this with the slot's learning claims. If a member
     /// changed, dropping the transaction restores the entire original queue.

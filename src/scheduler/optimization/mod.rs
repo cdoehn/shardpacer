@@ -111,6 +111,42 @@ impl Plan {
         self.free_at[slot].max(now) + self.queued[slot]
     }
 
+    // Keep the normal dispatch as the reference even if it is stealing a
+    // queued job. Remove that job from its old lane exactly once.
+    pub fn learning_deadline(&self, row: usize, planned: usize, now: u128) -> u128 {
+        let finish = (0..self.lanes.len())
+            .map(|slot| {
+                let other = self.without_row(row, slot, now);
+                if slot == planned {
+                    other + u128::from(self.assigned_cost(row, slot))
+                } else {
+                    other
+                }
+            })
+            .max()
+            .unwrap_or(now);
+        finish + ((finish - now) / 10).max(1_000_000_000)
+    }
+
+    fn without_row(&self, row: usize, slot: usize, now: u128) -> u128 {
+        let end = self.finish(slot, now);
+        if self.owner[row] == slot {
+            end - u128::from(self.assigned_cost(row, slot))
+        } else {
+            end
+        }
+    }
+
+    pub fn fits_learning_deadline(
+        &self,
+        row: usize,
+        slot: usize,
+        now: u128,
+        deadline: u128,
+    ) -> bool {
+        self.without_row(row, slot, now) + u128::from(self.assigned_cost(row, slot)) <= deadline
+    }
+
     pub fn release(&mut self, slot: usize, now: u128) {
         self.free_at[slot] = now;
     }
@@ -437,6 +473,22 @@ mod tests {
         plan.take(0, 1, 0);
         assert_eq!(plan.next(&[0, 1, 2], 0), None);
         assert_eq!(plan.available_alternative(&[0, 1, 2], |_, _| true), None);
+    }
+
+    #[test]
+    fn learning_counts_queued_work_without_charging_the_moved_row_twice() {
+        let s = 1_000_000_000;
+        let mut plan = Plan::build(
+            vec![row(&[Some(8 * s), Some(9 * s)]), row(&[None, Some(7 * s)])],
+            &lanes(&[0, 0]),
+        );
+        let limit = plan.learning_deadline(0, 0, 0);
+        assert!(plan.fits_learning_deadline(0, 0, 0, limit));
+        assert!(!plan.fits_learning_deadline(0, 1, 0, limit));
+        plan.take(1, 1, 0);
+        assert!(!plan.fits_learning_deadline(0, 1, 0, plan.learning_deadline(0, 0, 0)));
+        plan.release(1, 0);
+        assert!(plan.fits_learning_deadline(0, 1, 0, plan.learning_deadline(0, 0, 0)));
     }
 
     #[test]

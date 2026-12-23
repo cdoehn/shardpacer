@@ -20,6 +20,7 @@ pub(crate) struct BundleLimits {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BlockLimits {
     bundle_tests: u32,
+    pub bundle_unmeasured: bool,
     bundle_seconds: u64,
     pub revision: u64,
     pub plan_generation: u64,
@@ -52,6 +53,10 @@ impl BlockLimits {
         BTreeMap::from([
             ("bundle_max_tests".into(), u64::from(self.bundle_tests)),
             ("bundle_target_seconds".into(), self.bundle_seconds),
+            (
+                "bundle_unmeasured_parameters".into(),
+                u64::from(self.bundle_unmeasured),
+            ),
             ("test_block_max_tests".into(), u64::from(self.max_tests)),
             ("test_block_max_bytes".into(), self.max_bytes),
             ("test_block_target_duration".into(), self.target_ms),
@@ -89,16 +94,18 @@ impl BlockLimits {
             "test_block_max_bytes" => self.max_bytes = positive()?,
             "test_block_target_duration" => self.target_ms = n()?,
             "prefetch_host_ram_budget" => self.ram_bytes = n()?,
-            "prefetch_enabled" | "test_block_shared_pytest_session" => {
+            "prefetch_enabled"
+            | "test_block_shared_pytest_session"
+            | "bundle_unmeasured_parameters" => {
                 let yes = match value {
                     "true" | "1" => true,
                     "false" | "0" => false,
                     _ => return Err(invalid()),
                 };
-                if key == "prefetch_enabled" {
-                    self.prefetch = yes;
-                } else {
-                    self.shared = yes;
+                match key {
+                    "prefetch_enabled" => self.prefetch = yes,
+                    "bundle_unmeasured_parameters" => self.bundle_unmeasured = yes,
+                    _ => self.shared = yes,
                 }
             }
             _ => return Err(Error::Invalid("unknown service setting".into())),
@@ -151,7 +158,10 @@ impl Transfers {
             CREATE TABLE IF NOT EXISTS bundle_policy(id INTEGER PRIMARY KEY CHECK(id=1),
                 max_tests INTEGER NOT NULL CHECK(max_tests BETWEEN 1 AND 1000),
                 target_seconds INTEGER NOT NULL CHECK(target_seconds>0));
-            INSERT OR IGNORE INTO bundle_policy VALUES(1,1000,30);",
+            INSERT OR IGNORE INTO bundle_policy VALUES(1,1000,30);
+            CREATE TABLE IF NOT EXISTS first_run_policy(id INTEGER PRIMARY KEY CHECK(id=1),
+                parameters_enabled INTEGER NOT NULL CHECK(parameters_enabled IN(0,1)));
+            INSERT OR IGNORE INTO first_run_policy VALUES(1,0);",
         )?;
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS transfer_buffers(
@@ -169,11 +179,11 @@ impl Transfers {
             ));
         }
         let limits = tx.query_row(
-            "SELECT tests,bytes,target_ms,prefetch,ram,revision,plan_gen,share,max_tests,target_seconds FROM block_policy JOIN block_revision USING(id) JOIN block_plan USING(id) JOIN block_session_policy USING(id) JOIN bundle_policy USING(id) WHERE id=1",
+            "SELECT tests,bytes,target_ms,prefetch,ram,revision,plan_gen,share,max_tests,target_seconds,parameters_enabled FROM block_policy JOIN block_revision USING(id) JOIN block_plan USING(id) JOIN block_session_policy USING(id) JOIN bundle_policy USING(id) JOIN first_run_policy USING(id) WHERE id=1",
             [],
             |row| {
                 Ok(BlockLimits {
-                    bundle_tests:row.get(8)?,bundle_seconds:row.get(9)?,
+                    bundle_tests:row.get(8)?,bundle_seconds:row.get(9)?,bundle_unmeasured:row.get(10)?,
                     revision: row.get(5)?, plan_generation:row.get(6)?, shared:row.get(7)?, max_tests: row.get(0)?,
                     max_bytes: row.get(1)?,
                     target_ms: row.get(2)?,
@@ -329,13 +339,14 @@ impl Store {
                     let tx = db.transaction()?;
                     tx.execute("UPDATE block_revision SET revision=revision+1 WHERE id=1",[])?;
                     next.revision += 1;
-                    if next.shared!=guard.shared || next.max_tests!=guard.max_tests || next.max_bytes!=guard.max_bytes || next.target_ms!=guard.target_ms {
+                    if next.bundle_unmeasured!=guard.bundle_unmeasured || next.shared!=guard.shared || next.max_tests!=guard.max_tests || next.max_bytes!=guard.max_bytes || next.target_ms!=guard.target_ms {
                         tx.execute("UPDATE block_plan SET plan_gen=plan_gen+1 WHERE id=1",[])?;
                         next.plan_generation+=1;
                     }
                     tx.execute("UPDATE block_policy SET tests=?,bytes=?,target_ms=?,prefetch=?,ram=? WHERE id=1",
                         params![next.max_tests,next.max_bytes,next.target_ms,next.prefetch,next.ram_bytes])?;
                     tx.execute("UPDATE block_session_policy SET share=? WHERE id=1",[next.shared])?;
+                    tx.execute("UPDATE first_run_policy SET parameters_enabled=? WHERE id=1",[next.bundle_unmeasured])?;
                     tx.execute("UPDATE bundle_policy SET max_tests=?,target_seconds=? WHERE id=1",params![next.bundle_tests,next.bundle_seconds])?;
                     tx.commit()?;
                     *guard = next;

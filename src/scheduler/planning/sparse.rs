@@ -367,6 +367,7 @@ mod tests {
             entries: vec![
                 Entry {
                     automatic: true,
+                    cold_function: None,
                     unit: 1,
                     ids: vec!["unknown".to_owned().try_into().unwrap()],
                     cold: true,
@@ -374,6 +375,7 @@ mod tests {
                 },
                 Entry {
                     automatic: true,
+                    cold_function: None,
                     unit: 2,
                     ids: vec![id.clone()],
                     cold: true,

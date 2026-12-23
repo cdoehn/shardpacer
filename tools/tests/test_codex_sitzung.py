@@ -28,6 +28,7 @@ class LocalModel(BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers["Content-Length"]))
         self.server.calls += 1
+        self.server.ready.wait(timeout=20)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")
@@ -66,6 +67,12 @@ def finished_turn(ws, thread):
 @unittest.skipUnless(shutil.which("codex") and unix_connect, "benötigt codex und das Python-Testpaket websockets")
 class OwnerTest(unittest.TestCase):
     def test_idle_writer_accepts_one_continuation_from_the_real_cli(self):
+        self.exercise(False)
+
+    def test_real_cli_retries_a_refused_dispatch_only_after_the_active_turn_closes(self):
+        self.exercise(True)
+
+    def exercise(self, busy):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -74,6 +81,9 @@ class OwnerTest(unittest.TestCase):
         home.mkdir()
         http = ThreadingHTTPServer(("127.0.0.1", 0), LocalModel)
         http.calls = 0
+        http.ready = threading.Event()
+        if not busy:
+            http.ready.set()
         self.addCleanup(http.server_close)
         self.addCleanup(http.shutdown)
         threading.Thread(target=http.serve_forever, daemon=True).start()
@@ -99,12 +109,26 @@ class OwnerTest(unittest.TestCase):
                     thread = rpc(owner, 2, "thread/start", {"cwd": str(repo), "sandbox": "read-only",
                                  "approvalPolicy": "never", "modelProvider": "probe"})["thread"]["id"]
                     rpc(owner, 3, "turn/start", {"threadId": thread, "input": [{"type": "text", "text": "Start"}]})
-                    first = finished_turn(owner, thread)
-                    self.assertEqual(first["status"], "completed")
-                    old = subprocess.run(["codex", "exec", "resume", thread, dev.PROMPT], cwd=repo,
-                                         capture_output=True, timeout=15)
-                    self.assertNotEqual(old.returncode, 0)
-                    self.assertIn(b"active writer", old.stderr)
+                    first = None
+
+                    def release_thread():
+                        nonlocal first
+                        self.assertIsNone(first)
+                        http.ready.set()
+                        first = finished_turn(owner, thread)
+                        self.assertEqual(first["status"], "completed")
+
+                    def retry_delay(seconds):
+                        if seconds == dev.BUSY_SECONDS:
+                            self.assertTrue(busy)
+                            release_thread()
+
+                    if not busy:
+                        release_thread()
+                        old = subprocess.run(["codex", "exec", "resume", thread, dev.PROMPT], cwd=repo,
+                                             capture_output=True, timeout=15, check=False)
+                        self.assertNotEqual(old.returncode, 0)
+                        self.assertIn(b"active writer", old.stderr)
                     folder = root / "serie"
                     folder.mkdir()
                     loop = dev.Loop(repo)
@@ -114,13 +138,18 @@ class OwnerTest(unittest.TestCase):
                         dev.save(folder / "serie.json", {"steps": [{"step": "15.W"}]})
                         dev.save(folder / "serienabschluss.json", {})
                         dev.save(folder / "pruefausgang.json", {"lauf": token, "ausgang": "gruen"})
-                        loop.after_worker(folder, token, 0)
-                        loop.after_worker(folder, token, 0)
+                        with mock.patch.object(dev, "time", wraps=time) as clock:
+                            clock.sleep.side_effect = retry_delay
+                            loop.after_worker(folder, token, 0)
+                            loop.after_worker(folder, token, 0)
+                        receipt = dev.read(folder / "fortsetzung.json")
+                        self.assertEqual(receipt.get("belegt", 0), int(busy))
                     second = finished_turn(owner, thread)
                     self.assertEqual(second["status"], "completed")
                     self.assertNotEqual(second["id"], first["id"])
                     self.assertEqual(dev.read(folder / "fortsetzung.json")["phase"], "angenommen")
                     self.assertEqual(http.calls, 2)
             finally:
+                http.ready.set()
                 server.terminate()
                 server.wait(timeout=10)

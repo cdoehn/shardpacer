@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS execution_starts(attempt TEXT PRIMARY KEY REFERENCES 
 pub(super) type Available = BTreeMap<HostId, BTreeSet<String>>;
 pub(super) struct Entry {
     automatic: bool,
+    cold_function: Option<String>,
     unit: i64,
     pub ids: Vec<TestId>,
     cold: bool,
@@ -423,8 +424,17 @@ impl Agenda {
                 },
                 module,
             });
+            let cold_function = (limits.bundle_unmeasured
+                && missing
+                && automatic
+                && items[0]
+                    .parameters
+                    .values()
+                    .any(|p| p.kind != "pytest_indices"))
+            .then(|| items[0].logical_path.clone());
             entries.push(Entry {
                 automatic,
+                cold_function,
                 unit,
                 ids,
                 cold: missing,
@@ -499,7 +509,20 @@ impl Agenda {
 
     /// Keep the greedy row. Only the required first run can fill a learning
     /// gap, and only on a free lane with prices for the entire execution unit.
-    fn prefer_learning_slot(&self, ids: &[TestId], planned: usize, free: &[usize]) -> usize {
+    fn prefer_learning_slot(&self, row: usize, planned: usize, free: &[usize], now: u128) -> usize {
+        let ids = &self.entries[row].ids;
+        let mut deadline = None;
+        let priced = |slot: usize| {
+            let (worker, Some(class)) = &self.slots[slot] else {
+                return false;
+            };
+            let history = &self.histories[&(worker.0.clone(), class.clone())];
+            ids.iter().all(|id| {
+                history
+                    .get(id.as_str())
+                    .is_some_and(|m| m.source != sparse::Source::Provisional)
+            })
+        };
         let mut best = (0, 0, false);
         let mut choice = planned;
         for &lane in free {
@@ -515,6 +538,13 @@ impl Agenda {
             };
             let score = (requests, gaps, lane == planned);
             if score > best {
+                if lane != planned && requests == 0 && gaps > 0 && priced(planned) && priced(lane) {
+                    let end = *deadline
+                        .get_or_insert_with(|| self.schedule.learning_deadline(row, planned, now));
+                    if !self.schedule.fits_learning_deadline(row, lane, now, end) {
+                        continue;
+                    }
+                }
                 best = score;
                 choice = lane;
             }
@@ -623,9 +653,8 @@ impl Agenda {
         });
         if let Some((row, slot)) = selected {
             let unit = self.entries[row].unit;
-            let ids = &self.entries[row].ids;
             let slot = if self.entries[row].learning {
-                self.prefer_learning_slot(ids, slot, &free)
+                self.prefer_learning_slot(row, slot, &free, u128::from(now))
             } else {
                 slot
             };
@@ -669,18 +698,7 @@ impl Agenda {
                 estimates,
             });
         }
-        if let Some(unit) = self.cold.pop_first() {
-            let i = self.remaining.remove(&unit)?;
-            debug_assert!(self.entries[i].cold);
-            return Some(Pick {
-                unit,
-                ids: self.entries[i].ids.clone(),
-                additional: Vec::new(),
-                known: None,
-                estimates: None,
-            });
-        }
-        None
+        self.first_run(limits, free.len())
     }
 
     pub fn update_timing(&mut self, changed: &learning::UpdatedTiming, now: u64) -> bool {
