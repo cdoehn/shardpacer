@@ -87,14 +87,24 @@ pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> 
     check_revision(&tools, &context.build_tools, "build tools")?;
     let build = Build {
         task,
-        wrapper_sha256: fingerprint(
-            work,
-            &[
-                "gradlew",
-                "gradle/wrapper/gradle-wrapper.jar",
-                "gradle/wrapper/gradle-wrapper.properties",
-            ],
-        )?,
+        // Profile checks have no project. The real invocation always hashes
+        // the pinned wrapper before it is allowed to execute.
+        wrapper_sha256: if crate::runner::tools::probing() {
+            request
+                .run
+                .as_ref()
+                .map(|(_, b)| b.wrapper_sha256.clone())
+                .unwrap_or_default()
+        } else {
+            fingerprint(
+                work,
+                &[
+                    "gradlew",
+                    "gradle/wrapper/gradle-wrapper.jar",
+                    "gradle/wrapper/gradle-wrapper.properties",
+                ],
+            )?
+        },
         jdk_sha256: fingerprint(jdk, &["release", "bin/java", "bin/javac"])?,
         platform: context.platform.clone(),
         ndk: context

@@ -26,6 +26,12 @@ fn prepare(offline: bool) -> Result<Build> {
     }
     // pub get initializes the SDK version cache and resolves the dependencies
     // inside this checkout. Only that resolution may be used for the test.
+    Ok(Build {
+        flutter: version()?,
+        lock_sha256: crate::domain::digest(&fs::read("pubspec.lock")?),
+    })
+}
+fn version() -> Result<Version> {
     let version: Version =
         serde_json::from_reader(File::open("/tools/flutter/bin/cache/flutter.version.json")?)?;
     if [
@@ -39,13 +45,17 @@ fn prepare(offline: bool) -> Result<Build> {
     {
         return Err(invalid("incomplete SDK version"));
     }
-    Ok(Build {
-        flutter: version,
-        lock_sha256: crate::domain::digest(&fs::read("pubspec.lock")?),
-    })
+    Ok(version)
 }
 
 pub(super) fn run(request: Request) -> Result<()> {
+    if crate::runner::tools::probing() {
+        let installed = version()?;
+        if request.run.is_some_and(|(_, b)| b.flutter != installed) {
+            return Err(invalid("SDK version differs from discovery"));
+        }
+        return Ok(());
+    }
     let root = Path::new("/work");
     let Some((selector, expected)) = request.run else {
         let files = selection::files(root)?;

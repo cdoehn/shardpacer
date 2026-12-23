@@ -10,6 +10,9 @@ pub(super) fn run(request: Request) -> Result<()> {
         Path::new("/tools/jdk"),
         Path::new("/tools/android"),
     )?;
+    if crate::runner::tools::probing() {
+        return Ok(());
+    }
     let reports = request.profile.reports(&build.task);
     let mut gradle = Command::new("./gradlew");
     gradle.stdin(Stdio::null()).args([

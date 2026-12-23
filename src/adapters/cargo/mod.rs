@@ -135,7 +135,12 @@ fn mount_formatters(cmd: &mut Command, prefix: &Path) -> Result<()> {
     Ok(())
 }
 
-fn mount(cmd: &mut Command, area: &Path, job: &Job, test: Option<(&Build, &str)>) -> Result<()> {
+pub(crate) fn mount(
+    cmd: &mut Command,
+    area: &Path,
+    job: &Job,
+    test: Option<(&Build, &str)>,
+) -> Result<()> {
     let prefix = toolchain(&job.python)?;
     for path in ["bin/cargo", "bin/rustc", "lib"] {
         cmd.arg("--ro-bind")
@@ -260,6 +265,10 @@ pub fn inside(build: Option<String>, selector: Option<String>) -> Result<()> {
         .as_deref()
         .map(serde_json::from_str::<Build>)
         .transpose()?;
+    if crate::runner::tools::probing() {
+        harness::tools(expected.as_ref())?;
+        return Ok(());
+    }
     let (build, targets) = harness::compile(expected.as_ref())?;
     if let Some(selector) = selector {
         if expected.as_ref() != Some(&build) {

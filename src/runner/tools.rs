@@ -24,6 +24,17 @@ pub(super) fn check(
             checkout,
             python,
         };
+        if adapter.is_pytest() {
+            let interpreter = super::session::resolve_python(root, &job.python)?;
+            if let Some(Environment::Pytest(bound)) = expected
+                && interpreter != Path::new(&bound.executable)
+            {
+                return Err(Error::Conflict(
+                    "Python interpreter differs from discovery".into(),
+                ));
+            }
+            return Ok(());
+        }
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         cmd.args(["--setenv", PROBE, "1"]);
         match (adapter, expected) {
@@ -32,6 +43,34 @@ pub(super) fn check(
             }
             (Kind::Ctest, Some(Environment::Ctest(build))) => {
                 crate::adapter::ctest::check_tools(&mut cmd, root, &area, &job, Some(build))?
+            }
+            (Kind::Cargo, None) => crate::cargo::mount(&mut cmd, &area, &job, None)?,
+            (Kind::Cargo, Some(Environment::Cargo(build))) => {
+                crate::cargo::mount(&mut cmd, &area, &job, Some((build, "")))?
+            }
+            (Kind::AndroidJvm, None) => {
+                crate::adapter::android::check_tools(&mut cmd, root, &area, &job, None)?
+            }
+            (Kind::AndroidJvm, Some(Environment::AndroidJvm(build))) => {
+                crate::adapter::android::check_tools(
+                    &mut cmd,
+                    root,
+                    &area,
+                    &job,
+                    Some((String::new(), *build.clone())),
+                )?
+            }
+            (Kind::Flutter, None) => {
+                crate::adapter::flutter::check_tools(&mut cmd, root, &area, &job, None)?
+            }
+            (Kind::Flutter, Some(Environment::Flutter(build))) => {
+                crate::adapter::flutter::check_tools(
+                    &mut cmd,
+                    root,
+                    &area,
+                    &job,
+                    Some((String::new(), build.clone())),
+                )?
             }
             _ => return Err(Error::Invalid("inconsistent tool profile".into())),
         }

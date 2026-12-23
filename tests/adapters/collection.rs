@@ -308,3 +308,43 @@ fn short_tests_start_cold_then_share_a_session_with_individual_grants() {
         4
     );
 }
+
+#[test]
+fn discovery_and_execution_select_the_runner_with_the_named_interpreter() {
+    use shardpacer::protocol::{Reply, Request};
+    let f = Fixture::new(1);
+    f.add();
+    let mut reg = f.registration.clone();
+    reg.host = "second".to_owned().try_into().unwrap();
+    let runner = f.root.join("second");
+    reg.state = Some(runner.clone());
+    std::fs::create_dir_all(runner.join("environments")).unwrap();
+    std::os::unix::fs::symlink(
+        crate::planning::python(),
+        runner.join("environments/analysis"),
+    )
+    .unwrap();
+    assert!(matches!(f.call(&Request::RunnerAdd(reg)),Reply::Runner(s) if s.status=="ready"));
+    let repo = f.root.join("named");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::write(
+        repo.join("test_selection.py"),
+        "def test_selected(): pass\n",
+    )
+    .unwrap();
+    let batch = checked(
+        command(&f, &repo, "analysis", &["batch", "submit"])
+            .arg("--all")
+            .output()
+            .unwrap(),
+    );
+    crate::planning::cli(&f, &["batch", "wait", batch.trim()]);
+    let rows = database(&f)
+        .query_row(
+            "SELECT count(*),min(json_extract(start,'$.host_id')) FROM attempts WHERE batch_id=?",
+            [batch.trim()],
+            |r| Ok((r.get::<_, usize>(0)?, r.get::<_, String>(1)?)),
+        )
+        .unwrap();
+    assert_eq!(rows, (1, "second".to_owned()));
+}

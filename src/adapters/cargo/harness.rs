@@ -22,7 +22,7 @@ fn version(program: &str, flag: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-pub(super) fn compile(expected: Option<&Build>) -> Result<(Build, BTreeMap<Target, Harness>)> {
+pub(super) fn tools(expected: Option<&Build>) -> Result<Build> {
     let rustc = version(RUSTC, "-vV")?;
     let target = rustc
         .lines()
@@ -30,7 +30,7 @@ pub(super) fn compile(expected: Option<&Build>) -> Result<(Build, BTreeMap<Targe
         .filter(|s| s.contains("-linux-"))
         .ok_or_else(|| Error::Invalid("expected a Linux Rust host".into()))?
         .to_owned();
-    let mut build = Build {
+    let build = Build {
         cargo: version(CARGO, "--version")?,
         rustc,
         target,
@@ -47,6 +47,11 @@ pub(super) fn compile(expected: Option<&Build>) -> Result<(Build, BTreeMap<Targe
             "Cargo toolchain or target differs from discovery".into(),
         ));
     }
+    Ok(build)
+}
+
+pub(super) fn compile(expected: Option<&Build>) -> Result<(Build, BTreeMap<Target, Harness>)> {
+    let mut build = tools(expected)?;
     let mut child = Command::new(CARGO)
         .args([
             "test",

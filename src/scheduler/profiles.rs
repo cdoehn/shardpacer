@@ -47,7 +47,7 @@ impl Checks {
         if self.generation != check.generation {
             return;
         }
-        let seconds = if reason.is_some() { 5 } else { 60 };
+        let seconds = 60;
         self.hosts.insert(
             check.key,
             State::Checked(reason, Instant::now() + Duration::from_secs(seconds)),
@@ -56,6 +56,12 @@ impl Checks {
     pub fn accepted(&self, batch: &BatchId, host: &HostId) -> bool {
         matches!(self.hosts.get(&(Scope::Batch(batch.clone()),host.clone())),Some(State::Checked(None,until)) if *until>Instant::now())
     }
+    pub fn transport_failed(&mut self, check: Check) {
+        if self.generation == check.generation {
+            self.hosts.remove(&check.key);
+        }
+    }
+
     fn choose(
         &mut self,
         scope: Scope,
@@ -68,6 +74,18 @@ impl Checks {
         let now = Instant::now();
         self.hosts
             .retain(|_, s| !matches!(s,State::Checked(_,until) if *until<=now));
+        // Preserve the deterministic discovery order even if the second
+        // host could finish a competing probe faster.
+        if matches!(scope, Scope::Inquiry(_))
+            && hosts.iter().any(|h| {
+                matches!(
+                    self.hosts.get(&(scope.clone(), h.host.clone())),
+                    Some(State::Checking)
+                )
+            })
+        {
+            return Choice::Wait;
+        }
         let mut good = BTreeSet::new();
         let mut next = None;
         for c in candidates {
@@ -80,7 +98,20 @@ impl Checks {
                 _ => (),
             }
         }
-        if !good.is_empty() {
+        // The inquiry host is only one possible placement. Keep every free
+        // Python runner in the comparison so learning can fill other hosts
+        // and the scheduler can use their measured times. Check each host
+        // once, in parallel, before committing to a placement.
+        let compare = adapter.is_pytest() && matches!(scope, Scope::Batch(_));
+        if !good.is_empty() && (!compare || next.is_none()) {
+            if compare
+                && self
+                    .hosts
+                    .iter()
+                    .any(|((owner, _), v)| owner == &scope && matches!(v, State::Checking))
+            {
+                return Choice::Wait;
+            }
             return Choice::Ready(good);
         }
         if let Some((key, slot)) = next {
@@ -121,7 +152,10 @@ impl Checks {
     }
 }
 pub(super) fn required(adapter: Kind) -> bool {
-    matches!(adapter, Kind::Ctest)
+    matches!(
+        adapter,
+        Kind::Ctest | Kind::Flutter | Kind::AndroidJvm | Kind::Cargo
+    )
 }
 impl Queue {
     pub(super) fn profile_task(&mut self, slot: Slot, check: Box<Check>) -> Option<(Slot, Task)> {
@@ -151,7 +185,7 @@ impl Queue {
         hosts: &[HostStatus],
     ) -> Option<Choice> {
         let query = &self.waiting.get(&id)?.query;
-        required(query.adapter).then(|| {
+        (required(query.adapter) || (query.adapter.is_pytest() && hosts.len() > 1)).then(|| {
             self.checks.choose(
                 Scope::Inquiry(id),
                 query.adapter,
@@ -161,5 +195,80 @@ impl Queue {
                 hosts,
             )
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn candidate(name: &str) -> Candidate {
+        Candidate {
+            slot: (name.to_owned().try_into().unwrap(), "worker-1".into()),
+            disk_wait: false,
+        }
+    }
+    #[test]
+    fn first_success_does_not_hide_other_free_learning_hosts() {
+        let mut checks = Checks::default();
+        let candidates = [candidate("first"), candidate("second"), candidate("third")];
+        let scope = Scope::Batch("b-profile".to_owned().try_into().unwrap());
+        let choose = |state: &mut Checks| {
+            state.choose(
+                scope.clone(),
+                Kind::Pytest,
+                Path::new("tools"),
+                None,
+                &candidates,
+                &[],
+            )
+        };
+        let Choice::Check(_, first) = choose(&mut checks) else {
+            panic!()
+        };
+        checks.finish(*first, None);
+        let Choice::Check(_, second) = choose(&mut checks) else {
+            panic!()
+        };
+        let Choice::Check(_, third) = choose(&mut checks) else {
+            panic!()
+        };
+        checks.finish(*third, Some("missing".into()));
+        assert!(matches!(choose(&mut checks), Choice::Wait));
+        checks.finish(*second, None);
+        let Choice::Ready(selected) = choose(&mut checks) else {
+            panic!()
+        };
+        assert_eq!(
+            selected,
+            [candidates[0].slot.0.clone(), candidates[1].slot.0.clone()].into()
+        );
+    }
+    #[test]
+    fn registration_change_discards_in_flight_tool_reply_and_old_matches() {
+        let mut checks = Checks::default();
+        let first = candidate("first");
+        let choose = |state: &mut Checks| {
+            state.choose(
+                Scope::Inquiry(1),
+                Kind::Ctest,
+                Path::new("tools"),
+                None,
+                std::slice::from_ref(&first),
+                &[],
+            )
+        };
+        let Choice::Check(_, old) = choose(&mut checks) else {
+            panic!()
+        };
+        checks.invalidate();
+        let Choice::Check(_, new) = choose(&mut checks) else {
+            panic!()
+        };
+        checks.finish(*old, None);
+        assert!(matches!(choose(&mut checks), Choice::Wait));
+        checks.finish(*new, None);
+        assert!(matches!(choose(&mut checks), Choice::Ready(_)));
+        checks.invalidate();
+        assert!(matches!(choose(&mut checks), Choice::Check(..)));
     }
 }

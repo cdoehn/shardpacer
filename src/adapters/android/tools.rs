@@ -62,7 +62,7 @@ fn cache_parts(home: &Path) -> Result<Vec<String>> {
     Ok(parts)
 }
 
-pub(super) fn mount(
+pub(crate) fn mount(
     cmd: &mut Command,
     root: &Path,
     area: &Path,

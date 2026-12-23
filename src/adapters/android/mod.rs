@@ -5,6 +5,7 @@ mod report;
 mod sdk;
 mod selection;
 mod tools;
+pub(crate) use tools::mount as check_tools;
 
 use super::{Collected, Collection, CollectionError, Environment, Item, Kind, MemberResult};
 use crate::domain::{Outcome, Runtime, SnapshotId, Start};

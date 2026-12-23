@@ -587,7 +587,8 @@ impl Engine {
             program,
         }) = next
         {
-            let eligible = if profiles::required(program.fingerprint.adapter()) {
+            let kind = program.fingerprint.adapter();
+            let eligible = if profiles::required(kind) || (kind.is_pytest() && hosts.len() > 1) {
                 match q.check_batch(&batch, &program, &candidates, &hosts) {
                     profiles::Choice::Check(target, check) => {
                         return Ok(q.profile_task(target, check));
@@ -596,7 +597,8 @@ impl Engine {
                     profiles::Choice::Wait => return Ok(None),
                     profiles::Choice::Rejected(reason) => {
                         self.mark_profile_reason(&db, batch.as_str(), first, &reason)?;
-                        q.retry_deadline = Some(Instant::now() + Duration::from_secs(5));
+                        // A new registration invalidates the verdict and wakes
+                        // the queue. Do not retry an incompatible toolchain in a loop.
                         return Ok(None);
                     }
                 }
@@ -777,8 +779,14 @@ impl Engine {
                     std::mem::take(&mut check.environment),
                     check.expected.take(),
                 );
-                let reason = result.unwrap_or_else(|e| Some(e.to_string()));
-                self.queue.lock().unwrap().checks.finish(check, reason);
+                match result {
+                    Ok(reason) => self.queue.lock().unwrap().checks.finish(check, reason),
+                    Err(e) => {
+                        eprintln!("tool profile transport on {}: {e}", slot.0.as_str());
+                        self.queue.lock().unwrap().checks.transport_failed(check);
+                        retry = true;
+                    }
+                }
             }
             Task::Discover(id, w, reason) => {
                 let response = self.discover(&slot, id, &w, reason);
@@ -973,7 +981,12 @@ impl Engine {
                     code: 2,
                     collection_id: id.clone(),
                     snapshot: snapshot.id.clone(),
-                    origin: q.adapter.id().split('/').next().unwrap().into(),
+                    origin: match q.adapter {
+                        crate::adapter::Kind::AndroidJvm => "android",
+                        crate::adapter::Kind::Pytest => "interpreter",
+                        other => other.id().split('/').next().unwrap(),
+                    }
+                    .into(),
                     diagnosis,
                 });
             }

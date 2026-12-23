@@ -4,6 +4,7 @@ mod native;
 mod report;
 mod selection;
 mod tools;
+pub(crate) use tools::mount as check_tools;
 
 pub(crate) use report::validate_skip;
 

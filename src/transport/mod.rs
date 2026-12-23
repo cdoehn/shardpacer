@@ -172,6 +172,7 @@ struct Channel {
     member_observation: bool,
     block_delivery: bool,
     reusable_block_sessions: bool,
+    tool_profiles: bool,
     child: Child,
     mux: Arc<tempfile::TempDir>,
     input: ChildStdin,
@@ -313,6 +314,7 @@ impl Channel {
             member_observation: false,
             block_delivery: false,
             reusable_block_sessions: false,
+            tool_profiles: false,
             mux,
             input: child.stdin.take().unwrap(),
             output: BufReader::new(child.stdout.take().unwrap()),
@@ -366,6 +368,7 @@ impl Channel {
             resource_observation,
             block_delivery,
             reusable_block_sessions,
+            tool_profiles,
             live_profile,
             start_observation,
             member_observation,
@@ -378,6 +381,7 @@ impl Channel {
             self.member_observation = *member_observation;
             self.block_delivery = *block_delivery;
             self.reusable_block_sessions = *reusable_block_sessions;
+            self.tool_profiles = *tool_profiles;
         }
         Ok(reply)
     }
@@ -585,6 +589,7 @@ impl Runners {
             batch,
         )?;
         channel.block_delivery = master.block_delivery;
+        channel.tool_profiles = master.tool_profiles;
         channel.live_profile = master.live_profile;
         channel.start_observation = master.start_observation;
         channel.member_observation = master.member_observation;
@@ -598,6 +603,11 @@ impl Runners {
         expected: Option<Box<crate::adapter::Environment>>,
     ) -> Result<Option<String>> {
         let (_, mut channel) = self.channel(host, true, None)?;
+        if !channel.tool_profiles {
+            return Ok(Some(
+                "runner does not support tool profile validation".to_owned(),
+            ));
+        }
         match channel.exchange(&Operation::ToolProfile {
             adapter,
             environment,

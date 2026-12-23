@@ -53,7 +53,7 @@ fn layer(cmd: &mut Command, area: &Path, source: &Path, target: &str, name: &str
     Ok(())
 }
 
-pub(super) fn mount(
+pub(crate) fn mount(
     cmd: &mut Command,
     root: &Path,
     area: &Path,

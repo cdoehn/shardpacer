@@ -99,3 +99,86 @@ fn checks_gcov_only_when_requested() {
     let batch = invoke(&f, &repo, &["batch", "submit"], &["--all"]);
     assert_eq!(reports(&f, &batch, 0).len(), 1);
 }
+
+#[test]
+fn does_not_retry_a_real_test_failure_on_the_next_registered_runner() {
+    let f = Fixture::new(1);
+    let repo = project(&f, &SOURCE.replace("/usr/bin/true", "/usr/bin/false"));
+    let other = alternate(&f, "next");
+    let batch = invoke(&f, &repo, &["batch", "submit"], &["--all"]);
+    let results = reports(&f, &batch, 1);
+    assert_eq!(results.len(), 1);
+    assert_eq!(results["real"].1.outcome, Outcome::Failed);
+    assert_eq!(
+        database(&f)
+            .query_row("SELECT count(*) FROM attempts", [], |r| r
+                .get::<_, usize>(0))
+            .unwrap(),
+        1
+    );
+
+    // Reconfigure both profiles in place. A previous admission must not
+    // authorize a later one, even with the same profile name and selectors.
+    for file in [
+        &other,
+        &f.root.join("runner/environments/native/ctest.json"),
+    ] {
+        update(file, json!({"ctest":"/missing/bin/ctest"}));
+    }
+    let diagnosis = reject(&f, &repo);
+    for name in ["fixture:", "next:"] {
+        assert_eq!(diagnosis.matches(name).count(), 1, "{diagnosis}");
+    }
+    assert_eq!(
+        database(&f)
+            .query_row("SELECT count(*) FROM collection_slots", [], |r| r
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn changing_the_compiler_after_discovery_rejects_an_incompatible_profile() {
+    use shardpacer::adapter::{Environment, Kind};
+    use shardpacer::runner::{AgentReply, Operation};
+    let f = Fixture::new(1);
+    let repo = project(&f, &SOURCE.replace("LANGUAGES NONE", "LANGUAGES C"));
+    let batch = invoke(&f, &repo, &["batch", "submit"], &["--all"]);
+    let results = reports(&f, &batch, 0);
+    let build = &results["real"].1.adapter_report.as_ref().unwrap()["build"];
+    let mut expected: Environment = serde_json::from_value(build.clone()).unwrap();
+    let mut request = Operation::ToolProfile {
+        adapter: Kind::Ctest,
+        environment: "native".into(),
+        expected: Some(Box::new(expected)),
+    };
+    let probe = |request: &Operation| {
+        let mut process = Command::new(binary())
+            .args(["runner-agent", "--state"])
+            .arg(f.root.join("runner"))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        shardpacer::protocol::write(&mut process.stdin.take().unwrap(), request).unwrap();
+        let reply = process.wait_with_output().unwrap();
+        assert!(reply.status.success());
+        let reply: AgentReply = serde_json::from_slice(&reply.stdout).unwrap();
+        let AgentReply::ToolProfile { reason } = reply else {
+            panic!("{reply:?}")
+        };
+        reason
+    };
+    assert_eq!(probe(&request), None);
+    let mut other = build.clone();
+    other["toolchain"]["C.version"] = json!("0.0.0");
+    expected = serde_json::from_value(other).unwrap();
+    if let Operation::ToolProfile {
+        expected: bound, ..
+    } = &mut request
+    {
+        *bound = Some(Box::new(expected));
+    }
+    assert!(probe(&request).unwrap().contains("C.version"));
+}
