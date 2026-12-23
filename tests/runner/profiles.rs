@@ -1148,10 +1148,7 @@ fn private_artifact_paths_for_long_parameters() {
 fn thousand_private_artifact_paths_for_long_parameters() {
     artifact_map_session(1000);
 }
-#[test]
-fn artifact_mapping_rejects_missing_swapped_duplicate_or_truncated_destinations_before_start() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+fn link_hook(root: &Path) {
     let bin = Path::new(binary()).parent().unwrap();
     let library = [
         "deps/libshardpacer_pytest.so",
@@ -1163,6 +1160,13 @@ fn artifact_mapping_rejects_missing_swapped_duplicate_or_truncated_destinations_
     .find(|p| p.is_file())
     .unwrap();
     std::os::unix::fs::symlink(library, root.join("_shardpacer_pytest.so")).unwrap();
+}
+
+#[test]
+fn artifact_mapping_rejects_missing_swapped_duplicate_or_truncated_destinations_before_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    link_hook(root);
     let python =
         std::env::var("SHARDPACER_TEST_PYTEST").unwrap_or_else(|_| "/usr/bin/python3".into());
     fs::write(root.join("test_map.py"), "from pathlib import Path\ndef test_a(): Path('ran').touch()\ndef test_b(): Path('ran').touch()\n").unwrap();

@@ -4,7 +4,8 @@ use super::*;
 use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyList, PyString};
 
 pub(super) fn typed(o: &Bound<'_, PyAny>) -> PyResult<Value> {
-    let mut budget = 65536;
+    // Limit expansion of shared subgraphs as well as recursive depth.
+    let mut budget = 65_536;
     Ok(encode(o, &mut Vec::new(), &mut budget)?
         .unwrap_or_else(|| json!({"kind":"opaque","value":null})))
 }
@@ -23,7 +24,12 @@ fn encode(
     } else if o.is_exact_instance_of::<PyBool>() {
         ("bool", json!(o.extract::<bool>()?))
     } else if o.is_exact_instance_of::<PyInt>() {
-        ("int", json!(text(o)?))
+        // Python can cap decimal conversion of very large integers.
+        match text(o) {
+            Ok(number) => ("int", Value::String(number)),
+            Err(e) if e.is_instance_of::<PyValueError>(o.py()) => return Ok(None),
+            Err(e) => return Err(e),
+        }
     } else if o.is_exact_instance_of::<PyString>() {
         match text(o) {
             Ok(s) => ("str", Value::String(s)),
@@ -51,6 +57,9 @@ fn encode(
         parents.push(address);
         let mut values = Vec::new();
         let kind = if let Ok(dict) = o.cast_exact::<PyDict>() {
+            if dict.len() > *budget / 2 {
+                return Ok(None);
+            }
             for (key, value) in dict.iter() {
                 let Some(key) = encode(&key, parents, budget)? else {
                     return Ok(None);
@@ -62,6 +71,9 @@ fn encode(
             }
             "dict"
         } else if o.is_exact_instance_of::<PyTuple>() || o.is_exact_instance_of::<PyList>() {
+            if o.len()? > *budget {
+                return Ok(None);
+            }
             for child in o.try_iter()? {
                 let Some(value) = encode(&child?, parents, budget)? else {
                     return Ok(None);
