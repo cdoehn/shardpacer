@@ -64,6 +64,12 @@ fn one_process_charges_preparation_and_selection_once_and_retains_each_test_time
             display.contains("Cumulative worker time") && display.contains("Test selection"),
             "{display}"
         );
+        // The command reference places global options after the command path.
+        // Both that spelling and the global prefix must expose the same raw data.
+        let documented: Value =
+            serde_json::from_str(&cli(&f, &["batch", "show", "--json", &id])).unwrap();
+        assert_eq!(documented["batch_id"], id);
+        assert_eq!(documented["timing"], *timing);
         assert_eq!(inspect(&f, &id)["timing"], *timing);
     }
 }

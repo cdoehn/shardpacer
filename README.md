@@ -762,10 +762,15 @@ shardpacer batch set-priority "$batch" 12
 
 Read the selection, priority and completion state for `BATCH`, the ID returned by submission.
 
+The timing summary separates initial discovery from cumulative worker time. Pytest reports process preparation up to session start and selection during collection once per invocation. Each measured test contributes its own execution time. Overlapping workers can accumulate more time than the batch takes to finish. Other adapters report native discovery where available. Missing boundaries appear as `Unknown`. These measurements work with profiling switched off.
+
+Use `shardpacer batch show --json BATCH` for exact values. Under `timing`, `discovery` reports `preparation_ns` and `selection_ns`. Each of `preparation`, `selection` and `execution` includes a measured subtotal in `total_ns` and counts for `measured` and `unknown`. A missing duration is `null`. A measured zero is `0`.
+
 **Usage** `shardpacer batch show [OPTIONS] <BATCH>`
 
 ```sh
 shardpacer batch show "$batch"
+shardpacer batch show --json "$batch"
 ```
 
 [Global options](#global-options) apply here.

@@ -67,31 +67,38 @@ impl BatchTiming {
             discovery: discovery.as_deref().map(serde_json::from_str).transpose()?,
             ..Default::default()
         };
-        let mut stmt=db.prepare_cached(
+        // A regular measurement is already an integer in the timing store.
+        // Leave cleared samples unknown. Reading the delivery as a fallback
+        // would restore a deleted measurement and decode every report.
+        let mut stmt = db.prepare_cached(
             "SELECT p.attempt=p.leader,
-                 CASE WHEN p.attempt=p.leader AND json_type(r.delivery,'$.adapter_report.invocation_timing')='object'
-                      THEN json_extract(r.delivery,'$.adapter_report.invocation_timing') END,
-                 coalesce(t.runtime,json_extract(r.delivery,'$.runtime'))
-               FROM runner_parts p JOIN results r ON r.attempt_id=p.attempt
-               LEFT JOIN timings t ON t.attempt_id=p.attempt WHERE p.batch_id=?")?;
+                    CASE WHEN p.attempt=p.leader AND t.value IS NOT NULL
+                         THEN r.delivery -> '$.adapter_report.invocation_timing' END,
+                    t.value
+             FROM runner_parts p JOIN results r ON r.attempt_id=p.attempt
+             LEFT JOIN timing_values t ON t.attempt_id=p.attempt WHERE p.batch_id=?",
+        )?;
         let mut rows = stmt.query([batch])?;
         while let Some(row) = rows.next()? {
             if row.get::<_, bool>(0)? {
-                let raw: Option<String> = row.get(1)?;
-                let timing: InvocationTiming = raw
-                    .as_deref()
+                let timing: InvocationTiming = row
+                    .get_ref(1)?
+                    .as_str()
+                    .ok()
                     .and_then(|s| serde_json::from_str(s).ok())
                     .unwrap_or_default();
                 report.preparation.add(timing.preparation_ns);
                 report.selection.add(timing.selection_ns);
             }
-            let raw: Option<String> = row.get(2)?;
-            report.execution.add(
-                match raw.as_deref().and_then(|s| serde_json::from_str(s).ok()) {
-                    Some(Runtime::Measured { nanos }) => Some(nanos),
+            use rusqlite::types::ValueRef;
+            report.execution.add(match row.get_ref(2)? {
+                ValueRef::Integer(ns) => ns.try_into().ok(),
+                ValueRef::Text(raw) => match serde_json::from_slice(raw) {
+                    Ok(Runtime::Measured { nanos }) => Some(nanos),
                     _ => None,
                 },
-            );
+                _ => None,
+            });
         }
         // A permission request can prove an interpreter was started even
         // when it exited before returning its leader's timings.
@@ -124,6 +131,8 @@ mod tests {
             CREATE TABLE timings(attempt_id TEXT PRIMARY KEY,runtime TEXT NOT NULL);
             CREATE TABLE pytest_counts(batch_id TEXT PRIMARY KEY,invocations INTEGER);
             INSERT INTO prepared_batches VALUES ('old','{}');").unwrap();
+        db.execute_batch(include_str!("../storage/timing_values.sql"))
+            .unwrap();
         db
     }
     #[test]
@@ -137,7 +146,10 @@ mod tests {
              ('b','{"runtime":{"quality":"incomplete","lower_bound_nanos":8},"adapter_report":{"invocation_timing":{"preparation_ns":6,"selection_ns":3}}}'),
              ('c','{"adapter_report":{"invocation_timing":7}}'),
              ('d','{"runtime":{"quality":"measured","nanos":999}}');
-            INSERT INTO timings VALUES('c','{"quality":"measured","nanos":42}');
+            INSERT INTO timings VALUES
+                ('a','{"quality":"measured","nanos":0}'),
+                ('b','{"quality":"incomplete","lower_bound_nanos":8}'),
+                ('c','{"quality":"measured","nanos":42}');
         "#).unwrap();
         let data = BatchTiming::read(&db, "old").unwrap();
         assert_eq!(data.discovery, None);
@@ -173,5 +185,35 @@ mod tests {
                 unknown: 1
             }
         );
+    }
+    #[test]
+    fn ten_thousand_cases_keep_integer_precision_and_respect_timing_cleanup() {
+        let db = database();
+        db.execute_batch(r#"
+          WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<9999)
+          INSERT INTO runner_parts SELECT 'a'||i,'a'||(i/100*100),'cold',i FROM n;
+          INSERT INTO results SELECT attempt,
+            '{"runtime":{"quality":"measured","nanos":3500001},"adapter_report":{"invocation_timing":{"preparation_ns":1000001,"selection_ns":47001}}}'
+          FROM runner_parts;
+          INSERT INTO timing_values SELECT attempt,3500001 FROM runner_parts;
+        "#).unwrap();
+        let start = std::time::Instant::now();
+        let data = BatchTiming::read(&db, "cold").unwrap();
+        eprintln!(
+            "Timing query for 10000 cases across 100 invocations: {:?}",
+            start.elapsed()
+        );
+        assert_eq!(data.execution.total_ns, Some(35_000_010_000));
+        assert_eq!(data.execution.measured, 10000);
+        assert_eq!(data.selection.total_ns, Some(4_700_100));
+        assert_eq!(data.preparation.total_ns, Some(100_000_100));
+        assert_eq!(data.preparation.measured, 100);
+        db.execute("DELETE FROM timing_values WHERE attempt_id='a0'", [])
+            .unwrap();
+        let after = BatchTiming::read(&db, "cold").unwrap();
+        assert_eq!(after.execution.measured, 9999);
+        assert_eq!(after.execution.unknown, 1);
+        assert_eq!(after.preparation.measured, 99);
+        assert_eq!(after.preparation.unknown, 1);
     }
 }

@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: e24ecd29902625e067c5c92aa200a9844f8335e071c232f0d1eb385043e62084
+model\_root\_sha256: b49c53d9ef81e1b0da3c4dc1edf56f763640db3bafa8d679b051fb2461322a49
 
 tool\_version: 1\.2\.0
 
@@ -5677,7 +5677,7 @@ ShardPacer trennt in den abfragbaren Zeitdaten die gemessene Prozessvorbereitung
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 text\_direction: auto
 
