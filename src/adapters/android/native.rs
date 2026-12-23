@@ -13,7 +13,6 @@ pub(super) fn run(request: Request) -> Result<()> {
     if crate::runner::tools::probing() {
         return Ok(());
     }
-    let reports = request.profile.reports(&build.task);
     let mut gradle = Command::new("./gradlew");
     gradle.stdin(Stdio::null()).args([
         "--no-daemon",
@@ -27,17 +26,29 @@ pub(super) fn run(request: Request) -> Result<()> {
     if request.offline {
         gradle.arg("--offline");
     }
-    gradle.args([&build.task, "--rerun"]);
-    report::clear(&reports)?;
     let Some((selector, _)) = request.run else {
-        let status = gradle.arg("--test-dry-run").status()?;
+        for task in build.tasks() {
+            report::clear(&selection::reports(task))?;
+            gradle.args([task, "--rerun", "--test-dry-run"]);
+        }
+        let status = gradle.status()?;
         if !status.success() {
             return Err(invalid(format!("Gradle discovery {status}")));
         }
-        let tests = report::discover(&reports, &build.task)?;
+        let mut tests = Vec::new();
+        for task in build.tasks() {
+            tests.extend(
+                report::discover(&selection::reports(task), task)
+                    .map_err(|e| invalid(format!("{task}: {e}")))?,
+            );
+        }
         serde_json::to_writer(File::create(RESULT)?, &Discovery { build, tests })?;
         return Ok(());
     };
+    let build = build.for_selector(&selector)?;
+    let reports = selection::reports(&build.task);
+    report::clear(&reports)?;
+    gradle.args([&build.task, "--rerun"]);
     let name = selection::name(&build.task, &selector)?;
     let mut events = File::create(EVENTS)?;
     let mut journal = |kind: &str| -> Result<()> {

@@ -71,7 +71,7 @@ fn ndk(sdk: &Path, revision: &str) -> Result<sdk::Ndk> {
 
 pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> Result<Build> {
     let context = &request.profile;
-    let task = context.task()?;
+    let mut tasks = context.tasks()?.into_iter();
     let platform = sdk.join(format!("platforms/android-{}", context.platform));
     let tools = sdk.join("build-tools").join(&context.build_tools);
     component(&platform, "android.jar")?;
@@ -86,7 +86,8 @@ pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> 
     }
     check_revision(&tools, &context.build_tools, "build tools")?;
     let build = Build {
-        task,
+        task: tasks.next().ok_or_else(|| invalid("missing Gradle task"))?,
+        additional_tasks: tasks.collect(),
         // Profile checks have no project. The real invocation always hashes
         // the pinned wrapper before it is allowed to execute.
         wrapper_sha256: if crate::runner::tools::probing() {
@@ -176,8 +177,10 @@ mod tests {
         write("ndk/29.0.1/source.properties", "Pkg.Revision=29.0.1");
         let mut req = Request {
             profile: selection::Context {
-                module: ":app".into(),
-                variant: "debug".into(),
+                modules: vec![selection::Target {
+                    module: ":app".into(),
+                    variant: "debug".into(),
+                }],
                 platform: sdk::Platform::Minor("37.1".into()),
                 ndk: Some("29.0.1".into()),
                 build_tools: "35.0.0".into(),

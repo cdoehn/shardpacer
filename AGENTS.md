@@ -6,7 +6,7 @@ Einzige verbindliche Quelle für die ShardPacer-Produktspezifikation ist das [na
 
 Erzeuge HTML und Markdown unter `specroad/generated/` aus diesem Modell. Bei Abweichungen gilt das native Modell. Auch Tests und Prüfwerkzeuge müssen ihre fachlichen Vorgaben aus diesem Modell beziehen. Historische Dokumente, frühere Reviews, vergangene Release-Notizen und die gesonderte Machbarkeitsstudie unter `phase0/` dienen der Nachvollziehbarkeit. Erhalte historische Nachweise getrennt. Verlinke die frühere Spezifikation weder im aktiven Projekt noch in seinen Leseansichten oder Plänen. Prüfe, dass sich das Produktmodell auch ohne Archiv validieren und exportieren lässt.
 
-Der Auftraggeber hat am 22. Dezember 2026 für Entwicklung und Tests alle fünf Rechner freigegeben. Das sind `Blade-15`, `ThinkPad-T450s`, `elitedesk`, `elitedesk1` und `elitedesk2`. Verwende getrennte Arbeitsbereiche und erhalte die laufende Installation.
+Seit dem 23. Dezember 2026 sind für Entwicklung und Tests nur `Blade-15`, `ThinkPad-T450s`, `elitedesk` und `elitedesk1` freigegeben. `elitedesk2` ist bis zur ausdrücklichen Freigabe gesperrt. Verwende getrennte Arbeitsbereiche und erhalte die laufende Installation.
 
 Verteile längere, teilbare Aufgaben wie Builds, Prüfungen und Messreihen auf alle jeweils freigegebenen Rechner. Prüfe die Freigabe vor jeder Zuteilung. Gib dem langsameren `ThinkPad-T450s` zunächst kleinere Pakete. Teile freie Arbeit nach dem gemessenen Durchsatz neu zu, damit die schnelleren Rechner mehr übernehmen und das ThinkPad am Ende keinen langen Rest allein abarbeiten muss. Auf `Blade-15` dürfen höchstens drei ShardPacer-Worker laufen, damit Kapazität für Steuerung und Entwicklung bleibt.
 

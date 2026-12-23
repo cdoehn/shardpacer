@@ -24,6 +24,8 @@ const REPORT: &str = "android-result.json";
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Build {
     task: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    additional_tasks: Vec<String>,
     wrapper_sha256: String,
     jdk_sha256: String,
     platform: sdk::Platform,
@@ -32,6 +34,26 @@ pub struct Build {
     build_tools_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ndk: Option<sdk::Ndk>,
+}
+
+impl Build {
+    fn tasks(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.task.as_str()).chain(self.additional_tasks.iter().map(String::as_str))
+    }
+
+    // The batch is bound to the entire selection. A native receipt describes
+    // just the task that actually ran, including for a legacy single task.
+    fn for_selector(&self, selector: &str) -> Result<Self> {
+        let task = self
+            .tasks()
+            .find(|t| selection::name(t, selector).is_ok())
+            .ok_or_else(|| invalid("invalid selection for the bound task"))?;
+        Ok(Self {
+            task: task.to_owned(),
+            additional_tasks: vec![],
+            ..self.clone()
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -118,7 +140,7 @@ pub(crate) fn prepare(
                 && **s == grant.identity.logical_path
         })
         .ok_or_else(|| invalid("missing or changed test selection"))?;
-    selection::name(&build.task, name)?;
+    build.for_selector(name)?;
     tools::mount(cmd, root, dir, job, Some((name.clone(), build.clone())))?;
     Ok(name.clone())
 }
@@ -146,7 +168,10 @@ pub(crate) fn result(
         });
     }
     let receipt: Receipt = serde_json::from_reader(File::open(dir.join(REPORT))?)?;
-    if receipt.selector != file || &receipt.build != build || receipt.nanos > elapsed {
+    if receipt.selector != file
+        || receipt.build != build.for_selector(&file)?
+        || receipt.nanos > elapsed
+    {
         return Err(invalid("unexpected result binding or duration"));
     }
     report::result(receipt)

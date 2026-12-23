@@ -3,16 +3,45 @@ use super::*;
 use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct Context {
+#[serde(deny_unknown_fields)]
+pub(super) struct Target {
     pub module: String,
     pub variant: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Context {
+    pub modules: Vec<Target>,
     pub platform: sdk::Platform,
     pub ndk: Option<String>,
     pub build_tools: String,
 }
 
 impl Context {
-    pub(super) fn task(&self) -> Result<String> {
+    pub(super) fn tasks(&self) -> Result<Vec<String>> {
+        if self.modules.is_empty()
+            || !self.platform.valid()
+            || !sdk::revision(&self.build_tools)
+            || self.ndk.as_deref().is_some_and(|v| !sdk::revision(v))
+        {
+            return Err(invalid(
+                "expected local tasks and valid SDK, build tools and NDK revisions",
+            ));
+        }
+        let mut tasks = self
+            .modules
+            .iter()
+            .map(Target::task)
+            .collect::<Result<Vec<_>>>()?;
+        tasks.sort_unstable();
+        if tasks.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(invalid("duplicate local Gradle task"));
+        }
+        Ok(tasks)
+    }
+}
+impl Target {
+    fn task(&self) -> Result<String> {
         let path = self
             .module
             .strip_prefix(':')
@@ -37,16 +66,8 @@ impl Context {
             .as_str()
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_')
-            || !self.platform.valid()
-            || !sdk::revision(&self.build_tools)
-            || self
-                .ndk
-                .as_deref()
-                .is_some_and(|value| !sdk::revision(value))
         {
-            return Err(invalid(
-                "invalid variant, SDK platform, build tools or NDK revision",
-            ));
+            return Err(invalid("invalid variant"));
         }
         Ok(format!(
             "{}:test{}{}UnitTest",
@@ -55,13 +76,13 @@ impl Context {
             variant.as_str()
         ))
     }
+}
 
-    pub(super) fn reports(&self, task: &str) -> PathBuf {
-        let mut base = PathBuf::from("/work");
-        base.extend(self.module.split(':').filter(|part| !part.is_empty()));
-        base.join("build/test-results")
-            .join(task.rsplit(':').next().unwrap_or_default())
-    }
+pub(super) fn reports(task: &str) -> PathBuf {
+    let (module, test) = task.rsplit_once(':').expect("validated local Gradle task");
+    let mut base = PathBuf::from("/work");
+    base.extend(module.split(':').filter(|part| !part.is_empty()));
+    base.join("build/test-results").join(test)
 }
 
 pub(super) fn selectable(name: &str) -> bool {
@@ -121,17 +142,14 @@ mod tests {
 
     #[test]
     fn local_task_accepts_nested_modules_and_rejects_path_and_task_injection() {
-        let mut profile = Context {
+        let mut profile = Target {
             module: ":shop:app".into(),
             variant: "demoDebug".into(),
-            platform: sdk::Platform::Api(35),
-            ndk: None,
-            build_tools: "35.0.0".into(),
         };
         let task = profile.task().unwrap();
         assert_eq!(task, ":shop:app:testDemoDebugUnitTest");
         assert_eq!(
-            profile.reports(&task),
+            reports(&task),
             Path::new("/work/shop/app/build/test-results/testDemoDebugUnitTest")
         );
         for name in [

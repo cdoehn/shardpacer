@@ -183,6 +183,7 @@ mod tests {
             selector: ":app:testDebugUnitTest#shop.Test.price".into(),
             build: Build {
                 task: ":app:testDebugUnitTest".into(),
+                additional_tasks: vec![],
                 wrapper_sha256: "a".repeat(64),
                 jdk_sha256: "b".repeat(64),
                 platform: sdk::Platform::Api(35),

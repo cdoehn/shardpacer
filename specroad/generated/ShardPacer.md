@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 3d90cca1ce8b9a1201d6f8463b40fe051ff5cd9736e94a852b05f8ff2732fb20
+model\_root\_sha256: e5a5010610af6d78230580303497fb05eb2ff54260d8fe2995f437c336f4416a
 
 tool\_version: 1\.2\.0
 
@@ -579,7 +579,7 @@ Der Client löst relative Quelldateien neben der Auftragsdatei auf, bei stdin re
 
 Beim ersten Lauf gelangen fehlende Eingabebytes in den bestehenden Disk\-Code\-Cache des Runners\. Nach dem Lauf veröffentlicht er die abgeschlossenen Ergebnisdateien dort als geprüfte Objekte\. Der Steuerungshost bestätigt einen erfolgreichen Auftrag erst nach dauerhafter Übernahme aller Pflichtausgaben\. Ein späterer Auftrag kann dieselben Bytes als Eingabe referenzieren\. Ein Cache\-Treffer spart die Datenübertragung\. Der neue Auftrag wird ausgeführt und erhält sein eigenes Ergebnis\. Für große Dateien gelten derselbe Pfad und dieselbe Bestätigung\. \(SP\-04\.06 · SP\-04\.07 · SP\-06\.06 · SP\-11\.08\)
 
-Für C/C\+\+ wählt <code>--adapter ctest</code> registrierte CTest\-Tests, für Flutter wählt <code>--adapter flutter</code> Unit\- und Widget\-Tests\. <code>--adapter android-jvm</code> führt lokale Kotlin\- und Java\-Tests des gewählten Android\-Moduls und der Buildvariante auf der Linux\-JVM aus\. Die Auswahl erfolgt mit <code>test list</code> und <code>batch submit</code>\. Bei CTest erhält der Adapter die native Fixture\-Ausführung, Reihenfolge und Ressourcensperren auch bei einer Teilmenge\. Jedes Werkzeug nutzt die passende Linux\-Umgebung\. Pytest bleibt der Standardadapter\. \(SP\-03\.20 · SP\-03\.21 · SP\-03\.22\)
+Für C/C\+\+ wählt <code>--adapter ctest</code> registrierte CTest\-Tests, für Flutter wählt <code>--adapter flutter</code> Unit\- und Widget\-Tests\. <code>--adapter android-jvm</code> führt lokale Kotlin\- und Java\-Tests für die gewählten Kombinationen aus Android\-Modul und Buildvariante auf der Linux\-JVM aus\. Die Auswahl erfolgt mit <code>test list</code> und <code>batch submit</code>\. Bei CTest erhält der Adapter die native Fixture\-Ausführung, Reihenfolge und Ressourcensperren auch bei einer Teilmenge\. Jedes Werkzeug nutzt die passende Linux\-Umgebung\. Pytest bleibt der Standardadapter\. \(SP\-03\.20 · SP\-03\.21 · SP\-03\.22 · SP\-03\.34\)
 
 text\_direction: auto
 
@@ -2921,11 +2921,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Ein Profil kann mehrere explizite Modul\-Varianten\-Paare desselben Android\-Gradle\-Builds angeben\. Die Ermittlung liefert die gemeinsame Auswahl mit dem vollständigen Task als Bestandteil jeder ID\. Eine Teilmenge startet nur die betroffenen Tasks\. Bei unvollständiger Ermittlung wird kein Teilbestand als vollständiger Auftrag angenommen\. Einzelmodulprofile bleiben gültig\.
+Ein Profil kann mehrere explizite Modul\-Varianten\-Paare desselben Android\-Gradle\-Builds angeben\. Die Ermittlung liefert die gemeinsame Auswahl mit dem vollständigen Task als Bestandteil jeder ID\. Eine Teilmenge startet nur die betroffenen Tasks\. Bei unvollständiger Ermittlung wird kein Teilbestand als vollständiger Auftrag angenommen\. Einzelmodulprofile bleiben gültig\. Das externe Profil android\-jvm\.json in Version 1 enthält entweder module und variant oder die nicht leere Liste modules mit je einem expliziten Paar aus module und variant\. Alle Paare teilen sich den Wrapper und die registrierte Werkzeugumgebung\. Die Reihenfolge der Paare ändert die Identität eines Tasks nicht\. Doppelte Tasks oder eine Mischung beider Schreibweisen sind ungültig\.
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d37433035474146334e46395a513843454339354343434546364b"></a>
 
@@ -5895,7 +5895,7 @@ text\_direction: auto
 165. **Kontrollierte Git\-Revisionsdaten für Builds\.** Vergleiche git rev\-parse HEAD und die Kurzform im Build mit der verifizierten Quelle\. Lege in der Quelle einen privaten Remote, einen Hook und eine fremde Referenz an\. Nichts davon ist verfügbar oder wird ausgeführt\. Prüfe Standard ohne Freigabe, Schreibschutz, abweichenden Snapshot und fehlende Revision\. Prüfe Ermittlung und Ausführung mit und ohne \-\-git\-revision in derselben Umgebung\. Wechsle zwischen zwei aufgelösten Commits\. Prüfe, dass ein Auftrag mit derselben Anfragekennung und geänderter Freigabe nicht als identische Wiederholung gilt\.
 166. **Native Pytest\-Ausgänge in der Ergebnisbilanz unterscheiden\.** Vergleiche pass, skip, xfail, xpass, striktes xpass sowie Setup\-, Test\- und Teardownfehler mit dem direkten Pytest\-Lauf\. Prüfe Einzelstatus, Grund, Summen, Batch\-Exitcode und Lernbestand auch nach Wiederanlauf\. Ein striktes xpass bleibt ein Fehler\.
 167. **Geeignete Runner bei Profilkonflikten auswählen\.** Stelle einen ungeeigneten und einen geeigneten Runner bereit\. Prüfe Ermittlung und Einzelstart genau einmal auf dem geeigneten Runner, eine leere Eignungsmenge ohne Endlosschleife und eine geänderte Registrierung\. Wiederhole mit verlorenem Start\-ACK und einem fehlgeschlagenen Test ohne verdeckten Ersatzlauf\.
-168. **Mehrere Android\-Module gemeinsam einreichen\.** Ermittle zwei Module mit gleichnamigen Methoden und unterschiedlichen Varianten\. Vergleiche die Vereinigung der direkten Listen und die Ergebnisse einer modulübergreifenden Teilmenge\. Prüfe Doppelangabe, fehlenden zweiten Task, eine fehlerhafte Methode, Grenzen der Profile und ein altes Einzelmodulprofil\.
+168. **Mehrere Android\-Module gemeinsam einreichen\.** Ermittle zwei Module mit gleichnamigen Methoden und unterschiedlichen Varianten\. Vergleiche die Vereinigung der direkten Listen und die Ergebnisse einer modulübergreifenden Teilmenge\. Prüfe Doppelangabe, fehlenden zweiten Task, eine fehlerhafte Methode, Grenzen der Profile und ein altes Einzelmodulprofil\. Prüfe auch die umgekehrte Reihenfolge derselben Paare, eine gemischte Schreibweise und eine leere Liste\. Vergleiche den vollständigen Task im Ergebnis mit der Auswahl und stelle sicher, dass eine fehlende Task\-Ausgabe keinen unvollständigen Batch erzeugt\.
 169. **Große Pytest\-Auswahlen innerhalb einer Datei filtern\.** Vergleiche bei 1\.000 ausgewählten Parametern in einer größeren Datei den Filter mit direkter Auswahl\. Prüfe jede ID und ihre Phasen genau einmal, Sonderzeichen, umgekehrte Reihenfolge, fehlende und doppelte IDs, Plugin\-Abwahl und Dateigrenzen\. Messe die Ermittlung beider Varianten getrennt\. Ein Widerspruch darf keinen fremden Test starten\.
 170. **Weitere eindeutige Parameter zum Lernen verwenden\.** Vergleiche identische verschachtelte Dictionaries über zwei Prozesse, dann geänderte Schlüsseltypen, Werte und Reihenfolgen\. Prüfe boolesche Werte gegen Zahlen, Bytes gegen Text und uneindeutige Objekte innerhalb der Struktur\. Nur eindeutig gleiche Parameter teilen bei sonst gleicher Identität die jüngste Lernzeit\.
 171. **Lernvorrang bei drohender Überlast begrenzen\.** Vergleiche mit fest vorgegebenen Laufzeiten einen bereits belasteten langsamen und einen freien schnellen Runner\. Der vermeidbare lange Nachlauf entfällt\. Bei späterer Entlastung erhält der langsame Runner wieder Lernarbeit\. Prüfe auch unbekannte Geschwindigkeiten, nur einen verfügbaren Runner, Prioritätswechsel und genau einen Erstlauf\.

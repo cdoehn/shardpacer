@@ -8,8 +8,9 @@ struct Profile {
     jdk: PathBuf,
     android_sdk: PathBuf,
     gradle_user_home: Option<PathBuf>,
-    module: String,
-    variant: String,
+    module: Option<String>,
+    variant: Option<String>,
+    modules: Option<Vec<selection::Target>>,
     platform: sdk::Platform,
     ndk: Option<String>,
     build_tools: String,
@@ -81,19 +82,28 @@ pub(crate) fn mount(
         File::open(&file).map_err(|e| invalid(format!("profile {}: {e}", file.display())))?,
     )?;
     let profile = selection::Context {
-        module: p.module,
-        variant: p.variant,
+        modules: match (p.module, p.variant, p.modules) {
+            (Some(module), Some(variant), None) => vec![selection::Target { module, variant }],
+            (None, None, Some(modules)) => modules,
+            _ => {
+                return Err(invalid(
+                    "use either module and variant or an explicit modules list",
+                ));
+            }
+        },
         platform: p.platform,
         ndk: p.ndk,
         build_tools: p.build_tools,
     };
-    let task = profile.task()?;
+    let tasks = profile.tasks()?;
     let sdk = directory(&p.android_sdk)?;
     let jdk = directory(&p.jdk)?;
     if p.version != 1
         || !jdk.join("bin/java").is_file()
         || !jdk.join("bin/javac").is_file()
-        || run.as_ref().is_some_and(|(_, build)| build.task != task)
+        || run
+            .as_ref()
+            .is_some_and(|(_, build)| build.tasks().ne(tasks.iter().map(String::as_str)))
     {
         return Err(invalid(
             "expected version 1, a complete JDK and the collected task",
