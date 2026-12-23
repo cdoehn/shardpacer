@@ -7,6 +7,68 @@ use shardpacer::domain::{Finish, Outcome, Runtime, Start};
 use std::{fs, process::Command};
 
 #[test]
+fn cargo_build_script_and_test_see_the_same_pinned_git_revision() {
+    use crate::collection::repository_git as git;
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("cargo-version");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname='version_sample'\nversion='0.1.0'\nedition='2021'\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("build.rs"),
+        r#"fn main() {
+        let git = std::process::Command::new("git").args(["rev-parse","HEAD"]).output().unwrap();
+        assert!(git.status.success());
+        println!("cargo:rustc-env=BUILT_AT={}",String::from_utf8(git.stdout).unwrap().trim());
+    }"#,
+    )
+    .unwrap();
+    fs::write(repo.join("src/lib.rs"),r#"#[test]
+    fn version() {
+        let git=std::process::Command::new("git").args(["rev-parse","--short=12","HEAD"]).output().unwrap();
+        assert!(git.status.success());
+        assert_eq!(String::from_utf8(git.stdout).unwrap().trim(),&env!("BUILT_AT")[..12]);
+    }"#).unwrap();
+    git(&repo, &["init", "-q", "--object-format=sha1"]);
+    git(&repo, &["add", "Cargo.toml", "build.rs", "src/lib.rs"]);
+    git(&repo, &["commit", "-qm", "fixture"]);
+    let revision = git(&repo, &["rev-parse", "HEAD"]);
+    fs::write(
+        repo.join("build.rs"),
+        "compile_error!(\"uncommitted source\");",
+    )
+    .unwrap();
+    let batch = checked(
+        Command::new(binary())
+            .arg("--server")
+            .arg(&f.socket)
+            .args([
+                "batch",
+                "submit",
+                "--all",
+                "--adapter",
+                "cargo",
+                "--git-revision",
+                "--snapshot",
+                &revision,
+                "--env",
+                "cargo",
+                "--repo",
+            ])
+            .arg(&repo)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        confirmed(&f, &batch, Outcome::Passed).identity.adapter,
+        "cargo/v1"
+    );
+}
+#[test]
 fn cargo_lists_targets_and_runs_only_the_selected_rust_test_over_ssh() {
     let f = Fixture::new(1);
     f.add();

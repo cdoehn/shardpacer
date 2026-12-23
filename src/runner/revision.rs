@@ -110,6 +110,30 @@ mod tests {
     }
 
     #[test]
+    fn wire_view_adds_only_the_commit_and_preserves_legacy_jobs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let commit = "b".repeat(64);
+        let (mut job, _) = fixture(tmp.path(), &commit);
+        let mut enabled = serde_json::to_value(&job).unwrap();
+        assert_eq!(
+            enabled
+                .as_object_mut()
+                .unwrap()
+                .remove("git_revision")
+                .unwrap(),
+            commit
+        );
+        job.git_revision = None;
+        assert_eq!(enabled, serde_json::to_value(&job).unwrap());
+        assert!(
+            serde_json::from_value::<Job>(enabled)
+                .unwrap()
+                .git_revision
+                .is_none()
+        );
+    }
+
+    #[test]
     fn refuses_unbound_revision_and_tampered_snapshot_before_mount() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();

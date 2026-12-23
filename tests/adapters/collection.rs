@@ -7,6 +7,29 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+pub(crate) fn repository_git(repo: &Path, args: &[&str]) -> String {
+    checked(
+        Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap(),
+    )
+    .trim()
+    .to_owned()
+}
+
 pub(crate) fn command(f: &Fixture, repo: &Path, env: &str, action: &[&str]) -> Command {
     let mut c = Command::new(binary());
     c.arg("--server")

@@ -1,4 +1,5 @@
 use super::*;
+use crate::collection::repository_git as git;
 
 const PROJECT: &str = r#"cmake_minimum_required(VERSION 3.21)
 project(revision LANGUAGES NONE)
@@ -11,29 +12,6 @@ else()
   add_test(NAME plain COMMAND /bin/sh -c "test ! -e /work/.git")
 endif()
 "#;
-
-fn git(repo: &Path, args: &[&str]) -> String {
-    checked(
-        Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .args([
-                "-c",
-                "user.name=Fixture",
-                "-c",
-                "user.email=fixture@example.invalid",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .output()
-            .unwrap(),
-    )
-    .trim()
-    .to_owned()
-}
 
 fn setup(f: &Fixture, format: &str) -> PathBuf {
     let repo = project(f, PROJECT);
