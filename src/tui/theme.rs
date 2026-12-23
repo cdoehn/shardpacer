@@ -58,7 +58,7 @@ impl Role {
             "running" | "active" | "starting" | "saving" | "busy" | "transferring" => Active,
             "cancelled" | "paused" | "disabled" | "draining" => Stopped,
             "waiting" | "scheduled" | "queued" | "pending" => Future,
-            "xfail" | "skipped" | "unknown" => Muted,
+            "not run" | "xfail" | "skipped" | "unknown" => Muted,
             _ => Warning,
         }
     }

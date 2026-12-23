@@ -345,10 +345,15 @@ impl Service {
                 self.engine.inventory_changed();
                 Ok(batch_finished(batch_id, exit_code))
             }
-            Request::BatchResults { batch_id, test } => Ok(Reply::Results {
-                results: self.store.logical_results(&batch_id, test.as_deref())?,
-                batch_id,
-            }),
+            Request::BatchResults { batch_id, test } => {
+                let results = self.store.logical_results(&batch_id, test.as_deref())?;
+                let totals = results.iter().map(|r| r.outcome.as_str()).collect();
+                Ok(Reply::Results {
+                    results,
+                    totals,
+                    batch_id,
+                })
+            }
             Request::AttemptLogs { attempt_id } => self.store.attempt_logs(&attempt_id),
             Request::RunnerConfig { host, key, value } => {
                 let values = self
@@ -363,10 +368,15 @@ impl Service {
                 attempts: self.store.batch_attempts(&batch_id, test.as_deref())?,
                 batch_id,
             }),
-            Request::BatchTests { batch_id } => Ok(Reply::Tests {
-                tests: self.store.batch_tests(&batch_id)?,
-                batch_id,
-            }),
+            Request::BatchTests { batch_id } => {
+                let tests = self.store.batch_tests(&batch_id)?;
+                let totals = tests.iter().map(|t| t.status.as_str()).collect();
+                Ok(Reply::Tests {
+                    tests,
+                    totals,
+                    batch_id,
+                })
+            }
             Request::BatchWait { batch_id } => {
                 let code = self.store.wait_batch(&batch_id)?;
                 Ok(batch_finished(batch_id, code))

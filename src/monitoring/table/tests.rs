@@ -381,3 +381,57 @@ fn shared_fixture_pending_results_are_not_still_running_on_the_worker() {
     let page = cache.window(&db, &q, 2).unwrap();
     assert_eq!((page.matches, page.running), (10, 0));
 }
+
+#[test]
+fn native_outcome_totals_and_filter_cover_the_whole_batch() {
+    let (_tmp, db) = db_with(6);
+    let statuses = [
+        ("passed", "passed", "Passed"),
+        ("skipped", "skipped", "Skipped"),
+        ("skipped", "xfail", "XFail"),
+        ("passed", "xpass", "XPass"),
+        ("failed", "xpass_strict", "XPass (strict)"),
+        ("failed", "teardown_error", "Failed"),
+    ];
+    for (n, (base, native, _)) in statuses.iter().enumerate() {
+        let index = n + 1;
+        let name = format!("attempt-{index}");
+        grant(&db, &name, index, "south", "regular");
+        finish(&db, &name, 100, false);
+        db.execute("UPDATE results SET delivery=json_set(delivery,'$.outcome',?1,'$.adapter_report.outcome',?2) WHERE attempt_id=?3",
+            params![base,native,name]).unwrap();
+        db.execute(
+            "INSERT INTO winners VALUES('batch',?,?)",
+            params![format!("proof-{index}"), name],
+        )
+        .unwrap();
+    }
+    let mut q = query();
+    let mut cache = Cache::default();
+    let page = cache.window(&db, &q, 1).unwrap();
+    assert_eq!(page.failed, 2);
+    for (_, _, label) in statuses {
+        assert!(
+            page.rows.iter().any(|r| r.status == label),
+            "{label}: {:?}",
+            page.rows
+        );
+    }
+    assert_eq!(
+        page.totals,
+        crate::domain::OutcomeTotals {
+            passed: 1,
+            skipped: 1,
+            xfail: 1,
+            xpass: 1,
+            xpass_strict: 1,
+            failed: 1
+        }
+    );
+    q.filters.status = "failed".into();
+    q.limit = 1;
+    let filtered = cache.window(&db, &q, 1).unwrap();
+    assert_eq!(filtered.matches, 2);
+    assert_eq!(filtered.rows.len(), 1);
+    assert_eq!(filtered.totals, page.totals);
+}

@@ -188,7 +188,7 @@ impl Book {
                 && self.members[index].status == "Waiting"
             {
                 self.order = None;
-                self.members[index].status = "Skipped".into();
+                self.members[index].status = "Not run".into();
             }
         }
         Ok(())

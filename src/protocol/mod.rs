@@ -156,6 +156,8 @@ pub enum Reply {
     Results {
         batch_id: BatchId,
         results: Vec<crate::inspection::TestResult>,
+        #[serde(default)]
+        totals: crate::domain::OutcomeTotals,
     },
     CleanedDetails {
         key: AttemptKey,
@@ -213,6 +215,8 @@ pub enum Reply {
     Tests {
         batch_id: BatchId,
         tests: Vec<crate::failfast::TestState>,
+        #[serde(default)]
+        totals: crate::domain::OutcomeTotals,
     },
     BatchFinished {
         batch_id: BatchId,

@@ -110,6 +110,8 @@ pub struct TestWindow {
     pub matches: usize,
     pub running: usize,
     pub failed: usize,
+    #[serde(default)]
+    pub totals: crate::domain::OutcomeTotals,
     pub exact: usize,
     pub reused: usize,
     pub first: usize,
@@ -135,7 +137,7 @@ struct Order {
     filters: Filters,
     indices: Vec<usize>,
     running: usize,
-    failed: usize,
+    totals: crate::domain::OutcomeTotals,
 }
 #[derive(Default)]
 struct Book {
@@ -231,7 +233,7 @@ impl Book {
         let filters = &q.filters;
         let needle = filters.text.to_lowercase();
         let mut running = 0;
-        let mut failed = 0;
+        let mut totals = crate::domain::OutcomeTotals::default();
         let mut matches: Vec<_> = self
             .members
             .iter()
@@ -239,7 +241,7 @@ impl Book {
             .filter(|(_, r)| {
                 running += usize::from(r.status == "Running");
                 let failure = matches!(r.status.as_str(), "Failed" | "XPass (strict)");
-                failed += usize::from(failure);
+                totals.record(&r.status);
                 (filters.status.is_empty()
                     || r.status.eq_ignore_ascii_case(&filters.status)
                     || (failure && filters.status.eq_ignore_ascii_case("Failed")))
@@ -261,7 +263,7 @@ impl Book {
             filters: filters.clone(),
             indices: matches,
             running,
-            failed,
+            totals,
         }
     }
 
@@ -292,7 +294,8 @@ impl Book {
             total: self.members.len(),
             matches: matches.len(),
             running: order.running,
-            failed: order.failed,
+            failed: order.totals.failures(),
+            totals: order.totals,
             exact,
             reused: self.latest.len() - exact,
             first,

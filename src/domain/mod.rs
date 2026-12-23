@@ -186,6 +186,42 @@ pub enum Outcome {
     Aborted,
     InfrastructureError,
 }
+
+/// Disjoint native categories. A strict XPASS contributes to the effective failure count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutcomeTotals {
+    pub passed: usize,
+    pub skipped: usize,
+    pub xfail: usize,
+    pub xpass: usize,
+    pub xpass_strict: usize,
+    pub failed: usize,
+}
+impl OutcomeTotals {
+    pub(crate) fn record(&mut self, status: &str) {
+        match status {
+            "passed" | "Passed" => self.passed += 1,
+            "skipped" | "Skipped" => self.skipped += 1,
+            "xfail" | "XFail" => self.xfail += 1,
+            "xpass" | "XPass" => self.xpass += 1,
+            "xpass_strict" | "XPass (strict)" => self.xpass_strict += 1,
+            "failed" | "Failed" | "infrastructure_error" => self.failed += 1,
+            _ => (),
+        }
+    }
+    pub fn failures(&self) -> usize {
+        self.failed + self.xpass_strict
+    }
+}
+impl<'a> FromIterator<&'a str> for OutcomeTotals {
+    fn from_iter<I: IntoIterator<Item = &'a str>>(iter: I) -> Self {
+        let mut totals = Self::default();
+        for status in iter {
+            totals.record(status);
+        }
+        totals
+    }
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "quality", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Runtime {

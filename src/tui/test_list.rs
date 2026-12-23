@@ -237,7 +237,7 @@ impl TestList {
         let w = self.width;
         let wide = w >= 140;
         let phases = matches!(self.mode, Mode::Phases) || (wide && matches!(self.mode, Mode::Both));
-        let mut cols = vec![(Status, 11), (Test, 0)];
+        let mut cols = vec![(Status, 15), (Test, 0)];
         if w >= 72 && (!phases || w >= 95) {
             cols.extend([(Runner, if wide { 15 } else { 10 }), (Worker, 10)]);
         }
