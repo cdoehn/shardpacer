@@ -491,7 +491,7 @@ impl NativeHook {
             }
             "pytest_collection" => profile("collect"),
             "pytest_collection_modifyitems" => selection::restrict(&args.get_item(2)?),
-            "pytest_collection_finish" => {
+            "pytest_collection_finish" | "pytest_runtestloop" => {
                 profile("collection_finished")?;
                 let nodes = PyDict::new(args.py());
                 let expected = std::env::var_os("SHARDPACER_EXPECT_TESTS")
@@ -707,12 +707,16 @@ fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
             "pytest_sessionfinish",
         ]
     };
-    for &name in hooks {
-        if name == "pytest_collection_modifyitems"
-            && std::env::var_os("SHARDPACER_FILTER_FILE").is_none()
-        {
-            continue;
-        }
+    let filtered = std::env::var_os("SHARDPACER_FILTER_FILE").is_some();
+    let bound = std::env::var_os("SHARDPACER_EXPECT_TESTS").is_some();
+    for &hook in hooks {
+        // Even a trylast collection_finish hook may change the selection.
+        // Check a bound execution once, after all collection hooks have returned.
+        let name = match hook {
+            "pytest_collection_modifyitems" if !filtered => continue,
+            "pytest_collection_finish" if bound => "pytest_runtestloop",
+            _ => hook,
+        };
         let native = Py::new(
             py,
             NativeHook {
@@ -728,7 +732,9 @@ fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
         let marked = if compiler
             || matches!(
                 name,
-                "pytest_load_initial_conftests" | "pytest_collection_modifyitems"
+                "pytest_load_initial_conftests"
+                    | "pytest_collection_modifyitems"
+                    | "pytest_runtestloop"
             ) {
             let options = PyDict::new(py);
             options.set_item("tryfirst", true)?;

@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 63b0790bd0073c8a1ee74493b507b739faf2251ccfda3ec751017162d6c51cad
+model\_root\_sha256: 40d3d3db9ce181d5090fec9ac6a1160d4326bfeed05c87a7536e009924c9dc57
 
 tool\_version: 1\.2\.0
 
@@ -2943,7 +2943,7 @@ Für geeignete große Teilmengen derselben Datei kann der Adapter die Datei einm
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 text\_direction: auto
 
@@ -3974,7 +3974,7 @@ Der Pytest\-Adapter kann auch strukturierte Parameter mit eindeutig darstellbare
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d3737504b36384654483439424542454d355a3450534748523152"></a>
 
@@ -5896,7 +5896,7 @@ text\_direction: auto
 166. **Native Pytest\-Ausgänge in der Ergebnisbilanz unterscheiden\.** Vergleiche pass, skip, xfail, xpass, striktes xpass sowie Setup\-, Test\- und Teardownfehler mit dem direkten Pytest\-Lauf\. Prüfe Einzelstatus, Grund, Summen, Batch\-Exitcode und Lernbestand auch nach Wiederanlauf\. Ein striktes xpass bleibt ein Fehler\.
 167. **Geeignete Runner bei Profilkonflikten auswählen\.** Stelle einen ungeeigneten und einen geeigneten Runner bereit\. Prüfe Ermittlung und Einzelstart genau einmal auf dem geeigneten Runner, eine leere Eignungsmenge ohne Endlosschleife und eine geänderte Registrierung\. Wiederhole mit verlorenem Start\-ACK und einem fehlgeschlagenen Test ohne verdeckten Ersatzlauf\.
 168. **Mehrere Android\-Module gemeinsam einreichen\.** Ermittle zwei Module mit gleichnamigen Methoden und unterschiedlichen Varianten\. Vergleiche die Vereinigung der direkten Listen und die Ergebnisse einer modulübergreifenden Teilmenge\. Prüfe Doppelangabe, fehlenden zweiten Task, eine fehlerhafte Methode, Grenzen der Profile und ein altes Einzelmodulprofil\. Prüfe auch die umgekehrte Reihenfolge derselben Paare, eine gemischte Schreibweise und eine leere Liste\. Vergleiche den vollständigen Task im Ergebnis mit der Auswahl und stelle sicher, dass eine fehlende Task\-Ausgabe keinen unvollständigen Batch erzeugt\.
-169. **Große Pytest\-Auswahlen innerhalb einer Datei filtern\.** Vergleiche bei 1\.000 ausgewählten Parametern in einer größeren Datei den Filter mit direkter Auswahl\. Prüfe jede ID und ihre Phasen genau einmal, Sonderzeichen, umgekehrte Reihenfolge, fehlende und doppelte IDs, Plugin\-Abwahl und Dateigrenzen\. Messe die Ermittlung beider Varianten getrennt\. Ein Widerspruch darf keinen fremden Test starten\. Prüfe auch die Grenze von 127 zu 128 Fällen sowie unterschiedliche Sitzungen\. Bei einer Abwahl, einem ausgetauschten Fall oder einer Duplizierung darf kein Test aus der widersprüchlichen Auswahl starten\.
+169. **Große Pytest\-Auswahlen innerhalb einer Datei filtern\.** Vergleiche bei 1\.000 ausgewählten Parametern in einer größeren Datei den Filter mit direkter Auswahl\. Prüfe jede ID und ihre Phasen genau einmal, Sonderzeichen, umgekehrte Reihenfolge, fehlende und doppelte IDs, Plugin\-Abwahl und Dateigrenzen\. Messe die Ermittlung beider Varianten getrennt\. Ein Widerspruch darf keinen fremden Test starten\. Prüfe auch die Grenze von 127 zu 128 Fällen sowie unterschiedliche Sitzungen\. Bei einer Abwahl, einem ausgetauschten Fall oder einer Duplizierung darf kein Test aus der widersprüchlichen Auswahl starten\. Prüfe eine späte Plugin\-Abwahl auch am Ende von pytest\_collection\_finish\. Sowohl die direkte als auch die gefilterte gebundene Auswahl müssen nach der letzten Abwahl und vor der Ausführung vollständig geprüft sein\.
 170. **Weitere eindeutige Parameter zum Lernen verwenden\.** Vergleiche identische verschachtelte Dictionaries über zwei Prozesse, dann geänderte Schlüsseltypen, Werte und Reihenfolgen\. Prüfe boolesche Werte gegen Zahlen, Bytes gegen Text und uneindeutige Objekte innerhalb der Struktur\. Nur eindeutig gleiche Parameter teilen bei sonst gleicher Identität die jüngste Lernzeit\. Prüfe Zyklen, zu große Strukturen, abgeleitete Klassen und mehrfach referenzierte Teilwerte\. Nicht eindeutig abbildbare Parameter bleiben ausführbar und liefern keine wiederverwendbare Lernzeit\.
 171. **Lernvorrang bei drohender Überlast begrenzen\.** Vergleiche mit fest vorgegebenen Laufzeiten einen bereits belasteten langsamen und einen freien schnellen Runner\. Der vermeidbare lange Nachlauf entfällt\. Bei späterer Entlastung erhält der langsame Runner wieder Lernarbeit\. Prüfe auch unbekannte Geschwindigkeiten, nur einen verfügbaren Runner, Prioritätswechsel und genau einen Erstlauf\.
 172. **Unvermessene Parameter optional bündeln\.** Vergleiche den Standard mit aktivierter Option, Anzahlgrenze eins und mehreren Fällen derselben und verschiedener Funktionen\. Prüfe Abbruch, Prioritätswechsel, unerwartet langen ersten Fall, Pflichtgruppe und Einzelisolation\. Bereits bestätigte Fälle laufen nicht zweimal, nur der sicher freigegebene Rest wird neu verteilt\.

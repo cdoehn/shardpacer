@@ -73,6 +73,12 @@ def pytest_collection_modifyitems(config, items):
         config.hook.pytest_deselected(items=[removed])
     if kind == "duplicate":
         items.append(items[0])
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_finish(session):
+    if os.environ.get("TEST_CHANGE") == "late_deselect":
+        removed = session.items.pop()
+        session.config.hook.pytest_deselected(items=[removed])
 "#,
     )
     .unwrap();
@@ -127,8 +133,17 @@ def pytest_collection_modifyitems(config, items):
 
 #[test]
 fn rejects_missing_repeated_foreign_or_plugin_removed_members_before_any_start() {
-    for change in ["", "twice", "missing", "foreign", "deselect", "duplicate"] {
-        let (out, events, ids) = direct_selection(12, 8, true, change);
+    for (filter, change) in [
+        (true, ""),
+        (true, "twice"),
+        (true, "missing"),
+        (true, "foreign"),
+        (true, "deselect"),
+        (true, "duplicate"),
+        (true, "late_deselect"),
+        (false, "late_deselect"),
+    ] {
+        let (out, events, ids) = direct_selection(12, 8, filter, change);
         let started: Vec<_> = events
             .iter()
             .filter(|e| e["type"] == "started")
@@ -217,6 +232,92 @@ def test_value(data):
     }
     assert_eq!(encodings.len(), 8);
     let db = database(&f);
-    let observed:(u32,u32,u32)=db.query_row("SELECT count(*),min(l.samples),max(l.samples) FROM learning_latest l JOIN runtime_keys k ON k.runtime_key=l.test",[],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
+    let observed: (u32, u32, u32) = db
+        .query_row(
+            "SELECT count(*), min(samples), max(samples) FROM learning_latest",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
     assert_eq!(observed, (8, 2, 2));
+
+    // Keep the node IDs. Vary only the key type, insertion order or value
+    // of three parameters. Other rows must use their newest real attempt.
+    let path = repo.join("test_values.py");
+    let changed = fs::read_to_string(&path)
+        .unwrap()
+        .replace(r#""bool": {True:"ok"}"#, r#""bool": {1:"ok"}"#)
+        .replace(r#""order": {"x":1, "y":2}"#, r#""order": {"y":2, "x":1}"#)
+        .replace(
+            r#""changed": {"x":2, "y":2}"#,
+            r#""changed": {"x":3, "y":2}"#,
+        );
+    fs::write(&path, changed).unwrap();
+    let latest = complete(
+        &f,
+        &repo,
+        &crate::common::pytest_python(),
+        &["--single-session"],
+    );
+    let mut keys = db
+        .prepare("SELECT nodeid FROM runtime_keys WHERE blocked ORDER BY nodeid")
+        .unwrap();
+    let blocked = keys
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        blocked,
+        ["bool", "changed", "order"].map(|id| format!("test_values.py::test_value[{id}]"))
+    );
+    let updated: u32 = db
+        .query_row(
+            "SELECT count(*) FROM learning_latest l JOIN learning_context c ON c.rowid=l.grant_seq
+         JOIN attempts a ON a.attempt_id=c.attempt WHERE a.batch_id=? AND l.samples=3",
+            [latest],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(updated, 5);
+}
+
+#[test]
+fn thousand_reverse_selectors_match_direct_pytest_in_every_phase() {
+    let mut measurements = Vec::new();
+    for filter in [false, true] {
+        let (output, events, ids) = direct_selection(1250, 1000, filter, "");
+        assert!(output.status.success(), "{output:?}");
+        let time = |phase: &str| {
+            events
+                .iter()
+                .find(|e| e["type"] == "profile_marker" && e["phase"] == phase)
+                .unwrap()["nanos"]
+                .as_u64()
+                .unwrap()
+        };
+        measurements.push(time("collection_finished") - time("collect"));
+        for kind in ["item", "started"] {
+            let observed: Vec<_> = events
+                .iter()
+                .filter(|e| e["type"] == kind)
+                .map(|e| e["nodeid"].as_str().unwrap())
+                .collect();
+            assert_eq!(observed.len(), ids.len());
+            assert_eq!(observed, ids);
+        }
+        let reports: Vec<_> = events.iter().filter(|e| e["type"] == "report").collect();
+        assert_eq!(reports.len(), 3000);
+        for (members, id) in reports.chunks_exact(3).zip(&ids) {
+            for (event, phase) in members.iter().zip(["setup", "call", "teardown"]) {
+                assert_eq!(event["nodeid"], *id);
+                assert_eq!(event["when"], phase);
+                assert_eq!(event["outcome"], "passed");
+            }
+        }
+    }
+    eprintln!(
+        "pytest collection in ns for 1000 of 1250 members, direct {} filtered {}",
+        measurements[0], measurements[1]
+    );
 }
