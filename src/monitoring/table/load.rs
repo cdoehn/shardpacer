@@ -208,11 +208,16 @@ pub(super) struct Reading(
 
 impl TestRow {
     pub(super) fn apply(&mut self, Reading(outcome, code, quality, end, intervals): Reading) {
-        self.status = match outcome.as_deref() {
+        self.status = match outcome
+            .as_deref()
+            .map(|value| crate::pytest::public_status(value, code.as_deref()))
+        {
+            Some("xfail") => "XFail",
+            Some("xpass") => "XPass",
+            Some("xpass_strict") => "XPass (strict)",
             Some("failed" | "infrastructure_error") => "Failed",
             Some("aborted") => "Cancelled",
             Some("skipped") => "Skipped",
-            Some("passed") if matches!(code.as_deref(), Some("skipped" | "xfailed")) => "Skipped",
             Some("passed") => "Passed",
             _ => "Unknown",
         }

@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 23d74cc1c419ff31f24a0737db05c8193ba30225e0f121a60f39a562c2aa78d1
+model\_root\_sha256: 8dcf841afaa0ca63b2f9f72722b72ec88ccc41eadf6e5a2897c948e863e57381
 
 tool\_version: 1\.2\.0
 
@@ -2853,7 +2853,7 @@ Die Ermittlung bindet das tatsächliche Pytest\-Stammverzeichnis und die gewähl
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d374e393951345054384439574d54364d38323254503843335351"></a>
 
@@ -2907,7 +2907,7 @@ Testliste, Ergebnisabfrage und Monitor unterscheiden erfolgreich ausgeführte, �
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d373859524d4a3731303038414e544a48354333574a5254453242"></a>
 

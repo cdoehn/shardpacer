@@ -276,7 +276,11 @@ impl Finish {
             }
         }
         if self.outcome == Outcome::Skipped {
-            crate::adapter::flutter::validate_skip(start, self)?;
+            if start.identity.adapter == crate::adapter::Kind::Pytest.id() {
+                crate::pytest::validate_skip(start, self)?;
+            } else {
+                crate::adapter::flutter::validate_skip(start, self)?;
+            }
         }
         if self.outcome.is_test_result() {
             if start.identity.adapter == crate::adapter::Kind::Script.id() {

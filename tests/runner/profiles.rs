@@ -1334,3 +1334,5 @@ def test_last(): pass
         2
     );
 }
+
+mod compatibility;

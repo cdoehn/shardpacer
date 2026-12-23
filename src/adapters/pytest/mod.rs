@@ -1,10 +1,13 @@
 //! Pytest owns discovery, parameter assignment, fixture ordering and reports on the runner.
+mod configuration;
 pub mod execution;
 pub use crate::adapter::{Collected, Collection, CollectionError, Item};
 use crate::clock::{Clock, Interval};
 use crate::domain::{Outcome, Runtime, Start};
 use crate::runner::{Job, sandbox};
 use crate::{Error, Result, protocol};
+pub use configuration::Configuration;
+pub(crate) use configuration::{arguments, execute};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,6 +66,8 @@ pub struct Environment {
     pub executable: String,
     #[serde(default)]
     pub maxfail: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configuration: Option<Box<Configuration>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Report {
@@ -591,13 +596,13 @@ pub(crate) fn selector_file<'a>(
     ]))
 }
 pub fn invocation(python: &Path, mode: Mode, selectors: &[String]) -> Command {
-    let mut command = Command::new(python);
-    command.args(["-m", "pytest", "-p", "_shardpacer_pytest"]);
-    if matches!(mode, Mode::Collect) {
-        command.arg("--collect-only");
-    }
-    command.arg("--").args(selectors);
-    command
+    configuration::command(python, mode, selectors, None)
+}
+
+pub(crate) struct CollectionSettings<'a> {
+    pub shared_bytecode: bool,
+    pub hash_seed: Option<std::num::NonZeroU32>,
+    pub configuration: Option<&'a Configuration>,
 }
 pub fn collect(
     root: &Path,
@@ -612,8 +617,11 @@ pub fn collect(
         collection_id,
         snapshot_id,
         selectors,
-        true,
-        Some(new_hash_seed()?),
+        CollectionSettings {
+            shared_bytecode: true,
+            hash_seed: Some(new_hash_seed()?),
+            configuration: None,
+        },
     )
 }
 pub(crate) fn collect_with_cache(
@@ -622,9 +630,13 @@ pub(crate) fn collect_with_cache(
     collection_id: &str,
     snapshot_id: &crate::domain::SnapshotId,
     selectors: &[String],
-    shared_bytecode: bool,
-    hash_seed: Option<std::num::NonZeroU32>,
+    settings: CollectionSettings<'_>,
 ) -> Result<Collected> {
+    let CollectionSettings {
+        shared_bytecode,
+        hash_seed,
+        configuration,
+    } = settings;
     sandbox::with_collection(root, |area| {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         mount_environment(&mut cmd, &area, &job.python)?;
@@ -634,8 +646,9 @@ pub(crate) fn collect_with_cache(
         } else {
             None
         };
-        let args = selector_file(&mut cmd, &area, selectors)?;
-        let process = invocation(&job.python, Mode::Collect, &args);
+        let selected = arguments(&mut cmd, selectors, configuration)?;
+        let args = selector_file(&mut cmd, &area, &selected)?;
+        let process = configuration::command(&job.python, Mode::Collect, &args, configuration);
         let output = cmd
             .args(["--remount-ro", "/", "--"])
             .arg(process.get_program())
@@ -732,6 +745,7 @@ impl Session {
         };
         let outcome = match label {
             "aborted" => Outcome::Aborted,
+            "skipped" | "xfail" => Outcome::Skipped,
             "failed" | "setup_error" | "teardown_error" | "xpass_strict" => Outcome::Failed,
             _ => Outcome::Passed,
         };
@@ -760,7 +774,11 @@ impl Session {
                 valid = false;
             }
         }
-        let runtime = if valid {
+        let runtime = if outcome == Outcome::Skipped {
+            Runtime::Incomplete {
+                lower_bound_nanos: 0,
+            }
+        } else if valid {
             Runtime::Measured { nanos: total }
         } else {
             Runtime::Incomplete {
@@ -876,6 +894,64 @@ pub(crate) fn compatible_sessions(
         result.push(first);
     }
     (result, optional)
+}
+
+/// Preserve historical pytest reports that stored all non-failing outcomes as passed.
+pub(crate) fn public_status<'a>(stored: &'a str, native: Option<&str>) -> &'a str {
+    match (stored, native) {
+        ("skipped" | "passed", Some("xfail" | "xfailed")) => "xfail",
+        ("passed", Some("skipped")) => "skipped",
+        ("passed", Some("xpass")) => "xpass",
+        ("failed", Some("xpass_strict")) => "xpass_strict",
+        _ => stored,
+    }
+}
+
+impl TestReport {
+    pub(crate) fn reason(&self) -> Option<String> {
+        match self.outcome.as_str() {
+            "xfail" | "xpass" => self.reports.iter().find_map(|r| r.wasxfail.clone()),
+            "skipped" => self
+                .reports
+                .iter()
+                .find(|r| r.outcome == "skipped" && r.subtest.is_none())
+                .and_then(|r| r.details.clone()),
+            "xpass_strict" => self.reports.iter().find_map(|r| {
+                r.details
+                    .as_ref()
+                    .filter(|s| s.starts_with("[XPASS(strict)]"))
+                    .cloned()
+            }),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn validate_skip(start: &Start, finish: &crate::domain::Finish) -> Result<()> {
+    let data = finish
+        .adapter_report
+        .as_ref()
+        .ok_or_else(|| Error::Invalid("missing pytest skip report".into()))?;
+    let report = TestReport::deserialize(data)?;
+    if start.selector.as_deref() != Some(&report.nodeid)
+        || !matches!(report.outcome.as_str(), "skipped" | "xfail")
+        || outcome(&report.reports) != report.outcome
+        || !report
+            .reports
+            .iter()
+            .any(|r| r.when == "teardown" && r.subtest.is_none())
+        || report.reports.iter().any(|r| r.nodeid != report.nodeid)
+        || finish.reason != report.reason()
+        || !matches!(
+            finish.runtime,
+            Runtime::Incomplete {
+                lower_bound_nanos: 0
+            }
+        )
+    {
+        return Err(Error::Invalid("inconsistent skipped pytest report".into()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

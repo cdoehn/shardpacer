@@ -358,6 +358,7 @@ impl NativeHook {
 impl NativeHook {
     fn observe(&self, args: &Bound<'_, PyTuple>, obj: &Bound<'_, PyAny>) -> PyResult<()> {
         match self.name.as_str() {
+            "pytest_load_initial_conftests" => profile::remove_anchor(obj, &args.get_item(2)?),
             "pytest_sessionstart" => {
                 profile("python_ready")?;
                 let py = args.py();
@@ -382,6 +383,7 @@ impl NativeHook {
                         "pytest-xdist worker scheduling (-n/--numprocesses) cannot run inside a ShardPacer slot",
                     ));
                 }
+                let configuration = profile::configuration(&config)?;
                 let (fingerprint, comparison) = profile::fingerprint(&config, &sys)?;
                 let maxfail = failure_limit(&obj.getattr("config")?)?;
                 let native = py.import("_shardpacer_pytest")?;
@@ -427,7 +429,7 @@ impl NativeHook {
                 native.setattr("_maxfail", maxfail)?;
                 native.setattr("_last_item", py.None())?;
                 native.setattr("_limit_stop", false)?;
-                let mut environment = json!({"profile_sha256":fingerprint,"comparison_sha256":comparison,"maxfail":maxfail,"python":version,"pytest":pytest,"executable":attr(&sys,"executable")?,
+                let mut environment = json!({"configuration":configuration,"profile_sha256":fingerprint,"comparison_sha256":comparison,"maxfail":maxfail,"python":version,"pytest":pytest,"executable":attr(&sys,"executable")?,
                     "platform":attr(&sys,"platform")?,"abi":py.import("sysconfig")?.call_method1("get_config_var",("SOABI",))?.extract::<String>()?});
                 let seed = native.getattr("_hash_seed")?.extract::<Option<u32>>()?;
                 if let Ok(expected) = std::env::var("SHARDPACER_EXPECT_ENV") {
@@ -448,6 +450,14 @@ impl NativeHook {
                     }
                     if expected.get("comparison_sha256").is_none() {
                         expected["comparison_sha256"] = environment["comparison_sha256"].clone();
+                    }
+                    if expected.get("configuration").is_none() {
+                        // Pre-1.2 admissions did not store the paths.
+                        environment.as_object_mut().unwrap().remove("configuration");
+                    } else if expected["configuration"] != environment["configuration"] {
+                        return Err(PyValueError::new_err(
+                            "pytest root or configuration file changed after discovery",
+                        ));
                     }
                     if expected != environment {
                         return Err(PyValueError::new_err(
@@ -727,6 +737,7 @@ fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
         &["pytest_cmdline_main"]
     } else {
         &[
+            "pytest_load_initial_conftests",
             "pytest_sessionstart",
             "pytest_collection",
             "pytest_collectreport",
@@ -751,7 +762,7 @@ fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
             .getattr("staticmethod")?
             .call1((native,))?;
         let marker = py.import("pytest")?.getattr("hookimpl")?;
-        let marked = if compiler {
+        let marked = if compiler || name == "pytest_load_initial_conftests" {
             let options = PyDict::new(py);
             options.set_item("tryfirst", true)?;
             marker.call((), Some(&options))?.call1((method,))?

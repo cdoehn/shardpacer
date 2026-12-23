@@ -26,7 +26,7 @@ pub use telemetry::{ActiveTest, RunnerView};
 pub(crate) enum Discovery<'a> {
     Initial,
     Calibration(&'a str),
-    Replacement(Option<std::num::NonZeroU32>),
+    Replacement(&'a crate::pytest::Environment),
 }
 
 pub const SCHEMA:&str="
@@ -881,7 +881,7 @@ impl Runners {
     ) -> Result<crate::pytest::Collected> {
         let calibration = matches!(discovery, Discovery::Calibration(_));
         let hash_seed = match discovery {
-            Discovery::Replacement(seed) => seed,
+            Discovery::Replacement(env) => env.hash_seed,
             // All worker counts in one calibration need identical inputs, even
             // after restart. Each calibration already has a random series ID.
             Discovery::Calibration(series) => {
@@ -913,6 +913,10 @@ impl Runners {
         }
         let op = Operation::Collect {
             calibration,
+            configuration: match discovery {
+                Discovery::Replacement(env) => env.configuration.clone(),
+                _ => None,
+            },
             hash_seed,
             job,
             collection_id,

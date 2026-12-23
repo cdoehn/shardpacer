@@ -52,12 +52,13 @@ impl Role {
 
     pub(super) fn status(name: &str) -> Self {
         match name {
-            "failed" | "error" | "offline" | "blocked" | "lost" | "unavailable" => Error,
+            "xpass (strict)" | "failed" | "error" | "offline" | "blocked" | "lost"
+            | "unavailable" => Error,
             "passed" | "ready" | "completed" => Ready,
             "running" | "active" | "starting" | "saving" | "busy" | "transferring" => Active,
             "cancelled" | "paused" | "disabled" | "draining" => Stopped,
             "waiting" | "scheduled" | "queued" | "pending" => Future,
-            "skipped" | "unknown" => Muted,
+            "xfail" | "skipped" | "unknown" => Muted,
             _ => Warning,
         }
     }

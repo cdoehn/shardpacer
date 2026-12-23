@@ -53,7 +53,7 @@ pub(crate) fn check_replacement(
         format!("replacement-{}", original.key.attempt_id.as_str()),
         original.snapshot_id.clone(),
         vec![selector.clone()],
-        crate::transport::Discovery::Replacement(environment.hash_seed),
+        crate::transport::Discovery::Replacement(environment),
     )?;
     if let super::Collected::Ready(c) = result
         && c.environment == program.fingerprint

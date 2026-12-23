@@ -96,6 +96,8 @@ pub enum Operation {
         calibration: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hash_seed: Option<std::num::NonZeroU32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        configuration: Option<Box<crate::pytest::Configuration>>,
         job: Job,
         collection_id: String,
         snapshot: crate::domain::SnapshotId,

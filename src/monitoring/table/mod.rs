@@ -238,8 +238,11 @@ impl Book {
             .enumerate()
             .filter(|(_, r)| {
                 running += usize::from(r.status == "Running");
-                failed += usize::from(r.status == "Failed");
-                (filters.status.is_empty() || r.status.eq_ignore_ascii_case(&filters.status))
+                let failure = matches!(r.status.as_str(), "Failed" | "XPass (strict)");
+                failed += usize::from(failure);
+                (filters.status.is_empty()
+                    || r.status.eq_ignore_ascii_case(&filters.status)
+                    || (failure && filters.status.eq_ignore_ascii_case("Failed")))
                     && (filters.runner.is_empty()
                         || r.runner
                             .as_ref()

@@ -168,6 +168,7 @@ pub(super) fn dispatch_db(
         Operation::Collect {
             calibration,
             hash_seed,
+            configuration,
             mut job,
             collection_id,
             snapshot,
@@ -252,8 +253,11 @@ pub(super) fn dispatch_db(
                 &collection_id,
                 &snapshot,
                 &selectors,
-                !calibration,
-                hash_seed,
+                crate::pytest::CollectionSettings {
+                    shared_bytecode: !calibration,
+                    hash_seed,
+                    configuration: configuration.as_deref(),
+                },
             )?))
         }
         Operation::Resources => {
@@ -647,11 +651,7 @@ pub fn exec_pytest(python: &Path, selectors: &[String]) -> Result<()> {
             crate::clock::monotonic_nanos(),
         )?;
     }
-    Err(
-        crate::pytest::invocation(python, crate::pytest::Mode::Execute, selectors)
-            .exec()
-            .into(),
-    )
+    Err(crate::pytest::execute(python, selectors)?.exec().into())
 }
 
 pub(super) enum MemberEnd<'a> {
@@ -742,7 +742,8 @@ pub(super) fn save_member(
         let reason = report
             .session_exit
             .as_ref()
-            .map(|exit| format!("pytest.exit: {}", exit.reason));
+            .map(|exit| format!("pytest.exit: {}", exit.reason))
+            .or_else(|| report.reason());
         // A repository hook may exit after reporting the last item in this unit.
         // Deliver that report first, so a fully completed batch keeps its regular code.
         if grants.last().is_some_and(|last| last.key == member.key) {
@@ -1082,7 +1083,12 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
                     .arg(crate::pytest::artifact_path(grants.len(), index));
             }
         }
-        let arguments = crate::pytest::selector_file(&mut cmd, &dir, &selectors)?;
+        let binding = match &expected {
+            Some(crate::adapter::Environment::Pytest(env)) => env.configuration.as_deref(),
+            _ => None,
+        };
+        let selected = crate::pytest::arguments(&mut cmd, &selectors, binding)?;
+        let arguments = crate::pytest::selector_file(&mut cmd, &dir, &selected)?;
         let marker = dir.join("entered");
         File::create(&marker)?;
         cmd.arg("--bind")

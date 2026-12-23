@@ -111,7 +111,7 @@ impl Kind {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum Environment {
-    Pytest(crate::pytest::Environment),
+    Pytest(Box<crate::pytest::Environment>),
     Cargo(crate::cargo::Build),
     Ctest(Box<ctest::Build>),
     Flutter(flutter::Build),
@@ -120,7 +120,7 @@ pub enum Environment {
 }
 impl From<crate::pytest::Environment> for Environment {
     fn from(env: crate::pytest::Environment) -> Self {
-        Self::Pytest(env)
+        Self::Pytest(Box::new(env))
     }
 }
 impl Environment {

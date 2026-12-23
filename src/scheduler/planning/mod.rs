@@ -885,6 +885,7 @@ mod tests {
                 profile_sha256: None,
                 comparison_sha256: None,
                 maxfail: 0,
+                configuration: None,
             }
             .into(),
         };

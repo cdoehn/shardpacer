@@ -171,3 +171,56 @@ pub fn fingerprint(
     };
     Ok((hash(&manifest)?, hash(&timing)?))
 }
+
+/// Bind the effective configuration even when no configuration file was found.
+pub fn configuration(config: &Bound<'_, PyAny>) -> PyResult<Value> {
+    let base = config
+        .getattr("invocation_params")?
+        .getattr("dir")?
+        .extract::<PathBuf>()?;
+    let real = base.canonicalize()?;
+    let relative = |path: PathBuf| -> PyResult<PathBuf> {
+        let outside = || {
+            PyValueError::new_err(format!(
+                "pytest configuration outside snapshot: {}",
+                path.display()
+            ))
+        };
+        let rel = path.strip_prefix(&base).map_err(|_| outside())?;
+        if !path.canonicalize()?.starts_with(&real)
+            || rel
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+            || rel.to_str().is_none()
+        {
+            return Err(outside());
+        }
+        Ok(if rel.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            rel.to_owned()
+        })
+    };
+    let root = relative(config.getattr("rootpath")?.extract()?)?;
+    let file = config
+        .getattr("inipath")?
+        .extract::<Option<PathBuf>>()?
+        .map(relative)
+        .transpose()?;
+    Ok(json!({"root":root,"file":file}))
+}
+
+/// Pytest's --rootdir alone still consults configuration files next to selectors.
+/// The explicit root participates in configuration discovery only.
+pub fn remove_anchor(config: &Bound<'_, PyAny>, args: &Bound<'_, PyAny>) -> PyResult<()> {
+    let Ok(anchor) = std::env::var("SHARDPACER_PYTEST_ANCHOR") else {
+        return Ok(());
+    };
+    let pos = args.call_method1("index", ("--",))?.extract::<usize>()? + 1;
+    if !config.getattr("inipath")?.is_none() || args.get_item(pos)?.extract::<String>()? != anchor {
+        return Err(PyValueError::new_err(
+            "pytest selection or configuration changed after discovery",
+        ));
+    }
+    args.del_item(pos)
+}

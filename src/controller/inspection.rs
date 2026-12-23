@@ -23,6 +23,8 @@ pub struct TestResult {
     pub attempt_id: String,
     pub host_id: String,
     pub outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     pub artifacts: BTreeMap<String, Artifact>,
 }
 
@@ -59,10 +61,11 @@ impl Store {
         let mut stmt=tx.prepare("WITH chosen AS (
                 SELECT a.test_id,a.attempt_id,coalesce(json_extract(a.start,'$.selector'),m.selector,
                        json_extract(a.start,'$.identity.logical_path')) AS selector,
-                       json_extract(a.start,'$.host_id') AS host,json_extract(r.delivery,'$.outcome') AS outcome
+                       json_extract(a.start,'$.host_id') AS host,json_extract(r.delivery,'$.outcome') AS outcome,
+                       json_extract(r.delivery,'$.adapter_report.outcome') AS native, json_extract(r.delivery,'$.reason') AS reason
                 FROM winners w JOIN attempts a USING(attempt_id) JOIN results r USING(attempt_id)
                 LEFT JOIN reservations m USING(attempt_id) WHERE w.batch_id=?1 AND NOT EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=a.attempt_id))
-            SELECT c.test_id,c.attempt_id,c.selector,c.host,c.outcome,f.name,f.sha256,f.length
+            SELECT c.test_id,c.attempt_id,c.selector,c.host,c.outcome,f.name,f.sha256,f.length,c.native,c.reason
             FROM chosen c LEFT JOIN artifact_refs f USING(attempt_id)
             WHERE (?2 IS NULL OR c.test_id=?2 OR c.selector=?2) ORDER BY c.test_id,f.name")?;
         let mut rows = stmt.query(params![id, test])?;
@@ -75,7 +78,12 @@ impl Store {
                     attempt_id: row.get(1)?,
                     selector: row.get(2)?,
                     host_id: row.get(3)?,
-                    outcome: row.get(4)?,
+                    outcome: crate::pytest::public_status(
+                        &row.get::<_, String>(4)?,
+                        row.get::<_, Option<String>>(8)?.as_deref(),
+                    )
+                    .into(),
+                    reason: row.get(9)?,
                     artifacts: BTreeMap::new(),
                 });
             }
