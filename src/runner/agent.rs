@@ -1099,7 +1099,9 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             Some(crate::adapter::Environment::Pytest(env)) => env.configuration.as_deref(),
             _ => None,
         };
-        let selected = crate::pytest::arguments(&mut cmd, &selectors, binding)?;
+        let execution =
+            crate::pytest::execution_selectors(&mut cmd, &dir, &selectors, expected.is_some())?;
+        let selected = crate::pytest::arguments(&mut cmd, &execution, binding)?;
         let arguments = crate::pytest::selector_file(&mut cmd, &dir, &selected)?;
         let marker = dir.join("entered");
         File::create(&marker)?;

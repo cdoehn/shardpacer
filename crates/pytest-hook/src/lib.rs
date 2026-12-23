@@ -2,8 +2,10 @@
 mod bytecode;
 use shardpacer_cache_format as cache_format;
 mod compatible;
+mod parameters;
 mod profile;
 mod rewrite;
+mod selection;
 mod timing;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -204,58 +206,12 @@ fn text(o: &Bound<'_, PyAny>) -> PyResult<String> {
 fn attr(o: &Bound<'_, PyAny>, key: &str) -> PyResult<String> {
     text(&o.getattr(key)?)
 }
-fn typed(o: &Bound<'_, PyAny>, depth: usize) -> PyResult<Value> {
-    let name = o.get_type().name()?.to_string();
-    let module = attr(&o.get_type(), "__module__")?;
-    let value = if module != "builtins" || depth > 16 {
-        Value::Null
-    } else {
-        match name.as_str() {
-            "NoneType" => return Ok(json!({"kind":"none","value":null})),
-            "bool" => json!(o.extract::<bool>()?),
-            "int" => json!(text(o)?),
-            "str" => match text(o) {
-                Ok(s) => json!(s),
-                Err(e) if e.is_instance_of::<pyo3::exceptions::PyUnicodeEncodeError>(o.py()) => {
-                    // Python strings can contain unpaired UTF-16 surrogates.
-                    // Give their reversible byte encoding a separate type so
-                    // neither replacement characters nor bytes can alias it.
-                    let encoded = o.call_method1("encode", ("utf-8", "surrogatepass"))?;
-                    let hex = encoded.call_method0("hex")?.extract::<String>()?;
-                    return Ok(json!({"kind":"str_surrogatepass","value":hex}));
-                }
-                Err(e) => return Err(e),
-            },
-            "float" => json!(o.call_method0("hex")?.extract::<String>()?),
-            "bytes" => json!(o.call_method0("hex")?.extract::<String>()?),
-            "tuple" | "list" => {
-                let mut values = Vec::new();
-                for child in o.try_iter()? {
-                    values.push(typed(&child?, depth + 1)?)
-                }
-                if values
-                    .iter()
-                    .any(|v| v.get("kind") == Some(&json!("opaque")))
-                {
-                    Value::Null
-                } else {
-                    json!(values)
-                }
-            }
-            _ => Value::Null,
-        }
-    };
-    if value.is_null() {
-        return Ok(json!({"kind":"opaque","value":null}));
-    }
-    Ok(json!({"kind":name,"value":value}))
-}
 fn item_event(item: &Bound<'_, PyAny>) -> PyResult<Value> {
     let node = attr(item, "nodeid")?;
     let mut params = serde_json::Map::new();
     if let Ok(call) = item.getattr("callspec") {
         for (k, v) in call.getattr("params")?.cast::<PyDict>()?.iter() {
-            params.insert(text(&k)?, typed(&v, 0)?);
+            params.insert(text(&k)?, parameters::typed(&v)?);
         }
     }
     if let Ok(call) = item.getattr("callspec") {
@@ -300,7 +256,7 @@ fn report_event(report: &Bound<'_, PyAny>) -> PyResult<Value> {
     if let Ok(context) = report.getattr("context") {
         let mut args = serde_json::Map::new();
         for (key, value) in context.getattr("kwargs")?.cast::<PyDict>()?.iter() {
-            args.insert(text(&key)?, typed(&value, 0)?);
+            args.insert(text(&key)?, parameters::typed(&value)?);
         }
         let msg = context.getattr("msg")?;
         v["subtest"] = json!({"msg":if msg.is_none(){None}else{Some(text(&msg)?)},"kwargs":args});
@@ -534,6 +490,7 @@ impl NativeHook {
                 Ok(())
             }
             "pytest_collection" => profile("collect"),
+            "pytest_collection_modifyitems" => selection::restrict(&args.get_item(2)?),
             "pytest_collection_finish" => {
                 profile("collection_finished")?;
                 let nodes = PyDict::new(args.py());
@@ -741,6 +698,7 @@ fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
             "pytest_sessionstart",
             "pytest_collection",
             "pytest_collectreport",
+            "pytest_collection_modifyitems",
             "pytest_collection_finish",
             "pytest_runtest_logstart",
             "pytest_runtest_logfinish",
@@ -750,6 +708,11 @@ fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
         ]
     };
     for &name in hooks {
+        if name == "pytest_collection_modifyitems"
+            && std::env::var_os("SHARDPACER_FILTER_FILE").is_none()
+        {
+            continue;
+        }
         let native = Py::new(
             py,
             NativeHook {
@@ -762,7 +725,11 @@ fn plugin(module: &Bound<'_, PyModule>) -> PyResult<()> {
             .getattr("staticmethod")?
             .call1((native,))?;
         let marker = py.import("pytest")?.getattr("hookimpl")?;
-        let marked = if compiler || name == "pytest_load_initial_conftests" {
+        let marked = if compiler
+            || matches!(
+                name,
+                "pytest_load_initial_conftests" | "pytest_collection_modifyitems"
+            ) {
             let options = PyDict::new(py);
             options.set_item("tryfirst", true)?;
             marker.call((), Some(&options))?.call1((method,))?

@@ -1,5 +1,7 @@
 //! Pytest owns discovery, parameter assignment, fixture ordering and reports on the runner.
 mod configuration;
+mod selection;
+pub(crate) use selection::execution_selectors;
 pub mod execution;
 pub use crate::adapter::{Collected, Collection, CollectionError, Item};
 use crate::clock::{Clock, Interval};

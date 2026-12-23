@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 037ed0327359c7e00371c111d3a469e9607eed4063dc079fd91766829a6e4158
+model\_root\_sha256: fdfc961df40f5d25f737add8654bb6fdb193d70caa7f0a1685b2b370df399493
 
 tool\_version: 1\.2\.0
 
@@ -2939,11 +2939,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Für geeignete große Teilmengen derselben Datei kann der Adapter die Datei einmal an Pytest übergeben und im Rust\-Hook auf die freigegebenen vollständigen IDs einschränken\. Er erhält die vorgesehene Reihenfolge, Parameter, Gruppengrenzen und Plugin\-Abwahlen\. Bei ungeeigneter Auswahl verwendet er von Anfang an die reguläre Übergabe\. Nach einem Start gibt es keinen stillen zweiten Lauf\.
+Für geeignete große Teilmengen derselben Datei kann der Adapter die Datei einmal an Pytest übergeben und im Rust\-Hook auf die freigegebenen vollständigen IDs einschränken\. Er erhält die vorgesehene Reihenfolge, Parameter, Gruppengrenzen und Plugin\-Abwahlen\. Bei ungeeigneter Auswahl verwendet er von Anfang an die reguläre Übergabe\. Nach einem Start gibt es keinen stillen zweiten Lauf\. Ab 128 bereits zugelassenen, vollständigen Pytest\-IDs aus derselben regulären \.py\-Datei darf eine bestehende Sitzung die Datei mit einer schreibgeschützten geordneten Auswahl verwenden\. Ermittlung, Zulassung und Bildung der Sitzungen bleiben unverändert\. Die finale Auswahl wird vor der ersten Ausführung gegen die freigegebenen IDs, Parameter und Artefaktziele geprüft\.
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 text\_direction: auto
 
@@ -3970,11 +3970,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Der Pytest\-Adapter kann auch strukturierte Parameter mit eindeutig darstellbaren Schlüssel\-Wert\-Paaren typisiert und rekursiv abbilden\. Die Kodierung trennt Typen, Längen und relevante Reihenfolgen\. Für nicht eindeutig darstellbare, zyklische oder zu tief verschachtelte Werte bleibt die Wiederverwendung gesperrt\. Die Ausführung bleibt möglich\.
+Der Pytest\-Adapter kann auch strukturierte Parameter mit eindeutig darstellbaren Schlüssel\-Wert\-Paaren typisiert und rekursiv abbilden\. Die Kodierung trennt Typen, Längen und relevante Reihenfolgen\. Für nicht eindeutig darstellbare, zyklische oder zu tief verschachtelte Werte bleibt die Wiederverwendung gesperrt\. Die Ausführung bleibt möglich\. Bei eingebauten Python\-Dictionaries werden die Paare in Einfügereihenfolge erfasst\. Typen werden für Schlüssel und Werte getrennt geprüft\. Geänderte oder nicht eindeutige Parameter dürfen keine Lernzeit übernehmen\. Bei mehr als 16 Verschachtelungsebenen oder mehr als 65\.536 besuchten Werten pro Parameter entfällt die Wiederverwendung\.
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d3737504b36384654483439424542454d355a3450534748523152"></a>
 
@@ -5896,8 +5896,8 @@ text\_direction: auto
 166. **Native Pytest\-Ausgänge in der Ergebnisbilanz unterscheiden\.** Vergleiche pass, skip, xfail, xpass, striktes xpass sowie Setup\-, Test\- und Teardownfehler mit dem direkten Pytest\-Lauf\. Prüfe Einzelstatus, Grund, Summen, Batch\-Exitcode und Lernbestand auch nach Wiederanlauf\. Ein striktes xpass bleibt ein Fehler\.
 167. **Geeignete Runner bei Profilkonflikten auswählen\.** Stelle einen ungeeigneten und einen geeigneten Runner bereit\. Prüfe Ermittlung und Einzelstart genau einmal auf dem geeigneten Runner, eine leere Eignungsmenge ohne Endlosschleife und eine geänderte Registrierung\. Wiederhole mit verlorenem Start\-ACK und einem fehlgeschlagenen Test ohne verdeckten Ersatzlauf\.
 168. **Mehrere Android\-Module gemeinsam einreichen\.** Ermittle zwei Module mit gleichnamigen Methoden und unterschiedlichen Varianten\. Vergleiche die Vereinigung der direkten Listen und die Ergebnisse einer modulübergreifenden Teilmenge\. Prüfe Doppelangabe, fehlenden zweiten Task, eine fehlerhafte Methode, Grenzen der Profile und ein altes Einzelmodulprofil\. Prüfe auch die umgekehrte Reihenfolge derselben Paare, eine gemischte Schreibweise und eine leere Liste\. Vergleiche den vollständigen Task im Ergebnis mit der Auswahl und stelle sicher, dass eine fehlende Task\-Ausgabe keinen unvollständigen Batch erzeugt\.
-169. **Große Pytest\-Auswahlen innerhalb einer Datei filtern\.** Vergleiche bei 1\.000 ausgewählten Parametern in einer größeren Datei den Filter mit direkter Auswahl\. Prüfe jede ID und ihre Phasen genau einmal, Sonderzeichen, umgekehrte Reihenfolge, fehlende und doppelte IDs, Plugin\-Abwahl und Dateigrenzen\. Messe die Ermittlung beider Varianten getrennt\. Ein Widerspruch darf keinen fremden Test starten\.
-170. **Weitere eindeutige Parameter zum Lernen verwenden\.** Vergleiche identische verschachtelte Dictionaries über zwei Prozesse, dann geänderte Schlüsseltypen, Werte und Reihenfolgen\. Prüfe boolesche Werte gegen Zahlen, Bytes gegen Text und uneindeutige Objekte innerhalb der Struktur\. Nur eindeutig gleiche Parameter teilen bei sonst gleicher Identität die jüngste Lernzeit\.
+169. **Große Pytest\-Auswahlen innerhalb einer Datei filtern\.** Vergleiche bei 1\.000 ausgewählten Parametern in einer größeren Datei den Filter mit direkter Auswahl\. Prüfe jede ID und ihre Phasen genau einmal, Sonderzeichen, umgekehrte Reihenfolge, fehlende und doppelte IDs, Plugin\-Abwahl und Dateigrenzen\. Messe die Ermittlung beider Varianten getrennt\. Ein Widerspruch darf keinen fremden Test starten\. Prüfe auch die Grenze von 127 zu 128 Fällen sowie unterschiedliche Sitzungen\. Bei einer Abwahl, einem ausgetauschten Fall oder einer Duplizierung darf kein Test aus der widersprüchlichen Auswahl starten\.
+170. **Weitere eindeutige Parameter zum Lernen verwenden\.** Vergleiche identische verschachtelte Dictionaries über zwei Prozesse, dann geänderte Schlüsseltypen, Werte und Reihenfolgen\. Prüfe boolesche Werte gegen Zahlen, Bytes gegen Text und uneindeutige Objekte innerhalb der Struktur\. Nur eindeutig gleiche Parameter teilen bei sonst gleicher Identität die jüngste Lernzeit\. Prüfe Zyklen, zu große Strukturen, abgeleitete Klassen und mehrfach referenzierte Teilwerte\. Nicht eindeutig abbildbare Parameter bleiben ausführbar und liefern keine wiederverwendbare Lernzeit\.
 171. **Lernvorrang bei drohender Überlast begrenzen\.** Vergleiche mit fest vorgegebenen Laufzeiten einen bereits belasteten langsamen und einen freien schnellen Runner\. Der vermeidbare lange Nachlauf entfällt\. Bei späterer Entlastung erhält der langsame Runner wieder Lernarbeit\. Prüfe auch unbekannte Geschwindigkeiten, nur einen verfügbaren Runner, Prioritätswechsel und genau einen Erstlauf\.
 172. **Unvermessene Parameter optional bündeln\.** Vergleiche den Standard mit aktivierter Option, Anzahlgrenze eins und mehreren Fällen derselben und verschiedener Funktionen\. Prüfe Abbruch, Prioritätswechsel, unerwartet langen ersten Fall, Pflichtgruppe und Einzelisolation\. Bereits bestätigte Fälle laufen nicht zweimal, nur der sicher freigegebene Rest wird neu verteilt\.
 173. **Start, Ermittlung und Ausführung getrennt messen\.** Verwende einen Einzeltest, ein Bündel mit mehreren Fällen, zwei überlappende Aufrufe und eine abgebrochene Ermittlung\. Vergleiche die Phasengrenzen mit vorgegebenen monotonen Zeitpunkten\. Prüfe unvollständige Messung, Anzeige, Rohdaten und einmalige Zählung gemeinsamer Kosten ohne Veränderung der gelernten Einzelzeiten\.
