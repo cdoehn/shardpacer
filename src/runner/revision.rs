@@ -17,7 +17,12 @@ impl Job {
         let Some(expected) = self.git_revision.as_deref() else {
             return Ok(());
         };
-        if self.checkout != source_cache::tree(root, snapshot)? {
+        let dir = root.join("code-cache/snapshots").join(snapshot.as_str());
+        if self.checkout != source_cache::tree(root, snapshot)?
+            || !fs::symlink_metadata(&dir)?.is_dir()
+            || !fs::symlink_metadata(&self.checkout)?.is_dir()
+            || !fs::symlink_metadata(dir.join("manifest"))?.is_file()
+        {
             return Err(Error::Conflict(
                 "Git view needs the verified snapshot checkout".into(),
             ));
@@ -54,5 +59,123 @@ impl Job {
             "/dev/null",
         ]);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        adapter::Kind,
+        domain::digest,
+        snapshot::{Manifest, Member},
+    };
+    use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
+
+    fn fixture(root: &Path, commit: &str) -> (Job, Snapshot) {
+        let manifest = Manifest {
+            source: "fixture".into(),
+            revision: commit.into(),
+            files: [(
+                "build".into(),
+                Member {
+                    mode: 0o100644,
+                    digest: digest(b"x"),
+                    length: 1,
+                },
+            )]
+            .into(),
+        };
+        let id = digest(&serde_json::to_vec(&manifest).unwrap())
+            .try_into()
+            .unwrap();
+        let snapshot = Snapshot { id, manifest };
+        let checkout = source_cache::tree(root, &snapshot.id).unwrap();
+        fs::create_dir_all(&checkout).unwrap();
+        fs::write(
+            checkout.with_file_name("manifest"),
+            serde_json::to_vec(&snapshot).unwrap(),
+        )
+        .unwrap();
+        (
+            Job {
+                git_revision: Some(commit.into()),
+                adapter: Kind::Ctest,
+                checkout,
+                python: PathBuf::from("native"),
+            },
+            snapshot,
+        )
+    }
+
+    #[test]
+    fn refuses_unbound_revision_and_tampered_snapshot_before_mount() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for commit in [
+            "WORKTREE",
+            "0123456",
+            &"0".repeat(40),
+            &"z".repeat(40),
+            &"a".repeat(40),
+        ] {
+            let (mut job, mut snapshot) = fixture(root, commit);
+            let mut cmd = Command::new("bwrap");
+            if commit.starts_with('a') {
+                job.git_revision = Some("b".repeat(40).into());
+                assert!(
+                    job.mount_revision(&mut cmd, root, root, &snapshot.id)
+                        .is_err()
+                );
+                snapshot.manifest.revision = "b".repeat(40);
+                fs::write(
+                    job.checkout.with_file_name("manifest"),
+                    serde_json::to_vec(&snapshot).unwrap(),
+                )
+                .unwrap();
+            }
+            assert!(
+                job.mount_revision(&mut cmd, root, root, &snapshot.id)
+                    .is_err()
+            );
+            assert_eq!(cmd.get_args().len(), 0);
+            assert!(!root.join("revision").exists());
+        }
+    }
+
+    #[test]
+    fn rejects_foreign_checkouts_and_metadata_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let (mut job, snapshot) = fixture(root, &"a".repeat(40));
+        let reject = |job: &Job| {
+            assert!(matches!(
+                job.mount_revision(&mut Command::new("bwrap"), root, root, &snapshot.id),
+                Err(Error::Conflict(_))
+            ));
+            assert!(!root.join("revision").exists());
+        };
+        let checkout = job.checkout.clone();
+        job.checkout = root.to_owned();
+        reject(&job);
+        job.checkout = checkout.clone();
+        for path in [
+            checkout.join(".git"),
+            checkout.with_file_name("manifest"),
+            checkout.clone(),
+            checkout.parent().unwrap().to_owned(),
+        ] {
+            let saved = root.join("saved");
+            if path.exists() {
+                fs::rename(&path, &saved).unwrap();
+            }
+            symlink(&saved, &path).unwrap();
+            reject(&job);
+            fs::remove_file(&path).unwrap();
+            if saved.exists() {
+                fs::rename(&saved, &path).unwrap();
+            }
+        }
     }
 }

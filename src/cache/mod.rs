@@ -80,6 +80,7 @@ impl Snapshot {
     pub(crate) fn commit(&self) -> Result<&str> {
         let id = self.manifest.revision.as_str();
         if !matches!(id.len(), 40 | 64)
+            || id.bytes().all(|c| c == b'0')
             || !id
                 .bytes()
                 .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
@@ -184,12 +185,15 @@ impl Snapshot {
         Ok(())
     }
 }
+// Both the tree walk and blob reads must refer to the actual object IDs,
+// even when the developer has local replacement refs.
+fn source_git(repo: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("--no-replace-objects").arg("-C").arg(repo);
+    cmd
+}
 fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()?;
+    let out = source_git(repo).args(args).output()?;
     if !out.status.success() {
         return Err(Error::Invalid(
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
@@ -225,9 +229,7 @@ fn git_members(repo: &Path, revision: &str, pack: &mut File) -> Result<BTreeMap<
         relative(path)?;
         objects.insert(path.to_owned(), (mode, oid.to_owned()));
     }
-    let mut proc = Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    let mut proc = source_git(repo)
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -385,6 +387,60 @@ pub(crate) fn capture_script(
 
 type Inputs<'a> = (&'a BTreeMap<String, String>, &'a crate::artifacts::Objects);
 
+// Legacy bindings could represent local replacement objects. Keep the old
+// key derivation only for cleanup, never for a new snapshot read.
+fn revision_key(
+    source: &str,
+    revision: &str,
+    inputs: Option<&BTreeMap<String, String>>,
+    legacy: bool,
+) -> Result<String> {
+    let bytes = match inputs {
+        None if legacy => serde_json::to_vec(&(source, revision))?,
+        None => serde_json::to_vec(&("git/v2", source, revision))?,
+        Some(inputs) => serde_json::to_vec(&(
+            if legacy { "script/v1" } else { "script/v2" },
+            source,
+            revision,
+            inputs,
+        ))?,
+    };
+    Ok(digest(&bytes))
+}
+
+impl Manifest {
+    pub(crate) fn revision_keys(&self) -> Result<Vec<String>> {
+        let mut keys = Vec::new();
+        if self.revision == "WORKTREE" {
+            return Ok(keys);
+        }
+        let mut append = |inputs: Option<&BTreeMap<String, String>>| -> Result<()> {
+            for legacy in [false, true] {
+                keys.push(revision_key(&self.source, &self.revision, inputs, legacy)?);
+            }
+            Ok(())
+        };
+        append(None)?;
+        // Script snapshots have a separate binding for each set of inputs.
+        // Removal also compares the snapshot ID before touching any key.
+        if self
+            .files
+            .keys()
+            .all(|p| p.starts_with("code/") || p.starts_with("inputs/"))
+        {
+            let inputs = self
+                .files
+                .iter()
+                .filter_map(|(p, m)| {
+                    Some((p.strip_prefix("inputs/")?.to_owned(), m.digest.clone()))
+                })
+                .collect();
+            append(Some(&inputs))?;
+        }
+        Ok(keys)
+    }
+}
+
 fn capture_source(
     root: &Path,
     repo: &Path,
@@ -427,15 +483,7 @@ fn capture_source(
     if !worktree {
         let revisions = root.join("revisions");
         fs::create_dir_all(&revisions)?;
-        let key = match script {
-            None => digest(&serde_json::to_vec(&(&source, &revision))?),
-            Some((inputs, _)) => digest(&serde_json::to_vec(&(
-                "script/v1",
-                &source,
-                &revision,
-                inputs,
-            ))?),
-        };
+        let key = revision_key(&source, &revision, script.map(|(inputs, _)| inputs), false)?;
         let mut file = File::options()
             .create(true)
             .truncate(false)
@@ -640,6 +688,14 @@ mod tests {
         let capture = |bytes: &[u8]| capture_script(&store, &repo, "HEAD", &input(bytes), &objects);
         let first = capture(b"one").unwrap();
         assert_eq!(first.id, capture(b"one").unwrap().id);
+        assert!(
+            first
+                .manifest
+                .revision_keys()
+                .unwrap()
+                .iter()
+                .any(|key| store.join("revisions").join(key).exists())
+        );
         assert_ne!(first.id, capture(b"two").unwrap().id);
         fs::remove_file(repo.join("link")).unwrap();
         symlink("../inputs/data", repo.join("link")).unwrap();
@@ -679,6 +735,13 @@ mod tests {
         commit("A");
         let a = capture(&store, &repo, "HEAD").unwrap();
         let version = a.manifest.revision.clone();
+        let keys = a.manifest.revision_keys().unwrap();
+        assert_eq!(keys.len(), 2);
+        assert!(store.join("revisions").join(&keys[0]).exists());
+        assert_eq!(
+            keys[1],
+            digest(&serde_json::to_vec(&(&a.manifest.source, &version)).unwrap())
+        );
         let bindings = || fs::read_dir(store.join("revisions")).unwrap().count();
         assert_eq!(bindings(), 1);
         fs::write(repo.join("value"), "B").unwrap();
@@ -693,6 +756,18 @@ mod tests {
         assert_ne!(a.id, b.id);
         assert_ne!(work.id, b.id);
         assert_eq!(bindings(), 2);
+        // Neither the object walk nor the content stream may follow replacements.
+        let original_blob = git_text(&repo, &["rev-parse", &format!("{version}:value")]).unwrap();
+        let other_blob = git_text(&repo, &["rev-parse", "HEAD:value"]).unwrap();
+        for (old, new) in [
+            (&version, &b.manifest.revision),
+            (&original_blob, &other_blob),
+        ] {
+            git(&repo, &["replace", old, new]).unwrap();
+            let fresh = tmp.path().join(old);
+            assert_eq!(capture(&fresh, &repo, &version).unwrap().id, a.id);
+            git(&repo, &["replace", "-d", old]).unwrap();
+        }
         let back = capture(&store, &repo, &version).unwrap();
         assert_eq!(a.id, back.id);
         assert_eq!(

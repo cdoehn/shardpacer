@@ -200,13 +200,11 @@ pub(super) fn apply(
         }
         if !preview {
             let snap = Snapshot::load(&root.join("snapshots"), &victim.id.clone().try_into()?)?;
-            let key = crate::domain::digest(&serde_json::to_vec(&(
-                &snap.manifest.source,
-                &snap.manifest.revision,
-            ))?);
-            let revision = root.join("snapshots/revisions").join(key);
-            if fs::read_to_string(&revision).ok().as_deref() == Some(&victim.id) {
-                remove_file(&revision)?;
+            for key in snap.manifest.revision_keys()? {
+                let revision = root.join("snapshots/revisions").join(key);
+                if fs::read_to_string(&revision).ok().as_deref() == Some(&victim.id) {
+                    remove_file(&revision)?;
+                }
             }
             if directories(&dir)?.iter().any(|e| {
                 !matches!(e.file_name().to_str(), Some("manifest" | "bytes"))

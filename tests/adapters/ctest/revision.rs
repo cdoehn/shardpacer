@@ -44,6 +44,7 @@ test "$(git rev-parse HEAD)" = "$1"
 test "$(git rev-parse --short HEAD)" = "$2"
 test "$(git rev-parse --short=12 HEAD)" = "$(printf '%s' "$1" | cut -c1-12)"
 test -z "$(git remote)" && test -z "$(git for-each-ref)"
+if git config --get test.secret >/dev/null; then exit 4;fi
 test ! -e .git/hooks
 test -z "$(find .git/objects -type f -print -quit)"
 if touch .git/write 2>/dev/null; then exit 1;fi
@@ -72,6 +73,12 @@ touch work-is-writable
     );
     git(&repo, &["config", "test.secret", "private"]);
     fs::write(repo.join(".git/hooks/post-checkout"), "#!/bin/sh\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(
+        repo.join(".git/hooks/post-checkout"),
+        fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
     repo
 }
 
@@ -118,4 +125,88 @@ fn isolated_build_sees_only_the_pinned_head_when_requested() {
         assert_eq!(git(&repo, &["config", "test.secret"]), "private");
         assert!(!repo.join("work-is-writable").exists());
     }
+}
+
+#[test]
+fn sha256_follows_verified_commits_and_request_keys_include_the_view() {
+    let f = Fixture::new(1);
+    let repo = setup(&f, "sha256");
+    let list = |snapshot: &str| {
+        checked(
+            cli(&f, &repo, snapshot, &["test", "list", "--git-revision"])
+                .output()
+                .unwrap(),
+        )
+    };
+    let first = git(&repo, &["rev-parse", "HEAD"]);
+    assert_eq!(first.len(), 64);
+    let before = name(&repo);
+    assert_eq!(list("HEAD").trim(), before);
+    fs::write(repo.join("value"), "different").unwrap();
+    git(&repo, &["add", "value"]);
+    git(&repo, &["commit", "-qm", "second"]);
+    let after = name(&repo);
+    assert_ne!(before, after);
+    assert_eq!(list("HEAD").trim(), after);
+    let submit = |snapshot: &str| {
+        cli(
+            &f,
+            &repo,
+            snapshot,
+            &["batch", "submit", "--all", "--git-revision"],
+        )
+    };
+    let batch = checked(submit("HEAD").output().unwrap());
+    assert_eq!(reports(&f, &batch, 0)[&after].1.outcome, Outcome::Passed);
+    let retry = || {
+        submit(&first)
+            .args(["--request-id", "pinned"])
+            .output()
+            .unwrap()
+    };
+    let pinned = checked(retry());
+    assert_eq!(reports(&f, &pinned, 0)[&before].1.outcome, Outcome::Passed);
+    assert_eq!(checked(retry()), pinned);
+    let changed = cli(
+        &f,
+        &repo,
+        &first,
+        &["batch", "submit", "--all", "--request-id", "pinned"],
+    )
+    .output()
+    .unwrap();
+    assert!(
+        !changed.status.success()
+            && String::from_utf8_lossy(&changed.stderr).contains("different original submission"),
+        "{changed:?}"
+    );
+}
+
+#[test]
+fn unpinned_sources_cannot_request_a_revision() {
+    let f = Fixture::new(1);
+    let repo = setup(&f, "sha1");
+    let plain = f.root.join("plain-source");
+    fs::create_dir(&plain).unwrap();
+    fs::write(plain.join("CMakeLists.txt"), PROJECT).unwrap();
+    for (path, snapshot) in [(&repo, "WORKTREE"), (&plain, "HEAD")] {
+        for args in [&["batch", "submit", "--all"][..], &["test", "list"]] {
+            let out = cli(&f, path, snapshot, args)
+                .arg("--git-revision")
+                .output()
+                .unwrap();
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr).contains("needs a pinned Git commit"),
+                "{out:?}"
+            );
+        }
+    }
+    assert_eq!(
+        database(&f)
+            .query_row("SELECT count(*) FROM batches", [], |row| row
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
 }
