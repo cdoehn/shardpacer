@@ -52,6 +52,11 @@ fn lists_two_variants_and_runs_only_selected_methods_in_their_own_tasks() {
             "{log}"
         );
     }
+    let direct = [":alpha:testDebugUnitTest", ":beta:testReleaseUnitTest"]
+        .into_iter()
+        .flat_map(|task| reference::listed(&repo, &f, task))
+        .collect::<Vec<_>>();
+    assert_eq!(list.lines().collect::<Vec<_>>(), direct);
 }
 
 fn reject(f: &Fixture, dir: &Path, needle: &str) {

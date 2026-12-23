@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 1d072b5ed78a5d3eeea0470cc187ac133d9e06c5a59794fdeeadd82fc5bdaa8f
+model\_root\_sha256: 037ed0327359c7e00371c111d3a469e9607eed4063dc079fd91766829a6e4158
 
 tool\_version: 1\.2\.0
 
@@ -2925,7 +2925,7 @@ Ein Profil kann mehrere explizite Modul\-Varianten\-Paare desselben Android\-Gra
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d37433035474146334e46395a513843454339354343434546364b"></a>
 

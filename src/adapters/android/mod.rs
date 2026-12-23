@@ -41,13 +41,19 @@ impl Build {
         std::iter::once(self.task.as_str()).chain(self.additional_tasks.iter().map(String::as_str))
     }
 
+    fn selected_task<'a>(&self, selector: &'a str) -> Result<&'a str> {
+        let (task, _) = selector
+            .split_once('#')
+            .filter(|(task, _)| self.tasks().any(|bound| bound == *task))
+            .ok_or_else(|| invalid("invalid selection for the bound task"))?;
+        selection::name(task, selector)?;
+        Ok(task)
+    }
+
     // The batch is bound to the entire selection. A native receipt describes
     // just the task that actually ran, including for a legacy single task.
     fn for_selector(&self, selector: &str) -> Result<Self> {
-        let task = self
-            .tasks()
-            .find(|t| selection::name(t, selector).is_ok())
-            .ok_or_else(|| invalid("invalid selection for the bound task"))?;
+        let task = self.selected_task(selector)?;
         Ok(Self {
             task: task.to_owned(),
             additional_tasks: vec![],
@@ -140,7 +146,7 @@ pub(crate) fn prepare(
                 && **s == grant.identity.logical_path
         })
         .ok_or_else(|| invalid("missing or changed test selection"))?;
-    build.for_selector(name)?;
+    build.selected_task(name)?;
     tools::mount(cmd, root, dir, job, Some((name.clone(), build.clone())))?;
     Ok(name.clone())
 }

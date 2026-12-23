@@ -84,13 +84,7 @@ fn event(selector: &str, failed: bool) -> String {
     format!("{name} {status}")
 }
 
-fn native(
-    dir: &Path,
-    f: &Fixture,
-    module: &str,
-    selectors: &[String],
-    exit: i32,
-) -> BTreeMap<String, Option<String>> {
+fn gradle(dir: &Path, f: &Fixture) -> Command {
     let sdk = env("SHARDPACER_TEST_ANDROID_SDK");
     let mut run = Command::new(dir.join("gradlew"));
     run.current_dir(dir)
@@ -106,6 +100,41 @@ fn native(
             "--no-build-cache",
             "--console=plain",
         ]);
+    run
+}
+
+// Ask Gradle for one task at a time, independently of the combined invocation.
+pub(super) fn listed(dir: &Path, f: &Fixture, task: &str) -> Vec<String> {
+    let output = gradle(dir, f)
+        .args([task, "--rerun", "--test-dry-run"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let cases = trace(
+        &String::from_utf8_lossy(&output.stdout),
+        task,
+        &fs::canonicalize(env("SHARDPACER_TEST_JDK")).unwrap(),
+        &fs::canonicalize(env("SHARDPACER_TEST_ANDROID_SDK")).unwrap(),
+    );
+    cases
+        .into_iter()
+        .map(|case| {
+            let (name, status) = case.rsplit_once(' ').unwrap();
+            assert_eq!(status, "SKIPPED");
+            format!("{task}#{name}")
+        })
+        .collect()
+}
+
+fn native(
+    dir: &Path,
+    f: &Fixture,
+    module: &str,
+    selectors: &[String],
+    exit: i32,
+) -> BTreeMap<String, Option<String>> {
+    let sdk = env("SHARDPACER_TEST_ANDROID_SDK");
+    let mut run = gradle(dir, f);
     let task = format!(":{module}:testDebugUnitTest");
     run.args([&task, "--rerun"]);
     for name in selectors {

@@ -251,7 +251,7 @@ On the development branch, a file with no runnable VM cases (for example a brows
 <a id="android-preview"></a>
 ### Run local Android JVM tests
 
-Use a regular Android Gradle project with an executable `gradlew`, its wrapper JAR and properties. The Linux runner uses the project's local unit test task for one module and variant. No emulator, connected device or ShardPacer file in the project is needed. The wrapper must support `--test-dry-run`. The adapter has been tested with Gradle 8.10.2, Android Gradle Plugin 8.8.2, JDK 17, Kotlin 2.1.10 and JUnit 4.13.2.
+Use a regular Android Gradle project with an executable `gradlew`, its wrapper JAR and properties. The Linux runner uses the project's local unit test tasks. No emulator, connected device or ShardPacer file in the project is needed. The wrapper must support `--test-dry-run`. The adapter has been tested with Gradle 8.10.2, Android Gradle Plugin 8.8.2, JDK 17, Kotlin 2.1.10 and JUnit 4.13.2.
 
 On the development branch, ShardPacer honors the project's Gradle configuration cache setting for both discovery and execution. Each call uses a private workspace, disables the build cache and reruns the selected test task. Supply any required offline artifacts in the runner profile.
 
@@ -269,6 +269,19 @@ Create `environments/mobile/android-jvm.json` under each eligible runner's state
   "gradle_user_home": "/srv/gradle-mobile"
 }
 ```
+
+On the development branch, you can select several module and variant pairs from the same Gradle build. Replace the two top-level fields `module` and `variant` with a single `modules` array. Keep the remaining fields as shown above.
+
+```json
+{
+  "modules": [
+    {"module": ":app", "variant": "debug"},
+    {"module": ":lib", "variant": "release"}
+  ]
+}
+```
+
+Each task must be unique and produce a fresh report. Discovery stops before admission if any task or report is missing. Use the full ID from `test list` to distinguish methods with the same name, for example `:lib:testReleaseUnitTest#example.MathTest.add`. Each selected method runs in its own task. Single-module profiles continue to work unchanged.
 
 Use an integer for a whole API level such as `35`. For a minor version, use a string. For example, change the SDK fields above to the following values to select `platforms/android-37.1` and `ndk/29.0.14206865` under the registered SDK.
 
