@@ -824,6 +824,7 @@ impl Engine {
         let mut q = self.queue.lock().unwrap();
         q.agenda = None;
         q.worker_classes.clear();
+        q.checks.invalidate();
         q.plan_version = q.plan_version.wrapping_add(1);
         q.epoch = q.epoch.wrapping_add(1);
         self.wake.notify_one();

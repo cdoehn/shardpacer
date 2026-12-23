@@ -125,6 +125,15 @@ pub(super) fn dispatch_db(
     out: &mut impl Write,
 ) -> Result<()> {
     let response = match operation {
+        Operation::ToolProfile {
+            adapter,
+            environment,
+            expected,
+        } => AgentReply::ToolProfile {
+            reason: super::tools::check(root, adapter, environment, expected.as_deref())
+                .err()
+                .map(|e| e.to_string()),
+        },
         Operation::ScriptProfile { environment } => AgentReply::ScriptProfile {
             profile: crate::adapter::script::fingerprint(root, &environment).ok(),
         },

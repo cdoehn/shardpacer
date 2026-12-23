@@ -7,6 +7,25 @@ pub(super) struct Options {
     #[serde(default, deserialize_with = "definitions")]
     pub definitions: BTreeMap<String, bool>,
     pub configure_preset: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub languages: BTreeSet<Language>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gcov: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(super) enum Language {
+    C,
+    #[serde(rename = "CXX")]
+    Cxx,
+}
+impl Language {
+    pub fn cmake(self) -> &'static str {
+        match self {
+            Self::C => "C",
+            Self::Cxx => "CXX",
+        }
+    }
 }
 
 pub(super) fn definitions<'de, D: serde::Deserializer<'de>>(
@@ -50,7 +69,10 @@ pub(super) fn definitions<'de, D: serde::Deserializer<'de>>(
 
 impl Options {
     pub fn is_empty(&self) -> bool {
-        self.configure_preset.is_none() && self.definitions.is_empty()
+        self.configure_preset.is_none()
+            && self.definitions.is_empty()
+            && self.languages.is_empty()
+            && !self.gcov
     }
 
     pub fn validate(&self) -> Result<()> {

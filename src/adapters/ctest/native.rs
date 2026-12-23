@@ -18,7 +18,7 @@ fn output(mut command: Command) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-fn version(program: &str) -> Result<String> {
+pub(super) fn version(program: &str) -> Result<String> {
     let mut command = Command::new(program);
     command.arg("--version");
     let bytes = output(command)?;
@@ -29,7 +29,7 @@ fn version(program: &str) -> Result<String> {
         .ok_or_else(|| invalid("missing tool version"))
 }
 
-fn configure(request: &Request) -> Result<Build> {
+pub(super) fn configure(request: &Request) -> Result<Build> {
     let query = Path::new(BUILD).join(".cmake/api/v1/query");
     fs::create_dir_all(&query)?;
     File::create(query.join("toolchains-v1"))?;
@@ -44,6 +44,12 @@ fn configure(request: &Request) -> Result<Build> {
         ("generator".into(), request.generator().into()),
         ("arch".into(), std::env::consts::ARCH.into()),
     ]);
+    if request.options.gcov {
+        toolchain.insert(
+            "gcov".into(),
+            version("gcov").map_err(|e| invalid(format!("gcov: {e}")))?,
+        );
+    }
     let cache = fs::read_to_string(Path::new(BUILD).join("CMakeCache.txt"))?;
     request.verify_cache(&cache)?;
     let mut found = false;

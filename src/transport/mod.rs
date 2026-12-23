@@ -590,6 +590,24 @@ impl Runners {
         channel.member_observation = master.member_observation;
         Ok((reg, channel))
     }
+    pub(crate) fn check_tools(
+        &self,
+        host: &HostId,
+        adapter: crate::adapter::Kind,
+        environment: PathBuf,
+        expected: Option<Box<crate::adapter::Environment>>,
+    ) -> Result<Option<String>> {
+        let (_, mut channel) = self.channel(host, true, None)?;
+        match channel.exchange(&Operation::ToolProfile {
+            adapter,
+            environment,
+            expected,
+        })? {
+            AgentReply::ToolProfile { reason } => Ok(reason),
+            AgentReply::Failure { message } => Err(Error::Conflict(message)),
+            _ => Err(Error::Conflict("unexpected tool profile response".into())),
+        }
+    }
     pub(crate) fn script_profile(
         &self,
         host: &HostId,

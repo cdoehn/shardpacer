@@ -213,6 +213,11 @@ impl Engine {
             .filter(|target| !target.disk_wait && target.slot.0 != origin.start.host_id)
         {
             let slot = &target.slot;
+            if super::profiles::required(origin.program.fingerprint.adapter())
+                && !q.checks.accepted(&origin.start.key.batch_id, &slot.0)
+            {
+                continue;
+            }
             if let Some(cost) =
                 self.eligible_copy_cost(db, &origin, slot, remaining, source.distinct_bytes)?
                 && best.as_ref().is_none_or(|(prior, _)| cost < *prior)

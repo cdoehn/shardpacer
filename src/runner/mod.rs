@@ -18,6 +18,7 @@ pub mod resources;
 pub use isolation as sandbox;
 mod session;
 mod sidecar;
+pub(crate) mod tools;
 pub(crate) use crate::cache::source_cache;
 pub use crate::transport;
 
@@ -66,6 +67,11 @@ pub enum Operation {
         blocked: Vec<String>,
     },
     Check,
+    ToolProfile {
+        adapter: crate::adapter::Kind,
+        environment: PathBuf,
+        expected: Option<Box<crate::adapter::Environment>>,
+    },
     ScriptProfile {
         environment: PathBuf,
     },
@@ -218,6 +224,9 @@ pub enum AgentReply {
     },
     Resources(Box<resources::Resources>),
     ProfilePolicySet,
+    ToolProfile {
+        reason: Option<String>,
+    },
     ScriptProfile {
         profile: Option<crate::adapter::script::Profile>,
     },

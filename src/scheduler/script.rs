@@ -198,25 +198,27 @@ impl Engine {
         )
     }
 
-    pub(super) fn mark_missing_profile(
+    pub(super) fn mark_profile_reason(
         &self,
         db: &Connection,
         batch: &str,
         unit: i64,
+        reason: &str,
     ) -> Result<()> {
         let needed = db
             .prepare_cached(
                 "SELECT EXISTS(SELECT 1 FROM prepared_units
             WHERE batch_id=?1 AND unit_no=?2 AND state='ready' AND reason IS NOT ?3)",
             )?
-            .query_row(params![batch, unit, MISSING], |r| r.get::<_, bool>(0))?;
+            .query_row(params![batch, unit, reason], |r| r.get::<_, bool>(0))?;
         if needed {
             let id = batch.to_owned();
+            let reason = reason.to_owned();
             self.store.write(move |db| {
                 db.execute(
                     "UPDATE prepared_units SET reason=?1
                     WHERE batch_id=?2 AND unit_no=?3 AND state='ready' AND reason IS NOT ?1",
-                    params![MISSING, id, unit],
+                    params![reason, id, unit],
                 )?;
                 Ok(())
             })?;

@@ -14,6 +14,10 @@ struct Profile {
     #[serde(default, deserialize_with = "options::definitions")]
     definitions: BTreeMap<String, bool>,
     configure_preset: Option<String>,
+    #[serde(default)]
+    languages: BTreeSet<options::Language>,
+    #[serde(default)]
+    gcov: bool,
 }
 
 fn profile(root: &Path, name: &Path) -> Result<Profile> {
@@ -30,6 +34,8 @@ fn profile(root: &Path, name: &Path) -> Result<Profile> {
             compiler_prefix: None,
             definitions: BTreeMap::new(),
             configure_preset: None,
+            languages: BTreeSet::new(),
+            gcov: false,
         });
     }
     let [std::path::Component::Normal(_)] = name.components().collect::<Vec<_>>()[..] else {
@@ -117,6 +123,8 @@ pub(super) fn mount(
         options: Options {
             definitions: profile.definitions,
             configure_preset: profile.configure_preset,
+            languages: profile.languages,
+            gcov: profile.gcov,
         },
         selection,
         expected,

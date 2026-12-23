@@ -6,6 +6,7 @@ mod learning;
 mod optimization;
 pub(crate) mod planning;
 pub(crate) mod prediction;
+mod profiles;
 mod results;
 pub(crate) mod retry;
 mod script;
@@ -88,6 +89,7 @@ mod availability;
 
 #[derive(Default)]
 struct Queue {
+    checks: profiles::Checks,
     availability: availability::Availability,
     epoch: u64,
     stopped: bool,
@@ -131,7 +133,8 @@ enum Task {
     PrepareCalibration(crate::calibration::Candidate),
     RecoverCalibration(crate::calibration::Candidate),
     DrainCalibration,
-    Discover(i64, Waiting),
+    Check(Box<profiles::Check>),
+    Discover(i64, Waiting, Option<String>),
     Run {
         batch: BatchId,
         unit: i64,
@@ -584,9 +587,25 @@ impl Engine {
             program,
         }) = next
         {
-            if let Some(eligible) = self.eligible_hosts(q, batch.as_str(), &program, &candidates) {
+            let eligible = if profiles::required(program.fingerprint.adapter()) {
+                match q.check_batch(&batch, &program, &candidates, &hosts) {
+                    profiles::Choice::Check(target, check) => {
+                        return Ok(q.profile_task(target, check));
+                    }
+                    profiles::Choice::Ready(eligible) => Some(eligible),
+                    profiles::Choice::Wait => return Ok(None),
+                    profiles::Choice::Rejected(reason) => {
+                        self.mark_profile_reason(&db, batch.as_str(), first, &reason)?;
+                        q.retry_deadline = Some(Instant::now() + Duration::from_secs(5));
+                        return Ok(None);
+                    }
+                }
+            } else {
+                self.eligible_hosts(q, batch.as_str(), &program, &candidates)
+            };
+            if let Some(eligible) = eligible {
                 if eligible.is_empty() {
-                    self.mark_missing_profile(&db, batch.as_str(), first)?;
+                    self.mark_profile_reason(&db, batch.as_str(), first, script::MISSING)?;
                     return Ok(None);
                 }
                 hosts.retain(|h| eligible.contains(&h.host));
@@ -693,11 +712,29 @@ impl Engine {
                 },
             }
         } else if let Some((id, _)) = pending {
+            let mut reason = None;
+            if let Some(choice) = q.check_inquiry(id, &candidates, &hosts) {
+                match choice {
+                    profiles::Choice::Check(target, check) => {
+                        return Ok(q.profile_task(target, check));
+                    }
+                    profiles::Choice::Ready(eligible) => {
+                        slot = candidates
+                            .iter()
+                            .find(|c| eligible.contains(&c.slot.0))
+                            .ok_or(Error::Closed)?
+                            .slot
+                            .clone();
+                    }
+                    profiles::Choice::Wait => return Ok(None),
+                    profiles::Choice::Rejected(message) => reason = Some(message),
+                }
+            }
             self.store.write(move |db| {
                 db.execute("DELETE FROM collection_queue WHERE sequence=?", [id])?;
                 Ok(())
             })?;
-            Task::Discover(id, q.waiting.remove(&id).ok_or(Error::Closed)?)
+            Task::Discover(id, q.waiting.remove(&id).ok_or(Error::Closed)?, reason)
         } else {
             return Ok(None);
         };
@@ -732,8 +769,19 @@ impl Engine {
                     eprintln!("calibration: {record}");
                 }
             }
-            Task::Discover(id, w) => {
-                let response = self.discover(&slot, id, &w);
+            Task::Check(check) => {
+                let mut check = *check;
+                let result = self.runners.check_tools(
+                    &slot.0,
+                    check.adapter,
+                    std::mem::take(&mut check.environment),
+                    check.expected.take(),
+                );
+                let reason = result.unwrap_or_else(|e| Some(e.to_string()));
+                self.queue.lock().unwrap().checks.finish(check, reason);
+            }
+            Task::Discover(id, w, reason) => {
+                let response = self.discover(&slot, id, &w, reason);
                 if matches!(&response, Err(Error::SshRetry(_)))
                     || matches!(&response, Err(Error::Conflict(reason))
                         if reason == "disk_reserve" || reason == "conflict: disk_reserve"
@@ -891,7 +939,13 @@ impl Engine {
         q.epoch = q.epoch.wrapping_add(1);
         self.wake.notify_all();
     }
-    fn discover(&self, slot: &Slot, seq: i64, w: &Waiting) -> Result<Reply> {
+    fn discover(
+        &self,
+        slot: &Slot,
+        seq: i64,
+        w: &Waiting,
+        rejection: Option<String>,
+    ) -> Result<Reply> {
         let q = &w.query;
         let id = format!("c-{seq}-{}", w.submitted.nanos);
         let mut b = header(q);
@@ -914,6 +968,15 @@ impl Engine {
             let captured = snapshot::capture(&self.root, &q.repo, &q.revision)?;
             let source = self.remember_source(captured)?;
             let snapshot = &source.snapshot;
+            if let Some(diagnosis) = rejection {
+                return Ok(Reply::CollectionFailed {
+                    code: 2,
+                    collection_id: id.clone(),
+                    snapshot: snapshot.id.clone(),
+                    origin: q.adapter.id().split('/').next().unwrap().into(),
+                    diagnosis,
+                });
+            }
             let reserved = self.runners.reserve_source(
                 &slot.0,
                 snapshot,

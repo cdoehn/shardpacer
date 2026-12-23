@@ -3,6 +3,7 @@
 mod native;
 mod options;
 mod preset;
+mod probe;
 mod report;
 mod tools;
 use options::Options;
@@ -53,6 +54,17 @@ struct Discovery {
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid(format!("CTest: {}", message.into()))
+}
+
+pub(crate) fn check_tools(
+    cmd: &mut Command,
+    root: &Path,
+    area: &Path,
+    job: &Job,
+    expected: Option<&Build>,
+) -> Result<()> {
+    tools::mount(cmd, root, area, job, vec![], expected.cloned())?;
+    Ok(())
 }
 
 pub(crate) fn collect(
@@ -168,5 +180,8 @@ pub fn inside() -> Result<()> {
         return Err(invalid("missing runner namespace"));
     }
     let request: Request = serde_json::from_reader(File::open(REQUEST)?)?;
+    if crate::runner::tools::probing() {
+        return probe::check(request);
+    }
     native::run(request)
 }
