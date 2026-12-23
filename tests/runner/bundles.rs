@@ -50,22 +50,38 @@ fn run(f: &Fixture, repo: &Path, args: &[&str]) -> Vec<usize> {
 
 #[test]
 fn cold_parameters_share_one_invocation_per_function_only_when_enabled() {
-    let f = Fixture::new(1);
-    f.add();
-    let repo = f.root.join("application");
-    fs::create_dir(&repo).unwrap();
-    fs::write(
-        repo.join("test_items.py"),
-        r#"import pytest
+    // Separate controllers and stores keep the second run cold as well.
+    for enabled in [false, true] {
+        let f = Fixture::new(1);
+        f.add();
+        let repo = f.root.join("application");
+        fs::create_dir(&repo).unwrap();
+        fs::write(
+            repo.join("test_items.py"),
+            r#"import pytest
 @pytest.mark.parametrize('i',range(4))
 def test_item(i): assert i < 4
 @pytest.mark.parametrize('i',range(2))
 def test_other(i): assert i < 2
 "#,
-    )
-    .unwrap();
-    checked(config(&f, &["set", "bundle_unmeasured_parameters", "true"]));
-    assert_eq!(run(&f, &repo, &[]), [4, 2]);
+        )
+        .unwrap();
+        if enabled {
+            checked(config(&f, &["set", "bundle_unmeasured_parameters", "true"]));
+        }
+        let started = std::time::Instant::now();
+        let sessions = run(&f, &repo, &[]);
+        eprintln!(
+            "First run: enabled={enabled} sessions={} elapsed_ms={}",
+            sessions.len(),
+            started.elapsed().as_millis()
+        );
+        if enabled {
+            assert_eq!(sessions, [4, 2]);
+        } else {
+            assert_eq!(sessions, [1; 6]);
+        }
+    }
 }
 
 #[test]

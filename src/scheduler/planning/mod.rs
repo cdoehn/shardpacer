@@ -512,33 +512,33 @@ impl Agenda {
     fn prefer_learning_slot(&self, row: usize, planned: usize, free: &[usize], now: u128) -> usize {
         let ids = &self.entries[row].ids;
         let mut deadline = None;
-        let priced = |slot: usize| {
-            let (worker, Some(class)) = &self.slots[slot] else {
-                return false;
-            };
-            let history = &self.histories[&(worker.0.clone(), class.clone())];
-            ids.iter().all(|id| {
-                history
-                    .get(id.as_str())
-                    .is_some_and(|m| m.source != sparse::Source::Provisional)
-            })
+        let score_for = |lane: usize| {
+            let (slot, profile) = &self.slots[lane];
+            let history = self.histories.get(&(slot.0.clone(), profile.clone()?))?;
+            ids.iter()
+                .try_fold((0, 0, true), |(requests, gaps, priced), id| {
+                    let m = history.get(id.as_str())?;
+                    Some((
+                        requests + usize::from(m.requested),
+                        gaps + usize::from(m.learn),
+                        priced && m.source != sparse::Source::Provisional,
+                    ))
+                })
         };
-        let mut best = (0, 0, false);
+        // Rank the original lane first so equal scores preserve the plan.
+        let (requests, gaps, reference_known) = score_for(planned).unwrap_or_default();
+        let mut best = (requests, gaps);
         let mut choice = planned;
         for &lane in free {
-            let (slot, Some(profile)) = &self.slots[lane] else {
+            if lane == planned {
+                continue;
+            }
+            let Some((requests, gaps, priced)) = score_for(lane) else {
                 continue;
             };
-            let history = &self.histories[&(slot.0.clone(), profile.clone())];
-            let Some((requests, gaps)) = ids.iter().try_fold((0, 0), |(r, g), id| {
-                let m = history.get(id.as_str())?;
-                Some((r + usize::from(m.requested), g + usize::from(m.learn)))
-            }) else {
-                continue;
-            };
-            let score = (requests, gaps, lane == planned);
+            let score = (requests, gaps);
             if score > best {
-                if lane != planned && requests == 0 && gaps > 0 && priced(planned) && priced(lane) {
+                if requests == 0 && reference_known && priced {
                     let end = *deadline
                         .get_or_insert_with(|| self.schedule.learning_deadline(row, planned, now));
                     if !self.schedule.fits_learning_deadline(row, lane, now, end) {
