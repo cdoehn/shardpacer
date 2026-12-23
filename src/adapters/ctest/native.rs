@@ -38,6 +38,9 @@ fn configure(request: &Request) -> Result<Build> {
     } else {
         "Unix Makefiles"
     };
+    if let Some(name) = &request.options.configure_preset {
+        preset::check(Path::new("/work"), name, request, generator)?;
+    }
     let mut command = Command::new("cmake");
     command
         .args(["-S", "/work", "-B", BUILD, "-G", generator])
@@ -61,6 +64,18 @@ fn configure(request: &Request) -> Result<Build> {
     });
     if configured.map(|(_, v)| v) != Some(request.configuration.as_str()) {
         return Err(invalid("CMake changed the requested build configuration"));
+    }
+    for (name, flag) in &request.options.definitions {
+        let value = cache
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix(':')?.split_once('='));
+        if value.is_none_or(|(kind, v)| {
+            kind != "BOOL" || preset::boolean(&Value::String(v.into())) != Some(*flag)
+        }) {
+            return Err(invalid(format!(
+                "CMake changed requested definition {name}"
+            )));
+        }
     }
     let mut found = false;
     for file in fs::read_dir(query.with_file_name("reply"))? {

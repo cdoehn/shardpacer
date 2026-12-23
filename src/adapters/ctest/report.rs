@@ -230,7 +230,14 @@ mod tests {
             registry_sha256: "b".repeat(64),
             ..build()
         };
-        for mismatch in [release, clang, changed] {
+        let mut flags = build();
+        flags
+            .options
+            .definitions
+            .insert("ENABLE_CHECKS".into(), true);
+        let mut preset = build();
+        preset.options.configure_preset = Some("checks".into());
+        for mismatch in [release, clang, changed, flags, preset] {
             assert!(run.validate(&mismatch, elapsed).is_err());
         }
     }

@@ -2,9 +2,10 @@
 //! Both discovery and execution build in a fresh, isolated namespace.
 mod native;
 mod options;
-use options::Options;
+mod preset;
 mod report;
 mod tools;
+use options::Options;
 
 use super::{Collected, Collection, CollectionError, Environment, Item, Kind, MemberResult};
 use crate::domain::{Outcome, Runtime, SnapshotId, Start};

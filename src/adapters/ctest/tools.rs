@@ -121,14 +121,7 @@ pub(super) fn mount(
         selection,
         expected,
     };
-    request.options.validate()?;
-    if request
-        .expected
-        .as_ref()
-        .is_some_and(|b| b.configuration != request.configuration || b.options != request.options)
-    {
-        return Err(invalid("configuration changed after collection"));
-    }
+    request.validate_profile()?;
     let file = area.join("ctest-request.json");
     serde_json::to_writer(File::create(&file)?, &request)?;
     cmd.arg("--ro-bind").arg(file).arg(REQUEST);
@@ -156,4 +149,55 @@ pub(super) fn mount(
         "runner-ctest",
     ]);
     Ok(request)
+}
+
+impl Request {
+    fn validate_profile(&self) -> Result<()> {
+        self.options.validate()?;
+        let generator = if self.ninja {
+            "Ninja"
+        } else {
+            "Unix Makefiles"
+        };
+        if let Some(build) = &self.expected
+            && (build.configuration != self.configuration
+                || build.options != self.options
+                || build
+                    .toolchain
+                    .get("generator")
+                    .is_none_or(|g| g != generator))
+        {
+            return Err(invalid("configuration changed after collection"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn changed_profile_cannot_start_a_previously_collected_test() {
+        let legacy = serde_json::json!({"ctest":"3.21","cmake":"3.21","configuration":"Debug","toolchain":{"generator":"Ninja"},"registry_sha256":"a".repeat(64)});
+        let build: Build = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&build).unwrap(), legacy);
+        let mut request = Request {
+            configuration: "Debug".into(),
+            ninja: true,
+            options: Options::default(),
+            expected: Some(build),
+            selection: vec!["one".into()],
+        };
+        request.validate_profile().unwrap();
+        request.ninja = false;
+        assert!(request.validate_profile().is_err());
+        request.ninja = true;
+        request.options.configure_preset = Some("extra".into());
+        assert!(request.validate_profile().is_err());
+        request.options.configure_preset = None;
+        request.options.definitions.insert("TESTS".into(), true);
+        assert!(request.validate_profile().is_err());
+        request.expected.as_mut().unwrap().options = request.options.clone();
+        request.validate_profile().unwrap();
+    }
 }

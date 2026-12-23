@@ -604,3 +604,84 @@ endif()
         assert_eq!(fs::read_dir(&repo).unwrap().count(), 2);
     }
 }
+
+#[test]
+fn invalid_options_refuse_collection_before_admission() {
+    let f = Fixture::new(1);
+    let repo = project(
+        &f,
+        r#"
+cmake_minimum_required(VERSION 3.21)
+project(check NONE)
+enable_testing()
+set(TESTS OFF CACHE BOOL "force incompatible value" FORCE)
+add_test(NAME forbidden COMMAND /usr/bin/false)
+"#,
+    );
+    let presets = json!({"version":3,"configurePresets":[
+        {"name":"base","hidden":true,"cacheVariables":{"TESTS":"OFF"}},
+        {"name":"child","inherits":["base"]},
+        {"name":"outside","binaryDir":"${sourceDir}/../escape"},
+        {"name":"tool","cacheVariables":{"CMAKE_MAKE_PROGRAM":"/usr/bin/false"}},
+        {"name":"redirect","toolchainFile":"../other.cmake"}
+    ]});
+    fs::write(repo.join("CMakePresets.json"), presets.to_string()).unwrap();
+    let file = f.root.join("runner/environments/native/ctest.json");
+    let base = fs::read_to_string(&file).unwrap();
+    for (fields, reason) in [
+        (
+            r#""definitions":{"TESTS":true,"TESTS":false}"#,
+            "duplicate CMake definition",
+        ),
+        (
+            r#""definitions":{"CMAKE_BUILD_TYPE":true}"#,
+            "protected CMake definition",
+        ),
+        (
+            r#""definitions":{"FLAG:PATH":true}"#,
+            "invalid or protected",
+        ),
+        (r#""definitions":{"TESTS":"ON"}"#, "boolean"),
+        (
+            r#""configure_preset":"unknown""#,
+            "unknown project configure preset",
+        ),
+        (
+            r#""configure_preset":"../other""#,
+            "invalid configure preset",
+        ),
+        (r#""configure_preset":"outside""#, "binaryDir"),
+        (r#""configure_preset":"tool""#, "CMAKE_MAKE_PROGRAM"),
+        (r#""configure_preset":"redirect""#, "toolchainFile"),
+        (r#""configure_preset":"base""#, "hidden configure preset"),
+        (
+            r#""configure_preset":"child","definitions":{"TESTS":true}"#,
+            "conflicts with configure preset",
+        ),
+        (
+            r#""definitions":{"TESTS":true}"#,
+            "changed requested definition TESTS",
+        ),
+    ] {
+        let text = format!("{},{fields}}}", base.strip_suffix('}').unwrap());
+        fs::write(&file, text).unwrap();
+        let reply = command(&f, &repo, "native", &["--json", "batch", "submit"])
+            .args(["--adapter", "ctest", "--all"])
+            .output()
+            .unwrap();
+        let obj: Value = serde_json::from_slice(&reply.stdout).unwrap();
+        assert_eq!(reply.status.code(), Some(2), "{fields}: {obj}");
+        assert_eq!(obj["type"], "collection_failed", "{fields}: {obj}");
+        assert!(
+            obj["diagnosis"].as_str().unwrap().contains(reason),
+            "{fields}: {obj}"
+        );
+    }
+    assert_eq!(
+        database(&f)
+            .query_row("SELECT count(*) FROM batches", [], |row| row
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+}
