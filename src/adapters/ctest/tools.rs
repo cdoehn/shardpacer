@@ -151,28 +151,6 @@ pub(super) fn mount(
     Ok(request)
 }
 
-impl Request {
-    fn validate_profile(&self) -> Result<()> {
-        self.options.validate()?;
-        let generator = if self.ninja {
-            "Ninja"
-        } else {
-            "Unix Makefiles"
-        };
-        if let Some(build) = &self.expected
-            && (build.configuration != self.configuration
-                || build.options != self.options
-                || build
-                    .toolchain
-                    .get("generator")
-                    .is_none_or(|g| g != generator))
-        {
-            return Err(invalid("configuration changed after collection"));
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

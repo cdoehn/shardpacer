@@ -33,20 +33,7 @@ fn configure(request: &Request) -> Result<Build> {
     let query = Path::new(BUILD).join(".cmake/api/v1/query");
     fs::create_dir_all(&query)?;
     File::create(query.join("toolchains-v1"))?;
-    let generator = if request.ninja {
-        "Ninja"
-    } else {
-        "Unix Makefiles"
-    };
-    if let Some(name) = &request.options.configure_preset {
-        preset::check(Path::new("/work"), name, request, generator)?;
-    }
-    let mut command = Command::new("cmake");
-    command
-        .args(["-S", "/work", "-B", BUILD, "-G", generator])
-        .arg(format!("-DCMAKE_BUILD_TYPE={}", request.configuration));
-    request.options.configure(&mut command, request.ninja)?;
-    let status = command.status()?;
+    let status = request.configure_command()?.status()?;
     if !status.success() {
         return Err(invalid(format!(
             "configure {}: {status}",
@@ -54,29 +41,11 @@ fn configure(request: &Request) -> Result<Build> {
         )));
     }
     let mut toolchain = BTreeMap::from([
-        ("generator".into(), generator.into()),
+        ("generator".into(), request.generator().into()),
         ("arch".into(), std::env::consts::ARCH.into()),
     ]);
     let cache = fs::read_to_string(Path::new(BUILD).join("CMakeCache.txt"))?;
-    let configured = cache.lines().find_map(|line| {
-        line.strip_prefix("CMAKE_BUILD_TYPE:")
-            .and_then(|kv| kv.split_once('='))
-    });
-    if configured.map(|(_, v)| v) != Some(request.configuration.as_str()) {
-        return Err(invalid("CMake changed the requested build configuration"));
-    }
-    for (name, flag) in &request.options.definitions {
-        let value = cache
-            .lines()
-            .find_map(|line| line.strip_prefix(name)?.strip_prefix(':')?.split_once('='));
-        if value.is_none_or(|(kind, v)| {
-            kind != "BOOL" || preset::boolean(&Value::String(v.into())) != Some(*flag)
-        }) {
-            return Err(invalid(format!(
-                "CMake changed requested definition {name}"
-            )));
-        }
-    }
+    request.verify_cache(&cache)?;
     let mut found = false;
     for file in fs::read_dir(query.with_file_name("reply"))? {
         let file = file?;
@@ -247,8 +216,7 @@ pub(super) fn run(request: Request) -> Result<()> {
         && (bound.ctest != build.ctest
             || bound.cmake != build.cmake
             || bound.toolchain != build.toolchain
-            || bound.configuration != build.configuration
-            || bound.options != build.options)
+            || !request.matches_profile(&build))
     {
         return Err(invalid(
             "toolchain or configuration changed since discovery",

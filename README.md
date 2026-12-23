@@ -198,9 +198,15 @@ The environment `ctest` selects `/usr/bin/ctest`, Unix Makefiles and `Release`. 
   "version": 1,
   "configuration": "Debug",
   "ctest": "/usr/bin/ctest",
-  "ninja": "/usr/bin/ninja"
+  "ninja": "/usr/bin/ninja",
+  "definitions": {"BUILD_TESTING": true},
+  "configure_preset": "linux-debug"
 }
 ```
+
+Both `definitions` and `configure_preset` are optional. Use `definitions` for project switches. Each key must be unique and each value a JSON boolean. For example, `BUILD_TESTING` set to `true` passes `-DBUILD_TESTING:BOOL=ON`. Leave out `configure_preset` unless the snapshot defines that project preset in `CMakePresets.json` or an included file. Inherited project settings are supported. Select a preset compatible with the profile's generator, build type, tools and definitions.
+
+ShardPacer uses the same options for discovery and execution. It keeps the build in its own directory even if the preset suggests an in-tree directory. Configuration fails before test execution if settings conflict, files escape the snapshot, a preset replaces the build tools or a requested flag changes. The profile does not accept arbitrary CMake arguments or `CMAKE_` and `CTEST_` definitions.
 
 Omit `ninja` for Unix Makefiles. The optional `compiler_prefix` is an absolute path to an installed compiler tree with `bin/cc` or `bin/c++` and its support files. ShardPacer mounts the tools read-only. Keep the compiler versions, build configuration and test registrations consistent between discovery and execution.
 

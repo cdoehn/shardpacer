@@ -77,9 +77,7 @@ pub(crate) fn collect(
         }
         let discovery: Discovery =
             serde_json::from_reader(File::open(area.join("ctest-result.json"))?)?;
-        if discovery.build.configuration != request.configuration
-            || discovery.build.options != request.options
-        {
+        if !request.matches_profile(&discovery.build) {
             return Err(invalid("unexpected configuration in discovery"));
         }
         Ok(Collection {

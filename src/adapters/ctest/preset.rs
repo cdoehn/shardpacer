@@ -137,7 +137,7 @@ pub(super) fn check(source: &Path, name: &str, request: &Request, generator: &st
                     )));
                 }
                 if let Some(flag) = request.options.definitions.get(key)
-                    && boolean(v) != Some(*flag)
+                    && v.as_bool().or_else(|| v.as_str().and_then(boolean)) != Some(*flag)
                 {
                     return Err(invalid(format!(
                         "definition {key} conflicts with configure preset {name:?}"
@@ -149,11 +149,8 @@ pub(super) fn check(source: &Path, name: &str, request: &Request, generator: &st
     Ok(())
 }
 
-pub(super) fn boolean(value: &Value) -> Option<bool> {
-    if let Some(b) = value.as_bool() {
-        return Some(b);
-    }
-    match value.as_str()?.to_ascii_uppercase().as_str() {
+pub(super) fn boolean(value: &str) -> Option<bool> {
+    match value.to_ascii_uppercase().as_str() {
         "1" | "ON" | "YES" | "TRUE" | "Y" => Some(true),
         "0" | "OFF" | "NO" | "FALSE" | "N" => Some(false),
         _ => None,

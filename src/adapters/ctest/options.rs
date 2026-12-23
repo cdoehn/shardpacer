@@ -65,26 +65,101 @@ impl Options {
         }
         Ok(())
     }
+}
 
-    pub fn configure(&self, cmd: &mut Command, ninja: bool) -> Result<()> {
-        self.validate()?;
-        if let Some(name) = &self.configure_preset {
-            if !Path::new("/work/CMakePresets.json").is_file() {
-                return Err(invalid(format!(
-                    "missing CMakePresets.json for preset {name:?}"
-                )));
-            }
-            cmd.arg("--preset").arg(name);
-            let tool = if ninja {
-                "/tools/bin/ninja"
-            } else {
-                "/usr/bin/make"
-            };
-            cmd.arg(format!("-DCMAKE_MAKE_PROGRAM:FILEPATH={tool}"));
+impl Request {
+    pub(super) fn generator(&self) -> &'static str {
+        if self.ninja {
+            "Ninja"
+        } else {
+            "Unix Makefiles"
         }
-        for (key, enabled) in &self.definitions {
+    }
+
+    fn program(&self) -> &'static str {
+        if self.ninja {
+            "/tools/bin/ninja"
+        } else {
+            "/usr/bin/make"
+        }
+    }
+
+    pub(super) fn matches_profile(&self, build: &Build) -> bool {
+        build.configuration == self.configuration
+            && build.options == self.options
+            && build
+                .toolchain
+                .get("generator")
+                .is_some_and(|g| g == self.generator())
+    }
+
+    pub(super) fn validate_profile(&self) -> Result<()> {
+        self.options.validate()?;
+        if self
+            .expected
+            .as_ref()
+            .is_some_and(|build| !self.matches_profile(build))
+        {
+            return Err(invalid("configuration changed after collection"));
+        }
+        Ok(())
+    }
+
+    // Only the private namespace may read project files or launch CMake.
+    pub(super) fn configure_command(&self) -> Result<Command> {
+        self.validate_profile()?;
+        let mut cmd = Command::new("cmake");
+        cmd.args(["-S", "/work", "-B", BUILD, "-G", self.generator()])
+            .arg(format!("-DCMAKE_BUILD_TYPE={}", self.configuration));
+        if let Some(name) = &self.options.configure_preset {
+            preset::check(Path::new("/work"), name, self, self.generator())?;
+            cmd.arg("--preset")
+                .arg(name)
+                .arg(format!("-DCMAKE_MAKE_PROGRAM:FILEPATH={}", self.program()));
+        }
+        for (key, enabled) in &self.options.definitions {
             let value = if *enabled { "ON" } else { "OFF" };
             cmd.arg(format!("-D{key}:BOOL={value}"));
+        }
+        Ok(cmd)
+    }
+
+    pub(super) fn verify_cache(&self, cache: &str) -> Result<()> {
+        let mut flags = self.options.definitions.clone();
+        let mut required = BTreeMap::from([
+            ("CMAKE_BUILD_TYPE", self.configuration.as_str()),
+            ("CMAKE_HOME_DIRECTORY", "/work"),
+            ("CMAKE_CACHEFILE_DIR", BUILD),
+            ("CMAKE_GENERATOR", self.generator()),
+        ]);
+        if self.options.configure_preset.is_some() {
+            required.insert("CMAKE_MAKE_PROGRAM", self.program());
+        }
+        for line in cache.lines() {
+            let Some((name, entry)) = line.split_once(':') else {
+                continue;
+            };
+            let Some((kind, value)) = entry.split_once('=') else {
+                continue;
+            };
+            if required.remove(name).is_some_and(|v| v != value) {
+                return Err(invalid(format!("CMake changed {name}")));
+            }
+            if let Some(expected) = flags.remove(name)
+                && (kind != "BOOL" || preset::boolean(value) != Some(expected))
+            {
+                return Err(invalid(format!(
+                    "CMake changed requested definition {name}"
+                )));
+            }
+        }
+        if let Some(missing) = required
+            .keys()
+            .copied()
+            .chain(flags.keys().map(String::as_str))
+            .next()
+        {
+            return Err(invalid(format!("CMake did not retain {missing}")));
         }
         Ok(())
     }
