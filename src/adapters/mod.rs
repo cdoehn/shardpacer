@@ -196,6 +196,8 @@ impl Item {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Collection {
+    #[serde(default)]
+    pub timing: crate::monitor::InvocationTiming,
     pub items: Vec<Item>,
     /// Native constraints on this selection. Helpers outside the submitted
     /// set remain the responsibility of the test tool.
@@ -205,6 +207,8 @@ pub struct Collection {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CollectionError {
+    #[serde(default)]
+    pub timing: crate::monitor::InvocationTiming,
     pub collection_id: String,
     pub snapshot_id: crate::domain::SnapshotId,
     pub origin: String,

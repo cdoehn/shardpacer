@@ -78,6 +78,7 @@ pub struct Program {
     pub occurrence: String,
 }
 pub struct Prepared {
+    pub(crate) discovery: Option<crate::monitor::InvocationTiming>,
     pub(crate) calibration: Option<crate::calibration::Binding>,
     pub program: Program,
     pub units: Vec<Vec<Item>>,
@@ -994,6 +995,7 @@ impl Engine {
                 return Ok(Reply::CollectionFailed {
                     code: 2,
                     collection_id: id.clone(),
+                    timing: Default::default(),
                     snapshot: snapshot.id.clone(),
                     origin: match q.adapter {
                         crate::adapter::Kind::AndroidJvm => "android",
@@ -1033,6 +1035,7 @@ impl Engine {
                     return Ok(Reply::CollectionFailed {
                         code: 2,
                         collection_id: e.collection_id,
+                        timing: e.timing,
                         snapshot: e.snapshot_id,
                         origin: e.origin,
                         diagnosis: e.diagnostic,
@@ -1045,9 +1048,11 @@ impl Engine {
             }
             let Some(_) = q.priority else {
                 return Ok(Reply::Listed {
+                    timing: col.timing,
                     selectors: col.items.into_iter().map(|i| i.nodeid).collect(),
                 });
             };
+            let discovery = Some(col.timing);
             let selection = col.bind(q.selection.as_deref(), &q.groups, q.single_session)?;
             let upload = Upload {
                 sequence: seq,
@@ -1086,6 +1091,7 @@ impl Engine {
                 upload,
                 snapshot.id.clone(),
                 Some(Prepared {
+                    discovery,
                     calibration: None,
                     identities,
                     program,

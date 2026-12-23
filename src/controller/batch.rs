@@ -53,6 +53,8 @@ pub struct Submission {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Batch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<Box<crate::monitor::BatchTiming>>,
     pub batch_id: BatchId,
     pub submission: Submission,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -308,6 +310,7 @@ impl Store {
                 json(&upload.received)?
             ])?;
             if let Some(crate::flow::Prepared {
+                discovery,
                 identities,
                 calibration,
                 program,
@@ -325,9 +328,18 @@ impl Store {
                     "INSERT INTO batch_failfast(batch_id,maximum) VALUES(?,?)",
                     params![id, program.fingerprint.maxfail()],
                 )?;
+                // Store one observation on admission. Keep it out of the
+                // scheduler's Program, which is cloned for every dispatch.
+                #[derive(Serialize)]
+                struct Admission<'a> {
+                    #[serde(flatten)]
+                    program: &'a crate::flow::Program,
+                    #[serde(skip_serializing_if="Option::is_none")]
+                    discovery: Option<crate::monitor::InvocationTiming>,
+                }
                 tx.execute(
                     "INSERT INTO prepared_batches VALUES(?,?)",
-                    params![id, json(&program)?],
+                    params![id, json(&Admission{program:&program, discovery})?],
                 )?;
                 let mut stmt = tx.prepare_cached(
                     "INSERT INTO prepared_units(batch_id,unit_no,items) VALUES(?,?,?)",
@@ -396,6 +408,10 @@ impl Store {
         let mut db = self.read()?;
         let tx = db.transaction()?;
         let mut batch = Self::batch_from(&tx, id)?;
+        batch.timing = Some(Box::new(crate::monitor::BatchTiming::read(
+            &tx,
+            id.as_str(),
+        )?));
         batch.completion = Some(crate::monitor::batch_completion(&tx, self, engine, id)?);
         Ok(batch)
     }
@@ -417,6 +433,7 @@ impl Store {
         #[cfg(test)]
         tests::FULL_DECODES.set(tests::FULL_DECODES.get() + 1);
         Ok(Batch {
+            timing: None,
             completion: None,
             batch_id: id.clone(),
             submission: serde_json::from_str::<Binding>(&header)?.header,

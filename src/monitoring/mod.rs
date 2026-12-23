@@ -6,6 +6,7 @@ pub use table::{Bundle, Column, Filters, TestInfo, TestQuery, TestRow, TestWindo
 pub(crate) mod invocations;
 pub use invocations::PytestCounts;
 mod projection;
+mod timing;
 use crate::{Error, Result, flow::Engine, store::Store};
 pub use details::{DetailPage, PageRequest, TestDetail};
 pub(crate) use projection::batch_completion;
@@ -22,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+pub use timing::{BatchTiming, InvocationTiming, PhaseTotal};
 
 pub(crate) const SCHEMA: &str = include_str!("schema.sql");
 pub const INTERVAL: Duration = Duration::from_millis(500);

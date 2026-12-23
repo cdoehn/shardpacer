@@ -2,6 +2,7 @@
 mod clean_cli;
 mod help;
 mod submission;
+mod timing;
 use crate::tui;
 use clap::{Parser, Subcommand};
 use shardpacer::protocol::{Reply, Request};
@@ -733,7 +734,7 @@ fn run(cli: Cli) -> Result<i32> {
             }
             Reply::CalibrationStarted { calibration_id } => println!("{calibration_id}"),
             Reply::Accepted { batch_id } => println!("{}", batch_id.as_str()),
-            Reply::Listed { selectors } => {
+            Reply::Listed { selectors, .. } => {
                 for id in selectors {
                     println!("{id}");
                 }
@@ -743,8 +744,12 @@ fn run(cli: Cli) -> Result<i32> {
                 snapshot,
                 origin,
                 diagnosis,
+                timing,
                 ..
-            } => eprintln!("{collection_id:?} [{snapshot:?}] {origin}: {diagnosis}"),
+            } => {
+                eprintln!("{collection_id:?} [{snapshot:?}] {origin}: {diagnosis}");
+                eprintln!("Discovery · {}", timing::discovery(timing));
+            }
             Reply::Runner(host) if host.ssh_capacity.is_some() => {
                 println!("{}", serde_json::to_string_pretty(&reply)?);
                 if let Some(measurement) = &host.ssh_capacity {
@@ -753,6 +758,13 @@ fn run(cli: Cli) -> Result<i32> {
                         eprintln!("{line}");
                     }
                 }
+            }
+            Reply::Batch { batch } if batch.timing.is_some() => {
+                let mut display = serde_json::to_value(&reply)?;
+                if let Some(report) = &batch.timing {
+                    display["batch"]["timing"] = timing::summary(report);
+                }
+                println!("{}", serde_json::to_string_pretty(&display)?);
             }
             Reply::Stopped => println!("stopped"),
             Reply::Error { message, .. } => eprintln!("{message}"),

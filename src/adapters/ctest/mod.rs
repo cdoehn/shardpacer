@@ -74,6 +74,7 @@ pub(crate) fn collect(
     snapshot: &SnapshotId,
     selectors: Vec<String>,
 ) -> Collected {
+    let start = std::time::Instant::now();
     let result = sandbox::with_collection(root, |area| {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         job.mount_revision(&mut cmd, root, &area, snapshot)?;
@@ -94,6 +95,7 @@ pub(crate) fn collect(
             return Err(invalid("unexpected configuration in discovery"));
         }
         Ok(Collection {
+            timing: crate::monitor::InvocationTiming::selection(start),
             environment: Environment::Ctest(Box::new(discovery.build)),
             required_groups: discovery.groups,
             items: discovery
@@ -111,6 +113,7 @@ pub(crate) fn collect(
     match result {
         Ok(collection) => Collected::Ready(collection),
         Err(e) => Collected::Failed(CollectionError {
+            timing: Default::default(),
             collection_id: id.into(),
             snapshot_id: snapshot.clone(),
             origin: "ctest".into(),

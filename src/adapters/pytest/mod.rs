@@ -197,6 +197,28 @@ pub(crate) fn profile_marker(path: &Path, phase: &str, nanos: u64) -> Result<()>
 }
 
 impl Session {
+    pub(crate) fn invocation_timing(
+        &self,
+        process_start: Option<u64>,
+    ) -> crate::monitor::InvocationTiming {
+        let at = |name: &str| self.markers.get(name).copied();
+        let elapsed = |start: Option<u64>, end: Option<u64>| end?.checked_sub(start?);
+        let ready = at("python_ready");
+        let collect = at("collect");
+        let valid_order = !matches!((ready,collect),(Some(a),Some(b)) if a>b);
+        crate::monitor::InvocationTiming {
+            preparation_ns: elapsed(
+                process_start.or_else(|| at("workspace_materialized")),
+                ready,
+            ),
+            selection_ns: if valid_order {
+                elapsed(collect, at("collection_finished"))
+            } else {
+                None
+            },
+        }
+    }
+
     pub(crate) fn execution_intervals(&self, selector: &str) -> Result<Vec<Interval>> {
         let clock = Clock::linux()?;
         let mut spans = Vec::new();
@@ -651,6 +673,7 @@ pub(crate) fn collect_with_cache(
         let selected = arguments(&mut cmd, selectors, configuration)?;
         let args = selector_file(&mut cmd, &area, &selected)?;
         let process = configuration::command(&job.python, Mode::Collect, &args, configuration);
+        let started = crate::clock::monotonic_nanos();
         let output = cmd
             .args(["--remount-ro", "/", "--"])
             .arg(process.get_program())
@@ -658,6 +681,7 @@ pub(crate) fn collect_with_cache(
             .stdin(Stdio::null())
             .output()?;
         let session = read_events(&area.join("pytest-events.jsonl"))?;
+        let timing = session.invocation_timing(Some(started));
         if let Some(cache) = cache
             && let Err(error) = cache.finish(&area, &job.python, &session.imports)
         {
@@ -669,6 +693,7 @@ pub(crate) fn collect_with_cache(
             && let Some(environment) = session.environment
         {
             return Ok(Collected::Ready(Collection {
+                timing,
                 required_groups: Vec::new(),
                 items: session.items,
                 environment: environment.into(),
@@ -689,6 +714,7 @@ pub(crate) fn collect_with_cache(
                     ("pytest startup".into(), diagnostic)
                 });
         Ok(Collected::Failed(CollectionError {
+            timing,
             collection_id: collection_id.into(),
             snapshot_id: snapshot_id.clone(),
             origin,

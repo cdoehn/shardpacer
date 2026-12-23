@@ -97,6 +97,7 @@ mod tests {
     }
     fn collection() -> Collection {
         Collection {
+            timing: Default::default(),
             items: names(&["Z","unrelated","A","B","last"])
                 .into_iter().map(|name|Item{
                     logical_path:name.clone(),nodeid:name,

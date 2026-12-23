@@ -63,6 +63,7 @@ fn invalid(message: impl std::fmt::Display) -> Error {
 }
 
 pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -> Collected {
+    let start = std::time::Instant::now();
     let result = sandbox::with_collection(root, |area| {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         job.mount_revision(&mut cmd, root, &area, snapshot)?;
@@ -78,6 +79,7 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
         }
         let discovery: Discovery = serde_json::from_reader(File::open(area.join(REPORT))?)?;
         Ok(Collection {
+            timing: crate::monitor::InvocationTiming::selection(start),
             environment: Environment::Flutter(discovery.build),
             required_groups: vec![],
             items: discovery
@@ -95,6 +97,7 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
     match result {
         Ok(collection) => Collected::Ready(collection),
         Err(e) => Collected::Failed(CollectionError {
+            timing: Default::default(),
             collection_id: id.into(),
             snapshot_id: snapshot.clone(),
             origin: "flutter".into(),

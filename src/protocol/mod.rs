@@ -183,6 +183,8 @@ pub enum Reply {
     },
     Stopped,
     Listed {
+        #[serde(default)]
+        timing: crate::monitor::InvocationTiming,
         selectors: Vec<String>,
     },
     Runner(crate::runner::HostStatus),
@@ -231,6 +233,8 @@ pub enum Reply {
     },
     Eligibility(crate::batch::Eligibility),
     CollectionFailed {
+        #[serde(default)]
+        timing: crate::monitor::InvocationTiming,
         code: i32,
         collection_id: String,
         snapshot: SnapshotId,

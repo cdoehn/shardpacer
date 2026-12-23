@@ -18,8 +18,11 @@ use std::sync::{Mutex, OnceLock};
 fn profile_time() -> Option<u64> {
     std::env::var_os("SHARDPACER_PROFILE").map(|_| timing::nanos())
 }
-fn profile(phase: &str) -> PyResult<()> {
-    if let Some(nanos) = profile_time() {
+// These three invocation boundaries also belong to ordinary runs. Per-item
+// tracing and import tracing remain subject to the live profiling policy.
+fn invocation_marker(phase: &str) -> PyResult<()> {
+    if std::env::var_os("SHARDPACER_EVENT_FILE").is_some() {
+        let nanos = timing::nanos();
         message(json!({"type":"profile_marker","phase":phase,"nanos":nanos}))?;
     }
     Ok(())
@@ -316,7 +319,7 @@ impl NativeHook {
         match self.name.as_str() {
             "pytest_load_initial_conftests" => profile::remove_anchor(obj, &args.get_item(2)?),
             "pytest_sessionstart" => {
-                profile("python_ready")?;
+                invocation_marker("python_ready")?;
                 let py = args.py();
                 let sys = py.import("sys")?;
                 let version: (u8, u8, u8) = sys
@@ -489,10 +492,10 @@ impl NativeHook {
                 }
                 Ok(())
             }
-            "pytest_collection" => profile("collect"),
+            "pytest_collection" => invocation_marker("collect"),
             "pytest_collection_modifyitems" => selection::restrict(&args.get_item(2)?),
             "pytest_collection_finish" | "pytest_runtestloop" => {
-                profile("collection_finished")?;
+                invocation_marker("collection_finished")?;
                 let nodes = PyDict::new(args.py());
                 let expected = std::env::var_os("SHARDPACER_EXPECT_TESTS")
                     .map(|path| -> PyResult<serde_json::Map<String, Value>> {

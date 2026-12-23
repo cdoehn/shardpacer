@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: c464d64b86ec0737ea533578d6d359086e2d812358cf7cb5e595e2c03922bf86
+model\_root\_sha256: 384e688b903ce218b5df2fcafe0a97821d21149cd86346cbad088a9354f0483e
 
 tool\_version: 1\.2\.0
 
@@ -5673,11 +5673,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-ShardPacer trennt in den abfragbaren Zeitdaten die gemessene Prozessvorbereitung bis zum Eintritt in den Adapter, die Ermittlung der Auswahl und die eigentliche Testausführung\. Innerhalb eines Aufrufs werden gemeinsame Zeiten einmal erfasst\. Unbekannte Phasen bleiben erkennbar\. Parallele Zeiten werden nicht als vergangene Batchdauer ausgegeben\. Die Darstellung verwendet englische Bezeichnungen und skalierte Einheiten, die Rohwerte bleiben ganzzahlige Nanosekunden\.
+ShardPacer trennt in den abfragbaren Zeitdaten die gemessene Prozessvorbereitung bis zum Eintritt in den Adapter, die Ermittlung der Auswahl und die eigentliche Testausführung\. Innerhalb eines Aufrufs werden gemeinsame Zeiten einmal erfasst\. Unbekannte Phasen bleiben erkennbar\. Parallele Zeiten werden nicht als vergangene Batchdauer ausgegeben\. Die Darstellung verwendet englische Bezeichnungen und skalierte Einheiten, die Rohwerte bleiben ganzzahlige Nanosekunden\. batch show trennt die anfängliche Ermittlung eines Auftrags von den kumulierten Zeiten der nachfolgenden Worker\-Aufrufe\. Bei Pytest dauert die Prozessvorbereitung vom Prozessstart im vorbereiteten Arbeitsbereich bis zum Eintritt in pytest\_sessionstart\. Für die anfängliche Ermittlung beginnt sie unmittelbar vor dem Start des isolierten Prozesses\. Die Auswahl dauert vom Beginn der Collection bis zum Abschluss der Sammlung bzw\. der Übergabe an die gebundene Testschleife\. Die Ausführung verwendet die gemessenen Einzelzeiten ohne zusätzliche Startkosten\. Bei Adaptern mit eigener Ermittlung ist deren Dauer separat ausgewiesen\. Phasen ohne beobachtbare Grenzen bleiben unbekannt\. Die Option \-\-json liefert auch für test list und fehlgeschlagene Ermittlungen die verfügbaren Rohzeiten\. Zeitwerte und fehlende Messungen verändern weder Testergebnis noch Lernwert\.
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 text\_direction: auto
 
@@ -5900,7 +5900,7 @@ text\_direction: auto
 170. **Weitere eindeutige Parameter zum Lernen verwenden\.** Vergleiche identische verschachtelte Dictionaries über zwei Prozesse, dann geänderte Schlüsseltypen, Werte und Reihenfolgen\. Prüfe boolesche Werte gegen Zahlen, Bytes gegen Text und uneindeutige Objekte innerhalb der Struktur\. Nur eindeutig gleiche Parameter teilen bei sonst gleicher Identität die jüngste Lernzeit\. Prüfe Zyklen, zu große Strukturen, abgeleitete Klassen und mehrfach referenzierte Teilwerte\. Nicht eindeutig abbildbare Parameter bleiben ausführbar und liefern keine wiederverwendbare Lernzeit\.
 171. **Lernvorrang bei drohender Überlast begrenzen\.** Vergleiche mit fest vorgegebenen Laufzeiten einen bereits belasteten langsamen und einen freien schnellen Runner\. Der vermeidbare lange Nachlauf entfällt\. Bei späterer Entlastung erhält der langsame Runner wieder Lernarbeit\. Prüfe auch unbekannte Geschwindigkeiten, nur einen verfügbaren Runner, Prioritätswechsel und genau einen Erstlauf\. Prüfe die Grenze und ihre Überschreitung, bereits laufende Arbeit und wartende Einheiten\. Bei bloß vorläufiger Schätzung, ausdrücklicher Nachmessung oder fehlender Alternative muss eine Zuteilung weiterhin möglich sein\.
 172. **Unvermessene Parameter optional bündeln\.** Vergleiche den Standard mit aktivierter Option, Anzahlgrenze eins und mehreren Fällen derselben und verschiedener Funktionen\. Prüfe Abbruch, Prioritätswechsel, unerwartet langen ersten Fall, Pflichtgruppe und Einzelisolation\. Bereits bestätigte Fälle laufen nicht zweimal, nur der sicher freigegebene Rest wird neu verteilt\. Prüfe die persistente Einstellung bundle\_unmeasured\_parameters, parallele freie Slots, Ausführungen in verschiedenen Dateien, Abbruch, Einzelwiederholung und Wiederanlauf bei verlorenem ACK\.
-173. **Start, Ermittlung und Ausführung getrennt messen\.** Verwende einen Einzeltest, ein Bündel mit mehreren Fällen, zwei überlappende Aufrufe und eine abgebrochene Ermittlung\. Vergleiche die Phasengrenzen mit vorgegebenen monotonen Zeitpunkten\. Prüfe unvollständige Messung, Anzeige, Rohdaten und einmalige Zählung gemeinsamer Kosten ohne Veränderung der gelernten Einzelzeiten\.
+173. **Start, Ermittlung und Ausführung getrennt messen\.** Verwende einen Einzeltest, ein Bündel mit mehreren Fällen, zwei überlappende Aufrufe und eine abgebrochene Ermittlung\. Vergleiche die Phasengrenzen mit vorgegebenen monotonen Zeitpunkten\. Prüfe unvollständige Messung, Anzeige, Rohdaten und einmalige Zählung gemeinsamer Kosten ohne Veränderung der gelernten Einzelzeiten\. Prüfe batch show und \-\-json bei aus\- und eingeschaltetem Profiling\. Vergleiche die anfängliche Ermittlung getrennt von den Startkosten der Ausführungsprozesse\. Prüfe Wiederzustellung nach fehlendem ACK sowie fehlende Zeitpunkte, eine gemessene Null und die Kompatibilität mit alten Datensätzen\.
 
 text\_direction: auto
 

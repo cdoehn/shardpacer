@@ -247,6 +247,7 @@ pub(super) fn dispatch_db(
                         out,
                         &AgentReply::Collected(Box::new(crate::pytest::Collected::Failed(
                             crate::pytest::CollectionError {
+                                timing: Default::default(),
                                 collection_id,
                                 snapshot_id: snapshot,
                                 origin: "interpreter".into(),
@@ -654,14 +655,11 @@ fn record_error(db: &Connection, grant: &Start, phase: &str, error: &Error) -> R
 pub fn exec_pytest(python: &Path, selectors: &[String]) -> Result<()> {
     use std::os::unix::process::CommandExt;
     fs::write("/run/shardpacer-entered", b"entered")?;
-    if std::env::var_os("SHARDPACER_PROFILE").is_some() {
-        let path = Path::new("/run/shardpacer/events");
-        crate::pytest::profile_marker(
-            path,
-            "workspace_materialized",
-            crate::clock::monotonic_nanos(),
-        )?;
-    }
+    crate::pytest::profile_marker(
+        Path::new("/run/shardpacer/events"),
+        "workspace_materialized",
+        crate::clock::monotonic_nanos(),
+    )?;
     Err(crate::pytest::execute(python, selectors)?.exec().into())
 }
 
@@ -795,6 +793,11 @@ pub(super) fn save_member(
     }
     if let Some(selector) = member.selector.as_deref() {
         let leader = &grants[0].key;
+        if member.key == *leader
+            && let Some(report) = adapter_report.as_mut()
+        {
+            report["invocation_timing"] = serde_json::to_value(session.invocation_timing(None))?;
+        }
         let slices = (|| {
             let mut observed = session.profile_intervals(selector, member.key == *leader)?;
             observed.extend(session.execution_intervals(selector)?);

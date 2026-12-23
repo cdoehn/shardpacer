@@ -15,6 +15,7 @@ mod adapters {
 mod integration {
     mod install;
     mod monitor;
+    mod phase_timing;
     mod public_cli;
     mod public_cli_measure;
     mod timeline;

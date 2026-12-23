@@ -239,6 +239,7 @@ impl Engine {
                     conditions,
                     started,
                 }),
+                discovery: Some(col.timing),
                 program: Program {
                     git_revision: None,
                     snapshot: c.snapshot.clone(),

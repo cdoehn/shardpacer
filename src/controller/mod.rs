@@ -124,6 +124,7 @@ impl Service {
                     protocol::write(
                         &mut output,
                         &Reply::CollectionFailed {
+                            timing: Default::default(),
                             code: 2,
                             collection_id,
                             snapshot,
