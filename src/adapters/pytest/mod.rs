@@ -1026,3 +1026,42 @@ mod private_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+    #[test]
+    fn monotonic_boundaries_preserve_zero_and_reject_missing_or_reversed_intervals() {
+        let mut session = Session::default();
+        for (phase, nanos) in [
+            ("workspace_materialized", 20),
+            ("python_ready", 50),
+            ("collect", 70),
+            ("collection_finished", 110),
+        ] {
+            session.observe(Event::ProfileMarker {
+                phase: phase.into(),
+                nanos,
+            });
+        }
+        let timing = session.invocation_timing(None);
+        assert_eq!(
+            (timing.preparation_ns, timing.selection_ns),
+            (Some(30), Some(40))
+        );
+        assert_eq!(session.invocation_timing(Some(50)).preparation_ns, Some(0));
+        assert_eq!(session.invocation_timing(Some(51)).preparation_ns, None);
+        session.markers.remove("collection_finished");
+        assert_eq!(session.invocation_timing(None).selection_ns, None);
+        session.markers.insert("collection_finished".into(), 69);
+        assert_eq!(session.invocation_timing(None).selection_ns, None);
+        session.markers.insert("collection_finished".into(), 70);
+        assert_eq!(session.invocation_timing(None).selection_ns, Some(0));
+        session.markers.insert("collect".into(), 49);
+        assert_eq!(session.invocation_timing(None).selection_ns, None);
+        assert_eq!(
+            Session::default().invocation_timing(None),
+            Default::default()
+        );
+    }
+}

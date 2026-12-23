@@ -575,6 +575,12 @@ fn withheld_ack(cold: bool) {
         .unwrap(),
         2
     );
+    let after_replay: serde_json::Value =
+        serde_json::from_str(&cli(&f, &["--json", "batch", "show", &batch])).unwrap();
+    let times = &after_replay["timing"];
+    assert_eq!(times["preparation"]["measured"], 1);
+    assert_eq!(times["selection"]["measured"], 1);
+    assert_eq!(times["execution"]["measured"], 2);
     let next = submit();
     let mut active = step(&listener, b'T');
     let current: String = runner

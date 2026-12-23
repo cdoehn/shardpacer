@@ -67,3 +67,83 @@ fn one_process_charges_preparation_and_selection_once_and_retains_each_test_time
         assert_eq!(inspect(&f, &id)["timing"], *timing);
     }
 }
+
+#[test]
+fn discovery_interrupted_before_collection_finishes_keeps_only_proven_phases() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("test_example.py"), "def test_example(): pass\n").unwrap();
+    let list = || {
+        command(&f, &repo, &python(), &["--json", "test", "list"])
+            .output()
+            .unwrap()
+    };
+    let first: Value = serde_json::from_str(&checked(list())).unwrap();
+    assert!(first["timing"]["selection_ns"].as_u64().unwrap() > 0);
+    // Exit between the actual collection markers. There must be no synthetic
+    // duration inferred from socket teardown or the child exit status.
+    fs::write(
+        repo.join("conftest.py"),
+        "import os\ndef pytest_collection_modifyitems(items): os._exit(47)\n",
+    )
+    .unwrap();
+    let out = list();
+    assert_eq!(out.status.code(), Some(2));
+    let failure: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(failure["type"], "collection_failed");
+    assert!(failure["timing"]["preparation_ns"].as_u64().unwrap() > 0);
+    assert_eq!(failure["timing"].get("selection_ns"), Some(&Value::Null));
+    let human = command(&f, &repo, &python(), &["test", "list"])
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&human.stderr).contains("Selection Unknown"));
+    await_value(&f, "SELECT count(*) FROM batches", 0);
+}
+
+#[test]
+fn overlapping_workers_sum_only_worker_time_even_with_tracing_enabled() {
+    use std::{io::Write, net::TcpListener};
+    let f = Fixture::new(2);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let source = format!(
+        "import socket, pytest\n@pytest.mark.parametrize('i',[0,1])\ndef test_job(i):\n    with socket.create_connection(('127.0.0.1',{port}),timeout=60) as s:\n        s.sendall(b'T')\n        assert s.recv(1)==b'G'\n"
+    );
+    cli(&f, &["config", "set", "profiling_enabled", "true"]);
+    let id = std::thread::scope(|scope| {
+        let next = scope.spawn(|| run(&f, &source, false));
+        let mut a = crate::planning::step(&listener, b'T');
+        let mut b = crate::planning::step(&listener, b'T');
+        a.write_all(b"G").unwrap();
+        b.write_all(b"G").unwrap();
+        next.join().unwrap()
+    });
+    let current = inspect(&f, &id);
+    let timing = &current["timing"];
+    let db = database(&f);
+    for key in ["preparation", "selection", "execution"] {
+        assert_eq!(timing[key]["measured"], 2, "{timing}");
+        assert_eq!(timing[key]["unknown"], 0);
+        let path = match key {
+            "execution" => "$.runtime.nanos",
+            "selection" => "$.adapter_report.invocation_timing.selection_ns",
+            _ => "$.adapter_report.invocation_timing.preparation_ns",
+        };
+        let sum: u64 = db
+            .query_row(
+                "SELECT sum(json_extract(delivery,?)) FROM results",
+                [path],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(timing[key]["total_ns"], sum);
+    }
+    assert!(timing.get("elapsed_ns").is_none());
+    f.stop_controller();
+    f.start_controller();
+    assert_eq!(inspect(&f, &id)["timing"], *timing);
+}

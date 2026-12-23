@@ -709,9 +709,9 @@ src/adapters, src/runner, src/storage, src/monitoring, src/cli
 
   AK-173 · Für einen Einzeltest und ein Bündel mit drei Fällen fanden sich genau ein Start, eine Auswahl und jeweils alle Einzelzeiten. Deren Summe stimmte exakt mit den Lerndaten überein. 13 gezielte Prüfungen, Formatierung und Clippy für Anwendung und Pytest-Hook bestanden.
 
-- [ ] [120-12.R] Do it Right · Phasenzeiten nachvollziehbar darstellen
+- [x] [120-12.R] Do it Right · Phasenzeiten nachvollziehbar darstellen
   ```specroad-entry-v1
-  {"acceptance_criteria":["Erwartete Ergebnisse und Gegenproben stimmen für AK-173 überein."],"artifact_type":"plan_entry","created_at":"2026-12-22T16:14:54Z","created_by":{"actor_id":"codex","actor_type":"ai"},"entry_kind":"commit","extensions":{},"id":"SP-PENTRY-50T9N8T0B39J18W2E4PHV05MXW","id_scheme":"random128-v1","language":"de-DE","maturity":"draft","parent_relation_id":"REL-38DCMZPT8G906RRGR9RQVPPNNC","phase":"R","prerequisites":[{"entry_id":"SP-PENTRY-6SD3C8TRT99HY84KY5DCQGK6QB","plan_id":"SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK","relation_id":"REL-2XE8Y16YH78H1TDC16084PP5A5"}],"relations":[{"created_at":"2026-12-22T16:14:54Z","created_by":{"actor_id":"codex","actor_type":"ai"},"extensions":{},"external_identities":[],"id_scheme":"random128-v1","relation_id":"REL-5Q54JH82M987TS93VFKZK5QS2C","target":"SP-TEST-7F6ZDM65WZ8BH8ZQEPEPFNQY12","type":"references"}],"required":true,"requirement_bindings":[{"contribution":"partial","rationale":"R · Start, Ermittlung und Ausführung getrennt messen.","relation_id":"REL-1D0ED4SGZ88GF83T0NMBS9FJHZ","requirement_context_sha256":"cabb65fbfef05f6ec531b4a239785e82fd6e7f8b279609583f3422acd5b71197","requirement_id":"SP-REQ-12PEVV7ZHM8JT9186D0621BZ4B","requirement_revision":2}],"revision":2,"schema_version":"0.3.0","updated_at":"2026-12-23T14:18:18Z","updated_by":{"actor_id":"codex","actor_type":"ai"},"work_kind":"implementation"}
+  {"acceptance_criteria":["Erwartete Ergebnisse und Gegenproben stimmen für AK-173 überein."],"artifact_type":"plan_entry","created_at":"2026-12-22T16:14:54Z","created_by":{"actor_id":"codex","actor_type":"ai"},"entry_kind":"commit","extensions":{},"id":"SP-PENTRY-50T9N8T0B39J18W2E4PHV05MXW","id_scheme":"random128-v1","language":"de-DE","maturity":"draft","parent_relation_id":"REL-38DCMZPT8G906RRGR9RQVPPNNC","phase":"R","prerequisites":[{"entry_id":"SP-PENTRY-6SD3C8TRT99HY84KY5DCQGK6QB","plan_id":"SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK","relation_id":"REL-2XE8Y16YH78H1TDC16084PP5A5"}],"relations":[{"created_at":"2026-12-22T16:14:54Z","created_by":{"actor_id":"codex","actor_type":"ai"},"extensions":{},"external_identities":[],"id_scheme":"random128-v1","relation_id":"REL-5Q54JH82M987TS93VFKZK5QS2C","target":"SP-TEST-7F6ZDM65WZ8BH8ZQEPEPFNQY12","type":"references"}],"required":true,"requirement_bindings":[{"contribution":"partial","rationale":"R · Start, Ermittlung und Ausführung getrennt messen.","relation_id":"REL-1D0ED4SGZ88GF83T0NMBS9FJHZ","requirement_context_sha256":"cabb65fbfef05f6ec531b4a239785e82fd6e7f8b279609583f3422acd5b71197","requirement_id":"SP-REQ-12PEVV7ZHM8JT9186D0621BZ4B","requirement_revision":2}],"revision":3,"schema_version":"0.3.0","updated_at":"2026-12-23T14:19:18Z","updated_by":{"actor_id":"codex","actor_type":"ai"},"work_kind":"implementation"}
   ```
 
   Prüfe fehlende Zeitpunkte, parallele Sitzungen, abgebrochene Ermittlung und Wiederzustellung.
@@ -721,6 +721,11 @@ src/adapters, src/runner, src/storage, src/monitoring, src/cli
 
   **Abnahmefälle**
   [AK-173](../tests/SP-TEST-7F6ZDM65WZ8BH8ZQEPEPFNQY12.json)
+
+  **Ergebnis der gezielten Prüfung**
+  AK-173 · Monotone Grenzwerte unterscheiden einen gemessenen Nullwert von einer fehlenden oder rückwärts laufenden Phase. Alte Ergebnisse, ein fehlender Sitzungskopf, unvollständige Messungen und ein Überlauf liefern keine erfundene Dauer.
+
+  Die unterbrochene Ermittlung ließ nur den beobachteten Prozessstart erkennen. Zwei gleichzeitig über eine Barriere belegte Worker lieferten auch mit eingeschaltetem Profiling exakt ihre eigenen Zeitanteile. Nach Controller-Neustart und wiederholter Zustellung stimmten die Summen weiterhin. Geprüft sind Erstlauf- und reguläre Bündel. Zehn gezielte Prüfungen, Clippy und Formatierung bestanden.
 
 - [ ] [120-12.C] Make it Clean · Phasenzeiten nachvollziehbar darstellen
   ```specroad-entry-v1
