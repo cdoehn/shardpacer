@@ -35,11 +35,11 @@ def verify_series(folder, token):
     series = worker.read(folder / "serie.json")
     step = series["steps"][-1]
     require(
-        step["step"] == "110.C"
+        step["step"] == check.FINAL_STEP
         and "release" in step["strict_reasons"]
-        and step["plan_id"] == check.BASE_PLAN
+        and step["plan_id"] == check.CURRENT_PLAN
         and step["entry_id"] == check.FINAL_ENTRY,
-        "Expected 110.C release series",
+        "Expected 120-13.C release series",
     )
     commit = end["commit"]
     require(
@@ -184,10 +184,10 @@ def handoff(folder, token, update):
     release = wait_for_linux(remote, live)
     originals = remote.fetch(release)
     manifest = check.prepare(destination, originals, commit, cases, cfg)
-    print("Originaldateien und 156 Laufzuordnungen bereit", flush=True)
+    print(f"Originaldateien und {len(cases)} Laufzuordnungen bereit", flush=True)
     update(
         "Release · Produktabnahme",
-        "Prüfe 156 Produktfälle. [Laufprotokoll](release.log)",
+        f"Prüfe {len(cases)} Produktfälle. [Laufprotokoll](release.log)",
     )
     receipts = pruefstand.product(destination, manifest, cases, live)
 

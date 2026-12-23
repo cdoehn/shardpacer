@@ -1807,5 +1807,213 @@
       "cpu",
       "history"
     ]
+  },
+  "AK-157": {
+    "runners": [
+      "adapters::android::reference::matches_direct_gradle_for_the_same_local_test_in_two_modules_and_a_native_failure",
+      "adapters::android::respects_project_configuration_cache_during_discovery_and_execution"
+    ]
+  },
+  "AK-158": {
+    "runners": [
+      "adapters::android::sdk::does_not_replace_a_missing_linked_or_mislabelled_component",
+      "adapters::android::sdk::selects_exact_platform_and_only_the_requested_read_only_ndk"
+    ],
+    "lib": [
+      "adapters::android::binding::tests::rejects_changed_bindings_before_invoking_gradle",
+      "adapters::android::sdk::tests::exact_api_numbers_round_trip_without_conflating_revisions"
+    ]
+  },
+  "AK-159": {
+    "runners": [
+      "adapters::android::sdk::does_not_replace_a_missing_linked_or_mislabelled_component",
+      "adapters::android::sdk::selects_exact_platform_and_only_the_requested_read_only_ndk"
+    ],
+    "lib": [
+      "adapters::android::binding::tests::rejects_changed_bindings_before_invoking_gradle",
+      "adapters::android::sdk::tests::exact_api_numbers_round_trip_without_conflating_revisions"
+    ]
+  },
+  "AK-160": {
+    "runners": [
+      "adapters::ctest::fixture_helpers_stay_native_and_depends_does_not_expand_a_subset",
+      "adapters::ctest::reference::invalid_options_refuse_collection_before_admission",
+      "adapters::ctest::reference::profile_definitions_and_presets_match_native_list_and_subset"
+    ],
+    "lib": [
+      "adapters::ctest::tools::tests::changed_profile_cannot_start_a_previously_collected_test"
+    ]
+  },
+  "AK-161": {
+    "runners": [
+      "adapters::flutter::empty::empty_and_browser_files_do_not_block_other_files_or_teach_a_runtime",
+      "adapters::flutter::empty::empty_selection_is_explicit_and_survives_terminal_reconstruction",
+      "adapters::flutter::empty::visible_skip_is_different_from_an_empty_file",
+      "adapters::flutter::reference::matches_direct_flutter_including_group_lifetime_failure_and_unselected_file"
+    ],
+    "lib": [
+      "adapters::flutter::report::tests::completion_flags_cannot_turn_a_damaged_result_into_a_pass",
+      "adapters::flutter::report::tests::only_a_complete_empty_vm_run_matches_exit_79",
+      "adapters::flutter::report::tests::rejects_incomplete_misbound_and_contradictory_reports"
+    ]
+  },
+  "AK-162": {
+    "runners": [
+      "runner::profiles::compatibility::configuration_outside_snapshot_fails_before_acceptance",
+      "runner::profiles::compatibility::no_ini_remains_unconfigured_across_shards_and_supported_pytest_versions",
+      "runner::profiles::compatibility::shard_uses_the_collected_configuration_instead_of_the_closest_ini",
+      "runner::profiles::registered_interpreters_preserve_reference_semantics_and_distinct_runtime_profiles"
+    ],
+    "lib": [
+      "adapters::pytest::configuration::tests::old_environment_round_trips_without_changing_the_invocation",
+      "adapters::pytest::configuration::tests::replay_rebases_selectors_and_rejects_external_paths"
+    ]
+  },
+  "AK-163": {
+    "runners": [
+      "adapters::cargo::a_minimal_toolchain_lists_only_normal_tests_even_with_an_example_harness",
+      "adapters::cargo::broken_example_fails_during_collection",
+      "adapters::cargo::cargo_builds_examples_and_exposes_the_selected_toolchains_formatters"
+    ],
+    "lib": [
+      "adapters::cargo::tests::formatters_are_optional_and_cannot_expose_another_toolchain"
+    ]
+  },
+  "AK-164": {
+    "runners": [
+      "adapters::android::sdk::does_not_replace_a_missing_linked_or_mislabelled_component",
+      "adapters::android::sdk::selects_exact_platform_and_only_the_requested_read_only_ndk",
+      "adapters::ctest::profiles::changing_the_compiler_after_discovery_rejects_an_incompatible_profile",
+      "adapters::ctest::profiles::checks_gcov_only_when_requested",
+      "adapters::ctest::profiles::rejects_broken_assembler_before_discovery_and_uses_matching_runner"
+    ],
+    "lib": [
+      "adapters::android::binding::tests::rejects_changed_bindings_before_invoking_gradle",
+      "adapters::android::sdk::tests::exact_api_numbers_round_trip_without_conflating_revisions"
+    ]
+  },
+  "AK-165": {
+    "runners": [
+      "adapters::cargo::cargo_build_script_and_test_see_the_same_pinned_git_revision",
+      "adapters::ctest::revision::isolated_build_sees_only_the_pinned_head_when_requested",
+      "adapters::ctest::revision::sha256_follows_verified_commits_and_request_keys_include_the_view",
+      "adapters::ctest::revision::unpinned_sources_cannot_request_a_revision"
+    ],
+    "lib": [
+      "cache::tests::pinned_git_revision_and_mutable_worktree_use_separate_bindings",
+      "runner::revision::tests::refuses_unbound_revision_and_tampered_snapshot_before_mount",
+      "runner::revision::tests::rejects_foreign_checkouts_and_metadata_links",
+      "runner::revision::tests::wire_view_adds_only_the_commit_and_preserves_legacy_jobs"
+    ]
+  },
+  "AK-166": {
+    "runners": [
+      "recovery::failfast::failure_limit_controls_the_batch_and_records_only_executed_tests",
+      "runner::profiles::compatibility::public_results_distinguish_skip_xfail_and_xpass",
+      "runner::profiles::compatibility::strict_xpass_phase_errors_and_learning_survive_controller_restart",
+      "runner::profiles::isolated_and_grouped_sessions_match_direct_pytest_for_each_report_and_outcome"
+    ],
+    "lib": [
+      "monitoring::table::tests::native_outcome_totals_and_filter_cover_the_whole_batch"
+    ]
+  },
+  "AK-167": {
+    "runners": [
+      "adapters::collection::discovery_and_execution_select_the_runner_with_the_named_interpreter",
+      "adapters::ctest::profiles::changing_the_compiler_after_discovery_rejects_an_incompatible_profile",
+      "adapters::ctest::profiles::checks_gcov_only_when_requested",
+      "adapters::ctest::profiles::does_not_retry_a_real_test_failure_on_the_next_registered_runner",
+      "adapters::ctest::profiles::rejects_broken_assembler_before_discovery_and_uses_matching_runner",
+      "scheduler::planning::accepted_start_survives_lost_reply_and_replay_without_a_second_process",
+      "scheduler::planning::revoked_undelivered_start_allows_one_process_on_the_other_host"
+    ],
+    "lib": [
+      "scheduler::profiles::tests::first_success_does_not_hide_other_free_learning_hosts",
+      "scheduler::profiles::tests::registration_change_discards_in_flight_tool_reply_and_old_matches",
+      "scheduler::profiles::tests::reuses_only_the_current_successful_discovery_for_its_host_and_batch"
+    ]
+  },
+  "AK-168": {
+    "runners": [
+      "adapters::android::lists_and_runs_local_kotlin_and_java_without_device_tests_over_ssh",
+      "adapters::android::modules::lists_two_variants_and_runs_only_selected_methods_in_their_own_tasks",
+      "adapters::android::modules::missing_second_report_cannot_admit_a_partial_batch_or_reuse_stale_xml",
+      "adapters::android::modules::missing_task_rejects_submission_and_a_failure_keeps_the_other_modules_result",
+      "adapters::android::modules::rejects_empty_duplicate_mixed_and_incomplete_module_profiles_before_collection",
+      "adapters::android::reference::matches_direct_gradle_for_the_same_local_test_in_two_modules_and_a_native_failure"
+    ],
+    "lib": [
+      "adapters::android::binding::tests::rejects_changed_bindings_before_invoking_gradle",
+      "adapters::android::report::tests::a_checked_in_report_or_an_extra_case_cannot_satisfy_a_selection",
+      "adapters::android::report::tests::ignore_failures_does_not_hide_a_failure_or_excuse_a_build_error",
+      "adapters::android::selection::tests::exact_selection_keeps_kotlin_names_and_rejects_another_context",
+      "adapters::android::selection::tests::local_task_accepts_nested_modules_and_rejects_path_and_task_injection"
+    ]
+  },
+  "AK-169": {
+    "runners": [
+      "runner::profiles::explicit_group_keeps_pytest_state_and_member_receipts_across_transport_blocks",
+      "runner::profiles::selection::bound_session_collects_one_file_and_retains_each_members_typed_parameters",
+      "runner::profiles::selection::rejects_missing_repeated_foreign_or_plugin_removed_members_before_any_start",
+      "runner::profiles::selection::thousand_reverse_selectors_match_direct_pytest_in_every_phase"
+    ],
+    "lib": [
+      "adapters::pytest::configuration::tests::replay_rebases_selectors_and_rejects_external_paths",
+      "adapters::pytest::selection::tests::only_a_large_bound_single_file_session_can_use_the_short_form"
+    ]
+  },
+  "AK-170": {
+    "runners": [
+      "runner::profiles::same_source_across_checkouts_tracks_only_unambiguous_tests_on_the_exact_manifest",
+      "runner::profiles::selection::nested_and_ambiguous_values_run_but_only_exact_builtin_proofs_can_learn"
+    ],
+    "lib": [
+      "learning::tests::parameter_reordering_reuses_the_proven_series_across_hosts_and_active_claims",
+      "learning::tests::typed_parameter_conflicts_and_contradictory_digest_proofs_fail_closed"
+    ]
+  },
+  "AK-171": {
+    "runners": [
+      "runner::bundles::cold_parameters_yield_only_the_unstarted_suffix_to_a_higher_priority_batch",
+      "scheduler::learning::recurring_unchanged_tests_fill_three_ssh_runner_series_without_extra_attempts",
+      "scheduler::planning::a_free_runner_finishes_the_slowed_batch_earlier_than_the_fixed_assignment"
+    ],
+    "lib": [
+      "scheduler::optimization::tests::learning_counts_queued_work_without_charging_the_moved_row_twice",
+      "scheduler::optimization::tests::learning_tolerance_uses_the_remaining_time_at_dispatch",
+      "scheduler::planning::sparse::tests::learning_waits_for_a_free_lane_without_forgetting_the_gap_or_duplicating_work"
+    ]
+  },
+  "AK-172": {
+    "runners": [
+      "runner::bundles::cold_parameters_honor_a_single_case_limit_and_an_early_exit",
+      "runner::bundles::cold_parameters_honor_the_actual_time_limit_between_cases",
+      "runner::bundles::cold_parameters_leave_a_fair_share_for_the_next_worker",
+      "runner::bundles::cold_parameters_obey_isolation_groups_modules_and_count_limits",
+      "runner::bundles::cold_parameters_replay_only_the_missing_ack_and_protect_a_new_occupancy",
+      "runner::bundles::cold_parameters_share_one_invocation_per_function_only_when_enabled",
+      "runner::bundles::cold_parameters_yield_only_the_unstarted_suffix_to_a_higher_priority_batch",
+      "runner::bundles::live_limits_validate_independently_and_survive_a_restart",
+      "runner::bundles::marked_isolation_required_groups_and_transport_windows_preserve_their_own_boundaries"
+    ]
+  },
+  "AK-173": {
+    "cli": [
+      "cli::timing::tests::exact_json_stays_unrounded_when_human_units_change"
+    ],
+    "runners": [
+      "integration::phase_timing::discovery_interrupted_before_collection_finishes_keeps_only_proven_phases",
+      "integration::phase_timing::one_process_charges_preparation_and_selection_once_and_retains_each_test_time",
+      "integration::phase_timing::overlapping_workers_sum_only_worker_time_even_with_tracing_enabled",
+      "integration::timeline::live_switch_splits_the_same_ssh_call_without_shortening_its_result",
+      "runner::bundles::cold_parameters_replay_only_the_missing_ack_and_protect_a_new_occupancy",
+      "runner::bundles::lost_individual_ack_during_an_automatic_bundle_replays_once_and_preserves_a_new_occupancy"
+    ],
+    "lib": [
+      "adapters::pytest::timing_tests::monotonic_boundaries_preserve_zero_and_reject_missing_or_reversed_intervals",
+      "monitoring::timing::tests::old_deliveries_partial_results_and_missing_leaders_remain_unknown",
+      "monitoring::timing::tests::overflow_cannot_turn_into_a_plausible_short_duration",
+      "monitoring::timing::tests::ten_thousand_cases_keep_integer_precision_and_respect_timing_cleanup"
+    ]
   }
 }

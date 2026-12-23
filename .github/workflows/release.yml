@@ -1,7 +1,7 @@
 name: ShardPacer Linux
 on:
   push:
-    tags: ['v1.1.0']
+    tags: ['v1.2.0']
 
 permissions:
   contents: write

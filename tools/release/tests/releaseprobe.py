@@ -74,7 +74,7 @@ def blocked(remote, error, action, reason):
 
 
 def receipt_controls(root, remote, files, manifest, records, steps, cases, cfg, other):
-    """Test data only. Exercise the real 672-edge mapping and the candidate byte check."""
+    """Test data only. Exercise the real 689-edge mapping and the candidate byte check."""
     runs = root / "laeufe"
     runs.mkdir()
     now = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -105,7 +105,7 @@ def receipt_controls(root, remote, files, manifest, records, steps, cases, cfg, 
         passed = check.receipts(root, manifest, current)
         evaluation = freigabe.evaluation(root, manifest, current, passed, cfg, now)
         require(
-            len(passed) == 156 and sum(len(v["subjects"]) for v in current.values()) == 672,
+            len(passed) == 173 and sum(len(v["subjects"]) for v in current.values()) == 689,
             "Unexpected coverage",
         )
         return evaluation.sha256
@@ -133,7 +133,7 @@ def receipt_controls(root, remote, files, manifest, records, steps, cases, cfg, 
     sample.write_bytes(pkg.encode(dict(old, result="failed", exit_code=1)))
     deny("Failed run AK-116")
     sample.write_bytes(pkg.encode(old))
-    last = next(s for s in rows if s["display_id"] == "21.C")
+    last = next(s for s in rows if s["display_id"] == check.FINAL_STEP)
     last["implemented"] = False
     deny("Unfinished Release step")
     last["implemented"] = True
@@ -142,7 +142,7 @@ def receipt_controls(root, remote, files, manifest, records, steps, cases, cfg, 
     program.write_bytes((other / pkg.BINARY).read_bytes())
     deny("Candidate inputs")
     program.write_bytes(original)
-    print("Isolated Linux positive control, 226 requirements, 6 capabilities, 156 cases, 672 bindings")
+    print("Isolated Linux positive control, 243 requirements, 6 capabilities, 173 cases, 689 bindings")
     return remote.approve_fixture(files, controlled_gate)
 
 

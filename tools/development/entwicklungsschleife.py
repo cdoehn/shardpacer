@@ -22,6 +22,10 @@ BUSY_SECONDS = 30
 PROMPT = "setze fort."
 
 
+class ReleaseCheckFailed(RuntimeError):
+    """The release process stopped. Only the development thread may investigate."""
+
+
 class Loop:
     def __init__(self, repo):
         self.repo = repo.resolve()
@@ -101,32 +105,32 @@ class Loop:
     def release_v1(self, folder, token):
         series = read(folder / "serie.json")
         steps = series.get("steps", [])
-        if not any(step["step"] == "110.C" for step in steps):
+        if not any(step["step"] == "120-13.C" for step in steps):
             return False
-        if steps[-1]["step"] != "110.C" or "release" not in steps[-1].get("strict_reasons", []):
-            raise RuntimeError("110.C muss die Serie mit dem Prüfgrund release abschließen.")
+        if steps[-1]["step"] != "120-13.C" or "release" not in steps[-1].get("strict_reasons", []):
+            raise RuntimeError("120-13.C muss die Serie mit dem Prüfgrund release abschließen.")
         with self.lock():
             state = self.state()
             if not state["aktiv"] or state.get("lauf") != token or state["phase"] != "Prüfung":
                 return False
-            self.publish(state, "Prüfung", "110.C bestätigt. Prüfe den GitHub-Entwurf für das Linux-Release v1.1.0.")
+            self.publish(state, "Prüfung", "120-13.C bestätigt. Prüfe den GitHub-Entwurf für das Linux-Release v1.2.0.")
         interpreter = Path(shutil.which("specroad")).resolve().with_name("python3")
         script = self.repo / "tools/release/uebergabe.py"
         with (folder / "release.log").open("ab") as log:
             result = subprocess.run([str(interpreter), "-E", "-B", str(script), str(folder), token],
                                     cwd=self.repo, stdout=log, stderr=subprocess.STDOUT, check=False)
+        if result.returncode > 0:
+            raise ReleaseCheckFailed(f"Releaseprüfung angehalten. Vor einer Wiederaufnahme den GitHub-Stand und {folder / 'release.log'} prüfen.")
         if result.returncode or not (folder / "release/veroeffentlicht.json").is_file():
             raise RuntimeError(f"Veröffentlichung unbestätigt. Siehe {folder / 'release.log'}.")
         receipt = read(folder / "release/veroeffentlicht.json")
         end = read(folder / "serienabschluss.json")
-        if (receipt.get("tag") != "v1.1.0" or receipt.get("commit") != end.get("commit")
-                or not end.get("commit") or receipt.get("acceptance_passed") != 156):
+        if (receipt.get("tag") != "v1.2.0" or receipt.get("commit") != end.get("commit")
+                or not end.get("commit") or receipt.get("acceptance_passed") != 173):
             raise RuntimeError("Veröffentlichung passt nicht zum geprüften Commit.")
         return True
 
     def after_worker(self, folder, token, returncode):
-        ended = time.time()
-        deadline = time.monotonic() + WAIT_SECONDS
         outcome = read(folder / "pruefausgang.json")
         if outcome.get("lauf") != token:
             raise RuntimeError("Der Prüfausgang gehört zu einem anderen Aufruf.")
@@ -135,15 +139,18 @@ class Loop:
         repair = returncode > 0 and outcome["ausgang"] == "korrigieren"
         if not (success or repair):
             raise RuntimeError(outcome.get("grund", "Der Worker lieferte keinen gültigen Serienabschluss."))
-        released = success and self.release_v1(folder, token)
-        due = datetime.fromtimestamp(ended + WAIT_SECONDS).astimezone().isoformat(timespec="seconds")
+        message = "Serie auf dev bestätigt." if success else "Pflichtprüfung fehlgeschlagen. " + outcome["grund"]
+        try:
+            if success and self.release_v1(folder, token):
+                message = "v1.2.0 veröffentlicht und überprüft. Weiter mit Upgrade-Skript und Praxistests."
+        except ReleaseCheckFailed as exc:
+            message = str(exc)
+        # A release may take hours. Count the delay from the final worker exit.
+        deadline = time.monotonic() + WAIT_SECONDS
+        due = datetime.fromtimestamp(time.time() + WAIT_SECONDS).astimezone().isoformat(timespec="seconds")
         with self.lock():
             state = self.state()
             if not state["aktiv"] or state.get("lauf") != token or state["phase"] != "Prüfung":
-                return
-            message = "Serie auf dev bestätigt." if success else "Pflichtprüfung fehlgeschlagen. " + outcome["grund"]
-            if released:
-                self.publish(state, "Abgeschlossen", "v1.1.0 veröffentlicht und überprüft. Auftrag beendet.", aktiv=False)
                 return
             self.publish(state, "Wartezeit", message, faellig=due)
         time.sleep(max(0, deadline - time.monotonic()))

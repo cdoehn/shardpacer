@@ -1,16 +1,16 @@
-# Abnahme des Linux-Pakets für v1.1.0
+# Abnahme des Linux-Pakets für v1.2.0
 
-Der [Fallplan](fallplan.json) verknüpft 226 Anforderungen und sechs Fachbereiche mit 156 Abnahmen. Die Zuordnung stammt aus dem [Hauptplan](../../specroad/spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md) und dem [Plan für v1.0.7](../../specroad/spec/implementation-plans/SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS.md). Die 148 bisherigen Fälle und AK-100 bis AK-107 zählen jeweils einmal.
+Der [Fallplan](fallplan.json) verknüpft 243 Anforderungen und sechs Fachbereiche mit 173 Abnahmen. Die Zuordnung stammt aus dem [Hauptplan](../../specroad/spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md), dem [Plan für v1.0.7](../../specroad/spec/implementation-plans/SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS.md) und dem [Plan für v1.2.0](../../specroad/spec/implementation-plans/SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK.md). Die 156 bisherigen Fälle und die 17 neuen Abnahmen zählen jeweils einmal. Spätere Wiederholungen bleiben dem ursprünglichen Prüfschritt zugeordnet.
 
 ## Was die Freigabe belegt
 
-SpecRoad 1.2.0 liefert den kompakten Bericht `release-readiness-v2`. Der Prüfstand verlangt `summary.complete` und einen Lauf ohne erzwungene Entscheidung. Er vergleicht die Hashwerte im kompakten Format, prüft die gemeinsamen Ausschlüsse einmal gegen das Inventar und kontrolliert für jede erwartete Zuordnung die Verweise auf diese Gruppen. Alte Berichte bleiben unverändert archiviert. Eine Freigabe für v1.1.0 benötigt einen aktuellen Nachweis.
+SpecRoad 1.2.0 liefert den kompakten Bericht `release-readiness-v2`. Der Prüfstand verlangt `summary.complete` und einen Lauf ohne erzwungene Entscheidung. Er vergleicht die Hashwerte im kompakten Format, prüft die gemeinsamen Ausschlüsse einmal gegen das Inventar und kontrolliert für jede erwartete Zuordnung die Verweise auf diese Gruppen. Alte Berichte bleiben unverändert archiviert. Eine Freigabe für v1.2.0 benötigt einen aktuellen Nachweis.
 
-Vor dem Tag prüft die Übergabe alle 63 Hauptschritte und die 48 Schritte des Zusatzplans, den Stand auf dev und den strikten Vollnachweis. Der Nachtrag 110.C zu 21.C bindet die Paketprüfung an den gemeinsamen Umfang. In `freigabestand.json` stehen die ausstehenden Freigaben und der Commit.
+Vor dem Tag prüft die Übergabe alle 63 ursprünglichen Schritte, 48 Schritte für v1.0.7 und 39 Schritte für v1.2.0, den Stand auf dev und den strikten Vollnachweis. Der Schritt 120-13.C bindet die Paketprüfung an den gemeinsamen Umfang. In `freigabestand.json` stehen die ausstehenden Freigaben und der Commit.
 
-Am 2026-12-22 erteilte der Auftraggeber eine einmalige Ausnahme ausschließlich für ShardPacer v1.1.0 im öffentlichen Repository cdoehn/shardpacer. Sie gilt für die 654 formalen Entwurfsbestätigungen, die erwarteten 4.162 Beziehungsreviews nach der Paketprüfung und die unveränderten Restrisiken SP-R-01 bis SP-R-03. Keine Ausnahme gilt für die technischen Prüfungen, das lokale Ziel p99 unter 600 ms, die 156 Produktabnahmen, die Versionsvergleiche oder die Lizenzprüfung. Neue Risiken und ablehnende Reviews sperren die Veröffentlichung. Die tatsächlich fehlenden Freigaben bleiben im unveränderten SpecRoad-Bericht sichtbar.
+Am 2026-12-22 erteilte der Auftraggeber eine einmalige Ausnahme ausschließlich für ShardPacer v1.2.0 im öffentlichen Repository cdoehn/shardpacer. Sie gilt für die ausstehenden formalen Entwurfsbestätigungen, die fehlenden Beziehungsreviews nach der Paketprüfung und die unveränderten Restrisiken SP-R-01 bis SP-R-03. Keine Ausnahme gilt für die technischen Prüfungen, das lokale Ziel p99 unter 600 ms, die 173 Produktabnahmen, die Versionsvergleiche oder die Lizenzprüfung. Neue Risiken und ablehnende Reviews sperren die Veröffentlichung. Die tatsächlich fehlenden Freigaben bleiben im unveränderten SpecRoad-Bericht sichtbar.
 
-Die Übergabe prüft vor dem Tag das öffentliche Originalrepository mit der ID 1478152172. Der GitHub-Workflow für v1.1.0 schließt Forks und gelöschte Tags aus. Der Abgleich von Tag und Commit sowie die Kontrolle der Entwurfsdateien bleiben vor der Veröffentlichung verbindlich.
+Die Übergabe prüft vor dem Tag das öffentliche Originalrepository mit der ID 1478152172. Der GitHub-Workflow für v1.2.0 schließt Forks und gelöschte Tags aus. Der Abgleich von Tag und Commit sowie die Kontrolle der Entwurfsdateien bleiben vor der Veröffentlichung verbindlich.
 
 Die unabhängige Entwicklungsschleife prüft den vollständigen Git-Stand. Der GitHub-Worker legt das Paket als Entwurf ab. Die lokale [Übergabe](uebergabe.py) kontrolliert den Tag, alle Originaldateien und den verwendeten Compiler. Für die Produktabnahme übergibt sie die entpackte Installation an den [Prüfstand](pruefstand.py).
 
@@ -24,7 +24,7 @@ Die unabhängige Entwicklungsschleife prüft den vollständigen Git-Stand. Der G
 
 Für den Wiederanlauf prüft der Paketlauf fünf Fälle. Ein nachweislich noch nicht gestarteter Einzelversuch (AK-120), eine Gruppe (AK-95 und AK-120) oder eine Endkopie (AK-66) muss nach einer unterbrochenen Übergabe sicher zurückgenommen werden können. Eine verspätete Nachricht darf keine neue Belegung verändern. Bei einem verlorenen Einzel-ACK im laufenden Bündel bleibt genau ein Ergebnis erhalten (AK-92 und AK-110). Nach Abbruch der Kalibrierung bleibt der Host bis zur Wiederherstellung seines Slotlimits exklusiv belegt (AK-09 und AK-97). Der Prüfstand vergleicht vor dem Schreiben der Abnahmebelege die einzelnen Testnamen mit dem Fallplan.
 
-AK-137 und AK-138 laufen separat einschließlich der beiden ressourcenintensiven Rust-Tests. AK-155 verwendet zwei echte Terminalmonitore. Für AK-156 wird die geprüfte Referenz v1.0.8 unter `/opt/shardpacer/1.0.8/bin/shardpacer` oder aus `SHARDPACER_RELEASE_BASELINE` mit dem entpackten Paket bei leerer und danach gelernter Historie verglichen. Identische Eingaben, Ergebnisse, Batchzeiten und P99-Werte sind im Laufverzeichnis nachvollziehbar.
+AK-137 und AK-138 laufen separat einschließlich der beiden ressourcenintensiven Rust-Tests. AK-155 verwendet zwei echte Terminalmonitore. Für AK-156 wird die geprüfte Referenz v1.1.0 unter `/opt/shardpacer/1.1.0/bin/shardpacer` oder aus `SHARDPACER_RELEASE_BASELINE` mit dem entpackten Paket bei leerer und danach gelernter Historie verglichen. Identische Eingaben, Ergebnisse, Batchzeiten und P99-Werte sind im Laufverzeichnis nachvollziehbar.
 
 Der Prüfstand verlangt für die Lernphase vier, für den SSH-Vergleich drei und für jede der vier Vergleichsreihen genau 60 nummerierte Messdateien. Er prüft die Dateinamen und die zugehörigen Metadaten vor der ersten Registrierung und bei jeder Wiederaufnahme. Eine neu berechnete Prüfsumme kann eine fehlende Datei im Nachweis nicht ersetzen.
 
@@ -52,8 +52,8 @@ Zu jedem Fall gehören Laufkennung, Test-ID, Ergebnis, Zeitpunkt, Exitcode, Orig
 
 Die abschließende native Prüfung erhält die Auswahl in `laufwahl.json` und die Originaldateien. Der vollständige Bericht `freigabe.json` muss alle acht Prüfbereiche belegen. Bei `ready=false` darf ausschließlich die obige Ausnahme zutreffen. Die Liste der fehlenden Bestätigungen muss mit dem Modell übereinstimmen. Die formale Freigabe im SpecRoad-Modell erfolgt gesondert. Nach der Veröffentlichung prüft die Übergabe nochmals die vom Empfänger heruntergeladenen Dateien. `veroeffentlicht.json` bestätigt den Tag, das Release und die Inhaltsdigests.
 
-## Zusätzliche Abnahmen für v1.1.0
+## Zusätzliche Abnahmen für v1.2.0
 
-AK-100 bis AK-107 laufen mit dem entpackten GitHub-Programm. Dieselben Umgebungsvariablen wie in der [Testanleitung](../../README.md#ci) stellen CTest, Flutter, das JDK, die Android-Werkzeuge und den vorbereiteten Gradle-Wrapper bereit. Die Prüfsummen von Programm und Pytest-Erweiterung der Vergleichsversion sind fest hinterlegt.
+AK-100 bis AK-107 und AK-157 bis AK-173 laufen mit dem entpackten GitHub-Programm. Dieselben Umgebungsvariablen wie in der [Testanleitung](../../README.md#ci) stellen CTest, Flutter, das JDK, die Android-Werkzeuge und den vorbereiteten Gradle-Wrapper bereit. Die Prüfsummen von Programm und Pytest-Erweiterung der Vergleichsversion sind fest hinterlegt.
 
 AK-103 überträgt über SSH 5 GiB plus 17 Bytes und prüft vier Aufträge mit unterschiedlichen Cache-Zuständen. AK-104 unterbricht beide Richtungen nach mehr als 4 GiB, beschädigt je einen bestätigten Teil der privaten Testdatei, kontrolliert die exakten Nachlieferungen und simuliert eine verlorene Ergebnisbestätigung. Die Prüfläufe nutzen getrennte temporäre Verzeichnisse und erfassen dort auch die CPU-Zeit.

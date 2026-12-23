@@ -9,9 +9,9 @@ from pathlib import Path
 from paarlauf import verify
 from produktlauf import cluster, require, sample, save, sha, source
 
-BASELINE = "/opt/shardpacer/1.0.8/bin/shardpacer"
-BASE_SHA = "cd5e6628937b898fe8c7f43e699a0d38a414ce88146cab7450ba4db5ec1ed194"
-ADAPTER_SHA = "b61b8aec92601f16e21a51da9941e505ae59f5f166daccef05b17d41ebf81deb"
+BASELINE = "/opt/shardpacer/1.1.0/bin/shardpacer"
+BASE_SHA = "1b22712bce95ccf7beb82491cab959e8585e65546135177667578a9861721197"
+ADAPTER_SHA = "9ee17b7bc802daa91d12fca1865b470f54cbc44bdd7acd589dea86fb8848eeeb"
 
 
 def run(output, candidate, interpreter, size=36):
@@ -25,7 +25,7 @@ def run(output, candidate, interpreter, size=36):
     )
     summary = []
     first = None
-    for label, binary in (("1.0.8", baseline), ("1.1.0", candidate)):
+    for label, binary in (("1.1.0", baseline), ("1.2.0", candidate)):
         require(
             subprocess.check_output([binary, "--version"], text=True).strip() == f"shardpacer {label}",
             "Wrong version",

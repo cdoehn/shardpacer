@@ -9,16 +9,21 @@ import paket as pkg
 from paket import require
 
 PROJECT = pkg.ROOT / "specroad"
-RELEASE = "SP-REL-7WE2J40MR680SAESWHFA6TYTKJ"
+RELEASE = "SP-REL-3YMT8E7XB499FTMYKXY8H1XR7R"
 CONFIG = "SP-CFG-0S8PDFD5HR8QVTDPEPWAWKA7SQ"
 BASE_PLAN = "SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2"
 PLAN = "SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS"
-FINAL_ENTRY = "SP-PENTRY-5DTWMM68X299JFTTTGVVEGYZ7Q"
+CURRENT_PLAN = "SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK"
+FINAL_STEP = "120-13.C"
+FINAL_ENTRY = "SP-PENTRY-54Q8FGX7GM9EMR04XM8TDV0GD0"
 BASE_STEPS = {f"{i:02}.{s}" for i in range(1, 22) for s in "WRC"}
 PATCH_STEPS = {f"107-{i:02}.{s}" for i in range(1, 17) for s in "WRC"}
-STEPS = BASE_STEPS | PATCH_STEPS
+CURRENT_STEPS = {f"120-{i:02}.{s}" for i in range(1, 14) for s in "WRC"}
+PLAN_STEPS = {BASE_PLAN: BASE_STEPS, PLAN: PATCH_STEPS, CURRENT_PLAN: CURRENT_STEPS}
+STEPS = BASE_STEPS | PATCH_STEPS | CURRENT_STEPS
 PATCH_CASES = {f"AK-{i}" for i in range(125, 157)}
-CASES = {f"AK-{i:02}" for i in range(1, 157)}
+CURRENT_CASES = {f"AK-{i}" for i in range(157, 174)}
+CASES = {f"AK-{i:02}" for i in range(1, 174)}
 STANDARD = {
     "opt-level": "3",
     "lto": "thin",
@@ -48,7 +53,7 @@ def load(project=PROJECT):
         for p in (directory / kind).glob("*.json")
     }
     entries = []
-    for identifier, wanted in ((BASE_PLAN, BASE_STEPS), (PLAN, PATCH_STEPS)):
+    for identifier, wanted in PLAN_STEPS.items():
         plan = directory / "implementation-plans" / (identifier + ".md")
         rows = parse_plan(plan.read_bytes(), path=plan.relative_to(project).as_posix(), id_prefix="SP")
         data = [row.data for row in rows.projections]
@@ -60,7 +65,7 @@ def load(project=PROJECT):
 
 
 def assignment(records, rows, *, finished):
-    """Check both plans. Earlier cases may also be regression checks in the patch."""
+    """Each case has one owning R step. Later plans may repeat earlier cases."""
     release = records[RELEASE]
     require(
         release["name"] == pkg.TAG and release["scope_descriptor"]["configuration_id"] == CONFIG,
@@ -68,7 +73,7 @@ def assignment(records, rows, *, finished):
     )
     require(
         release["readiness_policy"]["planning_coverage"]
-        == {"mode": "implemented_full", "plan_ids": [BASE_PLAN, PLAN]},
+        == {"mode": "implemented_full", "plan_ids": sorted(PLAN_STEPS)},
         "Incomplete planning policy",
     )
     selected = [s for s in rows if s["display_id"] in STEPS]
@@ -76,7 +81,7 @@ def assignment(records, rows, *, finished):
         len(selected) == len(STEPS) and {s["display_id"] for s in selected} == STEPS,
         "Release steps",
     )
-    last = next(s for s in selected if s["display_id"] == "21.C")
+    last = next(s for s in selected if s["display_id"] == FINAL_STEP)
     require(last["id"] == FINAL_ENTRY, "Wrong final entry")
     if finished:
         require(all(s["implemented"] is True for s in selected), "Unfinished Release step")
@@ -91,10 +96,12 @@ def assignment(records, rows, *, finished):
                 continue
             test = records[edge["target"]]
             case = test["display_id"]
-            if label in PATCH_STEPS and case not in PATCH_CASES:
+            owner = 2 if case in CURRENT_CASES else 1 if case in PATCH_CASES else 0
+            phase = 2 if label in CURRENT_STEPS else 1 if label in PATCH_STEPS else 0
+            require(phase >= owner, "Wrong case owner")
+            if phase > owner:
                 regressions.append((case, test["id"]))
                 continue
-            require((label in PATCH_STEPS) == (case in PATCH_CASES), "Wrong case owner")
             require(case not in cases, f"Two responsible R steps for {case}")
             cases[case] = {"test": test["id"], "step": label}
     require(cases.keys() == CASES, "Incomplete Release test coverage")
@@ -109,7 +116,7 @@ def assignment(records, rows, *, finished):
         and any(e["type"] == "scheduled_for" and e["target"] == RELEASE for e in r["relations"])
     }
     caps = {i for i, r in records.items() if r["artifact_type"] == "capability"}
-    require(len(reqs) == 226 and len(caps) == 6, "Release requirements and capabilities")
+    require(len(reqs) == 243 and len(caps) == 6, "Release requirements and capabilities")
     owners = defaultdict(set)
     for subject in sorted(reqs | caps):
         tests = {e["target"] for e in records[subject]["relations"] if e["type"] == "verified_by"}
@@ -121,7 +128,7 @@ def assignment(records, rows, *, finished):
         "Plan and verification disagree",
     )
     require(
-        sum(len(r & reqs) for r in owners.values()) == 482
+        sum(len(r & reqs) for r in owners.values()) == 499
         and sum(len(r & caps) for r in owners.values()) == 190,
         "Changed Release verification graph",
     )

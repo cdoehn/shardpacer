@@ -93,12 +93,12 @@ class LoopTest(unittest.TestCase):
         (folder / "serie.json").write_text(json.dumps({"outcome": outcome, "steps": [{"step": "15.W"}]}))
         return folder
 
-    def test_release_required_only_at_series_end_after_15c(self):
+    def test_release_required_only_at_series_end_after_120_13c(self):
         folder = self.folder("produkt", "gruen")
         token = self.loop.claim(folder)
         self.assertFalse(self.loop.release_v1(folder, token))
-        step = {"step": "110.C", "strict_reasons": ["release"]}
-        for steps in [[{"step": "110.C"}], [step, {"step": "16.W"}]]:
+        step = {"step": "120-13.C", "strict_reasons": ["release"]}
+        for steps in [[{"step": "120-13.C"}], [step, {"step": "16.W"}]]:
             dev.save(folder / "serie.json", {"steps": steps})
             with self.assertRaises(RuntimeError):
                 self.loop.release_v1(folder, token)
@@ -109,22 +109,22 @@ class LoopTest(unittest.TestCase):
                 self.loop.release_v1(folder, token)
             (folder / "release").mkdir()
             dev.save(folder / "serienabschluss.json", {"commit": "a" * 40})
-            dev.save(folder / "release/veroeffentlicht.json", {"tag": "v1.1.0", "commit": "a" * 40, "acceptance_passed": 156})
+            dev.save(folder / "release/veroeffentlicht.json", {"tag": "v1.2.0", "commit": "a" * 40, "acceptance_passed": 173})
             self.assertTrue(self.loop.release_v1(folder, token))
             self.assertEqual(run.call_args.args[0][-2:], [str(folder), token])
             self.loop.stop("manuell")
             self.assertFalse(self.loop.release_v1(folder, token))
             self.assertEqual(run.call_count, 2)
 
-    def test_only_a_matching_receipt_closes_the_release_and_prevents_another_turn(self):
+    def test_only_a_matching_receipt_resumes_post_release_work(self):
         folder = self.folder("abschluss", "gruen")
         token = self.loop.claim(folder)
-        dev.save(folder / "serie.json", {"steps": [{"step": "110.C", "strict_reasons":["release"]}]})
+        dev.save(folder / "serie.json", {"steps": [{"step": "120-13.C", "strict_reasons":["release"]}]})
         dev.save(folder / "pruefausgang.json", {"lauf": token, "ausgang": "gruen"})
         dev.save(folder / "serienabschluss.json", {"commit": "a" * 40})
         (folder / "release").mkdir()
         path = folder / "release/veroeffentlicht.json"
-        valid = {"tag": "v1.1.0", "commit": "a" * 40, "acceptance_passed": 156}
+        valid = {"tag": "v1.2.0", "commit": "a" * 40, "acceptance_passed": 173}
         with (mock.patch.object(dev.shutil, "which", return_value=sys.executable),
               mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0)),
               mock.patch.object(self.loop, "resume") as resume, mock.patch.object(dev.time, "sleep") as sleep):
@@ -134,10 +134,11 @@ class LoopTest(unittest.TestCase):
                     self.loop.after_worker(folder,token,0)
             dev.save(path,valid)
             self.loop.after_worker(folder,token,0)
-            self.assertFalse(self.loop.state()["aktiv"])
-            self.assertEqual(self.loop.state()["phase"], "Abgeschlossen")
-            sleep.assert_not_called()
-            resume.assert_not_called()
+            self.assertTrue(self.loop.state()["aktiv"])
+            self.assertEqual(self.loop.state()["phase"], "Wartezeit")
+            sleep.assert_called_once()
+            self.assertAlmostEqual(sleep.call_args.args[0], dev.WAIT_SECONDS, delta=2)
+            resume.assert_called_once_with(folder, token)
 
     def test_exact_thread_once_after_worker_exit_for_success_and_repair(self):
         first = self.folder("erste", "gruen")

@@ -31,7 +31,9 @@ class PatchRelease(unittest.TestCase):
         self.assertEqual(len(check.PATCH_CASES), 32)
         self.assertEqual(len(check.PATCH_STEPS), 48)
         self.assertEqual(len(check.BASE_STEPS), 63)
-        self.assertEqual(len(self.ids), 389)
+        self.assertEqual(len(check.CURRENT_CASES), 17)
+        self.assertEqual(len(check.CURRENT_STEPS), 39)
+        self.assertEqual(len(self.ids), 423)
         rows = deepcopy(self.entries)
         for row in rows:
             row["implemented"] = True
