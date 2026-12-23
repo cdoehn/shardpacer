@@ -59,7 +59,7 @@ def registration(cases):
     for case, control in (("AK-103", "script_transfer"), ("AK-104", "script_resume")):
         require(plan[case].get("extra") == [control], f"Missing large transfer for {case}")
     require(
-        all(plan[f"AK-{i}"].get("runners") for i in range(100, 108)),
+        all(plan[f"AK-{i}"].get("runners") for i in (*range(100, 108), *range(157, 174))),
         "Missing adapter checks",
     )
     return plan

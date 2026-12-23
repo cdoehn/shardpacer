@@ -12,6 +12,8 @@ Am 2026-12-22 erteilte der Auftraggeber eine einmalige Ausnahme ausschließlich 
 
 Die Übergabe prüft vor dem Tag das öffentliche Originalrepository mit der ID 1478152172. Der GitHub-Workflow für v1.2.0 schließt Forks und gelöschte Tags aus. Der Abgleich von Tag und Commit sowie die Kontrolle der Entwurfsdateien bleiben vor der Veröffentlichung verbindlich.
 
+Für v1.2.0 setzt der private Prüfworker `SHARDPACER_RELEASE_CI=1`. Vor dem Tag prüft er den manuellen Workflow `tests.yml` für den bestätigten Commit auf dev. Fehlt der Lauf, fordert er ihn einmal an. Beide Aufträge für Ubuntu 24.04 und 26.04 müssen erfolgreich sein. Bei einer unterbrochenen Übergabe prüft er den bestehenden Lauf erneut. Die Datei `ubuntu.json` nennt die Laufkennung und beide Ergebnisse.
+
 Die unabhängige Entwicklungsschleife prüft den vollständigen Git-Stand. Der GitHub-Worker legt das Paket als Entwurf ab. Die lokale [Übergabe](uebergabe.py) kontrolliert den Tag, alle Originaldateien und den verwendeten Compiler. Für die Produktabnahme übergibt sie die entpackte Installation an den [Prüfstand](pruefstand.py).
 
 - Der Controller und die Runner starten das ausgelieferte Programm. Die Pytest-Erweiterung stammt aus demselben Paket. Die Bibliotheks- und CLI-Tests aus dem zugehörigen Quellstand prüfen ergänzend interne Zustände. Jede Fallzuordnung enthält mindestens eine Prüfung am installierten Produkt oder eine besondere Produktprüfung.

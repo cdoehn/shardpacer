@@ -2,6 +2,7 @@
 
 import os
 import sys
+import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
@@ -230,6 +231,64 @@ class PatchRelease(unittest.TestCase):
         with patch.object(uebergabe, "git", side_effect=["", f"{expected} refs/tags/{pkg.TAG}"]) as git:
             uebergabe.ensure_tag(expected)
             self.assertEqual(git.call_count, 2)
+
+    def test_manual_ubuntu_dispatch_is_not_repeated_and_both_jobs_are_mandatory(self):
+        commit = "b" * 40
+        run = {
+            "id": 19,
+            "head_sha": commit,
+            "head_branch": "dev",
+            "event": "workflow_dispatch",
+            "repository": {"id": uebergabe.github.REPO_ID},
+            "status": "completed",
+            "conclusion": "success",
+        }
+        jobs = [
+            {"name": f"Rust and SSH integration · Ubuntu {v}", "head_sha": commit, "conclusion": "success"}
+            for v in ("24.04", "26.04")
+        ]
+        calls = []
+
+        def api(endpoint, **kwargs):
+            if endpoint.endswith("/dispatches"):
+                calls.append(kwargs)
+                raise ConnectionError("response lost")
+            if "/jobs?" in endpoint:
+                return {"total_count": len(jobs), "jobs": jobs}
+            return {"workflow_runs": [run] if calls else []}
+
+        with tempfile.TemporaryDirectory() as name, patch.object(uebergabe.github, "api", side_effect=api):
+            folder = Path(name)
+
+            def verify():
+                uebergabe.ubuntu_tests(folder, commit, lambda: None, lambda *args: None)
+
+            with self.assertRaises(ConnectionError):
+                verify()
+            jobs[1]["conclusion"] = "skipped"
+            with self.assertRaisesRegex(ValueError, "both successful"):
+                verify()
+            self.assertFalse((folder / "ubuntu.json").exists())
+            jobs[1]["conclusion"] = "success"
+            jobs[0]["head_sha"] = "c" * 40
+            with self.assertRaisesRegex(ValueError, "both successful"):
+                verify()
+            jobs[0]["head_sha"] = commit
+            verify()
+            self.assertEqual(check.read(folder / "ubuntu.json")["run"], 19)
+            self.assertEqual(calls, [{"method": "POST", "body": {"ref": "dev"}}])
+
+    def test_earlier_regression_cannot_take_over_a_missing_current_case(self):
+        rows = deepcopy(self.entries)
+        current = next(s for s in rows if s["display_id"] == "120-12.R")
+        previous = next(s for s in rows if s["display_id"] == "107-16.R")
+        edge = next(r for r in current["relations"] if r["target"] == self.cases["AK-173"]["test"])
+        current["relations"].remove(edge)
+        with self.assertRaisesRegex(ValueError, "Incomplete Release"):
+            check.assignment(self.records, rows, finished=False)
+        previous["relations"].append(edge)
+        with self.assertRaisesRegex(ValueError, "Wrong case owner"):
+            check.assignment(self.records, rows, finished=False)
 
     def test_existing_tag_must_resolve_to_the_same_commit(self):
         ref = "refs/tags/" + pkg.TAG

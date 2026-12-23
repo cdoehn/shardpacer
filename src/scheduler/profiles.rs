@@ -125,6 +125,15 @@ impl Checks {
             {
                 return Choice::Wait;
             }
+            if compare {
+                // A busy runner still contributes its measured costs and queue
+                // to the plan. Only free candidates may receive an attempt.
+                good.extend(hosts.iter().filter_map(|host| {
+                    let key = (scope.clone(), host.host.clone());
+                    matches!(self.hosts.get(&key), Some(State::Checked(None, _)))
+                        .then(|| host.host.clone())
+                }));
+            }
             return Choice::Ready(good);
         }
         if let Some((key, slot)) = next {
@@ -286,6 +295,59 @@ mod tests {
             [candidates[0].slot.0.clone(), candidates[1].slot.0.clone()].into()
         );
     }
+    #[test]
+    fn busy_compatible_runner_stays_in_the_plan_without_becoming_a_free_candidate() {
+        let mut checks = Checks::default();
+        let batch: BatchId = "active".to_owned().try_into().unwrap();
+        let scope = Scope::Batch(batch);
+        let free = candidate("free");
+        let busy = candidate("busy");
+        let incompatible = candidate("different");
+        let hosts = [&free, &busy, &incompatible].map(|c| {
+            let occupied = u32::from(c.slot != free.slot);
+            HostStatus {
+                host: c.slot.0.clone(),
+                status: "ready".into(),
+                slots: 1,
+                occupied,
+                free_slots: 1 - occupied,
+                ssh_capacity: None,
+                ssh_rejections: Default::default(),
+                selected_calibration: None,
+                calibration: None,
+                reason: None,
+            }
+        });
+        let until = Instant::now() + Duration::from_secs(60);
+        for c in [&free, &busy, &incompatible] {
+            let reason = (c.slot == incompatible.slot).then(|| "different profile".to_string());
+            checks.hosts.insert(
+                (scope.clone(), c.slot.0.clone()),
+                State::Checked(reason, until),
+            );
+        }
+        let choose = |checks: &mut Checks, candidates: &[Candidate]| {
+            checks.choose(
+                scope.clone(),
+                Kind::Pytest,
+                Path::new("tools"),
+                None,
+                candidates,
+                &hosts,
+            )
+        };
+        let Choice::Ready(group) = choose(&mut checks, std::slice::from_ref(&free)) else {
+            panic!("the free runner can start");
+        };
+        assert_eq!(group, [free.slot.0.clone(), busy.slot.0.clone()].into());
+        assert!(matches!(choose(&mut checks, &[]), Choice::Wait));
+        checks.hosts.remove(&(scope.clone(), busy.slot.0.clone()));
+        let Choice::Ready(group) = choose(&mut checks, std::slice::from_ref(&free)) else {
+            panic!("the free runner is still eligible");
+        };
+        assert_eq!(group, [free.slot.0].into());
+    }
+
     #[test]
     fn registration_change_discards_in_flight_tool_reply_and_old_matches() {
         let mut checks = Checks::default();

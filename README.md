@@ -1394,7 +1394,7 @@ The script transfer tests send data through a real SSH runner. The reuse test ch
 
 ### Release and measurement checks
 
-The [V1 release workflow](.github/workflows/release.yml) builds the Linux package and its licensing attachments. The [acceptance guide](tools/release/README.md) describes the 148 product checks (116 existing and 32 new), their host requirements and resumption. To test the release tooling with the Python environment of an installed SpecRoad CLI, run the following from the repository root.
+The [release workflow](.github/workflows/release.yml) builds the Linux package and its licensing attachments. The [acceptance guide](tools/release/README.md) describes the 173 product checks (156 existing and 17 new), their host requirements and resumption. To test the release tooling with the Python environment of an installed SpecRoad CLI, run the following from the repository root.
 
 ```sh
 "$(dirname "$(realpath "$(command -v specroad)")")/python3" -B -m unittest discover -s tools/release/tests -v

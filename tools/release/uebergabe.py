@@ -92,6 +92,48 @@ def ensure_tag(commit):
         require(refs.get(ref + "^{}", refs.get(ref)) == commit, "Conflicting remote tag")
 
 
+def ubuntu_tests(folder, commit, live, update):
+    """Reuse a manual run for this exact revision, even after an interrupted dispatch."""
+    workflow = github.BASE + "/actions/workflows/tests.yml"
+    path = folder / "ubuntu-dispatch.json"
+    expected = {"commit": commit, "ref": "dev", "workflow": workflow}
+    if path.exists():
+        require(worker.read(path) == expected, "Different Ubuntu test request")
+    deadline = time.monotonic() + 7200
+    while time.monotonic() < deadline:
+        live()
+        runs = github.api(
+            workflow + f"/runs?event=workflow_dispatch&branch=dev&head_sha={commit}&per_page=100"
+        )["workflow_runs"]
+        matches = [
+            r for r in runs
+            if r["head_sha"] == commit and r["head_branch"] == "dev"
+            and r["event"] == "workflow_dispatch" and r["repository"]["id"] == github.REPO_ID
+        ]
+        if matches:
+            run = max(matches, key=lambda r: r["id"])
+            run_id = int(run["id"])
+            if run["status"] == "completed":
+                require(run["conclusion"] == "success", f"Ubuntu tests failed in run {run_id}")
+                jobs = github.api(f"{github.BASE}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+                names = {f"Rust and SSH integration · Ubuntu {v}" for v in ("24.04", "26.04")}
+                require(
+                    jobs["total_count"] == len(jobs["jobs"]) == 2
+                    and {j["name"] for j in jobs["jobs"]} == names
+                    and all(j["head_sha"] == commit and j["conclusion"] == "success" for j in jobs["jobs"]),
+                    "Expected both successful Ubuntu jobs on the verified commit",
+                )
+                worker.save(folder / "ubuntu.json", {**expected, "run": run_id, "jobs": jobs["jobs"]})
+                return
+            update("Release · Ubuntu", f"[Lauf für Ubuntu 24.04 und 26.04](https://github.com/{github.REPO}/actions/runs/{run_id})")
+        elif not path.exists():
+            # Persist the intent before sending. A lost HTTP response must not start a second run.
+            worker.save(path, expected)
+            github.api(workflow + "/dispatches", method="POST", body={"ref": "dev"})
+        time.sleep(20)
+    raise TimeoutError("Ubuntu tests did not finish in time")
+
+
 def wait_for_linux(remote, live):
     """Wait for a successful, tag-bound draft run with a bounded polling interval."""
     deadline = time.monotonic() + 2100
@@ -168,11 +210,6 @@ def handoff(folder, token, update):
     cfg = check.configuration(records)
     pruefstand.registration(cases)
     github.verify_release_repository()
-    ensure_tag(commit)
-    remote = github.GitHub(commit)
-    destination = folder / "release"
-    destination.mkdir(mode=0o700, exist_ok=True)
-
     def live():
         state = worker.read(
             Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
@@ -180,6 +217,16 @@ def handoff(folder, token, update):
         )
         require(state["aktiv"] and state["lauf"] == token, "Release stopped")
 
+    if os.environ.get("SHARDPACER_RELEASE_CI") == "1":
+        update("Release · Ubuntu", "Prüfe die Ubuntu-Matrix am bestätigten dev-Commit.")
+        ubuntu_tests(folder, commit, live, update)
+        require(verify_series(folder, token) == commit, "Series changed during CI")
+        github.verify_release_repository()
+    live()
+    ensure_tag(commit)
+    remote = github.GitHub(commit)
+    destination = folder / "release"
+    destination.mkdir(mode=0o700, exist_ok=True)
     update("Release · Linux-Paket", "Warte auf den zum Tag gehörenden GitHub-Actions-Lauf.")
     release = wait_for_linux(remote, live)
     originals = remote.fetch(release)

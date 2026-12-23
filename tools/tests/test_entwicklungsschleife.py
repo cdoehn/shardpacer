@@ -140,6 +140,22 @@ class LoopTest(unittest.TestCase):
             self.assertAlmostEqual(sleep.call_args.args[0], dev.WAIT_SECONDS, delta=2)
             resume.assert_called_once_with(folder, token)
 
+    def test_failed_release_returns_to_development_without_retrying_publication(self):
+        folder = self.folder("diagnose", "gruen")
+        token = self.loop.claim(folder)
+        dev.save(folder / "pruefausgang.json", {"lauf": token, "ausgang": "gruen"})
+        dev.save(folder / "serienabschluss.json", {"commit": "a" * 40})
+        with (
+            mock.patch.object(self.loop, "release_v1",
+                              side_effect=dev.ReleaseCheckFailed("Diagnose erforderlich")) as release,
+            mock.patch.object(self.loop, "resume") as resume,
+            mock.patch.object(dev.time, "sleep"),
+        ):
+            self.loop.after_worker(folder, token, 0)
+            self.assertEqual(self.loop.state()["meldung"], "Diagnose erforderlich")
+            release.assert_called_once_with(folder, token)
+            resume.assert_called_once_with(folder, token)
+
     def test_exact_thread_once_after_worker_exit_for_success_and_repair(self):
         first = self.folder("erste", "gruen")
         second = self.folder("zweite", "korrigieren")

@@ -1930,7 +1930,8 @@
     "lib": [
       "scheduler::profiles::tests::first_success_does_not_hide_other_free_learning_hosts",
       "scheduler::profiles::tests::registration_change_discards_in_flight_tool_reply_and_old_matches",
-      "scheduler::profiles::tests::reuses_only_the_current_successful_discovery_for_its_host_and_batch"
+      "scheduler::profiles::tests::reuses_only_the_current_successful_discovery_for_its_host_and_batch",
+      "scheduler::profiles::tests::busy_compatible_runner_stays_in_the_plan_without_becoming_a_free_candidate"
     ]
   },
   "AK-168": {
