@@ -19,11 +19,20 @@ FINAL_ENTRY = "SP-PENTRY-54Q8FGX7GM9EMR04XM8TDV0GD0"
 BASE_STEPS = {f"{i:02}.{s}" for i in range(1, 22) for s in "WRC"}
 PATCH_STEPS = {f"107-{i:02}.{s}" for i in range(1, 17) for s in "WRC"}
 CURRENT_STEPS = {f"120-{i:02}.{s}" for i in range(1, 14) for s in "WRC"}
-PLAN_STEPS = {BASE_PLAN: BASE_STEPS, PLAN: PATCH_STEPS, CURRENT_PLAN: CURRENT_STEPS}
-STEPS = BASE_STEPS | PATCH_STEPS | CURRENT_STEPS
+BASE_CASES = {f"AK-{i:02}" for i in range(1, 125)}
 PATCH_CASES = {f"AK-{i}" for i in range(125, 157)}
 CURRENT_CASES = {f"AK-{i}" for i in range(157, 174)}
-CASES = {f"AK-{i:02}" for i in range(1, 174)}
+# Oldest first. A later plan may repeat a case, but cannot take ownership.
+PLANS = (
+    (BASE_PLAN, BASE_STEPS, BASE_CASES),
+    (PLAN, PATCH_STEPS, PATCH_CASES),
+    (CURRENT_PLAN, CURRENT_STEPS, CURRENT_CASES),
+)
+PLAN_STEPS = {plan: steps for plan, steps, _ in PLANS}
+STEP_ORDER = {s: index for index, (_, steps, _) in enumerate(PLANS) for s in steps}
+CASE_ORDER = {c: index for index, (_, _, cases) in enumerate(PLANS) for c in cases}
+STEPS = set(STEP_ORDER)
+CASES = set(CASE_ORDER)
 STANDARD = {
     "opt-level": "3",
     "lto": "thin",
@@ -96,8 +105,9 @@ def assignment(records, rows, *, finished):
                 continue
             test = records[edge["target"]]
             case = test["display_id"]
-            owner = 2 if case in CURRENT_CASES else 1 if case in PATCH_CASES else 0
-            phase = 2 if label in CURRENT_STEPS else 1 if label in PATCH_STEPS else 0
+            require(case in CASE_ORDER, f"Unlisted acceptance case {case}")
+            owner = CASE_ORDER[case]
+            phase = STEP_ORDER[label]
             require(phase >= owner, "Wrong case owner")
             if phase > owner:
                 regressions.append((case, test["id"]))

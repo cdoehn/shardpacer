@@ -290,6 +290,29 @@ class PatchRelease(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Wrong case owner"):
             check.assignment(self.records, rows, finished=False)
 
+    def test_unlisted_case_cannot_default_to_the_original_plan(self):
+        records = deepcopy(self.records)
+        records[self.cases["AK-01"]["test"]]["display_id"] = "AK-999"
+        with self.assertRaisesRegex(ValueError, "Unlisted acceptance case AK-999"):
+            check.assignment(records, self.entries, finished=False)
+
+    def test_every_acceptance_has_one_owner_in_its_original_plan(self):
+        for labels, steps in (
+            (range(1, 125), check.BASE_STEPS),
+            (range(125, 157), check.PATCH_STEPS),
+            (range(157, 174), check.CURRENT_STEPS),
+        ):
+            for number in labels:
+                case = self.cases[f"AK-{number:02}"]
+                self.assertIn(case["step"], steps)
+                self.assertTrue(case["step"].endswith(".R"))
+        rows = deepcopy(self.entries)
+        owner = next(row for row in rows if row["display_id"] == self.cases["AK-173"]["step"])
+        edge = next(r for r in owner["relations"] if r["target"] == self.cases["AK-173"]["test"])
+        owner["relations"].append(deepcopy(edge))
+        with self.assertRaisesRegex(ValueError, "Two responsible R steps for AK-173"):
+            check.assignment(self.records, rows, finished=False)
+
     def test_existing_tag_must_resolve_to_the_same_commit(self):
         ref = "refs/tags/" + pkg.TAG
         for found in ("d" * 40, "e" * 40):
