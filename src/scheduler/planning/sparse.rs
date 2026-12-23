@@ -347,6 +347,103 @@ mod tests {
     }
 
     #[test]
+    fn learning_waits_for_a_free_lane_without_forgetting_the_gap_or_duplicating_work() {
+        use super::super::{Entry, greedy, preview};
+        let s = 1_000_000_000;
+        let mut plan = Agenda {
+            batch: "pending".to_owned().try_into().unwrap(),
+            generation: 1,
+            topology: vec![],
+            previews: preview::Prices::new(0),
+            slots: ["a", "b"]
+                .map(|host| ((class(host).0, "w".into()), Some("cpu".into())))
+                .into(),
+            entries: vec![Entry {
+                automatic: false,
+                cold_function: None,
+                unit: 1,
+                ids: vec!["test".to_owned().try_into().unwrap()],
+                cold: false,
+                learning: true,
+            }],
+            remaining: [(1, 0)].into(),
+            cold: Default::default(),
+            environment: "env".into(),
+            histories: [
+                (class("a"), [("test".into(), prior(8 * s, 1))].into()),
+                (
+                    class("b"),
+                    [(
+                        "test".into(),
+                        Measured {
+                            source: Source::Scaled(1.125),
+                            learn: true,
+                            ..prior(9 * s, 1)
+                        },
+                    )]
+                    .into(),
+                ),
+            ]
+            .into(),
+            dirty: Default::default(),
+            rows_by_test: Default::default(),
+            lanes_by_series: Default::default(),
+            lane_index: Default::default(),
+            schedule: greedy::Plan::build(
+                vec![
+                    greedy::Row {
+                        cost: vec![Some(8 * s), Some(9 * s)],
+                        module: None,
+                    },
+                    greedy::Row {
+                        cost: vec![None, Some(7 * s)],
+                        module: None,
+                    },
+                ],
+                &[0, 1].map(|host| greedy::Lane {
+                    host,
+                    free_at: 0,
+                    warm: false,
+                }),
+            ),
+        };
+        let select = |a: &Agenda| a.prefer_learning_slot(0, 0, &[0, 1], 0);
+        assert_eq!(select(&plan), 0);
+        assert!(plan.histories[&class("b")]["test"].learn);
+        assert_eq!(plan.prefer_learning_slot(0, 1, &[1], 0), 1);
+        let at_b = |a: &mut Agenda, source, requested| {
+            let item = a
+                .histories
+                .get_mut(&class("b"))
+                .unwrap()
+                .get_mut("test")
+                .unwrap();
+            item.source = source;
+            item.requested = requested;
+        };
+        at_b(&mut plan, Source::Provisional, false);
+        assert_eq!(select(&plan), 1);
+        at_b(&mut plan, Source::Scaled(1.125), true);
+        assert_eq!(select(&plan), 1);
+        at_b(&mut plan, Source::Scaled(1.125), false);
+        plan.schedule.take(1, 1, 0);
+        assert_eq!(select(&plan), 0);
+        plan.schedule.release(1, 0);
+        assert_eq!(select(&plan), 1);
+        let free = ["a", "b"]
+            .map(|host| (class(host).0, Default::default()))
+            .into();
+        let limits = crate::transfer::BundleLimits {
+            tests: 1000,
+            nanos: 30_000_000_000,
+        };
+        let pick = plan.pick(&free, 0, limits).unwrap();
+        assert_eq!(pick.known.unwrap().slot.0, class("b").0);
+        assert_eq!(pick.ids.len(), 1);
+        assert!(plan.pick(&free, 0, limits).is_none());
+    }
+
+    #[test]
     fn first_measurement_from_another_batch_activates_only_the_waiting_unit() {
         use super::super::{Entry, greedy, preview};
         let home = tempfile::tempdir().unwrap();

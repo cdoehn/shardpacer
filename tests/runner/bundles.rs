@@ -141,15 +141,20 @@ fn live_limits_validate_independently_and_survive_a_restart() {
     }
     let f = Fixture::new(1);
     let initial = values(&f);
+    assert_eq!(initial["bundle_unmeasured_parameters"], 0);
+    checked(config(&f, &["set", "bundle_unmeasured_parameters", "true"]));
     assert_eq!(initial["bundle_max_tests"], 1000);
     assert_eq!(initial["bundle_target_seconds"], 30);
     checked(config(&f, &["set", "bundle_max_tests", "175"]));
     assert_eq!(values(&f)["bundle_target_seconds"], 30);
     checked(config(&f, &["set", "bundle_target_seconds", "60"]));
     let before = values(&f);
+    assert_eq!(before["bundle_unmeasured_parameters"], 1);
     assert_eq!(before["bundle_max_tests"], 175);
     assert_eq!(before["bundle_target_seconds"], 60);
     for (name, input) in [
+        ("bundle_unmeasured_parameters", "2"),
+        ("bundle_unmeasured_parameters", "invalid"),
         ("bundle_max_tests", "0"),
         ("bundle_max_tests", "-1"),
         ("bundle_max_tests", "1001"),
@@ -165,6 +170,7 @@ fn live_limits_validate_independently_and_survive_a_restart() {
     f.start_controller();
     let after = values(&f);
     for key in [
+        "bundle_unmeasured_parameters",
         "bundle_max_tests",
         "bundle_target_seconds",
         "test_block_max_tests",
@@ -217,13 +223,29 @@ def test_z(): pass
 
 #[test]
 fn two_free_workers_bundle_only_their_own_share() {
+    check_parallel_distribution(false);
+}
+
+#[test]
+fn cold_parameters_leave_a_fair_share_for_the_next_worker() {
+    check_parallel_distribution(true);
+}
+
+fn check_parallel_distribution(cold: bool) {
     let f = Fixture::new(2);
     f.add();
     let repo = f.root.join("parallel");
     fs::create_dir(&repo).unwrap();
     fs::write(repo.join("test_jobs.py"),"import time,pytest\n@pytest.mark.parametrize('i',range(12))\ndef test_job(i): time.sleep(0.03)\n").unwrap();
-    assert_eq!(run(&f, &repo, &["--single-session"]), [12]);
+    if cold {
+        checked(config(&f, &["set", "bundle_unmeasured_parameters", "true"]));
+    } else {
+        assert_eq!(run(&f, &repo, &["--single-session"]), [12]);
+    }
     let sizes = run(&f, &repo, &[]);
+    if cold {
+        assert_eq!(sizes, [6, 6]);
+    }
     assert_eq!(sizes.len(), 2, "{sizes:?}");
     assert!(sizes.iter().all(|n| *n > 1));
     assert_eq!(sizes.iter().sum::<usize>(), 12);
@@ -332,6 +354,15 @@ fn an_overlong_call_finishes_and_only_automatic_sessions_yield() {
 
 #[test]
 fn urgent_discovery_preempts_only_the_unstarted_suffix_of_a_warm_bundle() {
+    urgent_preemption(false);
+}
+
+#[test]
+fn cold_parameters_yield_only_the_unstarted_suffix_to_a_higher_priority_batch() {
+    urgent_preemption(true);
+}
+
+fn urgent_preemption(cold: bool) {
     use std::{io::Write, net::TcpListener};
     let f = Fixture::new(1);
     f.add();
@@ -349,11 +380,15 @@ fn urgent_discovery_preempts_only_the_unstarted_suffix_of_a_warm_bundle() {
     let setup = format!(
         "import socket\ndef tick(tag):\n    with socket.create_connection(('127.0.0.1',{port}),timeout=30) as s:\n        s.sendall(tag); assert s.recv(1)==b'1'\n"
     );
-    fs::write(
-        &file,
-        format!("{setup}def test_a():tick(b'A')\ndef test_c():tick(b'C')\n"),
-    )
-    .unwrap();
+    let normal_source = if cold {
+        checked(config(&f, &["set", "bundle_unmeasured_parameters", "true"]));
+        format!(
+            "{setup}import pytest\n@pytest.mark.parametrize('tag',[b'A',b'C'])\ndef test_cold(tag): tick(tag)\n"
+        )
+    } else {
+        format!("{setup}def test_a():tick(b'A')\ndef test_c():tick(b'C')\n")
+    };
+    fs::write(&file, normal_source).unwrap();
     fs::write(
         urgent.join("test_other.py"),
         format!("{setup}def test_b():tick(b'B')\n"),
@@ -407,6 +442,15 @@ fn urgent_discovery_preempts_only_the_unstarted_suffix_of_a_warm_bundle() {
 
 #[test]
 fn lost_individual_ack_during_an_automatic_bundle_replays_once_and_preserves_a_new_occupancy() {
+    withheld_ack(false);
+}
+
+#[test]
+fn cold_parameters_replay_only_the_missing_ack_and_protect_a_new_occupancy() {
+    withheld_ack(true);
+}
+
+fn withheld_ack(cold: bool) {
     use crate::{
         fixtures::handoff::agent,
         planning::{cli, python, step},
@@ -423,8 +467,12 @@ fn lost_individual_ack_during_an_automatic_bundle_replays_once_and_preserves_a_n
     fs::create_dir(&repo).unwrap();
     let module = repo.join("test_items.py");
     let header = "import pytest\n@pytest.mark.parametrize('i',range(2))\n";
-    fs::write(&module, format!("{header}def test_item(i): pass\n")).unwrap();
-    assert_eq!(run(&f, &repo, &[]), [1, 1]);
+    if cold {
+        checked(config(&f, &["set", "bundle_unmeasured_parameters", "true"]));
+    } else {
+        fs::write(&module, format!("{header}def test_item(i): pass\n")).unwrap();
+        assert_eq!(run(&f, &repo, &[]), [1, 1]);
+    }
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -530,4 +578,99 @@ fn lost_individual_ack_during_an_automatic_bundle_replays_once_and_preserves_a_n
     step(&listener, b'T').write_all(b"G").unwrap();
     cli(&f, &["batch", "wait", &next]);
     await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+}
+
+#[test]
+fn cold_parameters_obey_isolation_groups_modules_and_count_limits() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    checked(config(&f, &["set", "bundle_unmeasured_parameters", "true"]));
+    checked(config(&f, &["set", "test_block_max_tests", "1"]));
+    checked(config(&f, &["set", "bundle_max_tests", "3"]));
+    fs::write(
+        repo.join("pytest.ini"),
+        "[pytest]\nmarkers = forked: isolated\n",
+    )
+    .unwrap();
+    let source =
+        "import pytest\n@pytest.mark.parametrize('n',range(5))\ndef test_same(n): assert n < 5\n";
+    fs::write(repo.join("test_one.py"), source).unwrap();
+    fs::write(repo.join("test_two.py"),format!("{source}@pytest.mark.forked\n@pytest.mark.parametrize('n',range(2))\ndef test_isolated(n): pass\n")).unwrap();
+    let group = [
+        "--group",
+        "test_two.py::test_same[1]",
+        "test_two.py::test_same[2]",
+        "test_two.py::test_same[3]",
+        "test_two.py::test_same[4]",
+    ];
+    assert_eq!(run(&f, &repo, &group), [3, 2, 1, 4, 1, 1]);
+}
+
+#[test]
+fn cold_parameters_honor_the_actual_time_limit_between_cases() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    checked(config(&f, &["set", "bundle_unmeasured_parameters", "true"]));
+    checked(config(&f, &["set", "bundle_target_seconds", "1"]));
+    fs::write(repo.join("test_cases.py"),"import pytest,time\n@pytest.mark.parametrize('i',range(3))\ndef test_job(i):\n    if i == 0: time.sleep(1.05)\n").unwrap();
+    assert_eq!(run(&f, &repo, &[]), [1, 2]);
+    await_value(&f, "SELECT count(*) FROM deferred_attempts", 2);
+}
+
+#[test]
+fn cold_parameters_honor_a_single_case_limit_and_an_early_exit() {
+    use crate::planning::{cli, python};
+    for limit in ["1", "3"] {
+        let f = Fixture::new(1);
+        f.add();
+        let repo = f.root.join("application");
+        fs::create_dir(&repo).unwrap();
+        checked(config(&f, &["set", "bundle_unmeasured_parameters", "true"]));
+        checked(config(&f, &["set", "bundle_max_tests", limit]));
+        fs::write(
+            repo.join("test_cases.py"),
+            "import pytest\n@pytest.mark.parametrize('i',range(3))\ndef test_job(i): pass\n",
+        )
+        .unwrap();
+        if limit == "1" {
+            assert_eq!(run(&f, &repo, &[]), [1, 1, 1]);
+            continue;
+        }
+        fs::write(repo.join("conftest.py"),"import pytest\ndef pytest_runtest_logfinish(nodeid, location): pytest.exit('stop',returncode=0)\n").unwrap();
+        let batch = checked(
+            command(&f, &repo, &python(), &["batch", "submit"])
+                .arg("--all")
+                .output()
+                .unwrap(),
+        );
+        let id = batch.trim();
+        await_value(&f, "SELECT count(*) FROM batch_terminal", 1);
+        assert_eq!(
+            Command::new(binary())
+                .arg("--server")
+                .arg(&f.socket)
+                .args(["batch", "wait", id])
+                .output()
+                .unwrap()
+                .status
+                .code(),
+            Some(4)
+        );
+        await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+        let tests: serde_json::Value =
+            serde_json::from_str(&cli(&f, &["--json", "batch", "tests", id])).unwrap();
+        let rows = tests["tests"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["status"], "passed", "{tests}");
+        assert!(
+            rows[1..]
+                .iter()
+                .all(|row| row["status"] == "not_run" && row.get("attempt_id").is_none())
+        );
+        await_value(&f, "SELECT count(*) FROM winners", 1);
+    }
 }

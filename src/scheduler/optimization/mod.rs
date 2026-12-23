@@ -492,6 +492,22 @@ mod tests {
     }
 
     #[test]
+    fn learning_tolerance_uses_the_remaining_time_at_dispatch() {
+        let s = 1_000_000_000;
+        let now = 100_000_000_000;
+        for (baseline, allowed) in [(8 * s, 9 * s), (30 * s, 33 * s)] {
+            let plan = Plan::build(
+                vec![row(&[Some(baseline), Some(allowed), Some(allowed + 1)])],
+                &lanes(&[0, 0, 0]),
+            );
+            let limit = plan.learning_deadline(0, 0, now);
+            assert_eq!(limit, now + u128::from(allowed));
+            assert!(plan.fits_learning_deadline(0, 1, now, limit));
+            assert!(!plan.fits_learning_deadline(0, 2, now, limit));
+        }
+    }
+
+    #[test]
     fn regret_reaches_the_exhaustive_two_host_reference() {
         let rows = [[8, 9], [7, 100], [7, 100]];
         let plan = Plan::build(
