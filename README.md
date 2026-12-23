@@ -212,6 +212,10 @@ ShardPacer uses the same options for discovery and execution. It keeps the build
 
 Omit `ninja` for Unix Makefiles. The optional `compiler_prefix` is an absolute path to an installed compiler tree with `bin/cc` or `bin/c++` and its support files. ShardPacer mounts the tools read-only. Keep the compiler versions, build configuration and test registrations consistent between discovery and execution.
 
+Add `"languages": ["C", "CXX"]` to the external profile to check both compilers before discovery. Specify just the languages the project requires. The check builds a small standalone program in an empty runner sandbox, including assembly and linking. Set `"gcov": true` only if you require the coverage tool. Without these options the project selects its own languages and the runner checks the actual compiler identities from discovery when selecting another host.
+
+For CTest, Cargo, Flutter and Android JVM, ShardPacer checks the runner tools before assigning work. With multiple Python runners it also checks which runners have the selected interpreter. The controller tries another eligible runner if a profile is unavailable. A failed discovery reports the reasons by runner. For an admitted batch, a runner registration or `runner check` refreshes eligibility. A missing start acknowledgment is reconciled with the original runner. A failing test keeps its actual outcome.
+
 <a id="flutter-preview"></a>
 ### Run Flutter unit and widget tests
 

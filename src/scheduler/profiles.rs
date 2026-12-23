@@ -39,6 +39,19 @@ pub(super) enum Choice {
     Rejected(String),
 }
 impl Checks {
+    // A real, successful discovery checked the exact toolchain that defined
+    // this batch. Only carry its own host forward while its probe is current.
+    pub fn admitted(&mut self, id: i64, host: &HostId, batch: &BatchId) {
+        if let Some(State::Checked(None, until)) =
+            self.hosts.remove(&(Scope::Inquiry(id), host.clone()))
+            && until > Instant::now()
+        {
+            self.hosts
+                .entry((Scope::Batch(batch.clone()), host.clone()))
+                .or_insert(State::Checked(None, until));
+        }
+    }
+
     pub fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.hosts.clear();
@@ -207,6 +220,36 @@ mod tests {
             disk_wait: false,
         }
     }
+    #[test]
+    fn reuses_only_the_current_successful_discovery_for_its_host_and_batch() {
+        let mut checks = Checks::default();
+        let host = candidate("selected").slot.0;
+        let other = candidate("another").slot.0;
+        let batch: BatchId = "batch".to_owned().try_into().unwrap();
+        let later: BatchId = "next".to_owned().try_into().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let source = (Scope::Inquiry(9), host.clone());
+        checks
+            .hosts
+            .insert(source.clone(), State::Checked(None, deadline));
+        checks.admitted(9, &host, &batch);
+        assert!(checks.accepted(&batch, &host));
+        assert!(!checks.accepted(&batch, &other));
+        assert!(!checks.accepted(&later, &host));
+        assert!(!checks.hosts.contains_key(&source));
+        for state in [
+            State::Checked(Some("missing".into()), deadline),
+            State::Checked(None, Instant::now()),
+            State::Checking,
+        ] {
+            checks.hosts.insert(source.clone(), state);
+            checks.admitted(9, &host, &later);
+            assert!(!checks.accepted(&later, &host));
+        }
+        checks.invalidate();
+        assert!(!checks.accepted(&batch, &host));
+    }
+
     #[test]
     fn first_success_does_not_hide_other_free_learning_hosts() {
         let mut checks = Checks::default();

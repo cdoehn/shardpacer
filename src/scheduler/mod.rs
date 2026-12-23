@@ -485,7 +485,6 @@ impl Engine {
             return Ok(Some(task));
         }
         let mut hosts = Runners::inventory(&db, None)?;
-        hosts.retain(|host| !q.delays.contains_key(&host.host));
         let mut candidates = Vec::new();
         let mut available = planning::Available::new();
         for host in &hosts {
@@ -615,6 +614,7 @@ impl Engine {
                 available.retain(|host, _| eligible.contains(host));
                 slot = candidates[0].slot.clone();
             }
+            hosts.retain(|h| !q.delays.contains_key(&h.host));
             let known = crate::clock::monotonic_nanos();
             q.availability
                 .observe(&batch, generation, &candidates, known);
@@ -1078,11 +1078,11 @@ impl Engine {
                 }),
             )?;
             let admitted = self.store.span();
-            self.queue
-                .lock()
-                .unwrap()
-                .availability
-                .admitted(&batch, admitted.start_nanos());
+            {
+                let mut queue = self.queue.lock().unwrap();
+                queue.checks.admitted(seq, &slot.0, &batch);
+                queue.availability.admitted(&batch, admitted.start_nanos());
+            }
             admitted.mark(
                 &self.store,
                 crate::profile::Target {

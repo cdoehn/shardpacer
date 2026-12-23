@@ -184,20 +184,25 @@ impl Service {
                     return Ok(());
                 }
                 request => {
+                    let registration = matches!(
+                        &request,
+                        Request::RunnerAdd(_)
+                            | Request::RunnerRemove { .. }
+                            | Request::RunnerCheck { .. }
+                    );
                     let changes = matches!(
                         &request,
                         Request::CalibrationRun(_)
                             | Request::CalibrationCancel { .. }
-                            | Request::RunnerAdd(_)
                             | Request::RunnerSlots { .. }
-                            | Request::RunnerRemove { .. }
-                            | Request::RunnerCheck { .. }
                             | Request::RunnerReconcile { .. }
                             | Request::BatchSetPriority { .. }
                             | Request::Result(_)
                     );
                     let response = self.handle(request, received).unwrap_or_else(Reply::from);
-                    if changes {
+                    if registration {
+                        self.engine.inventory_changed();
+                    } else if changes {
                         self.engine.notify();
                     }
                     #[cfg(test)]
