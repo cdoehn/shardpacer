@@ -146,6 +146,27 @@ def test_long():
         )
         .unwrap();
     let received: shardpacer::clock::Stamp = serde_json::from_str(&raw).unwrap();
+    // Discovery occupied one runner. The other was not eligible until its
+    // batch-specific tool check had released the same slot.
+    for phase in [
+        "scheduler_collection_slot_returned",
+        "scheduler_profile_slot_returned",
+    ] {
+        let matches: usize = db
+            .query_row(
+                "SELECT count(*) FROM runner_bookings b
+             JOIN attempts a ON a.attempt_id=b.attempt
+             JOIN profile_events e ON e.host=b.host AND e.worker=b.slot
+             WHERE e.batch=a.batch_id AND e.batch=? AND e.phase=?
+               AND e.domain=json_extract(a.ready,'$.domain')
+               AND e.ended=json_extract(a.ready,'$.nanos')
+               AND e.ended>=?",
+                rusqlite::params![batch, phase, received.nanos],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(matches, 1, "wrong or missing slot return for {phase}");
+    }
     await_value(
         &controller,
         "SELECT count(DISTINCT b.occupancy) FROM runner_bookings b

@@ -32,6 +32,15 @@ pub(super) struct Check {
     pub environment: PathBuf,
     pub expected: Option<Box<Environment>>,
 }
+impl Check {
+    pub(super) fn batch(&self) -> Option<&BatchId> {
+        match &self.key.0 {
+            Scope::Batch(batch) => Some(batch),
+            Scope::Inquiry(_) => None,
+        }
+    }
+}
+
 pub(super) enum Choice {
     Check(Slot, Box<Check>),
     Ready(BTreeSet<HostId>),

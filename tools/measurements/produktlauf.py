@@ -260,7 +260,7 @@ def monitor(mode, binary, control, env):
         os.close(slave)
 
 
-def sample(server, binary, repo, python, mode, size, *, grouped=True):
+def sample(server, binary, repo, python, mode, size, *, grouped=True, expected_hosts=3):
     cli, db, control, env = server
     root = Path(env["SHARDPACER_STATE_DIR"])
     load = os.getloadavg()
@@ -296,7 +296,7 @@ def sample(server, binary, repo, python, mode, size, *, grouped=True):
         "missing ACK or timing",
     )
     require(
-        len({x[5] for x in results}) == 3 and all(x[7] == "passed" and x[8] for x in results),
+        len({x[5] for x in results}) == expected_hosts and all(x[7] == "passed" and x[8] for x in results),
         "runner or result missing",
     )
     require(

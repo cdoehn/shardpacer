@@ -1,5 +1,6 @@
 """Private acceptance-register controls. The fake bytes only exercise verifier rejection paths."""
 
+import json
 import re
 import shutil
 import sys
@@ -20,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "measurements"))
 import auswertung
 import produktlauf
 import vergleich
-from kontrollen import profile_guidance
+from kontrollen import check_intervals, profile_guidance
 from paarlauf import schedule
 
 
@@ -39,6 +40,69 @@ def sample_files(run):
             names.extend(["limits", "progress"])
         for name in names:
             (path / f"{name}.json").write_text("test data only")
+
+
+class StartBoundaries(unittest.TestCase):
+    def trace(self, *, spare=False):
+        def stamp(t):
+            return json.dumps({"domain": "clock", "nanos": t})
+
+        def mark(phase, t, key, attempt=None):
+            events.append(("scheduler_" + phase, *key, t, t, "clock", attempt))
+
+        events = []
+        starts = []
+        mark("work_admitted", 100, (None, None))
+        keys = [("a", "1"), ("a", "2")] if spare else [("a", "1"), ("b", "1"), ("c", "1")]
+        mark("collection_slot_returned", 110, keys[0])
+        if not spare:
+            for i, key in enumerate(keys[1:], 1):
+                mark("profile_slot_returned", 110 + i, key)
+        for i in range(6):
+            key = keys[i % len(keys)]
+            ready = 100 if spare and i == 1 else 110 + i
+            sent = 200 + 100 * i
+            if i >= len(keys):
+                ready = sent - 10
+                mark("slot_returned", ready, key)
+            starts.append((*key, str(i), stamp(ready), stamp(sent)))
+            mark("grant_sent", sent + 1, key, str(i))
+        return events, starts
+
+    def test_collection_probe_idle_and_regular_releases_are_distinct(self):
+        for spare in (False, True):
+            marks = check_intervals(*self.trace(spare=spare), 90, "clock", spare)
+            self.assertEqual(len(marks), 6)
+            self.assertTrue(all(m["joint_check_ns"] == 0 for m in marks))
+            self.assertEqual(sum(m["first"] == "slot_first" for m in marks), int(spare))
+
+    def test_missing_probe_or_reused_slot_is_rejected(self):
+        events, starts = self.trace()
+        with self.assertRaisesRegex(ValueError, "batch profile"):
+            check_intervals(events[:2] + events[3:], starts, 90, "clock", False)
+        events[2] = events[3]
+        with self.assertRaisesRegex(ValueError, "slot release"):
+            check_intervals(events, starts, 90, "clock", False)
+
+    def test_foreign_or_duplicate_grant_is_rejected(self):
+        events, starts = self.trace(spare=True)
+        wire = next(e for e in events if e[0] == "scheduler_grant_sent")
+        with self.assertRaisesRegex(ValueError, "duplicate grant event"):
+            check_intervals([*events, wire], starts, 90, "clock", True)
+        for key in [("foreign", "1"), ("a", "2")]:
+            changed = [(e[0], *key, *e[3:]) if e == wire else e for e in events]
+            with self.assertRaisesRegex(ValueError, "wrong or ambiguous grant event"):
+                check_intervals(changed, starts, 90, "clock", True)
+
+    def test_a_single_nanosecond_and_wrong_clock_are_detected(self):
+        for offset in (-1, 1):
+            events, starts = self.trace()
+            events[2] = (*events[2][:4], 111 + offset, *events[2][5:])
+            with self.assertRaisesRegex(ValueError, "wrong start interval"):
+                check_intervals(events, starts, 90, "clock", False)
+        events[2] = (*events[2][:5], "other", None)
+        with self.assertRaisesRegex(ValueError, "missing slot release"):
+            check_intervals(events, starts, 90, "clock", False)
 
 
 class ReleaseSchedule(unittest.TestCase):

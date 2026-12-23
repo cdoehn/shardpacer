@@ -112,6 +112,7 @@ class ReleaseTest(unittest.TestCase):
             for key, value in (
                 ("GITHUB_REPOSITORY", "copy/shardpacer"), ("GITHUB_REPOSITORY_ID", "1"),
                 ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_REF", "refs/tags/v1.0.8"),
+                ("GITHUB_REF", "refs/tags/v1.2.0"),
                 ("GITHUB_SHA", "a" * 40),
             ):
                 with self.subTest(key=key), patch.dict(gh.os.environ, {key: value}), patch.object(gh, "api") as api:
@@ -143,6 +144,18 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "HTTP 411"):
                 remote.put(release, "test", data)
             self.assertEqual(connection.close.call_count, 2)
+
+    def test_previous_draft_is_ignored_when_resuming_a_patch_release(self):
+        remote = gh.GitHub(COMMIT)
+        prior = {"tag_name": "v1.2.0", "prerelease": False, "draft": True, "body": "old candidate"}
+        current = {"tag_name": pkg.TAG, "prerelease": False, "draft": True, "body": remote.marker}
+        with patch.object(gh, "api", side_effect=[[prior], [prior, current], [current, prior]]) as api:
+            self.assertIsNone(remote.find())
+            self.assertIs(remote.find(), current)
+            self.assertIs(remote.find(), current)
+            for call in api.call_args_list:
+                self.assertEqual(call.args, (gh.BASE + "/releases?per_page=100",))
+                self.assertEqual(call.kwargs, {"pages": True})
 
     def test_resume_requires_exact_release_notes(self):
         remote = gh.GitHub(COMMIT)

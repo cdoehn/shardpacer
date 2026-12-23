@@ -1148,7 +1148,8 @@
     "runners": [
       "scheduler::copies::later_learning_ack_and_slot_return_keep_the_completed_batch_endpoint",
       "recovery::delivery::complete_block_member_is_acknowledged_while_its_leader_waits_for_required_bytes",
-      "integration::public_cli_measure::short_cli_batch_binds_all_receipts_and_keeps_large_bytes_on_the_data_channel"
+      "integration::public_cli_measure::short_cli_batch_binds_all_receipts_and_keeps_large_bytes_on_the_data_channel",
+      "integration::timeline::two_independent_ssh_runners_share_a_local_slot_name_and_overlap_on_one_batch"
     ]
   },
   "AK-114": {

@@ -153,13 +153,21 @@ def wait_sample(control):
     return {"idle": [first, last]}, snapshot
 
 
-def boundaries(root, binary, python):
+def clock_trial(root, binary, python, *, spare_slot):
+    root.mkdir()
     repo = source(root, 12, 2)
     with cluster(root / "server", binary) as server:
         cli, db, control, _ = server
+        if spare_slot:
+            # One runner can discover work while its second slot stays free.
+            # Give both slots distinct classes so both are visible at admission.
+            for host in ("lane-2", "lane-1"):
+                cli("runner", "remove", host)
+            cli("runner", "set-slots", "lane-0", "2")
+            cli("runner", "set-performance", "lane-0", "--worker", "worker-2", "--profile", "standby")
         cli("config", "set", "profiling_enabled", "1")
         observed, snapshot = wait_sample(control)
-        row = sample(server, binary, repo, python, "closed", 12)
+        row = sample(server, binary, repo, python, "closed", 12, expected_hosts=1 if spare_slot else 3)
         observed["after"] = snapshot()
         require(observed["after"]["switches"] > observed["idle"][-1]["switches"], "no wakeup")
         metrics = verify(row)
@@ -179,40 +187,53 @@ def boundaries(root, binary, python):
                 FROM profile_events WHERE batch=? ORDER BY ended""",
             (batch,),
         ).fetchall()
-        (admit,) = [e[4] for e in events if e[0] == "scheduler_work_admitted"]
         starts = db.execute(
             """SELECT b.host,b.slot,a.attempt_id,a.ready,a.grant_sent FROM runner_bookings b
-            JOIN attempts a ON a.attempt_id=b.attempt WHERE a.batch_id=? ORDER BY json_extract(a.ready,'$.nanos')""",
+            JOIN attempts a ON a.attempt_id=b.attempt WHERE a.batch_id=? ORDER BY json_extract(a.grant_sent,'$.nanos')""",
             (batch,),
         ).fetchall()
-    require(len(starts) == 6, "missing independent grants")
+    marks = check_intervals(events, starts, observed["idle"][-1]["t"], metrics["received"]["domain"], spare_slot)
+    return {**observed, "boundaries": marks, "events": events, "run": row}
+
+
+def check_intervals(events, starts, idle, domain, spare_slot):
+    """Match by slot and send order, independently of the timestamp being checked."""
+    admission = [e for e in events if e[0] == "scheduler_work_admitted"]
+    require(len(admission) == 1 and admission[0][5] == domain, "missing admission or different clock")
+    admit = admission[0][4]
+    require(len(starts) == 6 and len({s[2] for s in starts}) == 6, "missing independent grants")
+    initial = {"scheduler_profile_slot_returned", "scheduler_collection_slot_returned"}
+    probes = [e for e in events if e[0] == "scheduler_profile_slot_returned"]
+    require(len(probes) == (0 if spare_slot else 2), "missing or unexpected batch profile checks")
+    require(sum(e[0] == "scheduler_collection_slot_returned" for e in events) == 1, "wrong discovery count")
+    require(len({s[:2] for s in starts}) == (2 if spare_slot else 3), "missing independent slots")
+    wire = [e for e in events if e[0] == "scheduler_grant_sent"]
+    require(len(wire) == len(starts), "missing or duplicate grant event")
     marks = []
-    seen = set()
+    previous = {}
     for host, slot, attempt, ready, sent in starts:
         ready, sent = json.loads(ready), json.loads(sent)
         t0, t1 = ready["nanos"], sent["nanos"]
-        domain = ready["domain"]
-        require(domain == sent["domain"] == metrics["received"]["domain"], "different clock")
+        require(domain == sent["domain"] == ready["domain"], "different clock")
+        key = (host, slot)
+        phases = initial if key not in previous else {"scheduler_slot_returned"}
         released = [
-            e[4]
-            for e in events
-            if e[0] in ("scheduler_slot_returned", "scheduler_collection_slot_returned")
-            and e[1:3] == (host, slot)
-            and e[5] == domain
-            and e[4] <= t0
+            e for e in events
+            if e[0] in phases and e[1:3] == key and e[5] == domain
+            and previous.get(key, idle) < e[4] <= t1
         ]
-        if released or (host, slot) in seen:
-            require(released and admit < max(released), "missing slot release")
-            slot_time = max(released)
+        if released:
+            require(len(released) == 1 and admit < released[0][4], "ambiguous slot release")
+            origin, slot_time = released[0][0], released[0][4]
             order = "work_first"
         else:
-            slot_time = observed["idle"][-1]["t"]
-            require(slot_time < admit and not released, "wrong input order")
+            require(spare_slot and key not in previous and idle < admit, "missing slot release")
+            origin, slot_time = "already_idle", idle
             order = "slot_first"
-        seen.add((host, slot))
-        (at_wire,) = [
-            e[4] for e in events if e[0] == "scheduler_grant_sent" and e[6] == attempt and e[5] == domain
-        ]
+        previous[key] = t1
+        grants = [e[4] for e in wire if e[1:3] == key and e[5:] == (domain, attempt)]
+        require(len(grants) == 1, "wrong or ambiguous grant event")
+        at_wire = grants[0]
         require(
             max(admit, slot_time) == t0 <= t1 <= at_wire,
             f"wrong start interval {admit=} {slot_time=} {t0=} {t1=} {at_wire=}",
@@ -220,6 +241,7 @@ def boundaries(root, binary, python):
         marks.append(
             {
                 "first": order,
+                "slot_event": origin,
                 "admission": admit,
                 "slot_available": slot_time,
                 "eligible": t0,
@@ -230,8 +252,14 @@ def boundaries(root, binary, python):
                 "latency_ns": t1 - t0,
             }
         )
-    require({e["first"] for e in marks} == {"work_first", "slot_first"}, "missing order")
-    return {**observed, "boundaries": marks, "events": events, "run": row}
+    require(sum(m["first"] == "slot_first" for m in marks) == int(spare_slot), "missing order")
+    return marks
+
+
+def boundaries(root, binary, python):
+    result = clock_trial(root / "profiles", binary, python, spare_slot=False)
+    result["spare_slot"] = clock_trial(root / "idle", binary, python, spare_slot=True)
+    return result
 
 
 if __name__ == "__main__":

@@ -1,18 +1,20 @@
-# Abnahme des Linux-Pakets für v1.2.0
+# Abnahme des Linux-Pakets für v1.2.1
 
-Der [Fallplan](fallplan.json) verknüpft 243 Anforderungen und sechs Fachbereiche mit 173 Abnahmen. Die Zuordnung stammt aus dem [Hauptplan](../../specroad/spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md), dem [Plan für v1.0.7](../../specroad/spec/implementation-plans/SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS.md) und dem [Plan für v1.2.0](../../specroad/spec/implementation-plans/SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK.md). Die 156 bisherigen Fälle und die 17 neuen Abnahmen zählen jeweils einmal. Spätere Wiederholungen bleiben dem ursprünglichen Prüfschritt zugeordnet.
+Der [Fallplan](fallplan.json) verknüpft 243 Anforderungen und sechs Fachbereiche mit 173 Abnahmen. Die Zuordnung stammt aus dem [Hauptplan](../../specroad/spec/implementation-plans/SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2.md), dem [Plan für v1.0.7](../../specroad/spec/implementation-plans/SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS.md) und dem [Plan SP-1.2.0](../../specroad/spec/implementation-plans/SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK.md). Die 156 bisherigen Fälle und die 17 neuen Abnahmen zählen jeweils einmal. Spätere Wiederholungen bleiben dem ursprünglichen Prüfschritt zugeordnet.
+
+Der öffentliche Tag v1.2.0 und der unveröffentlichte Entwurf bleiben bestehen. Die frühere Paketprüfung erfasste bei AK-113 die belegten Slots der Profilprüfungen unvollständig. Der neue Nachweis für v1.2.1 prüft die Rückgaben nach Ermittlung, Profilprüfung und Testarbeit sowie einen bei Batchannahme freien Slot. Die Kontrolle gleicht die Startzeit in beiden Reihenfolgen exakt ab.
 
 ## Was die Freigabe belegt
 
-SpecRoad 1.2.0 liefert den kompakten Bericht `release-readiness-v2`. Der Prüfstand verlangt `summary.complete` und einen Lauf ohne erzwungene Entscheidung. Er vergleicht die Hashwerte im kompakten Format, prüft die gemeinsamen Ausschlüsse einmal gegen das Inventar und kontrolliert für jede erwartete Zuordnung die Verweise auf diese Gruppen. Alte Berichte bleiben unverändert archiviert. Eine Freigabe für v1.2.0 benötigt einen aktuellen Nachweis.
+SpecRoad 1.2.0 liefert den kompakten Bericht `release-readiness-v2`. Der Prüfstand verlangt `summary.complete` und einen Lauf ohne erzwungene Entscheidung. Er vergleicht die Hashwerte im kompakten Format, prüft die gemeinsamen Ausschlüsse einmal gegen das Inventar und kontrolliert für jede erwartete Zuordnung die Verweise auf diese Gruppen. Alte Berichte bleiben unverändert archiviert. Eine Freigabe für v1.2.1 benötigt einen aktuellen Nachweis.
 
-Vor dem Tag prüft die Übergabe alle 63 ursprünglichen Schritte, 48 Schritte für v1.0.7 und 39 Schritte für v1.2.0, den Stand auf dev und den strikten Vollnachweis. Der Schritt 120-13.C bindet die Paketprüfung an den gemeinsamen Umfang. In `freigabestand.json` stehen die ausstehenden Freigaben und der Commit.
+Vor dem Tag prüft die Übergabe alle 63 ursprünglichen Schritte, 48 Schritte für v1.0.7 und 39 Schritte des Plans SP-1.2.0, den Stand auf dev und den strikten Vollnachweis. Der Schritt 120-13.C bindet die Paketprüfung an den gemeinsamen Umfang. In `freigabestand.json` stehen die ausstehenden Freigaben und der Commit.
 
-Am 2026-12-22 erteilte der Auftraggeber eine einmalige Ausnahme ausschließlich für ShardPacer v1.2.0 im öffentlichen Repository cdoehn/shardpacer. Sie gilt für die ausstehenden formalen Entwurfsbestätigungen, die fehlenden Beziehungsreviews nach der Paketprüfung und die unveränderten Restrisiken SP-R-01 bis SP-R-03. Keine Ausnahme gilt für die technischen Prüfungen, das lokale Ziel p99 unter 600 ms, die 173 Produktabnahmen, die Versionsvergleiche oder die Lizenzprüfung. Neue Risiken und ablehnende Reviews sperren die Veröffentlichung. Die tatsächlich fehlenden Freigaben bleiben im unveränderten SpecRoad-Bericht sichtbar.
+Am 23. Dezember 2026 erteilte der Auftraggeber eine einmalige Ausnahme ausschließlich für ShardPacer v1.2.1 im öffentlichen Repository cdoehn/shardpacer. Sie gilt für die ausstehenden formalen Entwurfsbestätigungen, die fehlenden Beziehungsreviews nach der Paketprüfung und die unveränderten Restrisiken SP-R-01 bis SP-R-03. Keine Ausnahme gilt für die technischen Prüfungen, das lokale Ziel p99 unter 600 ms, die 173 Produktabnahmen, die Versionsvergleiche oder die Lizenzprüfung. Neue Risiken und ablehnende Reviews sperren die Veröffentlichung. Die tatsächlich fehlenden Freigaben bleiben im unveränderten SpecRoad-Bericht sichtbar.
 
-Die Übergabe prüft vor dem Tag das öffentliche Originalrepository mit der ID 1478152172. Der GitHub-Workflow für v1.2.0 schließt Forks und gelöschte Tags aus. Der Abgleich von Tag und Commit sowie die Kontrolle der Entwurfsdateien bleiben vor der Veröffentlichung verbindlich.
+Die Übergabe prüft vor dem Tag das öffentliche Originalrepository mit der ID 1478152172. Der GitHub-Workflow für v1.2.1 schließt Forks und gelöschte Tags aus. Der Abgleich von Tag und Commit sowie die Kontrolle der Entwurfsdateien bleiben vor der Veröffentlichung verbindlich.
 
-Für v1.2.0 setzt der private Prüfworker `SHARDPACER_RELEASE_CI=1`. Vor dem Tag prüft er den manuellen Workflow `tests.yml` für den bestätigten Commit auf dev. Fehlt der Lauf, fordert er ihn einmal an. Beide Aufträge für Ubuntu 24.04 und 26.04 müssen erfolgreich sein. Bei einer unterbrochenen Übergabe prüft er den bestehenden Lauf erneut. Die Datei `ubuntu.json` nennt die Laufkennung und beide Ergebnisse.
+Für v1.2.1 setzt der private Prüfworker `SHARDPACER_RELEASE_CI=1`. Vor dem Tag prüft er den manuellen Workflow `tests.yml` für den bestätigten Commit auf dev. Fehlt der Lauf, fordert er ihn einmal an. Beide Aufträge für Ubuntu 24.04 und 26.04 müssen erfolgreich sein. Bei einer unterbrochenen Übergabe prüft er den bestehenden Lauf erneut. Die Datei `ubuntu.json` nennt die Laufkennung und beide Ergebnisse.
 
 Die unabhängige Entwicklungsschleife prüft den vollständigen Git-Stand. Der GitHub-Worker legt das Paket als Entwurf ab. Die lokale [Übergabe](uebergabe.py) kontrolliert den Tag, alle Originaldateien und den verwendeten Compiler. Für die Produktabnahme übergibt sie die entpackte Installation an den [Prüfstand](pruefstand.py).
 
@@ -54,7 +56,7 @@ Zu jedem Fall gehören Laufkennung, Test-ID, Ergebnis, Zeitpunkt, Exitcode, Orig
 
 Die abschließende native Prüfung erhält die Auswahl in `laufwahl.json` und die Originaldateien. Der vollständige Bericht `freigabe.json` muss alle acht Prüfbereiche belegen. Bei `ready=false` darf ausschließlich die obige Ausnahme zutreffen. Die Liste der fehlenden Bestätigungen muss mit dem Modell übereinstimmen. Die formale Freigabe im SpecRoad-Modell erfolgt gesondert. Nach der Veröffentlichung prüft die Übergabe nochmals die vom Empfänger heruntergeladenen Dateien. `veroeffentlicht.json` bestätigt den Tag, das Release und die Inhaltsdigests.
 
-## Zusätzliche Abnahmen für v1.2.0
+## Zusätzliche Abnahmen für v1.2.1
 
 AK-100 bis AK-107 und AK-157 bis AK-173 laufen mit dem entpackten GitHub-Programm. Dieselben Umgebungsvariablen wie in der [Testanleitung](../../README.md#ci) stellen CTest, Flutter, das JDK, die Android-Werkzeuge und den vorbereiteten Gradle-Wrapper bereit. Die Prüfsummen von Programm und Pytest-Erweiterung der Vergleichsversion sind fest hinterlegt.
 

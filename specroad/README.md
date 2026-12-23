@@ -10,11 +10,13 @@ Für den Wechsel auf SpecRoad 1.2.0 bleibt das unterstützte Projektschema 0.3.0
 
 Der aktive Entwurf verwendet das Projektkürzel `SP`. Die Kurznummer führt im Fließtext zur einzelnen Anforderung mit ihrem Wortlaut, den zugehörigen Abnahmefällen und dem verantwortlichen Implementierungsschritt. In der Leseansicht lassen sich zum Beispiel der [aktive Testaufruf](generated/ShardPacer.html#sp-01), die [SQLite-3-Datenbank](generated/ShardPacer.html#sp-02-01), die [SSH-Hostschlüsselprüfung](generated/ShardPacer.html#sp-02-03) und die [Kopiengrenze je Host](generated/ShardPacer.html#sp-12) direkt öffnen.
 
-## Entwicklung für v1.2.0
+## Veröffentlichung von v1.2.1
 
-[SP-V-1.2.0](generated/ShardPacer.html#sp-v-1-2-0) führt 243 Anforderungen und 173 Abnahmen zusammen. Die [17 neuen Abnahmefälle](generated/ShardPacer.html#ak-157) prüfen unveränderte Repositories, die Eignung der Werkzeuge, die Lernphase und getrennte Zeitmessungen. Die zusätzlichen Einstellungen liegen außerhalb des Repositories unter Test.
+Der Entwurf v1.2.0 blieb bei der Kontrolle der Startzeit offen. v1.2.1 übernimmt den Funktionsumfang und ergänzt die Rückgabe des Slots nach einer Profilprüfung. Der öffentliche Tag v1.2.0 und sein Entwurf bleiben unverändert.
 
-Der [Plan für v1.2.0](generated/ShardPacer-Implementierungsplan-v1.2.0.html) umfasst 13 Schritte mit 39 WRC-Teilen. Die [native Planquelle](spec/implementation-plans/SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK.md) bindet 17 neue und sieben bestehende Anforderungen. Die beiden älteren Pläne bleiben für den bisherigen Umfang gültig.
+[SP-V-1.2.1](generated/ShardPacer.html#sp-v-1-2-1) führt 243 Anforderungen und 173 Abnahmen zusammen. Die [17 neuen Abnahmefälle](generated/ShardPacer.html#ak-157) prüfen unveränderte Repositories, die Eignung der Werkzeuge, die Lernphase und getrennte Zeitmessungen. Die zusätzlichen Einstellungen liegen außerhalb des Repositories unter Test.
+
+Der [Plan SP-1.2.0 für v1.2.1](generated/ShardPacer-Implementierungsplan-v1.2.0.html) umfasst 13 Schritte mit 39 WRC-Teilen. Die [native Planquelle](spec/implementation-plans/SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK.md) bindet 17 neue und sieben bestehende Anforderungen. Die beiden älteren Pläne bleiben für den bisherigen Umfang gültig.
 
 ## Release v1.1.0
 

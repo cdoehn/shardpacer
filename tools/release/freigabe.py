@@ -162,14 +162,14 @@ def approvals(records, cases):
 
 
 # Previous owner decisions apply only to their original tags.
-OWNER_DECISION_DATE = "2026-12-22"
+OWNER_DECISION_DATE = "2026-12-23"
 
 
 def authorized(records, cases, pending):
     """Allow only an explicit decision for this exact release and its drafts."""
     return (
         OWNER_DECISION_DATE is not None
-        and pkg.TAG == "v1.2.0"
+        and pkg.TAG == "v1.2.1"
         and check.RELEASE == "SP-REL-3YMT8E7XB499FTMYKXY8H1XR7R"
         and records[check.RELEASE].get("name") == pkg.TAG
         and cases.keys() == check.CASES
@@ -338,7 +338,7 @@ def validate_report(code, report, cases, configuration_hash, evaluation_hash, *,
     if pending:
         diagnostics = report["diagnostics"]
         require(
-            pkg.TAG == "v1.2.0"
+            pkg.TAG == "v1.2.1"
             and code == 3
             and report["status"] == "failed"
             and len(diagnostics) == 1

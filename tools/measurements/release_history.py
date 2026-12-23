@@ -25,7 +25,7 @@ def run(output, candidate, interpreter, size=36):
     )
     summary = []
     first = None
-    for label, binary in (("1.1.0", baseline), ("1.2.0", candidate)):
+    for label, binary in (("1.1.0", baseline), ("1.2.1", candidate)):
         require(
             subprocess.check_output([binary, "--version"], text=True).strip() == f"shardpacer {label}",
             "Wrong version",

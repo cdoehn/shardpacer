@@ -3,7 +3,7 @@
 </h1>
 
 [![Tests on Ubuntu 24.04 and 26.04](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml/badge.svg?branch=dev&event=workflow_dispatch)](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml?query=branch%3Adev)
-[![Release v1.2.0](https://img.shields.io/badge/release-v1.2.0-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.2.0)
+[![Release v1.2.1](https://img.shields.io/badge/release-v1.2.1-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.2.1)
 [![Linux x86-64](https://img.shields.io/badge/Linux-x86__64-444444?logo=linux&logoColor=white)](#requirements)
 [![Ubuntu CI targets](https://img.shields.io/badge/Ubuntu_CI-24.04_%7C_26.04-E95420?logo=ubuntu&logoColor=white)](#ci)
 [![Rust toolchain](https://img.shields.io/badge/Rust-1.97.1-95522b?logo=rust&logoColor=white)](rust-toolchain.toml)
@@ -13,7 +13,7 @@ ShardPacer distributes a batch of tests across Linux machines over SSH. One cont
 
 A **batch** is one request to run a selection against one snapshot. If you send the same 500 tests again as a new request, the two runs have independent IDs and priorities. Raise the priority of an urgent batch while the others are running. Already started tests keep their slots until they finish.
 
-ShardPacer v1.2.0 supports pytest, [Rust tests with Cargo](#cargo-preview), [C and C++ tests with CTest](#ctest-preview), [Flutter unit and widget tests](#flutter-preview), [local Android JVM tests](#android-preview) and [external script jobs](#script-jobs). The controller and adapters are written in Rust. Each runner needs the toolchain for the selected workload.
+ShardPacer v1.2.1 supports pytest, [Rust tests with Cargo](#cargo-preview), [C and C++ tests with CTest](#ctest-preview), [Flutter unit and widget tests](#flutter-preview), [local Android JVM tests](#android-preview) and [external script jobs](#script-jobs). The controller and adapters are written in Rust. Each runner needs the toolchain for the selected workload.
 
 **Source** · [Rust entry point](src/main.rs) · [Library](src/lib.rs) · [Scheduler](src/scheduler/) · [Runner](src/runner/) · [Adapters](src/adapters/) · [Helper crates](crates/) · [Integration tests](tests/) · [Benchmarks](benches/)
 
@@ -61,11 +61,11 @@ bwrap --unshare-user --unshare-pid --ro-bind / / /usr/bin/true
 Sign in with `gh` using an account that can read the repository. Run these commands in a new directory on each machine, or copy the verified installation tree to each runner. The checksum file covers the complete set of downloads.
 
 ```sh
-gh release download v1.2.0 --repo cdoehn/shardpacer --dir downloads
+gh release download v1.2.1 --repo cdoehn/shardpacer --dir downloads
 (cd downloads && sha256sum -c SHA256SUMS)
-prefix="$HOME/.local/opt/shardpacer-1.2.0"
+prefix="$HOME/.local/opt/shardpacer-1.2.1"
 mkdir -p "$prefix"
-tar -xzf downloads/shardpacer-1.2.0-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
+tar -xzf downloads/shardpacer-1.2.1-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
 export PATH="$prefix/bin:$PATH"
 shardpacer --version
 ```
@@ -97,7 +97,7 @@ Start in a pytest repository. Replace the example SSH destination, executable an
 shardpacer server start
 shardpacer server status
 shardpacer runner add worker-a --ssh ci@worker-a.example.org --slots 2 \
-  --binary /home/ci/.local/opt/shardpacer-1.2.0/bin/shardpacer \
+  --binary /home/ci/.local/opt/shardpacer-1.2.1/bin/shardpacer \
   --known-hosts "$HOME/.ssh/known_hosts"
 shardpacer runner check worker-a
 
@@ -1423,8 +1423,8 @@ cargo test --locked -p shardpacer --test runners -- integration::public_cli_meas
 
 The [native ShardPacer SpecRoad project](specroad/README.md) is the sole source of truth for the product specification. The views below are generated from that project.
 
-- [Markdown specification](specroad/generated/ShardPacer.md) · [HTML specification](specroad/generated/ShardPacer.html) · [v1.0.7 implementation plan](specroad/generated/ShardPacer-Implementierungsplan-v1.0.7.html) · [V1–V3 plan](specroad/generated/ShardPacer-Implementierungsplan.html)
+- [Markdown specification](specroad/generated/ShardPacer.md) · [HTML specification](specroad/generated/ShardPacer.html) · [v1.2.1 implementation plan](specroad/generated/ShardPacer-Implementierungsplan-v1.2.0.html) · [v1.0.7 implementation plan](specroad/generated/ShardPacer-Implementierungsplan-v1.0.7.html) · [V1–V3 plan](specroad/generated/ShardPacer-Implementierungsplan.html)
 - [SpecRoad project, acceptance cases and decisions](specroad/README.md) · [Development instructions](AGENTS.md)
 - [Feasibility study](phase0/specroad/generated/Machbarkeitsstudie.html) · [Measurement report](phase0/ShardPacer_Machbarkeitsstudie_Ergebnisse.md)
 
-The project documents are maintained in German. Download the HTML files to view them locally. The [v1.2.0 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.2.0) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.
+The project documents are maintained in German. Download the HTML files to view them locally. The [v1.2.1 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.2.1) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.

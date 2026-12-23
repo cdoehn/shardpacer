@@ -109,7 +109,7 @@ class LoopTest(unittest.TestCase):
                 self.loop.release_v1(folder, token)
             (folder / "release").mkdir()
             dev.save(folder / "serienabschluss.json", {"commit": "a" * 40})
-            dev.save(folder / "release/veroeffentlicht.json", {"tag": "v1.2.0", "commit": "a" * 40, "acceptance_passed": 173})
+            dev.save(folder / "release/veroeffentlicht.json", {"tag": "v1.2.1", "commit": "a" * 40, "acceptance_passed": 173})
             self.assertTrue(self.loop.release_v1(folder, token))
             self.assertEqual(run.call_args.args[0][-2:], [str(folder), token])
             self.loop.stop("manuell")
@@ -124,11 +124,11 @@ class LoopTest(unittest.TestCase):
         dev.save(folder / "serienabschluss.json", {"commit": "a" * 40})
         (folder / "release").mkdir()
         path = folder / "release/veroeffentlicht.json"
-        valid = {"tag": "v1.2.0", "commit": "a" * 40, "acceptance_passed": 173}
+        valid = {"tag": "v1.2.1", "commit": "a" * 40, "acceptance_passed": 173}
         with (mock.patch.object(dev.shutil, "which", return_value=sys.executable),
               mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0)),
               mock.patch.object(self.loop, "resume") as resume, mock.patch.object(dev.time, "sleep") as sleep):
-            for wrong in ({"tag":"v1.0.6"},{"commit":"b"*40},{"acceptance_passed":147}):
+            for wrong in ({"tag":"v1.0.6"},{"tag":"v1.2.0"},{"commit":"b"*40},{"acceptance_passed":172}):
                 dev.save(path, {**valid, **wrong})
                 with self.assertRaisesRegex(RuntimeError, "geprüften Commit"):
                     self.loop.after_worker(folder,token,0)

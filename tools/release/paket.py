@@ -17,7 +17,7 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "x86_64-unknown-linux-gnu"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 TAG = "v" + VERSION
 PREFIX = f"shardpacer-{VERSION}-{TARGET}"
 PACKAGE = PREFIX + ".tar.gz"

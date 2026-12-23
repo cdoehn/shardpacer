@@ -67,6 +67,15 @@ class PatchRelease(unittest.TestCase):
         records[self.subjects[0]]["maturity"] = "rejected"
         self.assertFalse(gate.authorized(records, self.cases, self.ids))
 
+    def test_previous_draft_cannot_use_current_exception(self):
+        records = {k: dict(self.records[k], maturity="draft") for k in self.ids}
+        records[check.RELEASE]["name"] = "v1.2.0"
+        self.assertFalse(gate.authorized(records, self.cases, self.ids))
+        with self.assertRaisesRegex(ValueError, "Wrong release version"):
+            check.assignment(records, self.entries, finished=False)
+        with patch.object(pkg, "TAG", "v1.2.0"):
+            self.assertFalse(gate.authorized(records, self.cases, self.ids))
+
     def native_report(self):
         binding = {
             "release_id": check.RELEASE,

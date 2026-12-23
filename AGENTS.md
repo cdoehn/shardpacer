@@ -104,7 +104,15 @@ Im privaten `serie.json` stehen die Git-Basis `base`, die mit `specroad version 
 
 Treffen mehrere Gründe auf demselben Stand zusammen, genügt eine vollständige Prüfung. Ein grüner Zwischenstand ersetzt die Prüfung eines späteren Serienendes nicht. Der Vollnachweis umfasst den vollständigen JSON-Bericht, den SpecRoad-Build sowie Git-Commit und Baum. Der Worker prüft Exitcode, Vollständigkeit, Diagnosen und die erwartete Artefaktzahl. Nach einem grünen Serienende pusht er alle lokalen Seriencommits gemeinsam. Hat sich das Remote-Ziel zwischenzeitlich verändert, hält er vor dem Push an.
 
-### Entwicklung und Veröffentlichung von ShardPacer v1.2.0
+### Entwicklung und Veröffentlichung von ShardPacer v1.2.1
+
+Am 23. Dezember 2026 beauftragte der Auftraggeber v1.2.1 als Korrektur des unveröffentlichten Kandidaten v1.2.0. Der öffentliche Tag v1.2.0 und der dazugehörige Entwurf bleiben unverändert. Schließe die Korrektur der Zeitprüfung AK-113 im bestehenden Schritt 120-13.C ab. Behalte den Umfang des Plans SP-1.2.0 mit 39 WRC-Teilschritten bei. Die aktuelle Freigabe in SpecRoad ist SP-V-1.2.1.
+
+Für v1.2.1 genehmigte der Auftraggeber dieselbe einmalige Ausnahme wie für v1.2.0. Sie umfasst ausschließlich ausstehende formale SpecRoad-Bestätigungen, fehlende Beziehungsreviews und die unveränderten Restrisiken SP-R-01 bis SP-R-03. Dokumentiere den tatsächlichen Befund. Neue oder geänderte Risiken und ablehnende Reviews sperren die Veröffentlichung.
+
+Führe die Entwicklungsschleife mit Prüfgrund `release` bis zur verifizierten Veröffentlichung fort. Prüfe alle drei Pläne, 243 Anforderungen und sechs Fachbereiche, den Rust-Workspace und das vollständige SpecRoad-Projekt mit sechs Jobs. Erzeuge den Tag v1.2.1 im öffentlichen Originalrepository cdoehn/shardpacer mit der ID 1478152172 nur am bestätigten Commit von origin/dev nach grüner Ubuntu-Matrix. Wiederhole die 173 Abnahmen am unveränderten GitHub-Paket einschließlich AK-113 mit p99 unter 600 ms, aller Versionsvergleiche gegen v1.1.0, Prüfsummen und Lizenzunterlagen einschließlich etwaiger Quellpflichten. Veröffentliche erst bei Erfolg und prüfe anschließend Tag und Anhänge. Stelle das manuell startbare Upgrade-Skript bereit. Wiederhole die inoffiziellen Praxistests getrennt. Ihre Repositories und Ergebnisse bleiben außerhalb der Produktspezifikation, des Plans, des Repositorys und der Release-Nachweise.
+
+### Ursprünglicher Entwicklungsauftrag für den Kandidaten v1.2.0
 
 Am 2026-12-22 erteilte der Auftraggeber die Freigabe zur automatischen Entwicklung und Veröffentlichung von v1.2.0 im öffentlichen Originalrepository cdoehn/shardpacer mit der ID 1478152172. Bearbeite 120-01.W bis 120-13.C auf dev. Wiederhole die inoffiziellen Vergleichsläufe zum Schluss separat auf dem neuen Stand. Diese Projekte und ihre Ergebnisse bleiben außerhalb von Spezifikation, Plänen, Paketnachweis und Repository.
 

@@ -755,9 +755,8 @@ impl Engine {
     }
     fn work(self: Arc<Self>, slot: Slot, task: Task) {
         let mut retry = false;
-        let mut discovered = None;
-        let batch_id = match &task {
-            Task::Run { batch, .. } => Some(batch.clone()),
+        let mut slot_return = match &task {
+            Task::Run { batch, .. } => Some((batch.clone(), "scheduler_slot_returned")),
             _ => None,
         };
         match task {
@@ -790,7 +789,14 @@ impl Engine {
                     check.expected.take(),
                 );
                 match result {
-                    Ok(reason) => self.queue.lock().unwrap().checks.finish(check, reason),
+                    Ok(reason) => {
+                        // A batch probe occupies the slot just like discovery, but
+                        // it is not an attempt and must never count as a test.
+                        slot_return = check
+                            .batch()
+                            .map(|id| (id.clone(), "scheduler_profile_slot_returned"));
+                        self.queue.lock().unwrap().checks.finish(check, reason);
+                    }
                     Err(e) => {
                         eprintln!("tool profile transport on {}: {e}", slot.0.as_str());
                         self.queue.lock().unwrap().checks.transport_failed(check);
@@ -826,7 +832,8 @@ impl Engine {
                     }
                 } else {
                     if let Ok(Reply::Accepted { batch_id }) = &response {
-                        discovered = Some(batch_id.clone());
+                        slot_return =
+                            Some((batch_id.clone(), "scheduler_collection_slot_returned"));
                     }
                     let _ = w.reply.send(response);
                 }
@@ -929,7 +936,7 @@ impl Engine {
         if !retry {
             q.availability.released(&slot, returned.start_nanos());
         }
-        if let Some(batch) = batch_id.as_ref().or(discovered.as_ref()) {
+        if let Some((batch, phase)) = slot_return {
             returned.mark(
                 &self.store,
                 crate::profile::Target {
@@ -938,11 +945,7 @@ impl Engine {
                     worker: Some(&slot.1),
                     ..Default::default()
                 },
-                if discovered.is_some() {
-                    "scheduler_collection_slot_returned"
-                } else {
-                    "scheduler_slot_returned"
-                },
+                phase,
                 Default::default(),
             );
         }
