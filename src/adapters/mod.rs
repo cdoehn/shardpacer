@@ -113,7 +113,7 @@ impl Kind {
 pub enum Environment {
     Pytest(crate::pytest::Environment),
     Cargo(crate::cargo::Build),
-    Ctest(ctest::Build),
+    Ctest(Box<ctest::Build>),
     Flutter(flutter::Build),
     AndroidJvm(Box<android::Build>),
     Script(script::Profile),

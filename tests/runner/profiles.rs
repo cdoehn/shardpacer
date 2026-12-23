@@ -758,7 +758,11 @@ fn twelve_independent_tests_receive_three_blocks_at_safe_session_boundaries() {
         {
             assert!(
                 Instant::now() < deadline,
-                "incomplete trace for shared={mode} prefetch={prefetch}"
+                "incomplete trace for shared={mode} prefetch={prefetch}, durable={}, buffered={}, handed off={}, discarded={}",
+                profile_count("result_durable_ack"),
+                profile_count("prefetch_buffered"),
+                profile_count("prefetch_handoff"),
+                profile_count("prefetch_discarded")
             );
             std::thread::sleep(Duration::from_millis(10));
         }

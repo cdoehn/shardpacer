@@ -435,6 +435,19 @@ fn cold_source_bytes_stay_in_ram_until_the_matching_delivery_is_claimed() {
     let state = dir.path().join("runner");
     fs::create_dir(&state).unwrap();
     let mut transfer = Channel::open(&state);
+    // Keep an independent reader ready before the handoff. The sender is
+    // entitled to close its SSH channel as soon as the confirmation arrives.
+    let mut reader = Channel::open(&state);
+    let owner = "0123456789abcdef0123456789abcdef".to_owned();
+    assert!(matches!(
+        reader.call(&Operation::ProfilePolicy {
+            policy: shardpacer::runner::TracePolicy {
+                controller: owner.clone(),
+                epoch: 1
+            }
+        }),
+        AgentReply::ProfilePolicySet
+    ));
     assert!(matches!(
         transfer.call(&Operation::PrefetchInventory {
             manifest_at_handoff: true,
@@ -470,7 +483,7 @@ fn cold_source_bytes_stay_in_ram_until_the_matching_delivery_is_claimed() {
     };
     assert!(matches!(
         transfer.call(&Operation::Prefetch {
-            profile_owner: None,
+            profile_owner: Some(owner.clone()),
             offer: Box::new(offer)
         }),
         AgentReply::PrefetchData
@@ -493,6 +506,29 @@ fn cold_source_bytes_stay_in_ram_until_the_matching_delivery_is_claimed() {
         matches!(response, AgentReply::PrefetchClaimed { .. }),
         "{response:?}"
     );
+    drop(transfer);
+    let receipt = Operation::PrefetchReceipt {
+        controller: owner,
+        token: "cold".into(),
+    };
+    for _ in 0..2 {
+        let AgentReply::PrefetchReceipt { samples } = reader.call(&receipt) else {
+            panic!("missing prefetch receipt after acknowledged handoff");
+        };
+        let phases: Vec<_> = samples
+            .iter()
+            .map(|s| s.part.interval.phase.as_str())
+            .collect();
+        assert_eq!(
+            phases,
+            ["prefetch_receive", "prefetch_resident", "prefetch_handoff"]
+        );
+        assert_eq!(
+            samples[2].payload_bytes,
+            Some((selection.len() + data.len()) as u64)
+        );
+        assert_eq!(samples[2].buffer_bytes, Some(0));
+    }
     assert_eq!(fs::read(file).unwrap(), data);
 }
 

@@ -443,13 +443,17 @@ pub(super) fn receive<R: Read + AsFd>(
         None
     };
     super::source_cache::publish_received(root, inventory.as_ref(), &objects, reserve)?;
+    // The slot no longer protects this handoff. A different SSH session can
+    // request its receipt immediately after the following reply.
+    let db = super::agent::database(root)?;
     super::writer::change(
-        &super::agent::database(root)?,
+        &db,
         super::writer::Change::Claim(
             token.to_owned(),
             serde_json::to_string(&binding)?,
             serde_json::to_string(&names)?,
             bytes,
+            trace.handoff(&db)?,
         ),
     )?;
     trace.handed_off = true;

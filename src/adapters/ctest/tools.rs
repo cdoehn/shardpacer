@@ -11,6 +11,9 @@ struct Profile {
     configuration: String,
     ninja: Option<PathBuf>,
     compiler_prefix: Option<PathBuf>,
+    #[serde(default, deserialize_with = "options::definitions")]
+    definitions: BTreeMap<String, bool>,
+    configure_preset: Option<String>,
 }
 
 fn profile(root: &Path, name: &Path) -> Result<Profile> {
@@ -25,6 +28,8 @@ fn profile(root: &Path, name: &Path) -> Result<Profile> {
             configuration: "Release".into(),
             ninja: None,
             compiler_prefix: None,
+            definitions: BTreeMap::new(),
+            configure_preset: None,
         });
     }
     let [std::path::Component::Normal(_)] = name.components().collect::<Vec<_>>()[..] else {
@@ -109,13 +114,18 @@ pub(super) fn mount(
     let request = Request {
         configuration: profile.configuration,
         ninja: profile.ninja.is_some(),
+        options: Options {
+            definitions: profile.definitions,
+            configure_preset: profile.configure_preset,
+        },
         selection,
         expected,
     };
+    request.options.validate()?;
     if request
         .expected
         .as_ref()
-        .is_some_and(|b| b.configuration != request.configuration)
+        .is_some_and(|b| b.configuration != request.configuration || b.options != request.options)
     {
         return Err(invalid("configuration changed after collection"));
     }

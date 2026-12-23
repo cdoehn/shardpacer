@@ -157,7 +157,12 @@ impl<'a> BufferObservation<'a> {
             handed_off: false,
         }
     }
-    fn save(&self, controller: &str) -> Result<()> {
+    fn samples(
+        &self,
+        db: &Connection,
+        controller: &str,
+        final_phase: &str,
+    ) -> Result<Option<String>> {
         let clock = Clock::linux()?;
         let done = crate::clock::monotonic_nanos();
         let phase = |name: &str, a, b| Interval {
@@ -173,23 +178,9 @@ impl<'a> BufferObservation<'a> {
         if let Some(ready) = self.buffered_at {
             spans.push(phase("prefetch_resident", ready, done));
         }
-        spans.push(phase(
-            if self.handed_off {
-                "prefetch_handoff"
-            } else {
-                "prefetch_discarded"
-            },
-            done,
-            done,
-        ));
-        // This agent has already negotiated the policy. Reuse its schema without
-        // running schema upgrades on the release path of an ordinary preview.
-        let db = Connection::open_with_flags(
-            self.root.join("runner.sqlite3"),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?;
+        spans.push(phase(final_phase, done, done));
         let bytes = self.received.get();
-        let samples: Vec<_> = clip(&db, controller, clock.domain(), &spans)?
+        let samples: Vec<_> = clip(db, controller, clock.domain(), &spans)?
             .into_iter()
             .map(|part| {
                 let (total, level) = match part.interval.phase.as_str() {
@@ -207,14 +198,33 @@ impl<'a> BufferObservation<'a> {
                 }
             })
             .collect();
-        if !samples.is_empty() {
+        Ok((!samples.is_empty())
+            .then(|| serde_json::to_string(&samples))
+            .transpose()?)
+    }
+
+    /// The writer publishes this receipt together with the claimed block.
+    /// No second commit or post-acknowledgement channel lifetime is needed.
+    pub(super) fn handoff(&self, db: &Connection) -> Result<Option<(String, String)>> {
+        let Some(controller) = self.controller else {
+            return Ok(None);
+        };
+        Ok(self
+            .samples(db, controller, "prefetch_handoff")?
+            .map(|data| (controller.to_owned(), data)))
+    }
+
+    fn discard(&self, controller: &str) -> Result<()> {
+        // This agent has already negotiated the policy. Reuse its schema without
+        // running schema upgrades on the release path of an ordinary preview.
+        let db = Connection::open_with_flags(
+            self.root.join("runner.sqlite3"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        if let Some(data) = self.samples(&db, controller, "prefetch_discarded")? {
             super::writer::change(
                 &db,
-                super::writer::Change::Trace(
-                    controller.to_owned(),
-                    self.token.to_owned(),
-                    serde_json::to_string(&samples)?,
-                ),
+                super::writer::Change::Trace(controller.to_owned(), self.token.to_owned(), data),
             )?;
         }
         Ok(())
@@ -222,8 +232,9 @@ impl<'a> BufferObservation<'a> {
 }
 impl Drop for BufferObservation<'_> {
     fn drop(&mut self) {
-        if let Some(controller) = self.controller
-            && let Err(error) = self.save(controller)
+        if !self.handed_off
+            && let Some(controller) = self.controller
+            && let Err(error) = self.discard(controller)
         {
             eprintln!("optional prefetch trace: {error}");
         }

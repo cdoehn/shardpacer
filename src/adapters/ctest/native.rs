@@ -38,10 +38,12 @@ fn configure(request: &Request) -> Result<Build> {
     } else {
         "Unix Makefiles"
     };
-    let status = Command::new("cmake")
+    let mut command = Command::new("cmake");
+    command
         .args(["-S", "/work", "-B", BUILD, "-G", generator])
-        .arg(format!("-DCMAKE_BUILD_TYPE={}", request.configuration))
-        .status()?;
+        .arg(format!("-DCMAKE_BUILD_TYPE={}", request.configuration));
+    request.options.configure(&mut command, request.ninja)?;
+    let status = command.status()?;
     if !status.success() {
         return Err(invalid(format!(
             "configure {}: {status}",
@@ -97,6 +99,7 @@ fn configure(request: &Request) -> Result<Build> {
         ctest: version("ctest")?,
         cmake: version("cmake")?,
         configuration: request.configuration.clone(),
+        options: request.options.clone(),
         toolchain,
         registry_sha256: String::new(),
     })
@@ -229,7 +232,8 @@ pub(super) fn run(request: Request) -> Result<()> {
         && (bound.ctest != build.ctest
             || bound.cmake != build.cmake
             || bound.toolchain != build.toolchain
-            || bound.configuration != build.configuration)
+            || bound.configuration != build.configuration
+            || bound.options != build.options)
     {
         return Err(invalid(
             "toolchain or configuration changed since discovery",

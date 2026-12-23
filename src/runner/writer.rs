@@ -59,7 +59,13 @@ pub(crate) enum Change {
     Source(SourceBytes),
     Evict,
     Bind(String, String),
-    Claim(String, String, String, u64),
+    Claim(
+        String,
+        String,
+        String,
+        u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")] Option<(String, String)>,
+    ),
     Bytecode(i64, i64, i64),
     Trace(String, String, String),
     Offer(String, String, Artifact),
@@ -140,6 +146,33 @@ pub(crate) fn change(db: &Connection, change: Change) -> Result<usize> {
     }
     edit(db, change)
 }
+fn claim(
+    db: &Connection,
+    token: &str,
+    binding: &str,
+    names: &str,
+    bytes: u64,
+    receipt: Option<(String, String)>,
+) -> Result<usize> {
+    let insert = |db: &Connection| {
+        db.execute(
+            "INSERT INTO claimed_blocks(token,binding,selectors,bytes) VALUES(?,?,?,?)",
+            params![token, binding, names, bytes],
+        )
+    };
+    let Some((controller, data)) = receipt else {
+        return Ok(insert(db)?);
+    };
+    let tx = db.unchecked_transaction()?;
+    let n = insert(&tx)?;
+    tx.execute(
+        "INSERT INTO trace_buffer_receipts(controller,token,data) VALUES(?,?,?)",
+        params![controller, token, data],
+    )?;
+    tx.commit()?;
+    Ok(n)
+}
+
 fn edit(db: &Connection, c: Change) -> Result<usize> {
     Ok(match c{
  Change::Finish{attempt,raw,only_running}=>db.execute("UPDATE jobs SET phase='finished',result=?1 WHERE attempt=?2 AND result IS NULL AND (phase='running' OR (NOT ?3 AND phase='accepted'))",params![raw,attempt,only_running])?,
@@ -160,7 +193,7 @@ fn edit(db: &Connection, c: Change) -> Result<usize> {
  Change::EndDiscovery(id)=>db.execute("DELETE FROM discoveries WHERE id=?",[id])?,
  Change::Reap=>{super::discovery::reap(db)?;0}
  Change::Bind(occupancy,token)=>db.execute("UPDATE claimed_blocks SET occupancy=? WHERE token=? AND (occupancy IS NULL OR occupancy=?1)",params![occupancy,token])?,
- Change::Claim(token,binding,names,bytes)=>db.execute("INSERT INTO claimed_blocks(token,binding,selectors,bytes) VALUES(?,?,?,?)",params![token,binding,names,bytes])?,
+ Change::Claim(token,binding,names,bytes,receipt)=>claim(db,&token,&binding,&names,bytes,receipt)?,
  Change::Offer(attempt,name,obj)=>db.execute("INSERT INTO optional_offers VALUES(?,?,?,?) ON CONFLICT DO NOTHING",params![attempt,name,obj.sha256,obj.length])?,
  Change::Evict=>db.execute("INSERT INTO source_cache_counts(id,evictions) VALUES(1,1) ON CONFLICT(id) DO UPDATE SET evictions=evictions+1",[])?,
  Change::Trace(controller,token,data)=>db.execute("INSERT INTO trace_buffer_receipts VALUES(?,?,?) ON CONFLICT(controller,token) DO NOTHING",params![controller,token,data])?,
@@ -383,4 +416,44 @@ pub fn serve(root: &Path) -> Result<()> {
     drop(tx);
     drop(listener);
     worker.join().map_err(|_| Error::Closed)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn prefetch_claim_and_receipt_are_atomic_and_legacy_claims_still_work() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let db = agent::open_writer(root.path())?;
+        let original = r#"{"Claim":["plain","{}","[]",2]}"#;
+        let old: Change = serde_json::from_str(original)?;
+        assert_eq!(serde_json::to_string(&old)?, original);
+        assert_eq!(edit(&db, old)?, 1);
+        db.execute_batch(
+            "CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON trace_buffer_receipts
+            BEGIN SELECT RAISE(ABORT,'receipt write interrupted'); END;",
+        )?;
+        let record = || {
+            Change::Claim(
+                "with-trace".into(),
+                "{}".into(),
+                "[]".into(),
+                2,
+                Some(("owner".into(), "[]".into())),
+            )
+        };
+        assert!(edit(&db, record()).is_err());
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM claimed_blocks WHERE token='with-trace'",
+                [],
+                |r| r.get::<_, usize>(0)
+            )?,
+            0
+        );
+        db.execute_batch("DROP TRIGGER fail_receipt;")?;
+        assert_eq!(edit(&db, record())?, 1);
+        assert_eq!(db.query_row("SELECT count(*) FROM claimed_blocks JOIN trace_buffer_receipts USING(token) WHERE controller='owner'",[],|r|r.get::<_,usize>(0))?,1);
+        Ok(())
+    }
 }

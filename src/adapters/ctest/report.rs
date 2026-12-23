@@ -181,6 +181,7 @@ mod tests {
             ctest: "ctest version 3.21.0".into(),
             cmake: "cmake version 3.21.0".into(),
             configuration: "Debug".into(),
+            options: Options::default(),
             toolchain: BTreeMap::from([("C.id".into(), "GNU".into())]),
             registry_sha256: "a".repeat(64),
         }

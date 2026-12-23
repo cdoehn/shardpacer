@@ -1,6 +1,8 @@
 //! Only CTest interprets a project's test registrations and fixture expansion.
 //! Both discovery and execution build in a fresh, isolated namespace.
 mod native;
+mod options;
+use options::Options;
 mod report;
 mod tools;
 
@@ -26,6 +28,8 @@ pub struct Build {
     ctest: String,
     cmake: String,
     configuration: String,
+    #[serde(default, skip_serializing_if = "Options::is_empty")]
+    options: Options,
     toolchain: BTreeMap<String, String>,
     registry_sha256: String,
 }
@@ -34,6 +38,7 @@ pub struct Build {
 struct Request {
     configuration: String,
     ninja: bool,
+    options: Options,
     selection: Vec<String>,
     expected: Option<Build>,
 }
@@ -71,11 +76,13 @@ pub(crate) fn collect(
         }
         let discovery: Discovery =
             serde_json::from_reader(File::open(area.join("ctest-result.json"))?)?;
-        if discovery.build.configuration != request.configuration {
+        if discovery.build.configuration != request.configuration
+            || discovery.build.options != request.options
+        {
             return Err(invalid("unexpected configuration in discovery"));
         }
         Ok(Collection {
-            environment: Environment::Ctest(discovery.build),
+            environment: Environment::Ctest(Box::new(discovery.build)),
             required_groups: discovery.groups,
             items: discovery
                 .names

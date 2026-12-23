@@ -81,6 +81,10 @@ struct Native {
 
 impl Native {
     fn new(f: &Fixture, repo: &Path) -> Self {
+        Self::configured(f, repo, &[])
+    }
+
+    fn configured(f: &Fixture, repo: &Path, args: &[&str]) -> Self {
         let ctest = PathBuf::from(
             env::var_os("SHARDPACER_TEST_CTEST").unwrap_or_else(|| "/usr/bin/ctest".into()),
         );
@@ -121,6 +125,7 @@ impl Native {
         } else {
             configure.args(["-G", "Unix Makefiles"]);
         }
+        configure.current_dir(repo).args(args);
         checked(configure.output().unwrap());
         checked(
             cmake()
@@ -506,5 +511,96 @@ add_test(NAME missing COMMAND /does-not-exist/ctest-program)
             result.adapter_report.as_ref().unwrap()["ctest"]["status"],
             expected
         );
+    }
+}
+
+// AK-160. The profile lives on the runner. Only CMake's own files live in the source tree.
+#[test]
+fn profile_definitions_and_presets_match_native_list_and_subset() {
+    for (profile, args) in [
+        (
+            json!({"definitions":{"ENABLE_CHECKS":true,"UNWANTED":false}}),
+            vec!["-DENABLE_CHECKS:BOOL=ON", "-DUNWANTED:BOOL=OFF"],
+        ),
+        (
+            json!({"configure_preset":"checks"}),
+            vec!["--preset", "checks"],
+        ),
+    ] {
+        let f = Fixture::new(1);
+        let repo = project(
+            &f,
+            r#"
+cmake_minimum_required(VERSION 3.21)
+project(flags NONE)
+option(ENABLE_CHECKS "Enable checks" OFF)
+option(UNWANTED "Skip checks" ON)
+enable_testing()
+if(ENABLE_CHECKS AND NOT UNWANTED)
+  add_test(NAME setup COMMAND /usr/bin/touch ready)
+  add_test(NAME chosen COMMAND /usr/bin/test -f ready)
+  add_test(NAME unrelated COMMAND /usr/bin/false)
+  add_test(NAME cleanup COMMAND /usr/bin/rm ready)
+  set_tests_properties(setup PROPERTIES FIXTURES_SETUP storage)
+  set_tests_properties(chosen PROPERTIES FIXTURES_REQUIRED storage)
+  set_tests_properties(cleanup PROPERTIES FIXTURES_CLEANUP storage)
+endif()
+"#,
+        );
+        let presets = json!({"version":3,"configurePresets":[
+            {"name":"base","hidden":true,"cacheVariables":{"ENABLE_CHECKS":true,"UNWANTED":false}},
+            {"name":"checks","inherits":"base","binaryDir":"${sourceDir}/out"}
+        ]});
+        fs::write(repo.join("CMakePresets.json"), presets.to_string()).unwrap();
+        let file = f.root.join("runner/environments/native/ctest.json");
+        let mut settings: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        settings
+            .as_object_mut()
+            .unwrap()
+            .extend(profile.as_object().unwrap().clone());
+        fs::write(file, settings.to_string()).unwrap();
+        let direct = Native::configured(&f, &repo, &args);
+        let raw = checked(
+            direct
+                .command()
+                .arg("--show-only=json-v1")
+                .output()
+                .unwrap(),
+        );
+        let list: Value = serde_json::from_str(&raw).unwrap();
+        let expected: Vec<_> = list["tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(expected, ["setup", "chosen", "unrelated", "cleanup"]);
+        assert_eq!(
+            invoke(&f, &repo, &["test", "list"], &[])
+                .lines()
+                .collect::<Vec<_>>(),
+            expected
+        );
+        let actual = direct.run(&["chosen"], 0);
+        assert_eq!(
+            actual.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["chosen", "cleanup", "setup"]
+        );
+        let batch = invoke(&f, &repo, &["batch", "submit"], &["--test", "chosen"]);
+        let results = reports(&f, &batch, 0);
+        assert_eq!(results.len(), 1);
+        let report = results["chosen"].1.adapter_report.as_ref().unwrap();
+        for (key, value) in profile.as_object().unwrap() {
+            assert_eq!(report["build"]["options"][key], *value);
+        }
+        for (name, status) in actual {
+            let record = if name == "chosen" {
+                &report["ctest"]
+            } else {
+                &report["fixtures"][&name]
+            };
+            assert_eq!(record["status"], status);
+        }
+        assert_eq!(fs::read_dir(&repo).unwrap().count(), 2);
     }
 }
