@@ -8,12 +8,22 @@ struct Profile {
     jdk: PathBuf,
     android_sdk: PathBuf,
     gradle_user_home: Option<PathBuf>,
+    #[serde(default, deserialize_with = "present")]
     module: Option<String>,
+    #[serde(default, deserialize_with = "present")]
     variant: Option<String>,
+    #[serde(default, deserialize_with = "present")]
     modules: Option<Vec<selection::Target>>,
     platform: sdk::Platform,
     ndk: Option<String>,
     build_tools: String,
+}
+
+// An explicit null must not be mistaken for an omitted selection field.
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 fn directory(path: &Path) -> Result<PathBuf> {

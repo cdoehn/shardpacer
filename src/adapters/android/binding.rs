@@ -190,6 +190,31 @@ mod tests {
         };
         let check = |r: &Request| verify(r, &base, &base, &base);
         let build = check(&req).unwrap();
+        assert!(
+            serde_json::to_value(&build)
+                .unwrap()
+                .get("additional_tasks")
+                .is_none()
+        );
+        req.profile.modules.push(selection::Target {
+            module: ":shop:lib".into(),
+            variant: "release".into(),
+        });
+        let both = check(&req).unwrap();
+        let other = ":shop:lib:testReleaseUnitTest#probe.Test.method";
+        let selected = both.for_selector(other).unwrap();
+        assert_eq!(selected.task, ":shop:lib:testReleaseUnitTest");
+        assert!(selected.additional_tasks.is_empty());
+        assert!(build.for_selector(other).is_err());
+        assert!(
+            both.for_selector(":app:testReleaseUnitTest#probe.Test.method")
+                .is_err()
+        );
+        req.run = Some((other.into(), both.clone()));
+        req.profile.modules.reverse();
+        assert_eq!(check(&req).unwrap(), both);
+        req.profile.modules.remove(0);
+        assert!(check(&req).is_err());
         req.run = Some((":app:testDebugUnitTest#probe.Test.method".into(), build));
         assert!(check(&req).is_ok());
         req.profile.platform = sdk::Platform::Api(37);
