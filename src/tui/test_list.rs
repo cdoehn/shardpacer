@@ -394,6 +394,9 @@ pub(super) fn details(p: &TestWindow, r: &TestRow, raw: bool) -> Vec<String> {
         if ev.times.partial {
             lines.push("~ Partial measurement".into());
         }
+        if let Some(reason) = &ev.reason {
+            lines.extend(reason.lines().map(|s| format!("Reason       {s}")));
+        }
         for e in &ev.errors {
             lines.extend(e.lines().map(|s| format!("× {s}")));
         }

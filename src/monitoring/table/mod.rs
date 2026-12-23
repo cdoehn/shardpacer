@@ -100,6 +100,8 @@ pub struct Measurement {
 pub struct Proof {
     pub attempt: String,
     pub times: TestRow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     pub errors: Vec<String>,
     pub artifacts: Vec<String>,
 }

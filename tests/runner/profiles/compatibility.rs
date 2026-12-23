@@ -1,8 +1,8 @@
-//! Verify native pytest behavior on an unchanged, unconfigured repository.
+//! Compare discovery, per-test outcomes and recovery with native pytest.
 use super::*;
 use std::collections::BTreeMap;
 
-fn query(f: &Fixture, id: &str, which: &str) -> BTreeMap<String, Value> {
+fn query(f: &Fixture, id: &str, which: &str, expected: &Value) -> BTreeMap<String, Value> {
     let out = checked(
         Command::new(binary())
             .arg("--server")
@@ -12,16 +12,7 @@ fn query(f: &Fixture, id: &str, which: &str) -> BTreeMap<String, Value> {
             .unwrap(),
     );
     let body = serde_json::from_str::<Value>(&out).unwrap();
-    let expected = match body[which].as_array().unwrap().len() {
-        4 => {
-            serde_json::json!({"passed":1,"skipped":1,"xfail":1,"xpass":1,"xpass_strict":0,"failed":0})
-        }
-        7 => {
-            serde_json::json!({"passed":1,"skipped":1,"xfail":1,"xpass":0,"xpass_strict":1,"failed":3})
-        }
-        _ => panic!("unexpected batch results {body}"),
-    };
-    assert_eq!(body["totals"], expected);
+    assert_eq!(&body["totals"], expected, "{which}");
     body[which]
         .as_array()
         .unwrap()
@@ -59,16 +50,27 @@ def test_bound(pytestconfig):
     )
     .unwrap();
     fs::write(repo.join("test_other.py"), "def test_another(): pass\n").unwrap();
-    let id = complete(&f, &repo, "/usr/bin/python3", &[]);
-    let tests = rows(&f, &id);
-    assert_eq!(tests.len(), 2);
-    assert_eq!(tests[0].0, "nested/test_case.py::test_bound");
-    for (_, _, _, report) in tests {
-        assert_eq!(report["outcome"], "passed");
-        assert_eq!(
-            report["environment"]["configuration"],
-            serde_json::json!({"root":".","file":"pytest.ini"})
+    for (name, version) in [("min", "9.0.0"), ("ref", "9.2.0")] {
+        let interpreter = registered_python(&f, name, version);
+        let direct = checked(
+            Command::new(interpreter)
+                .current_dir(&repo)
+                .args(["-m", "pytest", "-q", "-p", "no:cacheprovider"])
+                .output()
+                .unwrap(),
         );
+        assert!(direct.contains("2 passed"), "{direct}");
+        let id = complete(&f, &repo, name, &[]);
+        let tests = rows(&f, &id);
+        assert_eq!(tests.len(), 2);
+        assert_eq!(tests[0].0, "nested/test_case.py::test_bound");
+        for (_, _, _, report) in tests {
+            assert_eq!(report["outcome"], "passed");
+            assert_eq!(
+                report["environment"]["configuration"],
+                serde_json::json!({"root":".","file":"pytest.ini"})
+            );
+        }
     }
 }
 
@@ -90,24 +92,39 @@ def test_xpass(): pass
 "#,
     )
     .unwrap();
-    let id = complete(&f, &repo, "/usr/bin/python3", &["--single-session"]);
-    let states = query(&f, &id, "tests");
-    let results = query(&f, &id, "results");
-    assert_eq!((states.len(), results.len()), (4, 4));
-    for (status, reason) in [
-        ("passed", None),
-        ("skipped", Some("no optional data")),
-        ("xfail", Some("not implemented")),
-        ("xpass", Some("fixed now")),
-    ] {
-        let selector = format!("test_flags.py::test_{status}");
-        for (row, key) in [
-            (&states[&selector], "status"),
-            (&results[&selector], "outcome"),
+    let expected =
+        serde_json::json!({"passed":1,"skipped":1,"xfail":1,"xpass":1,"xpass_strict":0,"failed":0});
+    for (name, version) in [("min", "9.0.0"), ("ref", "9.2.0")] {
+        let interpreter = registered_python(&f, name, version);
+        let direct = checked(
+            Command::new(interpreter)
+                .current_dir(&repo)
+                .args(["-m", "pytest", "-q", "-p", "no:cacheprovider"])
+                .output()
+                .unwrap(),
+        );
+        for label in ["1 passed", "1 skipped", "1 xfailed", "1 xpassed"] {
+            assert!(direct.contains(label), "{direct}");
+        }
+        let id = complete(&f, &repo, name, &["--single-session"]);
+        let states = query(&f, &id, "tests", &expected);
+        let results = query(&f, &id, "results", &expected);
+        assert_eq!((states.len(), results.len()), (4, 4));
+        for (status, reason) in [
+            ("passed", None),
+            ("skipped", Some("no optional data")),
+            ("xfail", Some("not implemented")),
+            ("xpass", Some("fixed now")),
         ] {
-            assert_eq!(row[key], status, "{row}");
-            if let Some(reason) = reason {
-                assert!(row["reason"].as_str().unwrap().contains(reason), "{row}");
+            let selector = format!("test_flags.py::test_{status}");
+            for (row, key) in [
+                (&states[&selector], "status"),
+                (&results[&selector], "outcome"),
+            ] {
+                assert_eq!(row[key], status, "{row}");
+                if let Some(reason) = reason {
+                    assert!(row["reason"].as_str().unwrap().contains(reason), "{row}");
+                }
             }
         }
     }
@@ -255,9 +272,11 @@ def test_call(): assert False
             .code()
     };
     assert_eq!(wait(), Some(1));
-    let before = query(&f, &id, "results");
+    let expected =
+        serde_json::json!({"passed":1,"skipped":1,"xfail":1,"xpass":0,"xpass_strict":1,"failed":3});
+    let before = query(&f, &id, "results", &expected);
     assert_eq!(before.len(), 7);
-    let status = query(&f, &id, "tests");
+    let status = query(&f, &id, "tests", &expected);
     for (selector, outcome) in [
         ("good", "passed"),
         ("skipped", "skipped"),
@@ -277,6 +296,19 @@ def test_call(): assert False
             .unwrap()
             .contains("resolved")
     );
+    for (test, detail) in [
+        ("setup", "setup failed"),
+        ("call", "assert False"),
+        ("teardown", "cleanup failed"),
+    ] {
+        let name = format!("test_native.py::test_{test}");
+        assert_eq!(before[&name]["reason"], status[&name]["reason"]);
+        assert!(
+            before[&name]["reason"].as_str().unwrap().contains(detail),
+            "{name} {:?}",
+            before[&name]["reason"]
+        );
+    }
     let samples = || {
         let db = database(&f);
         let mut stmt=db.prepare("SELECT k.nodeid,l.samples FROM learning_latest l JOIN runtime_keys k ON k.runtime_key=l.test ORDER BY 1").unwrap();
@@ -297,7 +329,7 @@ def test_call(): assert False
     );
     f.start_controller();
     assert_eq!(wait(), Some(1));
-    assert_eq!(query(&f, &id, "results"), before);
-    assert_eq!(query(&f, &id, "tests"), status);
+    assert_eq!(query(&f, &id, "results", &expected), before);
+    assert_eq!(query(&f, &id, "tests", &expected), status);
     assert_eq!(samples(), [("test_native.py::test_good".to_owned(), 1)]);
 }

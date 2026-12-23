@@ -68,9 +68,12 @@ impl Book {
                     errors.push(format!("{phase}{subtest} · {message}"));
                 }
             }
-            if let Some(reason) = value["reason"].as_str() {
-                errors.push(reason.into());
-            }
+            // Native skip and expectation reasons are informational. A failed
+            // phase already carries its own complete diagnostic.
+            let reason = value["reason"]
+                .as_str()
+                .filter(|text| !errors.iter().any(|e| e.contains(*text)))
+                .map(str::to_owned);
             let artifacts = value["artifacts"]
                 .as_object()
                 .into_iter()
@@ -80,6 +83,7 @@ impl Book {
             evidence.push(Proof {
                 attempt: attempt.clone(),
                 times,
+                reason,
                 errors,
                 artifacts,
             });

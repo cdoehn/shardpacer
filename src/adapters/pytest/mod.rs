@@ -916,6 +916,30 @@ impl TestReport {
                 .iter()
                 .find(|r| r.outcome == "skipped" && r.subtest.is_none())
                 .and_then(|r| r.details.clone()),
+            "failed" | "setup_error" | "teardown_error" => {
+                let phase = match self.outcome.as_str() {
+                    "setup_error" => "setup",
+                    "teardown_error" => "teardown",
+                    _ => "call",
+                };
+                // Keep list responses small. The native report retains the full traceback.
+                let details = self
+                    .reports
+                    .iter()
+                    .find(|r| r.when == phase && r.outcome == "failed")?
+                    .details
+                    .as_deref()?;
+                let summary = details
+                    .lines()
+                    .rev()
+                    .find_map(|l| {
+                        l.strip_prefix("E ")
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                    })
+                    .or_else(|| details.lines().rev().map(str::trim).find(|s| !s.is_empty()))?;
+                Some(summary.chars().take(512).collect())
+            }
             "xpass_strict" => self.reports.iter().find_map(|r| {
                 r.details
                     .as_ref()

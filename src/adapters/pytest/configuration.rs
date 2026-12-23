@@ -100,3 +100,87 @@ pub(super) fn command(
     command.args(selectors);
     command
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(cmd: &Command) -> Vec<&str> {
+        cmd.get_args().map(|arg| arg.to_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn old_environment_round_trips_without_changing_the_invocation() -> Result<()> {
+        let saved = serde_json::json!({"python":[3,12,1],"pytest":"9.0.0","abi":"cp312",
+            "platform":"linux","executable":"python","maxfail":1});
+        let env: Environment = serde_json::from_value(saved.clone())?;
+        assert_eq!(serde_json::to_value(&env)?, saved);
+        let mut sandbox = Command::new("bwrap");
+        let selectors = ["sub/test_x.py::test_a".into()];
+        let binding = env.configuration.as_deref();
+        let actual = arguments(&mut sandbox, &selectors, binding)?;
+        assert!(args(&sandbox).is_empty());
+        assert_eq!(
+            args(&command(
+                Path::new("python"),
+                Mode::Execute,
+                &actual,
+                binding
+            )),
+            [
+                "-m",
+                "pytest",
+                "-p",
+                "_shardpacer_pytest",
+                "--",
+                "sub/test_x.py::test_a"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn replay_rebases_selectors_and_rejects_external_paths() -> Result<()> {
+        let binding = Configuration {
+            root: "sub".into(),
+            file: Some("sub/pytest.ini".into()),
+        };
+        let mut sandbox = Command::new("bwrap");
+        let selectors = ["test_x.py::test_a[param]".into()];
+        let actual = arguments(&mut sandbox, &selectors, Some(&binding))?;
+        assert_eq!(
+            args(&command(
+                Path::new("python"),
+                Mode::Execute,
+                &actual,
+                Some(&binding)
+            )),
+            [
+                "-m",
+                "pytest",
+                "-p",
+                "_shardpacer_pytest",
+                "--rootdir",
+                "/work/sub",
+                "-c",
+                "/work/sub/pytest.ini",
+                "--",
+                "sub/test_x.py::test_a[param]"
+            ]
+        );
+        for (root, file) in [
+            ("../other", "pytest.ini"),
+            ("sub", "/etc/config"),
+            ("sub", "sub/../../config"),
+            ("", "pytest.ini"),
+        ] {
+            let invalid = Configuration {
+                root: root.into(),
+                file: Some(file.into()),
+            };
+            assert!(arguments(&mut sandbox, &selectors, Some(&invalid)).is_err());
+        }
+        assert!(args(&sandbox).is_empty());
+        Ok(())
+    }
+}

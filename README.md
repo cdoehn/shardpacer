@@ -126,6 +126,8 @@ shardpacer batch submit --repo . --snapshot WORKTREE --env "$python_env" \
   --tests-from "$tests" --request-id nightly-42
 ```
 
+ShardPacer records the root directory and configuration file that pytest selects during discovery, including the absence of a configuration file. Each shard uses the same snapshot-relative settings even if a nested directory contains its own `pytest.ini`. Discovery reports configurations outside the snapshot before the batch starts.
+
 For tests that share a fixture, give `--group` the selected node IDs that must run in one pytest process. Repeat it for each additional group. The shared working directory survives through the last group member. `--single-session` runs the whole selection together. A group file is a JSON array of arrays, for example `[["test_api.py::test_create","test_api.py::test_read"]]`.
 
 ```sh
@@ -705,6 +707,8 @@ shardpacer batch list --repo .
 
 Read the confirmed logical outcomes of `BATCH` and their artifact hashes. Use `attempt logs` for the output itself.
 
+The JSON response includes a per-test `outcome`, a `reason` when available and `totals` for the returned results. The six counts are `passed`, `skipped`, `xfail`, `xpass`, `xpass_strict` and `failed`. Each test contributes to at most one count. Add `failed` and `xpass_strict` for the number of test failures. An unexpected pass without strict mode leaves the batch successful if no other test fails. Skips and expected failures never supply successful runtimes for scheduling.
+
 **Usage** `shardpacer batch results [OPTIONS] <BATCH>`
 
 ```sh
@@ -779,7 +783,7 @@ shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all --pri
 <a id="cmd-batch-tests"></a>
 #### `shardpacer batch tests`
 
-Show every selected test in `BATCH`, including pending tests and the reasons for any omissions.
+Show every selected test in `BATCH`, including pending tests and the reasons for any omissions. Each row has a `status`. The `totals` object uses the same categories as [batch results](#cmd-batch-results). The monitor shows omitted tests as **Not run**. Its failure filter includes strict unexpected passes.
 
 **Usage** `shardpacer batch tests [OPTIONS] <BATCH>`
 

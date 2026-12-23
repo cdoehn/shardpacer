@@ -199,13 +199,18 @@ impl Screen {
                 || "Tests".into(),
                 |p| {
                     format!(
-                        "Tests · {} / {}   All {}  Running {}  Failed {}  Passed {}  Skipped {}  XFail {}  XPass {}  XPass (strict) {}",
+                        "Tests · {} / {}   All {}  Running {}  Failures {}  ·  Passed {}  Skipped {}  XFail {}  XPass {}  Strict XPASS {}  Failed {}",
                         (pos.index + 1).min(p.matches),
                         p.matches,
                         p.total,
                         p.running,
                         p.failed,
-                        p.totals.passed,p.totals.skipped,p.totals.xfail,p.totals.xpass,p.totals.xpass_strict
+                        p.totals.passed,
+                        p.totals.skipped,
+                        p.totals.xfail,
+                        p.totals.xpass,
+                        p.totals.xpass_strict,
+                        p.totals.failed
                     )
                 },
             ),

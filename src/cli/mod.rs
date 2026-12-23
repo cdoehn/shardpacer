@@ -246,7 +246,7 @@ enum BatchCommand {
     },
     /// Abort a batch and report the first durable terminal decision.
     Cancel { batch: String },
-    /// Show one confirmed logical result per test and the stored artifact hashes.
+    /// Show confirmed outcomes, reasons, totals and stored artifact hashes.
     Results {
         batch: String,
         #[arg(long)]
@@ -259,7 +259,7 @@ enum BatchCommand {
         #[arg(long)]
         test: Option<String>,
     },
-    /// Show each selected test, its status and any omission reason.
+    /// Show each selected test, its status, any reason and the outcome totals.
     Tests { batch: String },
     /// Wait for the durable batch result and return its exit code.
     Wait { batch: String },

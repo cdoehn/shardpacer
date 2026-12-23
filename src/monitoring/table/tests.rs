@@ -428,6 +428,16 @@ fn native_outcome_totals_and_filter_cover_the_whole_batch() {
             failed: 1
         }
     );
+    db.execute("UPDATE results SET delivery=json_set(delivery,'$.reason','pending fix') WHERE attempt_id='attempt-3'",[]).unwrap();
+    q.inspect = true;
+    q.anchor = Some("proof-3".into());
+    let info = cache.window(&db, &q, 1).unwrap().info.unwrap();
+    let proof = &info.evidence[0];
+    assert_eq!(proof.reason.as_deref(), Some("pending fix"));
+    assert!(proof.errors.is_empty());
+    assert_eq!(proof.times.status, "XFail");
+    q.inspect = false;
+    q.anchor = None;
     q.filters.status = "failed".into();
     q.limit = 1;
     let filtered = cache.window(&db, &q, 1).unwrap();

@@ -425,7 +425,7 @@ impl Store {
         self.batch_exit(id)?;
         let mut stmt=db.prepare("SELECT j.value,o.reason,a.attempt_id,json_extract(s.delivery,'$.outcome'),(p.attempt IS NOT NULL),
             coalesce(f.retry_block,CASE WHEN json_extract(s.delivery,'$.outcome')='skipped'
-                  OR json_extract(s.delivery,'$.adapter_report.outcome') IN ('xpass','xpass_strict','xfail','skipped')
+                  OR json_extract(s.delivery,'$.adapter_report.outcome') IN ('xpass','xpass_strict','xfail','skipped','failed','setup_error','teardown_error')
                   THEN json_extract(s.delivery,'$.reason') END,
                 CASE WHEN u.state='blocked' AND u.reason IN ('pytest_retry_excluded','required_group_cannot_retry_intact')
                   AND json_extract(s.delivery,'$.outcome') IN ('aborted','infrastructure_error') THEN u.reason END),coalesce(a.test_id,original.test_id,identity.test_id),EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=a.attempt_id),json_extract(s.delivery,'$.adapter_report.outcome')
