@@ -79,6 +79,7 @@ fn register_members(c: &Controller, priority: i64, members: &[String]) -> Start 
     let mut g = start();
     let node = g.identity.logical_path.clone();
     let header = shardpacer::batch::Submission {
+        git_revision: false,
         adapter: Default::default(),
         source: g.identity.source.clone(),
         snapshot: "main".into(),
@@ -849,6 +850,7 @@ fn cli_preserves_foreign_selectors_through_the_bound_adapter_and_each_receipt() 
             };
             assert_eq!(q.selection.as_deref(), Some(names.as_slice()));
             let h = shardpacer::batch::Submission {
+                git_revision: false,
                 adapter: Default::default(),
                 source: q.repo.to_string_lossy().into(),
                 snapshot: q.revision,

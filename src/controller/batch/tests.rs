@@ -24,6 +24,7 @@ fn submit_with_groups(
     groups: Vec<Vec<String>>,
 ) -> Result<BatchId> {
     let submission = Submission {
+        git_revision: false,
         adapter: Default::default(),
         source: "repo".into(),
         snapshot: "WORKTREE".into(),

@@ -4,6 +4,7 @@ use std::io::BufWriter;
 use std::path::Path;
 fn header(source: &str, request: Option<&str>, priority: i64) -> Submission {
     Submission {
+        git_revision: false,
         adapter: Default::default(),
         source: source.into(),
         snapshot: "refs/heads/main".into(),

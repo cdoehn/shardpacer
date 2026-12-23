@@ -76,6 +76,7 @@ pub(crate) fn collect(
 ) -> Collected {
     let result = sandbox::with_collection(root, |area| {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
+        job.mount_revision(&mut cmd, root, &area, snapshot)?;
         let request = tools::mount(&mut cmd, root, &area, job, selectors, None)?;
         let output = cmd.stdin(Stdio::null()).output()?;
         if !output.status.success() {

@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 431d63cd76fe30971c1b297feb50881341f1dea103a42e87ea3869cb7fb76c09
+model\_root\_sha256: 9f0d34a9a0a7f057032c1b520d094ba8250aff80d09b68058ec30ac28302908c
 
 tool\_version: 1\.2\.0
 
@@ -2885,11 +2885,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Auf ausdrückliche Anforderung erhält der isolierte Build eine nur lesbare lokale Git\-Ansicht für die verifizierte Snapshot\-Revision\. Mindestens die Auflösung von HEAD als vollständige und kurze Commit\-ID ist möglich\. Der Modus ist Teil der Buildbindung\. Lokale Einstellungen, Zugangsdaten, Remotes, Hooks und fremde Objekte werden nicht übernommen\. Ein Arbeitsstand ohne nachweisbare Zuordnung erhält keine erfundene Revision\.
+Auf ausdrückliche Anforderung erhält der isolierte Build eine nur lesbare lokale Git\-Ansicht für die verifizierte Snapshot\-Revision\. Mindestens die Auflösung von HEAD als vollständige und kurze Commit\-ID ist möglich\. Der Modus ist Teil der Buildbindung\. Lokale Einstellungen, Zugangsdaten, Remotes, Hooks und fremde Objekte werden nicht übernommen\. Ein Arbeitsstand ohne nachweisbare Zuordnung erhält keine erfundene Revision\. Bei test list und batch submit aktiviert \-\-git\-revision die Ansicht für Cargo, CTest, Flutter und lokale Android\-JVM\-Builds\. Ohne diese Option bleibt die Ansicht aus\. Mit ihr muss ein Git\-Commit auflösbar sein\. WORKTREE und ein Verzeichnis ohne nachgewiesenen Commit werden für diesen Modus abgewiesen\. Die Kurzform ist ein Präfix der vollständigen Commit\-ID\. Die Ansicht umfasst keine Historie\.
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d3753544754415051535738314753353953414558563748353457"></a>
 
@@ -5892,7 +5892,7 @@ text\_direction: auto
 162. **Pytest\-Konfiguration über Teilaufrufe erhalten\.** Ermittle aus der Wurzel und starte eine Teilmenge in einem Unterordner mit konkurrierender Konfiguration\. Vergleiche Optionen, Marker, Fehlergrenze und IDs mit der Gesamtermittlung\. Prüfe auch einen Lauf ohne Konfigurationsdatei, einen anderen Runner\-Pfad und eine unzulässige Datei außerhalb des Snapshots\.
 163. **Cargo\-Beispiele und Formatierungswerkzeuge berücksichtigen\.** Lasse einen Integrationstest ein gebautes Beispiel verwenden und die beiden Formatierungswege prüfen\. Vergleiche mit cargo test \-\-workspace \-\-no\-run und der direkten Harness\-Liste\. Prüfe, dass ein reines Beispiel keine zusätzliche Test\-ID erzeugt, ein fehlerhaftes Beispiel den Build scheitern lässt und eine Toolchain ohne optionale Programme weiterhin ein einfaches Projekt ausführt\.
 164. **Benötigte Buildwerkzeuge vor der Verteilung prüfen\.** Vergleiche ein funktionierendes Profil mit fehlendem Zusatzwerkzeug, inkompatiblem Assembler und gewechseltem Compiler\. Die erste Zuteilung verwendet nur geprüfte Profile\. Prüfe die nachvollziehbare Werkzeugdiagnose und ein erfolgreiches Profil ohne Coverage\-Bedarf\.
-165. **Kontrollierte Git\-Revisionsdaten für Builds\.** Vergleiche git rev\-parse HEAD und die Kurzform im Build mit der verifizierten Quelle\. Lege in der Quelle einen privaten Remote, einen Hook und eine fremde Referenz an\. Nichts davon ist verfügbar oder wird ausgeführt\. Prüfe Standard ohne Freigabe, Schreibschutz, abweichenden Snapshot und fehlende Revision\.
+165. **Kontrollierte Git\-Revisionsdaten für Builds\.** Vergleiche git rev\-parse HEAD und die Kurzform im Build mit der verifizierten Quelle\. Lege in der Quelle einen privaten Remote, einen Hook und eine fremde Referenz an\. Nichts davon ist verfügbar oder wird ausgeführt\. Prüfe Standard ohne Freigabe, Schreibschutz, abweichenden Snapshot und fehlende Revision\. Prüfe Ermittlung und Ausführung mit und ohne \-\-git\-revision in derselben Umgebung\. Wechsle zwischen zwei aufgelösten Commits\. Prüfe, dass ein Auftrag mit derselben Anfragekennung und geänderter Freigabe nicht als identische Wiederholung gilt\.
 166. **Native Pytest\-Ausgänge in der Ergebnisbilanz unterscheiden\.** Vergleiche pass, skip, xfail, xpass, striktes xpass sowie Setup\-, Test\- und Teardownfehler mit dem direkten Pytest\-Lauf\. Prüfe Einzelstatus, Grund, Summen, Batch\-Exitcode und Lernbestand auch nach Wiederanlauf\. Ein striktes xpass bleibt ein Fehler\.
 167. **Geeignete Runner bei Profilkonflikten auswählen\.** Stelle einen ungeeigneten und einen geeigneten Runner bereit\. Prüfe Ermittlung und Einzelstart genau einmal auf dem geeigneten Runner, eine leere Eignungsmenge ohne Endlosschleife und eine geänderte Registrierung\. Wiederhole mit verlorenem Start\-ACK und einem fehlgeschlagenen Test ohne verdeckten Ersatzlauf\.
 168. **Mehrere Android\-Module gemeinsam einreichen\.** Ermittle zwei Module mit gleichnamigen Methoden und unterschiedlichen Varianten\. Vergleiche die Vereinigung der direkten Listen und die Ergebnisse einer modulübergreifenden Teilmenge\. Prüfe Doppelangabe, fehlenden zweiten Task, eine fehlerhafte Methode, Grenzen der Profile und ein altes Einzelmodulprofil\.

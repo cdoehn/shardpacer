@@ -148,6 +148,7 @@ impl Engine {
             )
             .id()?;
         let program = Program {
+            git_revision: None,
             snapshot,
             python: env.to_owned(),
             fingerprint: Environment::Script(profile.clone()),

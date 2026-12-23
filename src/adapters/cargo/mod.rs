@@ -220,6 +220,7 @@ pub(crate) fn result(
 pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -> Collected {
     let result = sandbox::with_collection(root, |area| {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
+        job.mount_revision(&mut cmd, root, &area, snapshot)?;
         mount(&mut cmd, &area, job, None)?;
         let out = cmd.stdin(Stdio::null()).output()?;
         if !out.status.success() {

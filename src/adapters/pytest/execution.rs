@@ -46,6 +46,7 @@ pub(crate) fn check_replacement(
     let result = runners.collect_on(
         host,
         Job {
+            git_revision: None,
             adapter: Default::default(),
             checkout: checkout.into(),
             python: program.python.clone(),

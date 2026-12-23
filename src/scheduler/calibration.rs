@@ -168,6 +168,7 @@ impl Engine {
         let col = match self.runners.collect_on(
             &c.host,
             Job {
+                git_revision: None,
                 adapter: Default::default(),
                 checkout: reserved.path.clone(),
                 python: python.clone(),
@@ -212,6 +213,7 @@ impl Engine {
             requested: inputs.tests,
             resolved,
             header: Submission {
+                git_revision: false,
                 adapter: Default::default(),
                 source: source.snapshot.manifest.source.clone(),
                 snapshot: inputs.revision,
@@ -238,6 +240,7 @@ impl Engine {
                     started,
                 }),
                 program: Program {
+                    git_revision: None,
                     snapshot: c.snapshot.clone(),
                     python,
                     fingerprint: col.environment,

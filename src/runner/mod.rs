@@ -15,6 +15,7 @@ pub use profiling::BufferSample;
 pub mod isolation;
 pub mod recovery;
 pub mod resources;
+mod revision;
 pub use isolation as sandbox;
 mod session;
 mod sidecar;
@@ -30,6 +31,8 @@ pub const DEFAULT_RESERVE: u64 = 10_000_000_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Job {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_revision: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "crate::adapter::Kind::is_pytest")]
     pub adapter: crate::adapter::Kind,
     pub checkout: PathBuf,

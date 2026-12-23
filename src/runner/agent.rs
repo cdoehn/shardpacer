@@ -1011,6 +1011,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         } else {
             sandbox::command(&dir, &source)?
         };
+        job.mount_revision(&mut cmd, root, &dir, &grant.snapshot_id)?;
         // Bubblewrap keeps this same open-file description in its namespace supervisor.
         // A reconnect can acquire the lock only after both supervisors have let it go.
         let namespace_lease = lease.try_clone()?;

@@ -641,6 +641,7 @@ shardpacer test list --repo . --snapshot HEAD --env "$python_env"
 | `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
 | `--env <ENV>` | Select a runner toolchain, interpreter, virtual environment or named profile. |
 | `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter` or `android-jvm`. Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
+| `--git-revision` | Expose the verified Git commit as a read-only HEAD in Cargo, CTest, Flutter or Android JVM builds. Requires a Git snapshot. |
 
 ### Batch
 
@@ -770,6 +771,7 @@ shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all --pri
 | `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
 | `--env <ENV>` | Select a runner toolchain, interpreter, virtual environment or named profile. |
 | `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter`, `android-jvm` or `script`. Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
+| `--git-revision` | Expose the verified Git commit as a read-only HEAD in Cargo, CTest, Flutter or Android JVM builds. Requires a Git snapshot. |
 | `--all` | Select every test discovered for the submitted snapshot. |
 | `--test <TEST>` | Supply one exact selector from `test list`. Repeat the option to select several tests. |
 | `--job-from <JOB_FROM>` | Read a version 1 script job from a JSON file or from standard input with `-`. Use `--adapter script` and select the runner executable or profile with `--env`. |

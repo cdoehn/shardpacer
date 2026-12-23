@@ -75,6 +75,21 @@ impl Member {
     }
 }
 impl Snapshot {
+    /// Only Git-resolved commits are eligible. WORKTREE never denotes a commit,
+    /// even if the submitting directory is currently clean.
+    pub(crate) fn commit(&self) -> Result<&str> {
+        let id = self.manifest.revision.as_str();
+        if !matches!(id.len(), 40 | 64)
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        {
+            return Err(error(
+                "--git-revision needs a pinned Git commit, not a working directory",
+            ));
+        }
+        Ok(id)
+    }
     pub(crate) fn load(root: &Path, id: &SnapshotId) -> Result<Self> {
         if !is_digest(id.as_str()) {
             return Err(error("invalid stored snapshot id"));

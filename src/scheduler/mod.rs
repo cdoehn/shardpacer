@@ -43,6 +43,8 @@ CREATE INDEX IF NOT EXISTS collection_order ON collection_queue(priority DESC, s
 CREATE TABLE IF NOT EXISTS collection_slots(id TEXT PRIMARY KEY,host TEXT NOT NULL,slot TEXT NOT NULL,UNIQUE(host,slot));";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Inquiry {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub git_revision: bool,
     #[serde(default, skip_serializing_if = "crate::adapter::Kind::is_pytest")]
     pub adapter: crate::adapter::Kind,
     pub repo: PathBuf,
@@ -68,6 +70,8 @@ pub struct Inquiry {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Program {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_revision: Option<Box<str>>,
     pub snapshot: SnapshotId,
     pub python: PathBuf,
     pub fingerprint: crate::adapter::Environment,
@@ -242,6 +246,11 @@ impl Engine {
         self.wake.notify_all()
     }
     pub fn inquire(&self, mut query: Inquiry, received: Stamp) -> Result<Reply> {
+        if query.git_revision && !profiles::required(query.adapter) {
+            return Err(Error::Invalid(
+                "--git-revision requires a Cargo, CTest, Flutter or Android JVM build".into(),
+            ));
+        }
         if !query.adapter.is_pytest()
             && (query.single_session
                 || !query.groups.is_empty()
@@ -976,6 +985,11 @@ impl Engine {
             let captured = snapshot::capture(&self.root, &q.repo, &q.revision)?;
             let source = self.remember_source(captured)?;
             let snapshot = &source.snapshot;
+            let git_revision = if q.git_revision {
+                Some(Box::<str>::from(snapshot.commit()?))
+            } else {
+                None
+            };
             if let Some(diagnosis) = rejection {
                 return Ok(Reply::CollectionFailed {
                     code: 2,
@@ -999,6 +1013,7 @@ impl Engine {
             )?;
             let python = PathBuf::from(&q.environment);
             let job = Job {
+                git_revision: git_revision.clone(),
                 adapter: q.adapter,
                 checkout: reserved.path.clone(),
                 python: python.clone(),
@@ -1042,6 +1057,7 @@ impl Engine {
                 received: w.submitted.clone(),
             };
             let program = Program {
+                git_revision,
                 snapshot: snapshot.id.clone(),
                 python,
                 fingerprint: selection.environment,
@@ -1216,6 +1232,7 @@ impl Engine {
 }
 fn header(q: &Inquiry) -> Submission {
     Submission {
+        git_revision: q.git_revision,
         adapter: q.adapter,
         source: q.repo.to_string_lossy().to_string(),
         snapshot: q.revision.clone(),

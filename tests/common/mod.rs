@@ -337,6 +337,7 @@ impl Fixture {
         let batch = service::submit_collected(
             &self.socket,
             batch::Submission {
+                git_revision: false,
                 adapter: Default::default(),
                 source: "repo".into(),
                 snapshot: "work".into(),
@@ -377,6 +378,7 @@ impl Fixture {
         (
             grant,
             shardpacer::runner::Job {
+                git_revision: None,
                 adapter: Default::default(),
                 checkout: path,
                 python: PathBuf::from(pytest_python()),

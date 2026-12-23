@@ -189,3 +189,4 @@ set_tests_properties(one two PROPERTIES FIXTURES_REQUIRED store RESOURCE_LOCK re
 mod reference;
 
 mod profiles;
+mod revision;

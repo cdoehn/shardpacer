@@ -20,6 +20,7 @@ pub(super) fn check(
         let checkout = area.join("empty");
         std::fs::create_dir(&checkout)?;
         let job = Job {
+            git_revision: None,
             adapter,
             checkout,
             python,
