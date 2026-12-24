@@ -1,0 +1,22 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA256
+
+Origin: ShardPacer
+Label: ShardPacer
+Suite: stable
+Codename: stable
+Date: Thu, 24 Dec 2026 15:35:30 GMT
+Architectures: amd64
+Components: main
+Description: ShardPacer stable releases for Linux amd64
+SHA256:
+ 747f097ed4e3b671ce28c66a6721c09b5058b97db9e54afde7621e1f8b6330b1              811 main/binary-amd64/Packages
+ 082e4a1ae3b8bd5f411c712ac5428b675c2dcf870aff0610691a54b28d57194c              542 main/binary-amd64/Packages.gz
+ 1de5ea2b8ff478d5020cefe00880334b77fafc97fe56bf76789e7a25f4d73dc0              624 main/binary-amd64/Packages.xz
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYIAB0WIQQ42fe7J4rr4/awWZpzjB5UtYMfQQUCay0+jwAKCRBzjB5UtYMf
+Qa2LAP4vjVgpcuHILQSy0HiCxZZxUhiAdUJj9Pzm+PXd8xw6IgD/cYU4sfvQH5VO
+d36SpNfF5lMPlpVnIRfbxHN5JEiYxA4=
+=Hwtv
+-----END PGP SIGNATURE-----

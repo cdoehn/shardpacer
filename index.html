@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShardPacer · Ubuntu APT repository</title>
+<meta name="description" content="Install ShardPacer from the signed Linux amd64 package archive and verify the signing key.">
+<link rel="icon" type="image/svg+xml" href="shardpacer.svg">
+<style>
+*{box-sizing:border-box} body{margin:0;color:#171c39;background:#f7f8ff;font:1rem/1.6 system-ui,sans-serif}main,header>div{margin:auto;max-width:60rem;padding:1.75rem clamp(1.1rem,4vw,2.4rem)}
+header{background:#3820b7;color:white}header>div{display:flex;align-items:center;justify-content:space-between;gap:1.4rem}header img{display:block;width:34%;border-radius:.7rem;max-width:19rem}
+h1,h2{letter-spacing:-.04em;line-height:1.12}h1{font-size:clamp(2rem,4.6vw,3rem);margin:.35em 0}h2{margin:1.6em 0 .45em}h2:first-child{margin-top:.1em}p{max-width:75ch}a{color:#3a20ac;text-underline-offset:.2em}header a,header strong{color:#9ff8ed}header strong{font-size:.82rem;letter-spacing:.08em;text-transform:uppercase}
+code,pre{font: .92em/1.65 ui-monospace,monospace}pre{overflow:auto;tab-size:2;background:#181635;color:#f5f9ff;margin:1.1rem 0;padding:1.25rem;border-radius:.75rem}code{overflow-wrap:anywhere}.note{border-inline-start:.26rem solid #7054ee;padding:.15rem 1rem;margin:1.8rem 0}.key{display:block;letter-spacing:.035em;font-weight:600}nav{display:flex;gap:.45rem 1.3rem;flex-wrap:wrap}footer{border-top:1px solid #d5d9ec;margin-top:2rem;padding:1rem 0;color:#515875}
+@media(max-width:38rem){header>div{align-items:flex-start;flex-direction:column-reverse;gap:.3rem}header img{width:10rem}pre{font-size:.81em}}
+</style></head>
+<body><header><div><section><strong>Stable &nbsp; / &nbsp; Linux amd64</strong>
+<h1>ShardPacer for Ubuntu</h1><p>Distribute test batches across Linux runners over SSH.</p>
+<nav><a href="https://github.com/cdoehn/shardpacer/releases/tag/v1.2.1">Release v1.2.1</a><a href="https://github.com/cdoehn/shardpacer#quickstart">Quickstart</a></nav></section>
+<img src="shardpacer.svg" width="1280" style="height:auto" alt="ShardPacer"></div></header>
+<main><h2>Install with APT</h2>
+<p>Package <b>shardpacer 1.2.1-1</b> for Ubuntu 24.04 and 26.04 LTS on x86-64. Run the following in Bash with <code>curl</code> installed. This adds a key scoped to this repository. Compare the public key fingerprint with a trusted copy before installation.</p>
+<pre aria-label="Installation commands" tabindex="0">(
+  set -eu
+  test "$(dpkg --print-architecture)" = amd64
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  cd "$work"
+  curl -fsSLo shardpacer.gpg https://cdoehn.github.io/shardpacer/shardpacer-archive-keyring.gpg
+  echo '24bb89812eb852d668758f620f294f18d357c23acd48c54c1b9296c3ce8462bd  shardpacer.gpg' | sha256sum -c -
+  sudo install -d -m 0755 /etc/apt/keyrings
+  sudo install -m 0644 shardpacer.gpg /etc/apt/keyrings/shardpacer.gpg
+  sudo tee /etc/apt/sources.list.d/shardpacer.sources &gt;/dev/null &lt;&lt;'EOF'
+Types: deb
+URIs: https://cdoehn.github.io/shardpacer/
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/shardpacer.gpg
+EOF
+  sudo apt-get update
+  sudo apt-get install shardpacer
+  /usr/bin/shardpacer --version
+)</pre>
+<aside class="note"><b>Switching from a manual installation?</b> Run <code>type -a shardpacer</code>. A command under <code>/usr/local/bin</code> or a user directory can take precedence. The package installs <code>/usr/bin/shardpacer</code> and leaves manual installations and running processes untouched. Check the binary paths configured for SSH runners.</aside>
+<h2>Verify the archive</h2>
+<p>OpenPGP primary key fingerprint <code class="key">FA31A614D782498B9DEB140774D7530419D1FBAB</code></p>
+<p>Signing fingerprint <code class="key">38D9F7BB278AEBE3F6B0599A738C1E54B5831F41</code></p>
+<nav><a href="shardpacer-archive-keyring.gpg">Binary keyring</a><a href="shardpacer.asc">Armored public key</a><a href="shardpacer.sources">APT source</a><a href="dists/stable/InRelease">Signed index</a><a href="SHA256SUMS">SHA-256 checksums</a></nav>
+<h2>Package and runtime</h2>
+<p><a href="pool/main/s/shardpacer/shardpacer_1.2.1-1_amd64.deb">shardpacer_1.2.1-1_amd64.deb</a> contains the release executable, native pytest adapter and dependency notices. The package does not start a system service.</p>
+<p>Runners need Bubblewrap with overlay support, suitable namespaces and the tools required by the chosen test framework. Check the <a href="https://github.com/cdoehn/shardpacer#requirements">runner requirements</a> before submitting tests.</p>
+<footer><a href="https://github.com/cdoehn/shardpacer">cdoehn/shardpacer</a> · Suite <code>stable</code> · Component <code>main</code></footer></main></body></html>

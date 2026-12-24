@@ -1,0 +1,19 @@
+Package: shardpacer
+Version: 1.2.1-1
+Architecture: amd64
+Section: devel
+Priority: optional
+Maintainer: ShardPacer <cdoehn@users.noreply.github.com>
+Installed-Size: 18640
+Depends: libc6 (>= 2.39), libgcc-s1, git, openssh-client, ca-certificates
+Recommends: bubblewrap
+Suggests: openssh-server, python3 (>= 3.10), python3-venv
+Homepage: https://github.com/cdoehn/shardpacer
+Description: Run and schedule distributed test batches on Linux
+ ShardPacer assigns tests to remote workers over SSH and tracks results and
+ runtimes. This package includes the controller, runner and pytest adapter.
+ Each runner needs a suitable toolchain for the selected test framework.
+Filename: pool/main/s/shardpacer/shardpacer_1.2.1-1_amd64.deb
+Size: 4657296
+SHA256: ef2fa854c1036d375363064a9e708791200dce0df86a3fe82783a603c57dcf53
+
