@@ -58,16 +58,16 @@ impl Store {
         tx.query_row("SELECT 1 FROM batches WHERE batch_id=?", [id], |_| Ok(()))
             .optional()?
             .ok_or_else(|| Error::Missing("batch".into()))?;
-        let mut stmt=tx.prepare("WITH chosen AS (
+        let mut stmt=tx.prepare(&format!("WITH chosen AS (
                 SELECT a.test_id,a.attempt_id,coalesce(json_extract(a.start,'$.selector'),m.selector,
                        json_extract(a.start,'$.identity.logical_path')) AS selector,
-                       json_extract(a.start,'$.host_id') AS host,json_extract(r.delivery,'$.outcome') AS outcome,
+                       json_extract(a.start,'$.host_id') AS host,{} AS outcome,
                        json_extract(r.delivery,'$.adapter_report.outcome') AS native, json_extract(r.delivery,'$.reason') AS reason
                 FROM winners w JOIN attempts a USING(attempt_id) JOIN results r USING(attempt_id)
                 LEFT JOIN reservations m USING(attempt_id) WHERE w.batch_id=?1 AND NOT EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=a.attempt_id))
             SELECT c.test_id,c.attempt_id,c.selector,c.host,c.outcome,f.name,f.sha256,f.length,c.native,c.reason
             FROM chosen c LEFT JOIN artifact_refs f USING(attempt_id)
-            WHERE (?2 IS NULL OR c.test_id=?2 OR c.selector=?2) ORDER BY c.test_id,f.name")?;
+            WHERE (?2 IS NULL OR c.test_id=?2 OR c.selector=?2) ORDER BY c.test_id,f.name",crate::history::DISPLAY_OUTCOME))?;
         let mut rows = stmt.query(params![id, test])?;
         let mut result: Vec<TestResult> = Vec::new();
         while let Some(row) = rows.next()? {

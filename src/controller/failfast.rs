@@ -423,19 +423,19 @@ impl Store {
     pub fn batch_tests(&self, id: &BatchId) -> Result<Vec<TestState>> {
         let db = self.read()?;
         self.batch_exit(id)?;
-        let mut stmt=db.prepare("SELECT j.value,o.reason,a.attempt_id,json_extract(s.delivery,'$.outcome'),(p.attempt IS NOT NULL),
-            coalesce(f.retry_block,CASE WHEN json_extract(s.delivery,'$.outcome')='skipped'
-                  OR json_extract(s.delivery,'$.adapter_report.outcome') IN ('xpass','xpass_strict','xfail','skipped','failed','setup_error','teardown_error')
-                  THEN json_extract(s.delivery,'$.reason') END,
+        let mut stmt=db.prepare(&format!("SELECT j.value,o.reason,a.attempt_id,{},(p.attempt IS NOT NULL),
+            coalesce(f.retry_block,CASE WHEN json_extract(r.delivery,'$.outcome')='skipped'
+                  OR json_extract(r.delivery,'$.adapter_report.outcome') IN ('xpass','xpass_strict','xfail','skipped','failed','setup_error','teardown_error')
+                  THEN json_extract(r.delivery,'$.reason') END,
                 CASE WHEN u.state='blocked' AND u.reason IN ('pytest_retry_excluded','required_group_cannot_retry_intact')
-                  AND json_extract(s.delivery,'$.outcome') IN ('aborted','infrastructure_error') THEN u.reason END),coalesce(a.test_id,original.test_id,identity.test_id),EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=a.attempt_id),json_extract(s.delivery,'$.adapter_report.outcome')
-            FROM batches b,json_each(b.selection) j LEFT JOIN batch_omissions o ON o.batch_id=b.batch_id AND o.selector=j.value LEFT JOIN reservations r ON r.batch_id=b.batch_id AND r.selector=j.value LEFT JOIN attempts original ON original.attempt_id=r.attempt_id
+                  AND json_extract(r.delivery,'$.outcome') IN ('aborted','infrastructure_error') THEN u.reason END),coalesce(a.test_id,original.test_id,identity.test_id),EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=a.attempt_id),json_extract(r.delivery,'$.adapter_report.outcome')
+            FROM batches b,json_each(b.selection) j LEFT JOIN batch_omissions o ON o.batch_id=b.batch_id AND o.selector=j.value LEFT JOIN reservations res ON res.batch_id=b.batch_id AND res.selector=j.value LEFT JOIN attempts original ON original.attempt_id=res.attempt_id
             LEFT JOIN batch_identities identity ON identity.batch_id=b.batch_id AND identity.selector=j.value
             LEFT JOIN winners w ON w.batch_id=b.batch_id AND w.test_id=original.test_id
-            LEFT JOIN attempts a ON a.attempt_id=coalesce(w.attempt_id,r.attempt_id) LEFT JOIN results s ON s.attempt_id=a.attempt_id LEFT JOIN permitted_tests p ON p.attempt=a.attempt_id
+            LEFT JOIN attempts a ON a.attempt_id=coalesce(w.attempt_id,res.attempt_id) LEFT JOIN results r ON r.attempt_id=a.attempt_id LEFT JOIN permitted_tests p ON p.attempt=a.attempt_id
             LEFT JOIN runner_parts part ON part.attempt=a.attempt_id LEFT JOIN prepared_units u ON u.batch_id=part.batch_id AND u.unit_no=part.unit_no
             LEFT JOIN batch_infrastructure_failures f ON f.batch_id=b.batch_id AND f.attempt_id=a.attempt_id
-            WHERE b.batch_id=? ORDER BY j.key")?;
+            WHERE b.batch_id=? ORDER BY j.key",crate::history::DISPLAY_OUTCOME))?;
         Ok(stmt
             .query_map([id.as_str()], |r| {
                 let selector = r.get(0)?;

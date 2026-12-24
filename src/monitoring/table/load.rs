@@ -70,8 +70,9 @@ impl Book {
         SELECT a.seq,a.attempt_id,coalesce(json_extract(a.start,'$.selector'),z.selector,json_extract(a.start,'$.identity.logical_path')),
             json_extract(a.start,'$.host_id'),json_extract(a.start,'$.worker_id'),
             w.attempt_id=a.attempt_id,
-            json_extract(r.delivery,'$.outcome','$.adapter_report.outcome','$.runtime.quality',
-                '$.adapter_report.measured_end_unix_ns','$.phases'),
+            CASE WHEN r.delivery IS NOT NULL THEN json_array({},
+                json_extract(r.delivery,'$.adapter_report.outcome'),json_extract(r.delivery,'$.runtime.quality'),
+                json_extract(r.delivery,'$.adapter_report.measured_end_unix_ns'),json_extract(r.delivery,'$.phases')) END,
             g.attempt IS NOT NULL OR e.attempt IS NOT NULL,
             p.leader,p.unit_no, o.unit_no IS NOT NULL,
             x.attempt_id IS NOT NULL,r.durable IS NOT NULL,
@@ -87,7 +88,7 @@ impl Book {
         LEFT JOIN optional_sessions o ON o.batch_id=p.batch_id AND o.unit_no=p.unit_no
         LEFT JOIN pending_deliveries x ON x.attempt_id=a.attempt_id
         WHERE NOT EXISTS(SELECT 1 FROM cleaned_attempts c WHERE c.attempt=a.attempt_id)
-        ORDER BY a.seq",crate::monitor::BOUNDARY_MEMBER))?;
+        ORDER BY a.seq",crate::history::DISPLAY_OUTCOME,crate::monitor::BOUNDARY_MEMBER))?;
         let mut rows = stmt.query(params![id, self.watermark, pending])?;
         while let Some(r) = rows.next()? {
             let seq: i64 = r.get(0)?;

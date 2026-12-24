@@ -7,6 +7,18 @@ use rusqlite::{Row, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+/// CTest and Android store an intentional skip as a successful delivery with
+/// an incomplete time. Preserve that receipt and project the native result at
+/// read time, including on databases from earlier versions. The result table
+/// is always aliased as r. A failure must never be downgraded to a skip.
+pub(crate) const DISPLAY_OUTCOME: &str = "CASE
+    WHEN json_extract(r.delivery,'$.outcome')='passed' AND (
+        json_type(r.delivery,'$.adapter_report.android_jvm.skipped')='true'
+        OR json_extract(r.delivery,'$.adapter_report.ctest.status')='disabled'
+        OR (json_extract(r.delivery,'$.adapter_report.ctest.status')='notrun'
+            AND json_extract(r.delivery,'$.adapter_report.ctest.message') GLOB 'SKIP_*'))
+    THEN 'skipped' ELSE json_extract(r.delivery,'$.outcome') END";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AttemptSummary {
     pub test_id: String,
@@ -154,7 +166,7 @@ pub(crate) fn attempts(
                     ELSE 'reserved' END,
                 CASE WHEN l.revoked OR l.draft THEN 0 WHEN e.attempt IS NOT NULL
                     OR json_extract(r.delivery,'$.outcome') IN ('passed','failed','skipped') THEN 1 END,
-                json_extract(r.delivery,'$.outcome'),l.origin,w.attempt_id,l.original_remaining_ns,l.copy_ns,
+                {DISPLAY_OUTCOME},l.origin,w.attempt_id,l.original_remaining_ns,l.copy_ns,
                 l.grant_sent,r.durable,r.binding,coalesce(t.runtime,json_extract(r.delivery,'$.runtime')),json_extract(r.delivery,'$.phases'),NOT k.active
             FROM ledger l LEFT JOIN winners w ON w.batch_id=?1 AND w.test_id=l.test_id
             LEFT JOIN results r ON r.attempt_id=l.attempt_id LEFT JOIN pending_deliveries pending ON pending.attempt_id=l.attempt_id
