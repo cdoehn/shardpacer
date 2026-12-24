@@ -445,3 +445,61 @@ fn native_outcome_totals_and_filter_cover_the_whole_batch() {
     assert_eq!(filtered.rows.len(), 1);
     assert_eq!(filtered.totals, page.totals);
 }
+
+#[test]
+fn native_skip_metadata_survives_reload_in_rows_filters_counts_and_details() {
+    let cases = [
+        ("passed", json!({"ctest":{"status":"disabled"}}), "Skipped"),
+        (
+            "passed",
+            json!({"ctest":{"status":"notrun","message":"SKIP_RETURN_CODE=1"}}),
+            "Skipped",
+        ),
+        ("passed", json!({"android_jvm":{"skipped":true}}), "Skipped"),
+        ("passed", json!({"android_jvm":{"skipped":false}}), "Passed"),
+        (
+            "failed",
+            json!({"ctest":{"status":"notrun","message":"Unable to find executable"}}),
+            "Failed",
+        ),
+        ("failed", json!({"android_jvm":{"skipped":true}}), "Failed"),
+    ];
+    let (_tmp, db) = db_with(cases.len());
+    for (n, (base, report, _)) in cases.iter().enumerate() {
+        let index = n + 1;
+        let name = format!("attempt-{index}");
+        grant(&db, &name, index, "south", "regular");
+        finish(&db, &name, 100, false);
+        let delivery = json!({"outcome":base,"adapter_report":report,
+            "runtime":{"quality":"incomplete/censored","lower_bound_nanos":0},"phases":[]});
+        db.execute(
+            "UPDATE results SET delivery=?1 WHERE attempt_id=?2",
+            params![delivery.to_string(), name],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO winners VALUES('batch',?,?)",
+            params![format!("proof-{index}"), name],
+        )
+        .unwrap();
+    }
+    let mut cache = Cache::default();
+    let mut q = query();
+    q.inspect = true;
+    for (n, (_, _, label)) in cases.into_iter().enumerate() {
+        let id = format!("proof-{}", n + 1);
+        q.anchor = Some(id.clone());
+        let page = cache.window(&db, &q, 1).unwrap();
+        let row = page.rows.iter().find(|r| r.id == id).unwrap();
+        assert_eq!(row.status, label);
+        assert_eq!(page.info.unwrap().evidence[0].times.status, label);
+    }
+    q.inspect = false;
+    q.anchor = None;
+    q.filters.status = "skipped".into();
+    let page = Cache::default().window(&db, &q, 2).unwrap();
+    assert_eq!(page.matches, 3);
+    assert_eq!(page.totals.skipped, 3);
+    assert_eq!(page.totals.failed, 2);
+    assert_eq!(page.totals.passed, 1);
+}

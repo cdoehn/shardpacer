@@ -169,7 +169,11 @@ fn reports_for(
         ] {
             assert_eq!(report["build"][field].as_str().unwrap().len(), 64);
         }
-        assert!(matches!(finish.runtime,Runtime::Measured{nanos} if nanos>0));
+        if report["android_jvm"]["skipped"] == true {
+            assert!(matches!(finish.runtime, Runtime::Incomplete { .. }));
+        } else {
+            assert!(matches!(finish.runtime,Runtime::Measured{nanos} if nanos>0));
+        }
         assert!(reports.insert(file, (start, finish, stdout)).is_none());
     }
     assert_eq!(status.status.code(), Some(exit), "{status:?} {reports:?}");
@@ -235,4 +239,43 @@ fn respects_project_configuration_cache_during_discovery_and_execution() {
     assert_eq!(results.len(), 1);
     assert_eq!(results[JAVA].1.outcome, Outcome::Passed);
     assert!(!dir.join("alpha/build").exists() && !dir.join(".gradle").exists());
+}
+
+// AK-174. Compare a real JUnit skip and the stored logical result after recovery.
+#[test]
+fn ignored_jvm_method_stays_skipped_when_the_controller_reopens() {
+    let _guard = GRADLE_CACHE.lock().unwrap();
+    let f = Fixture::new(1);
+    let repo = project(&f);
+    let java = repo.join("alpha/src/test/java/probe/JavaTest.java");
+    let source = fs::read_to_string(&java).unwrap();
+    fs::write(
+        java,
+        source.replace("@Test public", "@org.junit.Ignore @Test public"),
+    )
+    .unwrap();
+    let batch = invoke(&f, &repo, "alpha", &["batch", "submit"], &["--test", JAVA]);
+    let result = reports(&f, &batch, 0);
+    let finish = &result[JAVA].1;
+    assert_eq!(
+        finish.adapter_report.as_ref().unwrap()["android_jvm"]["skipped"],
+        true
+    );
+    assert!(matches!(finish.runtime, Runtime::Incomplete { .. }));
+    f.stop_controller();
+    f.start_controller();
+    for (command, key) in [
+        ("tests", "status"),
+        ("results", "outcome"),
+        ("attempts", "outcome"),
+    ] {
+        let reply = Command::new(binary())
+            .arg("--server")
+            .arg(&f.socket)
+            .args(["--json", "batch", command, batch.trim()])
+            .output()
+            .unwrap();
+        let data: Value = serde_json::from_str(&checked(reply)).unwrap();
+        assert_eq!(data[command][0][key], "skipped", "{command}: {data}");
+    }
 }

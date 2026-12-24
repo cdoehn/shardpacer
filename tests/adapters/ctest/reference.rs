@@ -484,6 +484,8 @@ add_test(NAME inactive COMMAND /bin/false)
 set_tests_properties(inactive PROPERTIES DISABLED TRUE)
 add_test(NAME intentional COMMAND /bin/false)
 set_tests_properties(intentional PROPERTIES SKIP_RETURN_CODE 1)
+add_test(NAME unavailable COMMAND /bin/echo unavailable)
+set_tests_properties(unavailable PROPERTIES SKIP_REGULAR_EXPRESSION "unavailable")
 add_test(NAME missing COMMAND /does-not-exist/ctest-program)
 "#,
     );
@@ -491,6 +493,7 @@ add_test(NAME missing COMMAND /does-not-exist/ctest-program)
     for (name, expected, failed) in [
         ("inactive", "disabled", false),
         ("intentional", "notrun", false),
+        ("unavailable", "notrun", false),
         ("missing", "notrun", true),
     ] {
         let native = direct.run(&[name], if failed { 8 } else { 0 });
