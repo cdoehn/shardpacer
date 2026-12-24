@@ -735,3 +735,41 @@ fn empty_ctest_registry_explains_profile_options_without_inventing_selectors() {
         0
     );
 }
+
+#[test]
+fn empty_registry_advice_never_masks_unknown_tests_or_cmake_errors() {
+    let f = Fixture::new(1);
+    let repo = project(
+        &f,
+        "cmake_minimum_required(VERSION 3.21)\nproject(visible NONE)\nenable_testing()\nadd_test(NAME known COMMAND /bin/true)\n",
+    );
+    let list = command(&f, &repo, "native", &["--json", "test", "list"])
+        .args(["--adapter", "ctest"])
+        .output()
+        .unwrap();
+    let data: Value = serde_json::from_str(&checked(list)).unwrap();
+    assert_eq!(data["selectors"], json!(["known"]));
+    assert!(data.get("diagnosis").is_none());
+    let check_failure = |options: &[&str], expected: &str| {
+        let reply = command(&f, &repo, "native", &["--json", "batch", "submit"])
+            .args(["--adapter", "ctest"])
+            .args(options)
+            .output()
+            .unwrap();
+        assert_eq!(reply.status.code(), Some(2), "{reply:?}");
+        let obj: Value = serde_json::from_slice(&reply.stdout).unwrap();
+        let why = obj["diagnosis"].as_str().unwrap();
+        assert!(why.contains(expected), "{why}");
+        assert!(!why.contains("no registered tests"), "{why}");
+    };
+    check_failure(&["--test", "absent"], "empty or unknown test selection");
+    fs::write(repo.join("CMakeLists.txt"),"cmake_minimum_required(VERSION 3.21)\nproject(broken NONE)\nmessage(FATAL_ERROR configuration_broken)\n").unwrap();
+    check_failure(&["--all"], "configuration_broken");
+    assert_eq!(
+        database(&f)
+            .query_row("SELECT count(*) FROM batches", [], |row| row
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+}

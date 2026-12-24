@@ -126,7 +126,11 @@ fn command(build: &Build, subset: bool) -> Command {
 fn registrations(build: &Build, subset: bool) -> Result<Vec<Test>> {
     let mut cmd = command(build, subset);
     cmd.arg("--show-only=json-v1");
-    let list: List = serde_json::from_slice(&output(cmd)?)?;
+    parse_registrations(&output(cmd)?)
+}
+
+fn parse_registrations(bytes: &[u8]) -> Result<Vec<Test>> {
+    let list: List = serde_json::from_slice(bytes)?;
     let mut unique = BTreeSet::new();
     if list.kind != "ctestInfo"
         || list.tests.iter().any(|t| {
@@ -302,4 +306,30 @@ pub(super) fn run(request: Request) -> Result<()> {
     let report = report::read(build, names, status.code(), &fs::read_to_string(JUNIT)?)?;
     serde_json::to_writer(File::create(RESULT)?, &report)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_valid_empty_ctest_registry_can_trigger_configuration_advice() {
+        assert!(
+            parse_registrations(br#"{"kind":"ctestInfo","tests":[]}"#)
+                .unwrap()
+                .is_empty()
+        );
+        for data in [
+            r#"{"kind":"ctestInfo","tests":"#,
+            r#"{"kind":"ctestInfo"}"#,
+            r#"{"kind":"other","tests":[]}"#,
+            r#"{"kind":"ctestInfo","tests":[{"name":""}]}"#,
+            r#"{"kind":"ctestInfo","tests":[{"name":"a"},{"name":"a"}]}"#,
+        ] {
+            let error = parse_registrations(data.as_bytes())
+                .err()
+                .expect("invalid CTest output");
+            assert!(!error.to_string().contains("no registered tests"));
+        }
+    }
 }
