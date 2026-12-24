@@ -13,13 +13,11 @@ impl Collection {
     /// Only diagnose an empty registry after a successful unfiltered discovery.
     /// User filters are evaluated separately by bind.
     pub(crate) fn empty_diagnosis(&self) -> Option<(&'static str, &'static str)> {
-        if self.items.is_empty() && matches!(self.environment, Environment::Ctest(_)) {
-            Some((
-                "ctest",
-                "CTest found no registered tests. Check whether this project enables testing. Review boolean CMake definitions and configure_preset in the runner's ctest.json profile.",
-            ))
-        } else {
-            None
+        match &self.environment {
+            Environment::Ctest(_) if self.items.is_empty() => {
+                Some(("ctest", super::ctest::EMPTY_REGISTRY_HINT))
+            }
+            _ => None,
         }
     }
 

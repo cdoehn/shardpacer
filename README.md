@@ -198,6 +198,8 @@ Use the exact registration names, one per line. Repeat `--test` to select multip
 
 Use `shardpacer --json attempt show ATTEMPT_ID` to inspect `record.result.adapter_report.ctest`. A disabled test or an intentional skip keeps its native status without supplying a measured runtime. If fixture setup fails, affected tests have status `notrun` and CTest still runs cleanup. A failed cleanup makes `batch wait` exit with code 1 even when every selected program passed. The report marks `invocation_failed` and preserves each program's actual outcome. A build failure during discovery identifies the snapshot, build configuration and compiler diagnostic.
 
+On `dev`, if CTest registers no tests, `test list` returns 0 with an empty list. The hint goes to stderr in text mode or to `diagnosis` alongside `selectors: []` in JSON. Submitting `--all` returns 2 without creating a batch. Check the project's CMake options and configure presets. For example, if it uses CMake's `BUILD_TESTING` flag, set `"definitions": {"BUILD_TESTING": true}` in the runner profile. If the project provides a configure preset that enables tests, use its name for `configure_preset`. Run `test list` again with the same snapshot. ShardPacer never enables an option on its own.
+
 The environment `ctest` selects `/usr/bin/ctest`, Unix Makefiles and `Release`. An absolute path to the native `bin/ctest` executable selects another CMake installation. For a different configuration, place a profile on the runner under `environments/native/ctest.json` within its state directory and select `--env native`.
 
 ```json

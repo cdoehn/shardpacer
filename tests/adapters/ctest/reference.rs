@@ -557,6 +557,16 @@ endif()
             {"name":"checks","inherits":"base","binaryDir":"${sourceDir}/out"}
         ]});
         fs::write(repo.join("CMakePresets.json"), presets.to_string()).unwrap();
+        // Before applying the requested profile, this same project registers nothing.
+        let empty = command(&f, &repo, "native", &["--json", "test", "list"])
+            .args(["--adapter", "ctest"])
+            .output()
+            .unwrap();
+        let reply: Value = serde_json::from_str(&checked(empty)).unwrap();
+        assert_eq!(reply["selectors"], json!([]));
+        for key in profile.as_object().unwrap().keys() {
+            assert!(reply["diagnosis"].as_str().unwrap().contains(key));
+        }
         let file = f.root.join("runner/environments/native/ctest.json");
         let mut settings: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         settings
@@ -710,10 +720,10 @@ fn empty_ctest_registry_explains_profile_options_without_inventing_selectors() {
         assert!(hint.contains(term), "{hint:?}");
     }
     for (action, code) in [
-        (&["test", "list"][..], 0),
-        (&["batch", "submit", "--all"][..], 2),
+        (&["--json", "test", "list"][..], 0),
+        (&["--json", "batch", "submit", "--all"][..], 2),
     ] {
-        let reply = command(&f, &repo, "native", &[&["--json"][..], action].concat())
+        let reply = command(&f, &repo, "native", action)
             .args(["--adapter", "ctest"])
             .output()
             .unwrap();

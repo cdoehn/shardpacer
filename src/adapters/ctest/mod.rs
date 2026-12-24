@@ -18,6 +18,12 @@ use std::fs::{self, File};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 
+pub(super) const EMPTY_REGISTRY_HINT: &str = concat!(
+    "CTest found no registered tests. Check whether the project enables testing. ",
+    "Review the boolean CMake flags in definitions and the configure_preset ",
+    "in the runner's ctest.json profile.",
+);
+
 const REQUEST: &str = "/run/ctest-request.json";
 const RESULT: &str = "/run/ctest-result.json";
 const EVENTS: &str = "/run/shardpacer-events";
