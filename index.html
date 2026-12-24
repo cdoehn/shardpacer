@@ -69,4 +69,5 @@ copy.onclick = async () => {
 <h2>Package and runtime</h2>
 <p><a href="pool/main/s/shardpacer/shardpacer_1.2.1-1_amd64.deb">shardpacer_1.2.1-1_amd64.deb</a> contains the release executable, native pytest adapter and dependency notices. The package does not start a system service.</p>
 <p>Runners need Bubblewrap with overlay support, suitable namespaces and the tools required by the chosen test framework. Check the <a href="https://github.com/cdoehn/shardpacer#requirements">runner requirements</a> before submitting tests.</p>
+<aside class="note"><b>Ubuntu 24.04 runners.</b> The default Bubblewrap 0.9.0 package we tested lacks the required overlay options. Check <code>bwrap --help</code> for both <code>--overlay</code> and <code>--overlay-src</code> and upgrade Bubblewrap before using the machine as a runner. A controller-only host does not need these options.</aside>
 <footer><a href="https://github.com/cdoehn/shardpacer">cdoehn/shardpacer</a> · Suite <code>stable</code> · Component <code>main</code></footer></main></body></html>
