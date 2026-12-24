@@ -690,3 +690,48 @@ add_test(NAME forbidden COMMAND /usr/bin/false)
         0
     );
 }
+
+// AK-175. An empty registry is a valid list but cannot be submitted as a batch.
+#[test]
+fn empty_ctest_registry_explains_profile_options_without_inventing_selectors() {
+    let f = Fixture::new(1);
+    let repo = project(
+        &f,
+        "cmake_minimum_required(VERSION 3.21)\nproject(empty NONE)\nenable_testing()\n",
+    );
+    let list = command(&f, &repo, "native", &["test", "list"])
+        .args(["--adapter", "ctest"])
+        .output()
+        .unwrap();
+    assert!(list.status.success(), "{list:?}");
+    assert!(list.stdout.is_empty());
+    let hint = String::from_utf8(list.stderr).unwrap();
+    for term in ["no registered tests", "definitions", "configure_preset"] {
+        assert!(hint.contains(term), "{hint:?}");
+    }
+    for (action, code) in [
+        (&["test", "list"][..], 0),
+        (&["batch", "submit", "--all"][..], 2),
+    ] {
+        let reply = command(&f, &repo, "native", &[&["--json"][..], action].concat())
+            .args(["--adapter", "ctest"])
+            .output()
+            .unwrap();
+        assert_eq!(reply.status.code(), Some(code), "{reply:?}");
+        let obj: Value = serde_json::from_slice(&reply.stdout).unwrap();
+        assert_eq!(obj["diagnosis"], hint.trim());
+        if code == 0 {
+            assert_eq!(obj["selectors"], json!([]));
+        } else {
+            assert_eq!(obj["type"], "collection_failed");
+            assert_eq!(obj["origin"], "ctest");
+        }
+    }
+    assert_eq!(
+        database(&f)
+            .query_row("SELECT count(*) FROM batches", [], |row| row
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+}

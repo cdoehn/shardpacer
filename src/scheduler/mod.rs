@@ -1049,12 +1049,24 @@ impl Engine {
             if col.environment.adapter() != q.adapter {
                 return Err(Error::Conflict("runner returned another adapter".into()));
             }
+            let empty = col.empty_diagnosis();
             let Some(_) = q.priority else {
                 return Ok(Reply::Listed {
+                    diagnosis: empty.map(|(_, reason)| reason.to_owned()),
                     timing: col.timing,
                     selectors: col.items.into_iter().map(|i| i.nodeid).collect(),
                 });
             };
+            if let Some((origin, diagnosis)) = empty {
+                return Ok(Reply::CollectionFailed {
+                    code: 2,
+                    collection_id: id.clone(),
+                    timing: col.timing,
+                    snapshot: snapshot.id.clone(),
+                    origin: origin.into(),
+                    diagnosis: diagnosis.into(),
+                });
+            }
             let discovery = Some(col.timing);
             let selection = col.bind(q.selection.as_deref(), &q.groups, q.single_session)?;
             let upload = Upload {

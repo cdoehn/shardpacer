@@ -734,7 +734,14 @@ fn run(cli: Cli) -> Result<i32> {
             }
             Reply::CalibrationStarted { calibration_id } => println!("{calibration_id}"),
             Reply::Accepted { batch_id } => println!("{}", batch_id.as_str()),
-            Reply::Listed { selectors, .. } => {
+            Reply::Listed {
+                selectors,
+                diagnosis,
+                ..
+            } => {
+                if let Some(hint) = diagnosis {
+                    eprintln!("{hint}");
+                }
                 for id in selectors {
                     println!("{id}");
                 }

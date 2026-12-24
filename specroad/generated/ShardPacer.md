@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: e5026d89b8c6a36f906a7039207626d45ef7b0e1d7bc33f8a803a778a831dba5
+model\_root\_sha256: 541c86853d6e6086de7dcc19aa537422dc2cc0cc99291e4c4abf74fc7d701182
 
 tool\_version: 1\.2\.1
 
@@ -2996,11 +2996,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Registriert ein erfolgreich konfigurierter Build keine Tests, nennt die Diagnose die leere CTest\-Registrierung, das Configure\-Preset und boolesche CMake\-Definitionen als Prüfpunkte\. Das Programm aktiviert keine Option selbstständig\. Fehler beim Konfigurieren, ein ungültiges Testergebnis und eine leere Benutzerauswahl bleiben unterscheidbar\.
+Registriert ein erfolgreich konfigurierter Build keine Tests, nennt die Diagnose die leere CTest\-Registrierung, das Configure\-Preset und boolesche CMake\-Definitionen als Prüfpunkte\. Das Programm aktiviert keine Option selbstständig\. Fehler beim Konfigurieren, ein ungültiges Testergebnis und eine leere Benutzerauswahl bleiben unterscheidbar\. Eine leere, erfolgreich ermittelte Liste behält bei test list den Exitcode 0\. Die Textausgabe zeigt den Hinweis auf stderr und lässt stdout leer\. Im JSON steht er in diagnosis neben den leeren selectors\. batch submit \-\-all meldet den Grund mit Exitcode 2 und legt keinen Batch an\.
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d3153374836594353515039324b544442354b425a435333303256"></a>
 
@@ -6175,7 +6175,7 @@ text\_direction: auto
 172. **Unvermessene Parameter optional bündeln\.** Vergleiche den Standard mit aktivierter Option, Anzahlgrenze eins und mehreren Fällen derselben und verschiedener Funktionen\. Prüfe Abbruch, Prioritätswechsel, unerwartet langen ersten Fall, Pflichtgruppe und Einzelisolation\. Bereits bestätigte Fälle laufen nicht zweimal, nur der sicher freigegebene Rest wird neu verteilt\. Prüfe die persistente Einstellung bundle\_unmeasured\_parameters, parallele freie Slots, Ausführungen in verschiedenen Dateien, Abbruch, Einzelwiederholung und Wiederanlauf bei verlorenem ACK\.
 173. **Start, Ermittlung und Ausführung getrennt messen\.** Verwende einen Einzeltest, ein Bündel mit mehreren Fällen, zwei überlappende Aufrufe und eine abgebrochene Ermittlung\. Vergleiche die Phasengrenzen mit vorgegebenen monotonen Zeitpunkten\. Prüfe unvollständige Messung, Anzeige, Rohdaten und einmalige Zählung gemeinsamer Kosten ohne Veränderung der gelernten Einzelzeiten\. Prüfe batch show und \-\-json bei aus\- und eingeschaltetem Profiling\. Vergleiche die anfängliche Ermittlung getrennt von den Startkosten der Ausführungsprozesse\. Prüfe Wiederzustellung nach fehlendem ACK sowie fehlende Zeitpunkte, eine gemessene Null und die Kompatibilität mit alten Datensätzen\.
 174. **Bewusste Auslassungen in CTest und Android anzeigen\.** Vergleiche regulären Erfolg, deaktivierten Fall, SKIP\_RETURN\_CODE, SKIP\_REGULAR\_EXPRESSION, fehlendes Programm und übersprungene JVM\-Methode mit den nativen Berichten\. Prüfe Status, Detail, Summen, Batch\-Ausgang und fehlende Lernzeit auch nach erneutem Lesen und bei einem fehlgeschlagenen Fixture\.
-175. **Leere CTest\-Ermittlung erklären\.** Vergleiche eine gültige leere Liste mit einem Projekt, das erst nach expliziter Definition oder Preset Tests registriert\. Prüfe beide CLI\-Wege, fehlerhaftes CMake, beschädigte Listen und eine absichtlich ausgeschlossene Auswahl\. Keine erfundenen Testfälle oder stillen Wiederholungen\.
+175. **Leere CTest\-Ermittlung erklären\.** Vergleiche eine gültige leere Liste mit einem Projekt, das erst nach expliziter Definition oder Preset Tests registriert\. Prüfe beide CLI\-Wege, fehlerhaftes CMake, beschädigte Listen und eine absichtlich ausgeschlossene Auswahl\. Keine erfundenen Testfälle oder stillen Wiederholungen\. Bei test list bleiben Exitcode 0 und die leere Selektorliste erhalten\. Prüfe getrennte Ausgabekanäle und diagnosis im JSON\. Bei batch submit \-\-all werden Exitcode 2 und keine Batch\-ID erwartet\.
 176. **Infrastrukturfehler bis zur Ausgabe verfolgen\.** Erzeuge einen Buildabbruch mit zwei betroffenen Runnern, fehlendem Testbericht und prüfbaren Ausgaben\. Prüfe Abruf über die reguläre CLI, Gruppierung ohne Doppelzählung nach Wiederzustellung und Neustart sowie die Anzeige ohne Artefakt\. Trenne mehrere Ursachen und prüfe das Entfernen vertraulicher Angaben\.
 177. **Nachlauf bei vorzeitigem Batchende zeigen\.** Provoziere einen frühen Infrastrukturfehler neben laufenden Versuchen\. Prüfe den ersten Ausgang, die Zahlen der Versuche und Plätze, eine verspätete Lieferung, Mehrfachzustellung, Neustart und den endgültigen Leerlauf\. Der Fehler bleibt erhalten und kein neuer Test des beendeten Batches startet\.
 178. **Build\- und Compilerfehler hervorheben\.** Prüfe Compilerfehler mit Warnungen davor, nachlaufende Gradle\-Zusammenfassung und fehlendes XML, ANSI\-Sequenzen und lange Zeilen\. Vergleiche mit erfolgreichem Build ohne Bericht und unverändertem nativen Testfehler\. Verifiziere die Ausgabe ohne Zugangsdaten\.

@@ -183,6 +183,8 @@ pub enum Reply {
     },
     Stopped,
     Listed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diagnosis: Option<String>,
         #[serde(default)]
         timing: crate::monitor::InvocationTiming,
         selectors: Vec<String>,
