@@ -8,6 +8,11 @@
 header{background:#3820b7;color:white}header>div{display:flex;align-items:center;justify-content:space-between;gap:1.4rem}header img{display:block;width:34%;border-radius:.7rem;max-width:19rem}
 h1,h2{letter-spacing:-.04em;line-height:1.12}h1{font-size:clamp(2rem,4.6vw,3rem);margin:.35em 0}h2{margin:1.6em 0 .45em}h2:first-child{margin-top:.1em}p{max-width:75ch}a{color:#3a20ac;text-underline-offset:.2em}header a,header strong{color:#9ff8ed}header strong{font-size:.82rem;letter-spacing:.08em;text-transform:uppercase}
 code,pre{font: .92em/1.65 ui-monospace,monospace}pre{overflow:auto;tab-size:2;background:#181635;color:#f5f9ff;margin:1.1rem 0;padding:1.25rem;border-radius:.75rem}code{overflow-wrap:anywhere}.note{border-inline-start:.26rem solid #7054ee;padding:.15rem 1rem;margin:1.8rem 0}.key{display:block;letter-spacing:.035em;font-weight:600}nav{display:flex;gap:.45rem 1.3rem;flex-wrap:wrap}footer{border-top:1px solid #d5d9ec;margin-top:2rem;padding:1rem 0;color:#515875}
+.snippet{background:#181635;color:#fff;border-radius:.75rem;overflow:hidden}
+.toolbar{display:flex;align-items:center;justify-content:space-between;background:#262345;color:#c5c6e4;font-size:.88rem;font-weight:600;padding:.5rem 1rem}
+button{border:1px solid #8780bf;color:#fff;background:transparent;font:inherit;cursor:pointer;padding:.48rem .9rem;border-radius:.5rem}
+button:hover,button:focus-visible{color:#171c39;background:#9ff8ed}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font-size:.88rem;margin:0;padding:1.1rem}
 @media(max-width:38rem){header>div{align-items:flex-start;flex-direction:column-reverse;gap:.3rem}header img{width:10rem}pre{font-size:.81em}}
 </style></head>
 <body><header><div><section><strong>Stable &nbsp; / &nbsp; Linux amd64</strong>
@@ -16,7 +21,8 @@ code,pre{font: .92em/1.65 ui-monospace,monospace}pre{overflow:auto;tab-size:2;ba
 <img src="shardpacer.svg" width="1280" style="height:auto" alt="ShardPacer"></div></header>
 <main><h2>Install with APT</h2>
 <p>Package <b>shardpacer 1.2.1-1</b> for Ubuntu 24.04 and 26.04 LTS on x86-64. Run the following in Bash with <code>curl</code> installed. This adds a key scoped to this repository. Compare the public key fingerprint with a trusted copy before installation.</p>
-<pre aria-label="Installation commands" tabindex="0">(
+<div class="snippet"><div class="toolbar"><span>Bash</span><button hidden id="copy" type="button" aria-live="polite">Copy commands</button></div>
+<pre id="commands" aria-label="Installation commands" tabindex="0">(
   set -eu
   test "$(dpkg --print-architecture)" = amd64
   work=$(mktemp -d)
@@ -37,7 +43,24 @@ EOF
   sudo apt-get update
   sudo apt-get install shardpacer
   /usr/bin/shardpacer --version
-)</pre>
+)</pre></div>
+<script>
+const copy = document.getElementById('copy');
+const commands = document.getElementById('commands');
+copy.hidden = false;
+let reset;
+copy.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(commands.textContent);
+    copy.textContent = 'Copied';
+  } catch {
+    window.getSelection().selectAllChildren(commands);
+    copy.textContent = 'Selected — copy manually';
+  }
+  clearTimeout(reset);
+  reset = setTimeout(() => { copy.textContent = 'Copy commands'; }, 3000);
+};
+</script>
 <aside class="note"><b>Switching from a manual installation?</b> Run <code>type -a shardpacer</code>. A command under <code>/usr/local/bin</code> or a user directory can take precedence. The package installs <code>/usr/bin/shardpacer</code> and leaves manual installations and running processes untouched. Check the binary paths configured for SSH runners.</aside>
 <h2>Verify the archive</h2>
 <p>OpenPGP primary key fingerprint <code class="key">FA31A614D782498B9DEB140774D7530419D1FBAB</code></p>
