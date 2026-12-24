@@ -264,18 +264,5 @@ fn ignored_jvm_method_stays_skipped_when_the_controller_reopens() {
     assert!(matches!(finish.runtime, Runtime::Incomplete { .. }));
     f.stop_controller();
     f.start_controller();
-    for (command, key) in [
-        ("tests", "status"),
-        ("results", "outcome"),
-        ("attempts", "outcome"),
-    ] {
-        let reply = Command::new(binary())
-            .arg("--server")
-            .arg(&f.socket)
-            .args(["--json", "batch", command, batch.trim()])
-            .output()
-            .unwrap();
-        let data: Value = serde_json::from_str(&checked(reply)).unwrap();
-        assert_eq!(data[command][0][key], "skipped", "{command}: {data}");
-    }
+    crate::collection::check_single_outcome(&f, &batch, "skipped");
 }

@@ -371,3 +371,26 @@ fn discovery_and_execution_select_the_runner_with_the_named_interpreter() {
         .unwrap();
     assert_eq!(rows, (1, "second".to_owned()));
 }
+
+/// A single-case batch must agree across both summaries and the attempt ledger.
+pub(super) fn check_single_outcome(f: &Fixture, batch: &str, expected: &str) {
+    for (command, key) in [
+        ("tests", "status"),
+        ("results", "outcome"),
+        ("attempts", "outcome"),
+    ] {
+        let reply = Command::new(binary())
+            .arg("--server")
+            .arg(&f.socket)
+            .args(["--json", "batch", command, batch.trim()])
+            .output()
+            .unwrap();
+        let data: Value = serde_json::from_str(&checked(reply)).unwrap();
+        assert_eq!(data[command].as_array().unwrap().len(), 1);
+        assert_eq!(data[command][0][key], expected, "{command}: {data}");
+        if command != "attempts" {
+            assert_eq!(data["totals"][expected], 1, "{command}: {data}");
+            assert_eq!(data["totals"]["passed"], u8::from(expected == "passed"));
+        }
+    }
+}

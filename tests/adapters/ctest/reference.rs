@@ -501,23 +501,7 @@ add_test(NAME missing COMMAND /does-not-exist/ctest-program)
         let batch = invoke(&f, &repo, &["batch", "submit"], &["--test", name]);
         let results = reports(&f, &batch, i32::from(failed));
         let expected_status = if failed { "failed" } else { "skipped" };
-        for (command, key) in [
-            ("tests", "status"),
-            ("results", "outcome"),
-            ("attempts", "outcome"),
-        ] {
-            let output = Command::new(binary())
-                .arg("--server")
-                .arg(&f.socket)
-                .args(["--json", "batch", command, batch.trim()])
-                .output()
-                .unwrap();
-            let view: Value = serde_json::from_str(&checked(output)).unwrap();
-            assert_eq!(
-                view[command][0][key], expected_status,
-                "{name} {command}: {view}"
-            );
-        }
+        crate::collection::check_single_outcome(&f, &batch, expected_status);
         let result = &results[name].1;
         assert_eq!(
             result.outcome,

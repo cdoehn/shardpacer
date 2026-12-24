@@ -32,17 +32,14 @@ impl Book {
                 missing.push(host);
             }
         }
-        let mut proof = db.prepare_cached(&format!(
-            "SELECT delivery,{} FROM results r WHERE attempt_id=?",
-            history::DISPLAY_OUTCOME
-        ))?;
+        let mut proof = db.prepare_cached("SELECT delivery FROM results WHERE attempt_id=?")?;
         let mut evidence = Vec::new();
         for a in &attempts {
             let Some(attempt) = &a.attempt_id else {
                 continue;
             };
-            let Some((raw, outcome)) = proof
-                .query_row([attempt], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))
+            let Some(raw) = proof
+                .query_row([attempt], |r| r.get::<_, String>(0))
                 .optional()?
             else {
                 continue;
@@ -50,7 +47,7 @@ impl Book {
             let value: Value = serde_json::from_str(&raw)?;
             let mut times = TestRow::default();
             times.apply(Reading(
-                outcome,
+                a.outcome.clone(),
                 value["adapter_report"]["outcome"]
                     .as_str()
                     .map(str::to_owned),
