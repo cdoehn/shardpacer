@@ -32,7 +32,10 @@ gradle.beforeProject { p ->
 
 fn selected(request: &Request) -> Result<Vec<String>> {
     match &request.run {
-        Some((names, build)) => Ok(vec![selected_task(build, names)?.into()]),
+        Some((names, build)) => Ok(by_task(build, names.iter().map(String::as_str))?
+            .into_keys()
+            .map(String::from)
+            .collect()),
         None => request.profile.tasks(),
     }
 }

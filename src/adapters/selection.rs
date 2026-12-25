@@ -44,6 +44,15 @@ impl Collection {
         if self.items.is_empty() {
             return Err(Error::Invalid("empty or unknown test selection".into()));
         }
+        if single && let Environment::AndroidJvm(build) = &self.environment {
+            if !groups.is_empty() || requested.is_some_and(|ids| ids.len() != self.items.len()) {
+                return Err(Error::Invalid(
+                    "Android JVM --single-session requires unique methods and no pytest groups"
+                        .into(),
+                ));
+            }
+            super::android::check_session(build, &self.items)?;
+        }
         // Keep this order even if a group connects non-adjacent items.
         let selectors = self.items.iter().map(|i| i.nodeid.clone()).collect();
         self.required_groups.extend_from_slice(groups);

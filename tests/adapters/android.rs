@@ -4,6 +4,7 @@ mod maven;
 mod modules;
 mod reference;
 mod sdk;
+mod sessions;
 
 use crate::{
     Fixture, binary,

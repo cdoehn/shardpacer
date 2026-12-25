@@ -113,7 +113,7 @@ pub struct Submit {
     /// Read a JSON array of groups outside the repository.
     #[arg(long)]
     groups_from: Option<PathBuf>,
-    /// Run the entire selection in a single pytest process.
+    /// Run the selected tests in one pytest process or one Gradle invocation for a local Android JVM build.
     #[arg(long)]
     single_session: bool,
     /// Disable automatic replacement attempts for this batch.

@@ -66,14 +66,16 @@ pub(super) fn run(request: Request) -> Result<()> {
         serde_json::to_writer(File::create(RESULT)?, &Discovery { build, tests })?;
         return Ok(());
     };
-    let task = selected_task(&build, selectors)?;
-    gradle.args([task, "--rerun"]);
-    let names = selectors
-        .iter()
-        .map(|s| selection::name(task, s))
-        .collect::<Result<Vec<_>>>()?;
-    for name in &names {
-        gradle.args(["--tests", name]);
+    let tasks = by_task(&build, selectors.iter().map(String::as_str))?;
+    if tasks.len() > 1 {
+        // A failing task must not suppress the other requested test tasks.
+        gradle.arg("--continue");
+    }
+    for (task, names) in &tasks {
+        gradle.args([*task, "--rerun"]);
+        for name in names {
+            gradle.args(["--tests", *name]);
+        }
     }
     let mut events = File::create(EVENTS)?;
     let mut journal = |kind: &str| -> Result<()> {
@@ -96,15 +98,23 @@ pub(super) fn run(request: Request) -> Result<()> {
         .code()
         .ok_or_else(|| invalid("Gradle terminated by signal"))?;
     let targets = destinations::load(&request)?;
-    let cases = checked_report(
-        task,
-        status.success(),
-        destinations::locate(&targets, task).and_then(|path| report::selected(path, &names)),
-    )?;
+    let mut by_selector = std::collections::BTreeMap::new();
+    for (task, names) in tasks {
+        let cases = checked_report(
+            task,
+            status.success(),
+            destinations::locate(&targets, task).and_then(|path| report::selected(path, &names)),
+        )?;
+        for (name, case) in names.into_iter().zip(cases) {
+            by_selector.insert(format!("{task}#{name}"), case);
+        }
+    }
     let receipts = selectors
         .iter()
-        .zip(cases)
-        .map(|(selector, case)| {
+        .map(|selector| {
+            let case = by_selector
+                .remove(selector)
+                .ok_or_else(|| invalid("missing method result"))?;
             Ok(Receipt {
                 selector: selector.clone(),
                 build: build.for_selector(selector)?,

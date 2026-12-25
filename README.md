@@ -347,6 +347,8 @@ shardpacer batch wait "$batch"
 
 Copy the exact selector from the list. ShardPacer first runs methods with unknown durations separately. On later batches it can run measured methods of the same module, variant and Gradle task together. The count and duration limits for automatic bundles apply. Use `shardpacer config set bundle_max_tests 1` to disable automatic bundling. A running Gradle invocation is one cancellation unit.
 
+Use `batch submit --adapter android-jvm --single-session` to run the full selection or a filtered subset in one Gradle invocation, even across tasks in the same build. The controller checks the selected runner profile before admission. Each task receives only its own method filters. The runner does not split or retry this invocation. The monitor labels the selection as `Single session`. In `--json batch show`, inspect `submission.single_session`.
+
 Each method retains its own result, acknowledgment and JUnit time. The native `gradle_methods` field gives the invocation size. Only the first method reports `gradle_invocation_nanos`, the shared wrapper duration. A skipped case provides no new timing sample. Gradle can report a zero duration for a fast method.
 
 ShardPacer asks each Gradle test task for its effective JUnit XML directory just before execution. Both discovery and execution honor relocated build directories and task-specific `reports.junitXml.outputLocation` settings. Keep XML reporting enabled and choose a distinct directory inside the project workspace for each selected task. The runner clears stale test XML in its private workspace and rejects linked or ambiguous reports. This requires no changes to the checkout. The adapter checks the task and tool fingerprints again before execution. An extra, missing or different case cannot count as a pass. A JUnit failure still fails the test when Gradle returns zero with `ignoreFailures` enabled. The adapter report preserves the wrapper exit code. Inspect `record.result.adapter_report.android_jvm` in `shardpacer --json attempt show ATTEMPT_ID` for the native name, duration, skip flag and failure message. The `stdout` and `stderr` artifacts retain the Gradle diagnostics.
@@ -879,7 +881,7 @@ shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all --pri
 | `--priority <PRIORITY>` | Supply a signed integer. Higher values take precedence. The default is 0. |
 | `--group <GROUP>...` | Run the listed selected pytest node IDs together. Repeat the flag for another group. |
 | `--groups-from <GROUPS_FROM>` | Read a JSON array of pytest groups from an external file. Each group is an array of selected node IDs. |
-| `--single-session` | Run the whole selection in one pytest process. Use this for an indivisible suite. |
+| `--single-session` | Run the whole selection in one pytest process or one Gradle invocation for a local Android JVM build. This keeps compatible tasks on one runner. |
 | `--no-retry` | Disable automatic replacement attempts for this batch. Use this or individual exclusions. |
 | `--no-retry-test <NO_RETRY_TEST>` | Exclude one exact pytest node ID from replacement. Repeat to exclude several tests. |
 | `--allow-copies` | Permit an end-of-batch parallel copy for each eligible independent pytest test. Mutually exclusive with per-test opt-in. |

@@ -259,9 +259,18 @@ impl Engine {
                 "--git-revision requires a Cargo, CTest, Flutter or Android JVM build".into(),
             ));
         }
+        if query.single_session
+            && !matches!(
+                query.adapter,
+                crate::adapter::Kind::Pytest | crate::adapter::Kind::AndroidJvm
+            )
+        {
+            return Err(Error::Invalid(
+                "--single-session requires pytest or an Android JVM build".into(),
+            ));
+        }
         if !query.adapter.is_pytest()
-            && (query.single_session
-                || !query.groups.is_empty()
+            && (!query.groups.is_empty()
                 || !query.pytest_parallel.is_default()
                 || !query.pytest_retry.excluded.is_empty())
         {

@@ -166,18 +166,38 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
     }
 }
 
-fn selected_task<'a>(build: &Build, selectors: &'a [String]) -> Result<&'a str> {
-    let first = selectors
-        .first()
-        .ok_or_else(|| invalid("empty Gradle selection"))?;
-    let task = build.selected_task(first)?;
+/// Preserve each task's own filters, including identical class/method
+/// names in different modules. Gradle receives no unselected task.
+fn by_task<'a>(
+    build: &Build,
+    selectors: impl IntoIterator<Item = &'a str>,
+) -> Result<std::collections::BTreeMap<&'a str, Vec<&'a str>>> {
+    let mut tasks = std::collections::BTreeMap::<_, Vec<_>>::new();
     let mut seen = std::collections::BTreeSet::new();
     for selector in selectors {
-        if selection::name(task, selector).is_err() || !seen.insert(selector) {
-            return Err(invalid("duplicate method or incompatible Gradle task"));
+        let task = build.selected_task(selector)?;
+        if !seen.insert(selector) {
+            return Err(invalid("duplicate Gradle method in selection"));
         }
+        tasks
+            .entry(task)
+            .or_default()
+            .push(selection::name(task, selector)?);
     }
-    Ok(task)
+    if tasks.is_empty() {
+        return Err(invalid("empty Gradle selection"));
+    }
+    Ok(tasks)
+}
+
+pub(super) fn check_session(build: &Build, items: &[Item]) -> Result<()> {
+    by_task(build, items.iter().map(|i| i.nodeid.as_str()))?;
+    if items.iter().any(|item| build.task_index(item).is_none()) {
+        return Err(invalid(
+            "single-session methods must belong to this verified Gradle build",
+        ));
+    }
+    Ok(())
 }
 
 /// Check the exact unit before reservation on the runner and again from
@@ -206,7 +226,7 @@ pub(crate) fn validate_grants(build: &Build, grants: &[Start]) -> Result<Vec<Str
                 .ok_or_else(|| invalid("missing or changed test selection"))
         })
         .collect::<Result<Vec<_>>>()?;
-    selected_task(build, &names)?;
+    by_task(build, names.iter().map(String::as_str))?;
     Ok(names)
 }
 
@@ -232,7 +252,12 @@ pub(crate) fn results(
     let (status, aborted, elapsed) = child;
     if aborted.is_some() || !status.success() {
         let hint = if aborted.is_none() {
-            let task = selected_task(build, names)?;
+            let tasks = by_task(build, names.iter().map(String::as_str))?;
+            let task = if tasks.len() == 1 {
+                *tasks.first_key_value().unwrap().0
+            } else {
+                ""
+            };
             let failure = missing_report(dir).unwrap_or_else(|| {
                 super::diagnostics::BuildHint::android(components::Versions {
                     platform: build.platform.to_string(),

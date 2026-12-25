@@ -156,10 +156,20 @@ fn cargo_lists_targets_and_runs_only_the_selected_rust_test_over_ssh() {
     assert_eq!(checked(invoke(&["batch", "submit"], &request)), batch);
     assert_eq!(confirmed(&f, &batch, Outcome::Passed), start);
     let db = database(&f);
-    let grouped = invoke(&["batch", "submit"], &["--all", "--single-session"]);
-    assert!(!grouped.status.success());
+    let session = invoke(&["batch", "submit"], &["--all", "--single-session"]);
+    assert_eq!(session.status.code(), Some(2), "{session:?}");
+    let message = String::from_utf8_lossy(&session.stderr);
+    for expected in ["--single-session", "pytest", "Android JVM"] {
+        assert!(message.contains(expected), "{session:?}");
+    }
+    let grouped = invoke(
+        &["batch", "submit"],
+        &["--all", "--group", names[0].0, names[1].0],
+    );
+    assert_eq!(grouped.status.code(), Some(2), "{grouped:?}");
+    let message = String::from_utf8_lossy(&grouped.stderr);
     assert!(
-        String::from_utf8_lossy(&grouped.stderr).contains("require pytest"),
+        message.contains("Groups") && message.contains("pytest"),
         "{grouped:?}"
     );
     let unknown = selected.replace("nested::same", "missing");

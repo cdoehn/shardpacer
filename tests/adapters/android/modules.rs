@@ -2,7 +2,7 @@ use super::*;
 
 const BETA: &str = ":beta:testReleaseUnitTest#probe.KotlinTest.sameName";
 
-fn multi(f: &Fixture) -> (PathBuf, PathBuf) {
+pub(super) fn multi(f: &Fixture) -> (PathBuf, PathBuf) {
     let repo = project(f);
     let path = f.root.join("runner/environments/alpha/android-jvm.json");
     let mut profile: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
