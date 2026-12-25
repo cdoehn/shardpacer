@@ -90,10 +90,10 @@ pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> 
     let build = Build {
         task: tasks.next().ok_or_else(|| invalid("missing Gradle task"))?,
         additional_tasks: tasks.collect(),
-        maven_sha256: request
-            .maven
-            .then(|| maven::fingerprint(Path::new(maven::LOCAL)))
-            .transpose()?,
+        maven_sha256: maven::bind(
+            request.maven.then_some(Path::new(maven::LOCAL)),
+            request.run.as_ref().map(|(_, b)| b),
+        )?,
         // Profile checks have no project. The real invocation always hashes
         // the pinned wrapper before it is allowed to execute.
         wrapper_sha256: if crate::runner::tools::probing() {
@@ -126,15 +126,6 @@ pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> 
             &["source.properties", "aapt2", "core-lambda-stubs.jar"],
         )?,
     };
-    if request
-        .run
-        .as_ref()
-        .is_some_and(|(_, expected)| build.maven_sha256 != expected.maven_sha256)
-    {
-        return Err(invalid(
-            "maven_repository contents changed since collection",
-        ));
-    }
     if request
         .run
         .as_ref()
@@ -212,6 +203,25 @@ mod tests {
                 .get("additional_tasks")
                 .is_none()
         );
+        assert!(
+            serde_json::to_value(&build)
+                .unwrap()
+                .get("maven_sha256")
+                .is_none()
+        );
+        let packages = base.join("repository");
+        let archive = "repository/sample/helper/1/helper-1.jar";
+        write(archive, "first");
+        let mut with_maven = build.clone();
+        with_maven.maven_sha256 = maven::bind(Some(&packages), None).unwrap();
+        assert_eq!(
+            maven::bind(Some(&packages), Some(&with_maven)).unwrap(),
+            with_maven.maven_sha256
+        );
+        assert!(maven::bind(None, Some(&with_maven)).is_err());
+        assert!(maven::bind(Some(&packages), Some(&build)).is_err());
+        write(archive, "other");
+        assert!(maven::bind(Some(&packages), Some(&with_maven)).is_err());
         req.profile.modules.push(selection::Target {
             module: ":shop:lib".into(),
             variant: "release".into(),

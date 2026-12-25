@@ -484,9 +484,9 @@ src/adapters/android, src/runner, tests/adapters/android
   **Ergebnis der gezielten Prüfung**
   Das optionale Profilfeld maven_repository wählt den Paketbestand unabhängig von gradle_user_home. Die private Ansicht bewahrt die Vorlage. Die Ermittlung und der Test prüfen eine Bindung über Dateinamen und Inhalte. Gradle hat im Offline-Modus eine ausschließlich lokal erzeugte JAR-Datei aufgelöst. Die JVM konnte privat schreiben, persönliche Einstellungen blieben ausgeschlossen. 8 gezielte Tests, Formatierung und Clippy bestanden.
 
-- [ ] [130-09.R] Do it Right · Maven-Testbibliotheken offline nutzen
+- [x] [130-09.R] Do it Right · Maven-Testbibliotheken offline nutzen
   ```specroad-entry-v1
-  {"acceptance_criteria":["Erwartete Ergebnisse und Gegenproben stimmen für AK-185 überein."],"artifact_type":"plan_entry","created_at":"2026-12-24T18:40:59Z","created_by":{"actor_id":"codex","actor_type":"ai"},"entry_kind":"commit","extensions":{},"id":"SP-PENTRY-2EYK5Y08SW8QSAESQNW7H3P9TX","id_scheme":"random128-v1","language":"de-DE","maturity":"draft","parent_relation_id":"REL-4820ZM5WWW953V7PQPH96AR9FF","phase":"R","prerequisites":[{"entry_id":"SP-PENTRY-7H13FFCM9H8XTTS37J7TFB29N6","plan_id":"SP-IPLAN-6DKAQAWWV597HAT50TYADZG717","relation_id":"REL-52JH4JKB2D8M1SB0XM7ZC4JS9V"}],"relations":[{"created_at":"2026-12-24T18:40:59Z","created_by":{"actor_id":"codex","actor_type":"ai"},"extensions":{},"external_identities":[],"id_scheme":"random128-v1","relation_id":"REL-2G6SJ4P7KW8FZB1NWYW1MHQVQX","target":"SP-TEST-2G87E3NGY485XRAEG3NZH1K1B6","type":"references"}],"required":true,"requirement_bindings":[{"contribution":"partial","rationale":"R · Vorbereitete Maven-Testbibliotheken gezielt einbinden.","relation_id":"REL-6SC5TQFRR18W2A1YFSSN1SH43A","requirement_context_sha256":"e29fcbc282d9cff3670c9e40b02dc6bdc8c05fd9ae4d6498b7ed429ad498b606","requirement_id":"SP-REQ-0XRA3E2E9F8CDVKGMM7FD3RAWX","requirement_revision":2}],"revision":2,"schema_version":"0.3.0","updated_at":"2026-12-25T08:09:18Z","updated_by":{"actor_id":"codex","actor_type":"ai"},"work_kind":"implementation"}
+  {"acceptance_criteria":["Erwartete Ergebnisse und Gegenproben stimmen für AK-185 überein."],"artifact_type":"plan_entry","created_at":"2026-12-24T18:40:59Z","created_by":{"actor_id":"codex","actor_type":"ai"},"entry_kind":"commit","extensions":{},"id":"SP-PENTRY-2EYK5Y08SW8QSAESQNW7H3P9TX","id_scheme":"random128-v1","language":"de-DE","maturity":"draft","parent_relation_id":"REL-4820ZM5WWW953V7PQPH96AR9FF","phase":"R","prerequisites":[{"entry_id":"SP-PENTRY-7H13FFCM9H8XTTS37J7TFB29N6","plan_id":"SP-IPLAN-6DKAQAWWV597HAT50TYADZG717","relation_id":"REL-52JH4JKB2D8M1SB0XM7ZC4JS9V"}],"relations":[{"created_at":"2026-12-24T18:40:59Z","created_by":{"actor_id":"codex","actor_type":"ai"},"extensions":{},"external_identities":[],"id_scheme":"random128-v1","relation_id":"REL-2G6SJ4P7KW8FZB1NWYW1MHQVQX","target":"SP-TEST-2G87E3NGY485XRAEG3NZH1K1B6","type":"references"}],"required":true,"requirement_bindings":[{"contribution":"partial","rationale":"R · Vorbereitete Maven-Testbibliotheken gezielt einbinden.","relation_id":"REL-6SC5TQFRR18W2A1YFSSN1SH43A","requirement_context_sha256":"e29fcbc282d9cff3670c9e40b02dc6bdc8c05fd9ae4d6498b7ed429ad498b606","requirement_id":"SP-REQ-0XRA3E2E9F8CDVKGMM7FD3RAWX","requirement_revision":2}],"revision":3,"schema_version":"0.3.0","updated_at":"2026-12-25T08:11:39Z","updated_by":{"actor_id":"codex","actor_type":"ai"},"work_kind":"implementation"}
   ```
 
   Prüfe fehlende und veränderte Abhängigkeiten, parallele Aufträge und die Isolation des Benutzerverzeichnisses.
@@ -496,6 +496,9 @@ src/adapters/android, src/runner, tests/adapters/android
 
   **Abnahmefälle**
   [AK-185](../tests/SP-TEST-2G87E3NGY485XRAEG3NZH1K1B6.json)
+
+  **Ergebnis der gezielten Prüfung**
+  Zwei echte Ermittlungsvorgänge verändern parallel dieselbe Datei in ihren eigenen Maven-Ansichten. Beide lesen ausschließlich ihren eigenen Wert und das Original bleibt erhalten. Der fehlende Bibliotheksbaustein wurde mit seiner Maven-Koordinate abgewiesen. Weitere Gegenproben betreffen fehlende oder veränderte Bindung, Umbenennung, verlinkte Dateien und private Einstellungen. 11 gezielte Tests, Formatierung und Clippy bestanden.
 
 - [ ] [130-09.C] Make it Clean · Maven-Testbibliotheken offline nutzen
   ```specroad-entry-v1

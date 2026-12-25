@@ -183,7 +183,7 @@ def test_two(subtests,shared):
         1
     );
 }
-fn next(listener: &TcpListener, expected: &str) -> TcpStream {
+pub(crate) fn next(listener: &TcpListener, expected: &str) -> TcpStream {
     let until = Instant::now() + Duration::from_secs(30);
     let mut conn = loop {
         match listener.accept() {

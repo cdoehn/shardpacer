@@ -81,3 +81,89 @@ fn maven_repository_provides_a_local_test_dependency_in_a_private_view() {
     assert!(!packages.join("private-copy").exists());
     assert!(!repo.join(".m2").exists());
 }
+
+#[test]
+fn maven_repository_missing_artifact_names_the_dependency_and_rejects_submission() {
+    let _guard = GRADLE_CACHE.lock().unwrap();
+    let f = Fixture::new(1);
+    let (repo, packages) = prepare(&f);
+    fs::remove_file(packages.join("offline/sample/helper/1.0/helper-1.0.jar")).unwrap();
+    let out = command(&f, &repo, "alpha", &["batch", "submit", "--all", "--json"])
+        .args(["--adapter", "android-jvm"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(error["type"], "collection_failed");
+    assert!(
+        error["diagnosis"]
+            .as_str()
+            .unwrap()
+            .contains("offline.sample:helper:1.0"),
+        "{error}"
+    );
+    assert_eq!(
+        database(&f)
+            .query_row("SELECT count(*) FROM batches", [], |row| row
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn maven_repository_parallel_jobs_never_share_writes_or_user_settings() {
+    use std::{io::Write, net::TcpListener, process::Stdio};
+    let f = Fixture::new(2);
+    let (repo, packages) = prepare(&f);
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let port = server.local_addr().unwrap().port();
+    // Hold the first invocation open until a second one has modified the same path.
+    fs::write(repo.join("gradlew"),r#"#!/bin/bash
+set -eu
+dest="$HOME/.m2/repository/offline/sample/helper/1.0/helper-1.0.pom"
+test ! -e "$HOME/.m2/settings.xml"
+grep -q '<version>1.0' "$dest"
+exec 3<>/dev/tcp/127.0.0.1/PORT
+echo ready >&3
+read -r -t 25 id <&3
+echo "$id" >"$dest"
+echo written >&3
+read -r -t 25 go <&3
+test "$(cat "$dest")" = "$id"
+out=/work/junit
+/shardpacer runner-android-report :alpha:testDebugUnitTest "$out"
+mkdir -p "$out"
+echo '<testsuite tests="1" failures="0" errors="0" skipped="1"><testcase classname="probe.JavaTest" name="sameName" time="0"><skipped/></testcase></testsuite>' > "$out/TEST-local.xml"
+"#.replace("PORT",&port.to_string())).unwrap();
+    let start = || {
+        command(&f, &repo, "alpha", &["test", "list"])
+            .args(["--adapter", "android-jvm"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let enter = |label: &str| {
+        use std::io::{BufRead, BufReader};
+        let child = start();
+        let mut conn = crate::collection::next(&server, "ready");
+        writeln!(conn, "{label}").unwrap();
+        let mut ack = String::new();
+        BufReader::new(&conn).read_line(&mut ack).unwrap();
+        assert_eq!(ack.trim(), "written");
+        (child, conn)
+    };
+    let a = enter("first");
+    let b = enter("second");
+    for (child, mut conn) in [a, b] {
+        writeln!(conn, "go").unwrap();
+        assert_eq!(checked(child.wait_with_output().unwrap()).trim(), JAVA);
+    }
+    assert!(
+        fs::read_to_string(packages.join("offline/sample/helper/1.0/helper-1.0.pom"))
+            .unwrap()
+            .contains("<version>1.0")
+    );
+}
