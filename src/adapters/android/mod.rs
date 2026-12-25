@@ -2,6 +2,7 @@
 mod binding;
 pub(super) mod components;
 mod destinations;
+mod maven;
 mod native;
 mod report;
 mod sdk;
@@ -28,6 +29,8 @@ pub struct Build {
     task: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     additional_tasks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    maven_sha256: Option<String>,
     wrapper_sha256: String,
     jdk_sha256: String,
     platform: sdk::Platform,
@@ -68,6 +71,7 @@ impl Build {
 struct Request {
     profile: selection::Context,
     offline: bool,
+    maven: bool,
     run: Option<(String, Build)>,
 }
 

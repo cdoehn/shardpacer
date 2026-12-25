@@ -90,6 +90,10 @@ pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> 
     let build = Build {
         task: tasks.next().ok_or_else(|| invalid("missing Gradle task"))?,
         additional_tasks: tasks.collect(),
+        maven_sha256: request
+            .maven
+            .then(|| maven::fingerprint(Path::new(maven::LOCAL)))
+            .transpose()?,
         // Profile checks have no project. The real invocation always hashes
         // the pinned wrapper before it is allowed to execute.
         wrapper_sha256: if crate::runner::tools::probing() {
@@ -122,6 +126,15 @@ pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> 
             &["source.properties", "aapt2", "core-lambda-stubs.jar"],
         )?,
     };
+    if request
+        .run
+        .as_ref()
+        .is_some_and(|(_, expected)| build.maven_sha256 != expected.maven_sha256)
+    {
+        return Err(invalid(
+            "maven_repository contents changed since collection",
+        ));
+    }
     if request
         .run
         .as_ref()
@@ -188,6 +201,7 @@ mod tests {
                 build_tools: "35.0.0".into(),
             },
             offline: true,
+            maven: false,
             run: None,
         };
         let check = |r: &Request| verify(r, &base, &base, &base);

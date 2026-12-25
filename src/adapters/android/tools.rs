@@ -10,6 +10,8 @@ struct Profile {
     android_sdk: PathBuf,
     gradle_user_home: Option<PathBuf>,
     #[serde(default, deserialize_with = "present")]
+    maven_repository: Option<PathBuf>,
+    #[serde(default, deserialize_with = "present")]
     module: Option<String>,
     #[serde(default, deserialize_with = "present")]
     variant: Option<String>,
@@ -187,10 +189,14 @@ pub(super) fn configure(
                 .arg(format!("/home/test/.gradle/{part}"));
         }
     }
+    if let Some(repo) = &p.maven_repository {
+        maven::mount(cmd, area, repo)?;
+    }
     let file = area.join("android-request.json");
     let request = Request {
         profile,
         offline: p.gradle_user_home.is_some(),
+        maven: p.maven_repository.is_some(),
         run,
     };
     serde_json::to_writer(File::create(&file)?, &request)?;

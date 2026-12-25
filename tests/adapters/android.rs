@@ -1,4 +1,5 @@
 mod diagnostics;
+mod maven;
 mod modules;
 mod reference;
 mod sdk;

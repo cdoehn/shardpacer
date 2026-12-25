@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 3ee206f675d441c331754f643ffcd28ad02a9f6a5333a7f35087b55b36b04b20
+model\_root\_sha256: 4c9182f3dd35901b96bed13f1ae98ade7bf1c797341a5d9fe43896da9e5c0271
 
 tool\_version: 1\.2\.1
 
@@ -3140,11 +3140,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Das externe Android\-Profil kann separat vom Gradle\-Cache einen vorbereiteten lokalen Maven\-Bestand für JVM\-Testbibliotheken auswählen\. Der Adapter prüft und bindet seinen Inhalt für Ermittlung und Ausführung, schützt die Vorlage vor Änderungen und stellt keine persönlichen Maven\-Einstellungen bereit\. Fehlende Artefakte werden nachvollziehbar gemeldet\. Die bisherigen Netzwerkgrenzen bleiben erhalten\.
+Das externe Android\-Profil kann separat vom Gradle\-Cache einen vorbereiteten lokalen Maven\-Bestand für JVM\-Testbibliotheken auswählen\. Der Adapter prüft und bindet seinen Inhalt für Ermittlung und Ausführung, schützt die Vorlage vor Änderungen und stellt keine persönlichen Maven\-Einstellungen bereit\. Fehlende Artefakte werden nachvollziehbar gemeldet\. Die bisherigen Netzwerkgrenzen bleiben erhalten\. Das optionale Feld maven\_repository in android\-jvm\.json benennt den absoluten Pfad zum vorbereiteten Paketverzeichnis\. Jede Ausführung und Ermittlung erhält dafür eine eigene beschreibbare Ansicht unter dem lokalen Maven\-Verzeichnis des isolierten Java\-Benutzers\. Ein Fingerabdruck über relative Dateinamen und Inhalte bindet den Bestand an den Build\. Nur gradle\_user\_home schaltet den Gradle\-Offline\-Modus ein\.
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 text\_direction: auto
 
@@ -6185,7 +6185,7 @@ text\_direction: auto
 182. **Wiederkehrende Pytest\-Fehler als Sitzungshinweis nutzen\.** Vergleiche zwei getrennte Aufrufe mit identischem Setup\-Fehler mit einem gemeinsamen Aufruf\. Prüfe einzelne Fehler, verschiedene Dateien, unterschiedliche Ursachen und wiederholte Übermittlung\. Der Hinweis startet keinen Test und ändert keinen Ausgang\.
 183. **Tatsächliche JUnit\-Ausgabe je Gradle\-Task lesen\.** Prüfe Standardpfad, verlegtes Build\-Verzeichnis, abweichendes Task\-Ziel und zwei Module mit gleichnamigen Methoden\. Prüfe alte, fehlende, fremde und mehrdeutige Berichte sowie Pfadausbruch und symbolische Links\. Vergleiche Ermittlung und Teilmengen mit Gradle\.
 184. **Verifiziertes Commit\-Objekt optional bereitstellen\.** Prüfe einen Leser für HEAD, einen Objektleser sowie einen eindeutigen, fehlenden und mehrdeutigen Branch\. Vergleiche ID\- und Objektmodus\. Weise ein fremdes oder verändertes Objekt und WORKTREE ab\. Prüfe Schreibschutz und Abwesenheit weiterer Objekte und lokaler Konfiguration\. Prüfe bei test list und batch submit die Kombination aus \-\-git\-revision und \-\-git\-commit\-object sowie die Ablehnung der Erweiterung ohne \-\-git\-revision\. Prüfe bei gleicher Commit\-ID nach Änderung der lokalen Branchnamen die neue Zuordnung und den unveränderten ursprünglichen Snapshot\.
-185. **Vorbereitete Maven\-Testbibliotheken gezielt einbinden\.** Führe eine JVM\-Auswahl ohne Netz mit ausschließlich lokal verfügbarer Testabhängigkeit aus\. Prüfe fehlendes Artefakt, geänderten Bestand, ausbrechenden Link, geschützte Vorlage und zwei parallele Aufträge\. Ohne Profilangabe wird kein Benutzerbestand übernommen\.
+185. **Vorbereitete Maven\-Testbibliotheken gezielt einbinden\.** Führe eine JVM\-Auswahl ohne Netz mit ausschließlich lokal verfügbarer Testabhängigkeit aus\. Prüfe fehlendes Artefakt, geänderten Bestand, ausbrechenden Link, geschützte Vorlage und zwei parallele Aufträge\. Ohne Profilangabe wird kein Benutzerbestand übernommen\. Vergleiche bei gesetztem gradle\_user\_home und maven\_repository die Ergebnisse mit einem direkten Gradle\-Aufruf im Offline\-Modus\. Änderungen in einer privaten Ansicht dürfen in keiner anderen und im Original sichtbar werden\.
 186. **Erfolgreiche Profile außerhalb des Repositories wiederverwenden\.** Speichere nach erfolgreichem Lauf eine Konfiguration und verwende sie für einen weiteren Stand\. Vergleiche effektive Auswahl und Werkzeuge\. Prüfe ungültige Namen, Kollision, fehlgeschlagenen Auftrag, geänderte Voraussetzungen und widersprüchliche Optionen\. Das Repository bleibt unverändert\.
 187. **Kompatible JVM\-Methoden desselben Tasks bündeln\.** Vergleiche Einzelaufrufe und Bündel mit gemischten Ausgängen\. Miss Anzahl der Gradle\-Starts, Vorbereitungszeit und Batchdauer bei identischer Auswahl\. Belege weniger Starts für kompatible Methoden\. Prüfe Modulgrenzen, Abbruch, fehlende oder doppelte Einträge, Neustart und Ergebniswiederholung\.
 188. **Android\-Auswahl auf Wunsch gemeinsam ausführen\.** Vergleiche Vollauswahl und Teilmenge über zwei kompatible Tasks mit direktem Gradle\. Prüfe genau einen Ausführungsaufruf und die exakten Methoden einschließlich Skip und Fehler\. Vergleiche Zeit und Startanzahl\. Prüfe inkompatible Profile, Abbruch und unvollständiges XML ohne falschen Erfolg\.
