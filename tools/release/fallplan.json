@@ -2017,5 +2017,178 @@
       "monitoring::timing::tests::overflow_cannot_turn_into_a_plausible_short_duration",
       "monitoring::timing::tests::ten_thousand_cases_keep_integer_precision_and_respect_timing_cleanup"
     ]
+  },
+  "AK-174": {
+    "lib": [
+      "monitoring::table::tests::native_skip_metadata_survives_reload_in_rows_filters_counts_and_details"
+    ],
+    "runners": [
+      "adapters::android::ignored_jvm_method_stays_skipped_when_the_controller_reopens",
+      "adapters::ctest::reference::a_disabled_registration_or_intentional_skip_is_not_a_runner_failure"
+    ]
+  },
+  "AK-175": {
+    "lib": [
+      "adapters::ctest::native::tests::only_a_valid_empty_ctest_registry_can_trigger_configuration_advice"
+    ],
+    "runners": [
+      "adapters::ctest::reference::empty_ctest_registry_explains_profile_options_without_inventing_selectors",
+      "adapters::ctest::reference::empty_registry_advice_never_masks_unknown_tests_or_cmake_errors",
+      "adapters::ctest::reference::profile_definitions_and_presets_match_native_list_and_subset"
+    ]
+  },
+  "AK-176": {
+    "runners": [
+      "adapters::android::diagnostics::build_diagnoses_distinguish_success_without_a_report_from_failed_compilation",
+      "recovery::delivery::first_durable_batch_outcome_survives_a_real_pytest_infrastructure_failure",
+      "adapters::android::diagnostics::build_diagnoses_prioritize_the_cause_over_gradle_summary_and_missing_xml"
+    ],
+    "lib": [
+      "monitoring::table::tests::build_diagnoses_group_across_runners_and_reject_untrusted_metadata",
+      "adapters::diagnostics::tests::build_diagnoses_only_copy_known_task_and_coordinate_syntax"
+    ]
+  },
+  "AK-177": {
+    "lib": [
+      "monitoring::table::tests::shared_slot_and_outstanding_attempts_drain_independently"
+    ],
+    "runners": [
+      "recovery::delivery::first_durable_batch_outcome_survives_a_real_pytest_infrastructure_failure"
+    ],
+    "controller": [
+      "maintenance::cancel_and_last_receipt_keep_the_first_persisted_exit_on_both_clients"
+    ]
+  },
+  "AK-178": {
+    "runners": [
+      "adapters::ctest::profiles::does_not_retry_a_real_test_failure_on_the_next_registered_runner",
+      "adapters::android::diagnostics::build_diagnoses_prioritize_the_cause_over_gradle_summary_and_missing_xml",
+      "adapters::android::diagnostics::build_diagnoses_distinguish_success_without_a_report_from_failed_compilation",
+      "adapters::cargo::broken_build_reports_the_snapshot_before_admission",
+      "adapters::ctest::reference::broken_build_reports_the_snapshot_configuration_and_compiler_diagnostic"
+    ],
+    "lib": [
+      "adapters::diagnostics::tests::build_diagnoses_bound_and_clean_multilingual_compiler_messages",
+      "adapters::diagnostics::tests::build_diagnoses_use_bounded_streams_for_discovery_and_stored_results"
+    ]
+  },
+  "AK-179": {
+    "runners": [
+      "adapters::android::diagnostics::build_diagnoses_distinguish_success_without_a_report_from_failed_compilation",
+      "adapters::android::diagnostics::build_diagnoses_prioritize_the_cause_over_gradle_summary_and_missing_xml"
+    ],
+    "lib": [
+      "adapters::diagnostics::tests::build_diagnoses_require_a_real_status_during_resolution"
+    ]
+  },
+  "AK-180": {
+    "runners": [
+      "adapters::android::diagnostics::build_diagnoses_distinguish_success_without_a_report_from_failed_compilation",
+      "adapters::android::diagnostics::build_diagnoses_preserve_android_sdk_versions_and_unknown_requests",
+      "adapters::android::sdk::selects_exact_platform_and_only_the_requested_read_only_ndk",
+      "adapters::android::sdk::does_not_replace_a_missing_linked_or_mislabelled_component"
+    ],
+    "lib": [
+      "adapters::diagnostics::tests::build_diagnoses_ignore_untrusted_sdk_metadata_and_ordinary_warnings"
+    ]
+  },
+  "AK-181": {
+    "runners": [
+      "adapters::cargo::broken_build_reports_the_snapshot_before_admission",
+      "adapters::cargo::cargo_formatter_error_in_a_real_build_script_reports_the_selected_toolchain",
+      "adapters::cargo::a_minimal_toolchain_lists_only_normal_tests_even_with_an_example_harness"
+    ],
+    "lib": [
+      "adapters::diagnostics::tests::build_diagnoses_limit_optional_tools_to_selected_cargo_failures"
+    ]
+  },
+  "AK-182": {
+    "lib": [
+      "controller::batch::tests::advice::pytest_session_advice_rejects_missing_or_truncated_evidence_and_unrelated_batches",
+      "controller::batch::tests::advice::pytest_session_advice_requires_distinct_winners_with_one_file_phase_and_cause"
+    ],
+    "runners": [
+      "recovery::delivery::pytest_session_advice_compares_confirmed_setup_failures_without_restarting_tests"
+    ]
+  },
+  "AK-183": {
+    "runners": [
+      "adapters::android::modules::report_destination_rejects_stale_unbound_aliased_and_outside_xml",
+      "adapters::android::modules::report_destination_uses_only_the_selected_task_in_each_phase",
+      "adapters::android::modules::lists_two_variants_and_runs_only_selected_methods_in_their_own_tasks",
+      "adapters::android::respects_project_configuration_cache_during_discovery_and_execution",
+      "adapters::android::modules::missing_second_report_cannot_admit_a_partial_batch_or_reuse_stale_xml",
+      "adapters::android::diagnostics::build_diagnoses_distinguish_success_without_a_report_from_failed_compilation"
+    ]
+  },
+  "AK-184": {
+    "runners": [
+      "adapters::cargo::cargo_build_script_and_test_see_the_same_pinned_git_revision",
+      "adapters::ctest::revision::git_object_view_is_read_only_and_shared_by_discovery_and_ctest",
+      "adapters::ctest::revision::git_object_view_requires_explicit_pinned_opt_in_for_both_calls",
+      "adapters::ctest::revision::git_object_view_uses_only_an_unambiguous_local_branch_for_sha256",
+      "adapters::ctest::revision::isolated_build_sees_only_the_pinned_head_when_requested"
+    ],
+    "lib": [
+      "cache::git_object::tests::git_object_view_is_a_separate_immutable_binding",
+      "runner::revision::object::tests::git_object_view_rejects_bad_names_before_publishing_a_ref",
+      "runner::revision::tests::git_object_view_rejects_another_commit_even_in_a_consistent_manifest"
+    ]
+  },
+  "AK-185": {
+    "runners": [
+      "adapters::android::maven::maven_repository_missing_artifact_names_the_dependency_and_rejects_submission",
+      "adapters::android::maven::maven_repository_parallel_jobs_never_share_writes_or_user_settings",
+      "adapters::android::maven::maven_repository_provides_a_local_test_dependency_in_a_private_view"
+    ],
+    "lib": [
+      "adapters::android::maven::tests::maven_repository_binds_paths_and_bytes_and_rejects_private_or_linked_files"
+    ]
+  },
+  "AK-186": {
+    "runners": [
+      "adapters::android::sessions::android_session_binds_each_task_filter_and_reuses_the_saved_mode",
+      "adapters::ctest::revision::saved_profile_reuses_ctest_tools_and_git_mode_across_commits",
+      "integration::saved_profiles::saved_profile_applies_current_inputs_after_controller_restart",
+      "integration::saved_profiles::saved_profile_cannot_export_failed_batches_or_old_copy_grants",
+      "integration::saved_profiles::saved_profile_rechecks_a_missing_or_replaced_environment_and_stops_before_admission",
+      "integration::saved_profiles::saved_profile_rejects_bad_names_collisions_and_conflicting_options"
+    ],
+    "lib": [
+      "controller::batch::tests::saved_profile_rejects_unfinished_batches_and_unsafe_stored_values"
+    ],
+    "controller": [
+      "maintenance::help_is_offline_and_uses_the_same_content_for_tty_pipe_and_no_color",
+      "maintenance::documented_public_commands_offer_offline_help_and_examples"
+    ]
+  },
+  "AK-187": {
+    "runners": [
+      "adapters::android::bundles::gradle_bundle_abort_of_a_member_stops_the_shared_process_and_releases_its_slot",
+      "adapters::android::bundles::gradle_bundle_exit_one_keeps_passed_sibling_and_replays_each_result_after_restart",
+      "adapters::android::bundles::gradle_bundle_shares_one_start_after_learning_and_keeps_each_junit_time",
+      "adapters::android::lists_and_runs_local_kotlin_and_java_without_device_tests_over_ssh"
+    ],
+    "lib": [
+      "adapters::android::report::tests::gradle_bundle_matches_the_whole_set_before_returning_any_case",
+      "scheduler::planning::bundle::tests::gradle_task_boundaries_match_dispatch_and_forecast"
+    ]
+  },
+  "AK-188": {
+    "runners": [
+      "adapters::cargo::cargo_lists_targets_and_runs_only_the_selected_rust_test_over_ssh",
+      "adapters::android::sessions::android_session_batch_cancel_precedes_late_method_results",
+      "adapters::android::sessions::android_session_binds_each_task_filter_and_reuses_the_saved_mode",
+      "adapters::android::sessions::android_session_missing_one_task_report_never_confirms_a_partial_selection",
+      "adapters::android::sessions::android_session_process_abort_never_creates_a_replacement",
+      "adapters::android::sessions::android_session_real_compare_full_and_filtered_two_task_gradle_runs",
+      "adapters::android::sessions::android_session_rejects_an_ambiguous_build_before_admission"
+    ],
+    "lib": [
+      "controller::batch::tests::android_session_reservation_requires_an_intact_selection_for_cross_task_starts"
+    ],
+    "controller": [
+      "maintenance::cancel_and_last_receipt_keep_the_first_persisted_exit_on_both_clients"
+    ]
   }
 }

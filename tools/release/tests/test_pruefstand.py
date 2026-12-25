@@ -353,7 +353,7 @@ class AcceptanceRegister(unittest.TestCase):
                 execution.verify_cargo(data, names)
 
     def test_register_needs_a_product_path_and_all_release_checks(self):
-        self.assertEqual(len(self.plan), 173)
+        self.assertEqual(len(self.plan), 188)
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             execution.registration({k: v for k, v in self.cases.items() if k != "AK-116"})
         with (
@@ -426,8 +426,8 @@ class AcceptanceRegister(unittest.TestCase):
 
     def test_registration_is_repeatable_and_bound_to_each_original(self):
         rows = self.record()
-        self.assertEqual(len(rows), 173)
-        self.assertEqual(len({r["run_id"] for r in rows.values()}), 173)
+        self.assertEqual(len(rows), 188)
+        self.assertEqual(len({r["run_id"] for r in rows.values()}), 188)
         self.assertEqual(rows, self.validate())
         self.extra["protocol"][0].write_text("different bytes")
         with self.assertRaisesRegex(ValueError, "Changed raw log"):

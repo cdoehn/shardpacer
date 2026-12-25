@@ -39,7 +39,7 @@ def verify_series(folder, token):
         and "release" in step["strict_reasons"]
         and step["plan_id"] == check.CURRENT_PLAN
         and step["entry_id"] == check.FINAL_ENTRY,
-        "Expected 120-13.C release series",
+        f"Expected {check.FINAL_STEP} release series",
     )
     commit = end["commit"]
     require(

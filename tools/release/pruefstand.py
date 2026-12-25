@@ -59,7 +59,7 @@ def registration(cases):
     for case, control in (("AK-103", "script_transfer"), ("AK-104", "script_resume")):
         require(plan[case].get("extra") == [control], f"Missing large transfer for {case}")
     require(
-        all(plan[f"AK-{i}"].get("runners") for i in (*range(100, 108), *range(157, 174))),
+        all(plan[f"AK-{i}"].get("runners") for i in (*range(100, 108), *range(157, 189))),
         "Missing adapter checks",
     )
     return plan
@@ -596,7 +596,7 @@ def reports(run):
         "history": [
             run / "history.log",
             run / "history/summary.json",
-            *[run / f"history/{v}-{stage}.json" for v in ("1.1.0", pkg.VERSION) for stage in ("cold", "warm")],
+            *[run / f"history/{v}-{stage}.json" for v in ("1.2.1", pkg.VERSION) for stage in ("cold", "warm")],
         ],
         "live": [
             run / "live.log",

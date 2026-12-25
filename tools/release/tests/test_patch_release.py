@@ -32,9 +32,11 @@ class PatchRelease(unittest.TestCase):
         self.assertEqual(len(check.PATCH_CASES), 32)
         self.assertEqual(len(check.PATCH_STEPS), 48)
         self.assertEqual(len(check.BASE_STEPS), 63)
-        self.assertEqual(len(check.CURRENT_CASES), 17)
+        self.assertEqual(len(check.PREVIOUS_CASES), 17)
+        self.assertEqual(len(check.PREVIOUS_STEPS), 39)
+        self.assertEqual(len(check.CURRENT_CASES), 15)
         self.assertEqual(len(check.CURRENT_STEPS), 39)
-        self.assertEqual(len(self.ids), 423)
+        self.assertEqual(len(self.ids), 453)
         rows = deepcopy(self.entries)
         for row in rows:
             row["implemented"] = True
@@ -309,7 +311,8 @@ class PatchRelease(unittest.TestCase):
         for labels, steps in (
             (range(1, 125), check.BASE_STEPS),
             (range(125, 157), check.PATCH_STEPS),
-            (range(157, 174), check.CURRENT_STEPS),
+            (range(157, 174), check.PREVIOUS_STEPS),
+            (range(174, 189), check.CURRENT_STEPS),
         ):
             for number in labels:
                 case = self.cases[f"AK-{number:02}"]

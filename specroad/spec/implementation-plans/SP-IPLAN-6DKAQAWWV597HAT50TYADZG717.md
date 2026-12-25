@@ -695,15 +695,18 @@ tools/release, tools/development, .github/workflows, Cargo.toml, README.md
 **Anforderungen**
 [SP-18.07](../requirements/SP-REQ-3AV1GBNH6A8878CBVN438N4V5B.json)
 
-- [ ] [130-13.W] Let it Work · Paket und Veröffentlichung für v1.3.0 prüfen
+- [x] [130-13.W] Let it Work · Paket und Veröffentlichung für v1.3.0 prüfen
   ```specroad-entry-v1
-  {"acceptance_criteria":["Der reguläre Weg ist ausführbar. Binde Version, Prüfworker, Paketabnahmen und Freigabe an den Zielstand v1.3.0."],"artifact_type":"plan_entry","created_at":"2026-12-24T18:40:59Z","created_by":{"actor_id":"codex","actor_type":"ai"},"entry_kind":"commit","extensions":{},"id":"SP-PENTRY-6G6F2NV73G9HATBQ288FJDG15Y","id_scheme":"random128-v1","language":"de-DE","maturity":"draft","parent_relation_id":"REL-61QMF6VSHM91DVZQ7ZGRW8NA6R","phase":"W","prerequisites":[{"entry_id":"SP-PENTRY-66R31BGA3R9GWATRDAFW6B6DAB","plan_id":"SP-IPLAN-6DKAQAWWV597HAT50TYADZG717","relation_id":"REL-3J0PEZAB6Q9JERR7E9EKVZ9NJY"}],"relations":[],"required":true,"requirement_bindings":[{"contribution":"partial","rationale":"W · Releaseumfang auf dem geprüften Paket nachweisen.","relation_id":"REL-6BNSMMR3AD8V0A2V407PQR7BH7","requirement_context_sha256":"03cbc8958186d03badfc118f655d28b8334fbc798c9cf533bebf975856aea62e","requirement_id":"SP-REQ-3AV1GBNH6A8878CBVN438N4V5B","requirement_revision":18}],"revision":1,"schema_version":"0.3.0","updated_at":"2026-12-24T18:40:59Z","updated_by":{"actor_id":"codex","actor_type":"ai"},"work_kind":"implementation"}
+  {"acceptance_criteria":["Der reguläre Weg ist ausführbar. Binde Version, Prüfworker, Paketabnahmen und Freigabe an den Zielstand v1.3.0."],"artifact_type":"plan_entry","created_at":"2026-12-24T18:40:59Z","created_by":{"actor_id":"codex","actor_type":"ai"},"entry_kind":"commit","extensions":{},"id":"SP-PENTRY-6G6F2NV73G9HATBQ288FJDG15Y","id_scheme":"random128-v1","language":"de-DE","maturity":"draft","parent_relation_id":"REL-61QMF6VSHM91DVZQ7ZGRW8NA6R","phase":"W","prerequisites":[{"entry_id":"SP-PENTRY-66R31BGA3R9GWATRDAFW6B6DAB","plan_id":"SP-IPLAN-6DKAQAWWV597HAT50TYADZG717","relation_id":"REL-3J0PEZAB6Q9JERR7E9EKVZ9NJY"}],"relations":[],"required":true,"requirement_bindings":[{"contribution":"partial","rationale":"W · Releaseumfang auf dem geprüften Paket nachweisen.","relation_id":"REL-6BNSMMR3AD8V0A2V407PQR7BH7","requirement_context_sha256":"03cbc8958186d03badfc118f655d28b8334fbc798c9cf533bebf975856aea62e","requirement_id":"SP-REQ-3AV1GBNH6A8878CBVN438N4V5B","requirement_revision":18}],"revision":2,"schema_version":"0.3.0","updated_at":"2026-12-25T15:07:44Z","updated_by":{"actor_id":"codex","actor_type":"ai"},"work_kind":"implementation"}
   ```
 
   Binde Version, Prüfworker, Paketabnahmen und Freigabe an den Zielstand v1.3.0.
 
   **Abnahme**
   Der reguläre Weg ist ausführbar. Binde Version, Prüfworker, Paketabnahmen und Freigabe an den Zielstand v1.3.0.
+
+  **Ergebnis der gezielten Prüfung**
+  Alle drei Cargo-Pakete, CLI, Linux-Workflow, Prüfworker und Freigabe prüfen v1.3.0. Der Fallplan verbindet 188 Abnahmen mit 258 Anforderungen und sechs Fachbereichen über 704 Zuordnungen in vier Plänen. Eine isolierte Paketprobe prüfte 84 Komponenten und 90 Lizenzdokumente. Fehlende, fehlerhafte und falsch zugeordnete Belege sperrten die Probe. 73 verteilte Werkzeugtests, 24 Automatiktests, sechs Rust-Tests, Clippy, Format und Hilfeabgleich bestanden. Technische Abnahmen am GitHub-Paket und die Veröffentlichung stehen noch aus.
 
 - [ ] [130-13.R] Do it Right · Paket und Veröffentlichung für v1.3.0 prüfen
   ```specroad-entry-v1
