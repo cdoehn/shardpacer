@@ -235,3 +235,34 @@ fn saved_profile_rejects_unfinished_batches_and_unsafe_stored_values() -> Result
     }
     Ok(())
 }
+
+#[test]
+fn android_session_reservation_requires_an_intact_selection_for_cross_task_starts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let names = vec![
+        ":one:testDebugUnitTest#probe.A.test".to_owned(),
+        ":two:testDebugUnitTest#probe.A.test".to_owned(),
+    ];
+    let batch = submit(&store, names.clone(), Default::default())?;
+    let mut starts = Vec::new();
+    for (n, name) in names.iter().enumerate() {
+        let mut start = grant(&store, &batch, &item(name), &format!("jvm-{n}"))?;
+        start.identity.adapter = crate::adapter::Kind::AndroidJvm.id().into();
+        start.key.test_id = start.identity.id()?;
+        starts.push(start);
+    }
+    starts[1].occupancy_id = starts[0].occupancy_id.clone();
+    store.write(move |db|{
+        let tx=db.transaction()?;
+        assert!(matches!(reserve(&tx,&starts,true), Err(Error::Conflict(ref msg)) if msg.contains("--single-session")));
+        tx.execute("UPDATE batch_contexts SET single_session=1 WHERE batch_id=?",[batch.as_str()])?;
+        for selection in [&starts[..1],&[starts[0].clone(), starts[0].clone()][..]] {
+            assert!(matches!(reserve(&tx,selection,true), Err(Error::Conflict(ref msg)) if msg.contains("full Gradle selection")));
+        }
+        assert!(reserve(&tx,&starts,false).is_err());
+        assert_eq!(tx.query_row("SELECT count(*) FROM reservations",[], |r|r.get::<_,usize>(0))?,0);
+        reserve(&tx,&starts,true)?;
+        Ok(())
+    })
+}

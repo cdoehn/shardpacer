@@ -108,16 +108,7 @@ impl Store {
         let code = self.write(move |db| {
             let tx = db.transaction()?;
             let id = batch.as_str();
-            let open: bool = tx
-                .query_row("SELECT open FROM batches WHERE batch_id=?", [id], |r| {
-                    r.get(0)
-                })
-                .optional()?
-                .ok_or_else(|| Error::Missing("batch".into()))?;
-            if open && tx.execute("INSERT OR IGNORE INTO batch_terminal VALUES(?,4)", [id])? == 1 {
-                tx.execute("UPDATE batches SET open=0 WHERE batch_id=?", [id])?;
-                crate::failfast::stop_after_terminal(&tx, id, "batch_cancelled")?;
-            }
+            crate::batch::cancel_open(&tx, id)?;
             let code = tx.query_row(
                 "SELECT exit_code FROM batch_terminal WHERE batch_id=?",
                 [id],

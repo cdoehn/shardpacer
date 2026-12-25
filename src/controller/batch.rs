@@ -889,6 +889,41 @@ pub(crate) fn reserve(db: &Connection, grants: &[Start], bound_unit: bool) -> Re
     if let Some(reason) = context.eligibility.wait_reason {
         return Err(Error::Conflict(reason));
     }
+    if first.identity.adapter == crate::adapter::Kind::AndroidJvm.id() {
+        // Per-selector membership below plus a distinct complete grant prevents
+        // a fragmented explicit session. Automatic starts stay within one task.
+        if context.single_session {
+            let count: usize = db
+                .prepare_cached("SELECT count(*) FROM batch_members WHERE batch_id=?")?
+                .query_row([batch.as_str()], |row| row.get(0))?;
+            if !bound_unit
+                || grants.len() != count
+                || grants
+                    .iter()
+                    .map(|g| g.selector.as_deref())
+                    .collect::<HashSet<_>>()
+                    .len()
+                    != count
+            {
+                return Err(Error::Conflict(
+                    "start requires the full Gradle selection".into(),
+                ));
+            }
+        } else if grants.len() > 1 {
+            fn task(g: &Start) -> Option<&str> {
+                g.selector
+                    .as_deref()
+                    .and_then(|s| s.split_once('#'))
+                    .map(|(task, _)| task)
+            }
+            let expected = task(first);
+            if expected.is_none() || grants.iter().any(|g| task(g) != expected) {
+                return Err(Error::Conflict(
+                    "multiple Gradle tasks require --single-session".into(),
+                ));
+            }
+        }
+    }
     let mut membership = db.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM batch_members WHERE batch_id=?1 AND selector=?2),
                 CASE WHEN ?3 THEN 0 ELSE EXISTS(
@@ -938,6 +973,22 @@ pub(crate) fn reserve(db: &Connection, grants: &[Start], bound_unit: bool) -> Re
     }
     Ok(())
 }
+/// Persist the first terminal decision in the caller's writer transaction.
+pub(crate) fn cancel_open(db: &Connection, id: &str) -> Result<bool> {
+    let open: bool = db
+        .query_row("SELECT open FROM batches WHERE batch_id=?", [id], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .ok_or_else(|| Error::Missing("batch".into()))?;
+    if !open || db.execute("INSERT OR IGNORE INTO batch_terminal VALUES(?,4)", [id])? == 0 {
+        return Ok(false);
+    }
+    db.execute("UPDATE batches SET open=0 WHERE batch_id=?", [id])?;
+    crate::failfast::stop_after_terminal(db, id, "batch_cancelled")?;
+    Ok(true)
+}
+
 pub(crate) fn complete(db: &Connection, start: &Start) -> Result<()> {
     complete_count(db, start.key.batch_id.as_str(), 1)
 }

@@ -152,6 +152,12 @@ fn gradle_bundle_abort_of_a_member_stops_the_shared_process_and_releases_its_slo
         .unwrap()
         .map(|r| serde_json::from_str::<Finish>(&r.unwrap()).unwrap())
         .collect::<Vec<_>>();
+    crate::collection::await_value(
+        &f,
+        "SELECT count(*) FROM batch_terminal WHERE exit_code=4",
+        1,
+    );
+    crate::collection::await_value(&f, "SELECT count(*) FROM pytest_retries", 0);
     assert_eq!(deliveries.len(), 2);
     for finish in deliveries {
         assert_eq!(finish.outcome, Outcome::Aborted);

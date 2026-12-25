@@ -138,9 +138,9 @@ pub(crate) fn released(db: &Connection, leader: &str) -> Result<bool> {
             ))
         })?
         .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
-    if missing.is_empty() {
+    let Some((first_missing, _)) = missing.values().next() else {
         return Ok(false);
-    }
+    };
     let (batch, unit, raw_items, optional, depth): (String,i64,String,bool,u32) =
         db.prepare_cached("SELECT p.batch_id,p.unit_no,u.items,
             o.unit_no IS NOT NULL, coalesce(t.depth,0)
@@ -160,6 +160,20 @@ pub(crate) fn released(db: &Connection, leader: &str) -> Result<bool> {
             FROM batch_infrastructure_failures f JOIN runner_parts p ON p.attempt=f.attempt_id
             WHERE p.leader=?1 AND prepared_units.batch_id=p.batch_id AND prepared_units.unit_no=p.unit_no",[leader])?;
         return Ok(closed);
+    }
+    // A confirmed process abort in Gradle is final. Its methods cannot
+    // be put through Pytest's replacement queue, even after a restart.
+    let aborted_gradle: bool = db
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM attempts a JOIN results r USING(attempt_id)
+         WHERE a.attempt_id=?1 AND json_extract(a.start,'$.identity.adapter')=?2
+           AND json_extract(r.delivery,'$.outcome')='aborted')",
+        )?
+        .query_row(params![first_missing, Kind::AndroidJvm.id()], |row| {
+            row.get(0)
+        })?;
+    if aborted_gradle {
+        return crate::batch::cancel_open(db, &batch);
     }
     let items: Vec<Item> = serde_json::from_str(&raw_items)?;
     let required_group = !optional && items.len() > 1;
