@@ -17,10 +17,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font-size:.88re
 </style></head>
 <body><header><div><section><strong>Stable &nbsp; / &nbsp; Linux amd64</strong>
 <h1>ShardPacer for Ubuntu</h1><p>Distribute test batches across Linux runners over SSH.</p>
-<nav><a href="https://github.com/cdoehn/shardpacer/releases/tag/v1.2.1">Release v1.2.1</a><a href="https://github.com/cdoehn/shardpacer#quickstart">Quickstart</a></nav></section>
+<nav><a href="https://github.com/cdoehn/shardpacer/releases/tag/v1.3.0">Release v1.3.0</a><a href="https://github.com/cdoehn/shardpacer#quickstart">Quickstart</a></nav></section>
 <img src="shardpacer.svg" width="1280" style="height:auto" alt="ShardPacer"></div></header>
 <main><h2>Install with APT</h2>
-<p>Package <b>shardpacer 1.2.1-1</b> for Ubuntu 24.04 and 26.04 LTS on x86-64. Run the following in Bash with <code>curl</code> installed. This adds a key scoped to this repository. Compare the public key fingerprint with a trusted copy before installation.</p>
+<p>Package <b>shardpacer 1.3.0-1</b> for Ubuntu 24.04 and 26.04 LTS on x86-64. Run the following in Bash with <code>curl</code> installed. This adds a key scoped to this repository. Compare the public key fingerprint with a trusted copy before installation.</p>
 <div class="snippet"><div class="toolbar"><span>Bash</span><button hidden id="copy" type="button" aria-live="polite">Copy commands</button></div>
 <pre id="commands" aria-label="Installation commands" tabindex="0">(
   set -eu
@@ -61,13 +61,16 @@ copy.onclick = async () => {
   reset = setTimeout(() => { copy.textContent = 'Copy commands'; }, 3000);
 };
 </script>
+<h2>Upgrade from 1.2.1</h2>
+<p>Let active batches finish, stop the services and back up controller and runner state. On each machine with this source configured, run <code>sudo apt-get update</code> and <code>sudo apt-get install --only-upgrade shardpacer</code>. Verify that <code>/usr/bin/shardpacer --version</code> reports <b>1.3.0</b> everywhere before restarting the controller.</p>
 <aside class="note"><b>Switching from a manual installation?</b> Run <code>type -a shardpacer</code>. A command under <code>/usr/local/bin</code> or a user directory can take precedence. The package installs <code>/usr/bin/shardpacer</code> and leaves manual installations and running processes untouched. Check the binary paths configured for SSH runners.</aside>
 <h2>Verify the archive</h2>
 <p>OpenPGP primary key fingerprint <code class="key">FA31A614D782498B9DEB140774D7530419D1FBAB</code></p>
 <p>Signing fingerprint <code class="key">38D9F7BB278AEBE3F6B0599A738C1E54B5831F41</code></p>
 <nav><a href="shardpacer-archive-keyring.gpg">Binary keyring</a><a href="shardpacer.asc">Armored public key</a><a href="shardpacer.sources">APT source</a><a href="dists/stable/InRelease">Signed index</a><a href="SHA256SUMS">SHA-256 checksums</a></nav>
 <h2>Package and runtime</h2>
-<p><a href="pool/main/s/shardpacer/shardpacer_1.2.1-1_amd64.deb">shardpacer_1.2.1-1_amd64.deb</a> contains the release executable, native pytest adapter and dependency notices. The package does not start a system service.</p>
+<p><a href="pool/main/s/shardpacer/shardpacer_1.3.0-1_amd64.deb">shardpacer_1.3.0-1_amd64.deb</a> contains the release executable, native pytest adapter and dependency notices. The package does not start a system service.</p>
+<p>The previous <a href="pool/main/s/shardpacer/shardpacer_1.2.1-1_amd64.deb">shardpacer 1.2.1-1 package</a> remains available in the signed index.</p>
 <p>Runners need Bubblewrap with overlay support, suitable namespaces and the tools required by the chosen test framework. Check the <a href="https://github.com/cdoehn/shardpacer#requirements">runner requirements</a> before submitting tests.</p>
 <aside class="note"><b>Ubuntu 24.04 runners.</b> The default Bubblewrap 0.9.0 package we tested lacks the required overlay options. Check <code>bwrap --help</code> for both <code>--overlay</code> and <code>--overlay-src</code> and upgrade Bubblewrap before using the machine as a runner. A controller-only host does not need these options.</aside>
 <footer><a href="https://github.com/cdoehn/shardpacer">cdoehn/shardpacer</a> · Suite <code>stable</code> · Component <code>main</code></footer></main></body></html>
