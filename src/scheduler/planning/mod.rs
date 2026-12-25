@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS execution_starts(attempt TEXT PRIMARY KEY REFERENCES 
 
 pub(super) type Available = BTreeMap<HostId, BTreeSet<String>>;
 pub(super) struct Entry {
-    automatic: bool,
+    automatic: Option<bundle::Scope>,
     cold_function: Option<String>,
     unit: i64,
     pub ids: Vec<TestId>,
@@ -33,14 +33,14 @@ pub(super) struct Entry {
     learning: bool,
 }
 impl Entry {
-    fn automatic_duration(&self, history: &BTreeMap<String, Measured>) -> Option<u64> {
-        if self.cold || !self.automatic {
+    fn automatic_duration(&self, history: &BTreeMap<String, Measured>) -> Option<bundle::Work> {
+        if self.cold {
             return None;
         }
         let [id] = self.ids.as_slice() else {
             return None;
         };
-        Some(history.get(id.as_str())?.nanos)
+        Some((self.automatic?, history.get(id.as_str())?.nanos))
     }
 }
 pub(super) struct Agenda {
@@ -293,11 +293,14 @@ impl Agenda {
                 .map(|i| prefix.id(&i.logical_path, &i.identity_parameters(&program.occurrence)))
                 .collect::<Result<Vec<_>>>()?;
             unique.extend(ids.iter().map(|id| id.as_str().to_owned()));
-            let automatic = program.fingerprint.adapter().is_pytest()
-                && !retry
-                && independent
-                && module.is_some()
-                && items.len() == 1;
+            let automatic = match (&program.fingerprint, items.as_slice()) {
+                (_, _) if retry || !independent || module.is_none() => None,
+                (crate::adapter::Environment::Pytest(_), [_]) => Some(bundle::Scope::Pytest),
+                (crate::adapter::Environment::AndroidJvm(build), [item]) => {
+                    build.task_index(item).map(bundle::Scope::Gradle)
+                }
+                _ => None,
+            };
             members.push((unit, ids, module, retry, items, automatic));
         }
         let all = serde_json::to_string(&unique)?;
@@ -426,7 +429,7 @@ impl Agenda {
             });
             let cold_function = (limits.bundle_unmeasured
                 && missing
-                && automatic
+                && automatic == Some(bundle::Scope::Pytest)
                 && items[0]
                     .parameters
                     .values()

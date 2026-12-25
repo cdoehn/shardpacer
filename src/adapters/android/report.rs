@@ -141,25 +141,76 @@ pub(super) fn discover(dir: &Path, task: &str) -> Result<Vec<String>> {
         .collect()
 }
 
-pub(super) fn selected(dir: &Path, name: &str) -> Result<Case> {
+pub(super) fn selected(dir: &Path, names: &[&str]) -> Result<Vec<Case>> {
     let mut cases = read(dir)?;
-    if cases.len() != 1 {
-        return Err(invalid("Gradle ran extra tests"));
+    if cases.len() != names.len() {
+        return Err(invalid(
+            "Gradle ran extra tests or omitted selected methods",
+        ));
     }
-    cases
-        .remove(name)
-        .ok_or_else(|| invalid("Gradle ran a different test"))
+    names
+        .iter()
+        .map(|name| {
+            cases
+                .remove(*name)
+                .ok_or_else(|| invalid("Gradle ran a different test"))
+        })
+        .collect()
 }
 
-pub(super) fn result(r: Receipt) -> Result<MemberResult> {
-    let failed = r.case.failure.is_some();
-    if selection::name(&r.build.task, &r.selector)? != r.case.name
-        // Gradle's ignoreFailures can leave a failed XML case with exit code zero.
-        || !matches!(r.exit_code, 0 | 1)
-        || (r.exit_code == 1 && !failed)
-        || (r.case.skipped && failed)
+// The process exit describes the entire invocation. Validate every receipt
+// before exposing any of them, including successful siblings of a failure.
+pub(super) fn results(
+    receipts: Vec<Receipt>,
+    names: &[String],
+    build: &Build,
+    elapsed: u64,
+) -> Result<Vec<MemberResult>> {
+    let first = receipts
+        .first()
+        .ok_or_else(|| invalid("empty Gradle receipt"))?;
+    let code = first.exit_code;
+    let wall = first.nanos;
+    if receipts.len() != names.len()
+        || wall > elapsed
+        || !matches!(code, 0 | 1)
+        || (code == 1 && !receipts.iter().any(|r| r.case.failure.is_some()))
     {
         return Err(invalid("Gradle exit or report disagrees with selection"));
+    }
+    receipts
+        .into_iter()
+        .zip(names)
+        .enumerate()
+        .map(|(index, (receipt, name))| {
+            if receipt.selector != *name
+                || receipt.build != build.for_selector(name)?
+                || receipt.nanos != wall
+                || receipt.exit_code != code
+            {
+                return Err(invalid("unexpected result binding or duration"));
+            }
+            let mut result = result(receipt)?;
+            if let Some(report) = result.adapter_report.as_mut() {
+                report["gradle_methods"] = json!(names.len());
+                if index == 0 {
+                    report["gradle_invocation_nanos"] = json!(wall);
+                }
+            }
+            Ok(result)
+        })
+        .collect()
+}
+
+fn result(r: Receipt) -> Result<MemberResult> {
+    let failed = r.case.failure.is_some();
+    let nanos = std::time::Duration::try_from_secs_f64(r.case.seconds)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_nanos()).ok())
+        .filter(|&nanos| nanos <= r.nanos)
+        .ok_or_else(|| invalid("invalid JUnit duration"))?;
+    if selection::name(&r.build.task, &r.selector)? != r.case.name || (r.case.skipped && failed) {
+        return Err(invalid("Gradle result disagrees with selection"));
     }
     Ok(MemberResult {
         outcome: if failed {
@@ -172,7 +223,7 @@ pub(super) fn result(r: Receipt) -> Result<MemberResult> {
                 lower_bound_nanos: 0,
             }
         } else {
-            Runtime::Measured { nanos: r.nanos }
+            Runtime::Measured { nanos }
         },
         phases: vec![],
         reason: r.case.failure.clone(),
@@ -211,6 +262,11 @@ mod tests {
             },
             nanos: 100_000_000,
         };
+        let result = |r: Receipt| {
+            let build = r.build.clone();
+            let name = r.selector.clone();
+            results(vec![r], &[name], &build, 100_000_000).map(|mut all| all.remove(0))
+        };
         for code in [0, 1] {
             let actual = result(receipt(code, false, true)).unwrap();
             assert_eq!(actual.outcome, Outcome::Failed);
@@ -231,10 +287,10 @@ mod tests {
         let body = r#"<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase name="price" classname="shop.Test" time="0.002"/></testsuite>"#;
         fs::write(&file, body).unwrap();
         clear(dir.path()).unwrap();
-        assert!(selected(dir.path(), "shop.Test.price").is_err());
+        assert!(selected(dir.path(), &["shop.Test.price"]).is_err());
         fs::write(&file, body).unwrap();
-        assert!(selected(dir.path(), "shop.Test.price").is_ok());
-        assert!(selected(dir.path(), "shop.Test.other").is_err());
+        assert!(selected(dir.path(), &["shop.Test.price"]).is_ok());
+        assert!(selected(dir.path(), &["shop.Test.other"]).is_err());
         assert!(discover(dir.path(), ":app:testDebugUnitTest").is_err());
         let extra = dir.path().join("TEST-more.xml");
         for text in [
@@ -245,7 +301,7 @@ mod tests {
             body.replace("failures=\"0\"", "failures=\"1\""),
         ] {
             fs::write(&extra, text).unwrap();
-            assert!(selected(dir.path(), "shop.Test.price").is_err());
+            assert!(selected(dir.path(), &["shop.Test.price"]).is_err());
         }
     }
 }

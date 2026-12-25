@@ -359,7 +359,7 @@ mod tests {
                 .map(|host| ((class(host).0, "w".into()), Some("cpu".into())))
                 .into(),
             entries: vec![Entry {
-                automatic: false,
+                automatic: None,
                 cold_function: None,
                 unit: 1,
                 ids: vec!["test".to_owned().try_into().unwrap()],
@@ -463,7 +463,7 @@ mod tests {
             slots: vec![((host.clone(), "worker-1".into()), Some("cpu".into()))],
             entries: vec![
                 Entry {
-                    automatic: true,
+                    automatic: Some(crate::scheduler::planning::bundle::Scope::Pytest),
                     cold_function: None,
                     unit: 1,
                     ids: vec!["unknown".to_owned().try_into().unwrap()],
@@ -471,7 +471,7 @@ mod tests {
                     learning: false,
                 },
                 Entry {
-                    automatic: true,
+                    automatic: Some(crate::scheduler::planning::bundle::Scope::Pytest),
                     cold_function: None,
                     unit: 2,
                     ids: vec![id.clone()],

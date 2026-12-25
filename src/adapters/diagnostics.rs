@@ -277,7 +277,9 @@ impl BuildHint {
     pub(crate) fn read_logs(self, dir: &Path, selected: &str) -> Self {
         let mut hint = self;
         for name in ["stderr", "stdout"] {
-            if let Ok(file) = std::fs::File::open(dir.join(name)) {
+            if let Ok(file) = std::fs::File::open(dir.join(name))
+                .or_else(|_| std::fs::File::open(dir.join(format!("session-{name}"))))
+            {
                 hint.scan(BufReader::new(file));
             }
         }

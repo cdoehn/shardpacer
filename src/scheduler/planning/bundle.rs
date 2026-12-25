@@ -3,21 +3,33 @@
 use super::{Item, OptionalExtension, Pick, Result, params};
 use crate::transfer::BundleLimits;
 
+/// Pytest retains its usual file affinity as a tie breaker. Gradle filters
+/// are scoped to one exact task in the batch's verified, ordered build.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scope {
+    Pytest,
+    Gradle(usize),
+}
+pub(super) type Work = (Scope, u64);
+
 /// The worker, prefetch and completion forecast consume the same ordered
 /// stream. None demands its own invocation, including the following boundary.
 #[derive(Default)]
 struct Window {
+    scope: Option<Scope>,
     seats: u32,
     budget: u128,
 }
 
 impl Window {
-    fn starts_invocation(&mut self, limits: BundleLimits, duration: Option<u64>) -> bool {
-        let Some(nanos) = duration.map(u128::from) else {
+    fn starts_invocation(&mut self, limits: BundleLimits, duration: Option<Work>) -> bool {
+        let Some((scope, nanos)) = duration else {
             self.seats = 0;
             return true;
         };
-        let first = self.seats == 0 || nanos > self.budget;
+        let nanos = u128::from(nanos);
+        let first = self.seats == 0 || nanos > self.budget || self.scope != Some(scope);
+        self.scope = Some(scope);
         if first {
             self.seats = limits.tests;
             self.budget = limits.nanos;
@@ -36,7 +48,7 @@ impl Window {
 pub(super) fn prefix(
     rows: impl Iterator<Item = usize>,
     limits: BundleLimits,
-    duration: impl Fn(usize) -> Option<u64>,
+    duration: impl Fn(usize) -> Option<Work>,
 ) -> Vec<usize> {
     let mut window = Window::default();
     let mut selected = Vec::new();
@@ -55,7 +67,7 @@ pub(super) fn prefix(
 /// Return total queued time and the cost of the last independently
 /// startable item. A mandatory group is always one indivisible row.
 pub(super) fn forecast(
-    rows: impl Iterator<Item = (u64, Option<u64>)>,
+    rows: impl Iterator<Item = (u64, Option<Work>)>,
     limits: BundleLimits,
 ) -> Option<(u64, u64)> {
     let mut window = Window::default();
@@ -65,7 +77,9 @@ pub(super) fn forecast(
         let cost = if window.starts_invocation(limits, duration) {
             with_setup
         } else {
-            duration.expect("only measured independent items can share an invocation")
+            duration
+                .expect("only measured independent items can share an invocation")
+                .1
         };
         total = total.saturating_add(cost);
         last = Some(cost);
@@ -223,6 +237,28 @@ pub(in crate::scheduler) fn restore_unstarted(
 mod tests {
     use super::*;
     #[test]
+    fn gradle_task_boundaries_match_dispatch_and_forecast() {
+        let limits = BundleLimits {
+            tests: 8,
+            nanos: 30,
+        };
+        let times = [
+            Some((Scope::Gradle(0), 9)),
+            Some((Scope::Gradle(0), 11)),
+            Some((Scope::Gradle(1), 2)),
+            Some((Scope::Gradle(1), 1)),
+        ];
+        assert_eq!(prefix(0..4, limits, |i| times[i]), [0, 1]);
+        assert_eq!(prefix(2..4, limits, |i| times[i]), [2, 3]);
+        let rows = times.into_iter().map(|d| (100 + d.unwrap().1, d));
+        assert_eq!(forecast(rows, limits), Some((223, 1)));
+        assert_eq!(
+            prefix(0..4, limits, |i| if i == 1 { None } else { times[i] }),
+            [0]
+        );
+    }
+
+    #[test]
     fn exact_target_and_disable() {
         for (tests, n) in [(1000, 300), (1, 1)] {
             let result = prefix(
@@ -231,7 +267,7 @@ mod tests {
                     tests,
                     nanos: 30_000_000_000,
                 },
-                |_| Some(100_000_000),
+                |_| Some((Scope::Pytest, 100_000_000)),
             );
             assert_eq!(result, (0..n).collect::<Vec<_>>());
         }
@@ -253,7 +289,7 @@ mod tests {
                     tests: cap,
                     nanos: secs * 1_000_000_000,
                 },
-                |_| Some(nanos),
+                |_| Some((Scope::Pytest, nanos)),
             );
             assert_eq!(result, (0..count).collect::<Vec<_>>());
         }
@@ -261,7 +297,11 @@ mod tests {
             tests: 1000,
             nanos: 30_000_000_000,
         };
-        let lengths = |times: &[Option<u64>]| prefix(0..times.len(), limits, |i| times[i]);
+        let lengths = |times: &[Option<u64>]| {
+            prefix(0..times.len(), limits, |i| {
+                times[i].map(|n| (Scope::Pytest, n))
+            })
+        };
         assert!(lengths(&[]).is_empty());
         assert_eq!(lengths(&[None, Some(1)]), [0]);
         assert_eq!(lengths(&[Some(0), None, Some(0)]), [0]);
@@ -280,7 +320,10 @@ mod tests {
             [20 * second, 20 * second, 20 * second],
         ];
         assert_eq!(
-            hosts.map(|h| prefix([2, 0, 1].into_iter(), limits, |i| Some(h[i]))),
+            hosts.map(|h| prefix([2, 0, 1].into_iter(), limits, |i| Some((
+                Scope::Pytest,
+                h[i]
+            )))),
             [vec![2, 0, 1], vec![2]]
         );
     }
@@ -351,10 +394,11 @@ mod tests {
                 nanos: 30_000_000_000,
             };
             let count = 1001;
-            let order = prefix(0..count, limits, |_| Some(1));
+            let order = prefix(0..count, limits, |_| Some((Scope::Pytest, 1)));
             assert_eq!(order.len(), n as usize);
             let expected = count as u64 + 10 * (count as u64).div_ceil(n.into());
-            let (total, last) = forecast((0..count).map(|_| (11, Some(1))), limits).unwrap();
+            let (total, last) =
+                forecast((0..count).map(|_| (11, Some((Scope::Pytest, 1)))), limits).unwrap();
             assert_eq!(total, expected);
             assert_eq!(last, if 1000 % n == 0 { 11 } else { 1 });
         }
@@ -365,17 +409,20 @@ mod tests {
         // First two fit exactly, the third starts a new invocation. A
         // mandatory group is followed by a fresh process, even at zero time.
         let rows = [
-            (110, Some(10)),
-            (120, Some(20)),
-            (101, Some(1)),
+            (110, Some((Scope::Pytest, 10))),
+            (120, Some((Scope::Pytest, 20))),
+            (101, Some((Scope::Pytest, 1))),
             (200, None),
-            (100, Some(0)),
-            (100, Some(0)),
+            (100, Some((Scope::Pytest, 0))),
+            (100, Some((Scope::Pytest, 0))),
         ];
         assert_eq!(forecast(rows.into_iter(), limits), Some((531, 0)));
         assert_eq!(forecast(std::iter::empty(), limits), None);
         assert_eq!(
-            forecast([(u64::MAX, None), (2, Some(1))].into_iter(), limits),
+            forecast(
+                [(u64::MAX, None), (2, Some((Scope::Pytest, 1)))].into_iter(),
+                limits
+            ),
             Some((u64::MAX, 2))
         );
     }

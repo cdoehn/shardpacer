@@ -522,7 +522,6 @@ fn accept(
             job.adapter,
             crate::adapter::Kind::Cargo
                 | crate::adapter::Kind::Flutter
-                | crate::adapter::Kind::AndroidJvm
                 | crate::adapter::Kind::Script
         ) && grants.len() != 1)
     {
@@ -1030,13 +1029,6 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             let (result, files) = crate::adapter::script::finish(&dir, &task, child)?;
             return seal_files(&db, &grant, &dir, result, &files);
         }
-        if let Some(crate::adapter::Environment::AndroidJvm(build)) = &expected {
-            use crate::adapter::android;
-            let file = android::prepare(&mut cmd, root, &dir, &job, build, &grant)?;
-            let child = run_child(cmd, namespace_lease, &dir, &db, &grant, false)?;
-            let result = android::result(&dir, file, build, child)?;
-            return seal(&db, &grant, &dir, result);
-        }
         if let Some(crate::adapter::Environment::Flutter(build)) = &expected {
             use crate::adapter::flutter;
             let file = flutter::prepare(&mut cmd, root, &dir, &job, build, &grant)?;
@@ -1044,11 +1036,12 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             let result = flutter::result(&dir, file, build, child)?;
             return seal(&db, &grant, &dir, result);
         }
-        if let Some(crate::adapter::Environment::Ctest(build)) = &expected {
-            use crate::adapter::ctest;
-            ctest::prepare(&mut cmd, root, &dir, &job, build, &grants)?;
-            let child = run_child(cmd, namespace_lease, &dir, &db, &grant, grants.len() > 1)?;
-            let results = ctest::results(&dir, &grants, build, child)?;
+        let seal_native = |results: Vec<MemberResult>| -> Result<()> {
+            if results.len() != grants.len() {
+                return Err(Error::Conflict(
+                    "native result count differs from grants".into(),
+                ));
+            }
             for (member, result) in grants.iter().zip(results) {
                 let private = area(root, &member.key);
                 if grants.len() > 1 {
@@ -1058,7 +1051,22 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
                 }
                 seal(&db, member, &private, result)?;
             }
-            return Ok(());
+            Ok(())
+        };
+        match &expected {
+            Some(crate::adapter::Environment::AndroidJvm(build)) => {
+                use crate::adapter::android;
+                let selectors = android::prepare(&mut cmd, root, &dir, &job, build, &grants)?;
+                let child = run_child(cmd, namespace_lease, &dir, &db, &grant, grants.len() > 1)?;
+                return seal_native(android::results(&dir, &selectors, build, child)?);
+            }
+            Some(crate::adapter::Environment::Ctest(build)) => {
+                use crate::adapter::ctest;
+                ctest::prepare(&mut cmd, root, &dir, &job, build, &grants)?;
+                let child = run_child(cmd, namespace_lease, &dir, &db, &grant, grants.len() > 1)?;
+                return seal_native(ctest::results(&dir, &grants, build, child)?);
+            }
+            _ => (),
         }
         if let Some(crate::adapter::Environment::Cargo(build)) = &expected {
             let selector = crate::cargo::prepare(&mut cmd, &dir, &job, build, &grants)?;

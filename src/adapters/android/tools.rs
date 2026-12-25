@@ -103,7 +103,7 @@ pub(crate) fn mount(
     root: &Path,
     area: &Path,
     job: &Job,
-    run: Option<(String, Build)>,
+    run: Option<(Vec<String>, Build)>,
 ) -> Result<()> {
     configure(cmd, root, area, job, run).map(|_| ())
 }
@@ -113,7 +113,7 @@ pub(super) fn configure(
     root: &Path,
     area: &Path,
     job: &Job,
-    run: Option<(String, Build)>,
+    run: Option<(Vec<String>, Build)>,
 ) -> Result<Request> {
     let path = &job.python;
     let [Component::Normal(_)] = path.components().collect::<Vec<_>>()[..] else {

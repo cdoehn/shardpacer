@@ -1,3 +1,4 @@
+mod bundles;
 mod diagnostics;
 mod maven;
 mod modules;
@@ -174,7 +175,11 @@ fn reports_for(
         if report["android_jvm"]["skipped"] == true {
             assert!(matches!(finish.runtime, Runtime::Incomplete { .. }));
         } else {
-            assert!(matches!(finish.runtime,Runtime::Measured{nanos} if nanos>0));
+            let seconds = report["android_jvm"]["seconds"].as_f64().unwrap();
+            let expected = std::time::Duration::from_secs_f64(seconds).as_nanos();
+            assert!(
+                matches!(finish.runtime,Runtime::Measured{nanos} if u128::from(nanos)==expected)
+            );
         }
         assert!(reports.insert(file, (start, finish, stdout)).is_none());
     }

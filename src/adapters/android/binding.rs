@@ -236,12 +236,15 @@ mod tests {
             both.for_selector(":app:testReleaseUnitTest#probe.Test.method")
                 .is_err()
         );
-        req.run = Some((other.into(), both.clone()));
+        req.run = Some((vec![other.into()], both.clone()));
         req.profile.modules.reverse();
         assert_eq!(check(&req).unwrap(), both);
         req.profile.modules.remove(0);
         assert!(check(&req).is_err());
-        req.run = Some((":app:testDebugUnitTest#probe.Test.method".into(), build));
+        req.run = Some((
+            vec![":app:testDebugUnitTest#probe.Test.method".into()],
+            build,
+        ));
         assert!(check(&req).is_ok());
         req.profile.platform = sdk::Platform::Api(37);
         assert!(check(&req).is_err());
@@ -258,7 +261,7 @@ mod tests {
         req.profile.ndk = Some("29.0.1".into());
         req.profile.platform = sdk::Platform::Minor("37.1".into());
         req.run = Some((
-            ":app:testDebugUnitTest#probe.Test.method".into(),
+            vec![":app:testDebugUnitTest#probe.Test.method".into()],
             check(&req).unwrap(),
         ));
         for file in [

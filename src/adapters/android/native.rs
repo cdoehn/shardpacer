@@ -42,7 +42,7 @@ pub(super) fn run(request: Request) -> Result<()> {
     if request.offline {
         gradle.arg("--offline");
     }
-    let Some((selector, _)) = &request.run else {
+    let Some((selectors, _)) = &request.run else {
         for task in build.tasks() {
             gradle.args([task, "--rerun", "--test-dry-run"]);
         }
@@ -66,20 +66,28 @@ pub(super) fn run(request: Request) -> Result<()> {
         serde_json::to_writer(File::create(RESULT)?, &Discovery { build, tests })?;
         return Ok(());
     };
-    let build = build.for_selector(selector)?;
-    gradle.args([&build.task, "--rerun"]);
-    let name = selection::name(&build.task, selector)?;
+    let task = selected_task(&build, selectors)?;
+    gradle.args([task, "--rerun"]);
+    let names = selectors
+        .iter()
+        .map(|s| selection::name(task, s))
+        .collect::<Result<Vec<_>>>()?;
+    for name in &names {
+        gradle.args(["--tests", name]);
+    }
     let mut events = File::create(EVENTS)?;
     let mut journal = |kind: &str| -> Result<()> {
-        writeln!(
-            events,
-            "{}",
-            json!({"version":1,"type":kind,"nodeid":selector})
-        )?;
+        for selector in selectors {
+            writeln!(
+                events,
+                "{}",
+                json!({"version":1,"type":kind,"nodeid":selector})
+            )?;
+        }
         Ok(())
     };
     let start = Instant::now();
-    let mut child = gradle.args(["--tests", name]).spawn()?;
+    let mut child = gradle.spawn()?;
     journal("started")?;
     let status = child.wait()?;
     let nanos = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
@@ -88,20 +96,24 @@ pub(super) fn run(request: Request) -> Result<()> {
         .code()
         .ok_or_else(|| invalid("Gradle terminated by signal"))?;
     let targets = destinations::load(&request)?;
-    let case = checked_report(
-        &build.task,
+    let cases = checked_report(
+        task,
         status.success(),
-        destinations::locate(&targets, &build.task).and_then(|path| report::selected(path, name)),
+        destinations::locate(&targets, task).and_then(|path| report::selected(path, &names)),
     )?;
-    serde_json::to_writer(
-        File::create(RESULT)?,
-        &Receipt {
-            selector: selector.clone(),
-            build,
-            exit_code,
-            case,
-            nanos,
-        },
-    )?;
+    let receipts = selectors
+        .iter()
+        .zip(cases)
+        .map(|(selector, case)| {
+            Ok(Receipt {
+                selector: selector.clone(),
+                build: build.for_selector(selector)?,
+                exit_code,
+                case,
+                nanos,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    serde_json::to_writer(File::create(RESULT)?, &receipts)?;
     Ok(())
 }

@@ -46,6 +46,15 @@ impl Build {
         std::iter::once(self.task.as_str()).chain(self.additional_tasks.iter().map(String::as_str))
     }
 
+    /// Module affinity alone is not proof that two methods can share a task.
+    pub(crate) fn task_index(&self, item: &Item) -> Option<usize> {
+        let task = self.selected_task(&item.nodeid).ok()?;
+        if item.logical_path != item.nodeid || item.compatible_module.as_deref() != Some(task) {
+            return None;
+        }
+        self.tasks().position(|bound| bound == task)
+    }
+
     fn selected_task<'a>(&self, selector: &'a str) -> Result<&'a str> {
         let (task, _) = selector
             .split_once('#')
@@ -72,7 +81,7 @@ struct Request {
     profile: selection::Context,
     offline: bool,
     maven: bool,
-    run: Option<(String, Build)>,
+    run: Option<(Vec<String>, Build)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -138,8 +147,8 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
                 .into_iter()
                 .map(|nodeid| Item {
                     logical_path: nodeid.clone(),
+                    compatible_module: nodeid.split_once('#').map(|(task, _)| task.to_owned()),
                     nodeid,
-                    compatible_module: None,
                     parameters: Default::default(),
                 })
                 .collect(),
@@ -157,38 +166,58 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
     }
 }
 
+fn selected_task<'a>(build: &Build, selectors: &'a [String]) -> Result<&'a str> {
+    let first = selectors
+        .first()
+        .ok_or_else(|| invalid("empty Gradle selection"))?;
+    let task = build.selected_task(first)?;
+    let mut seen = std::collections::BTreeSet::new();
+    for selector in selectors {
+        if selection::name(task, selector).is_err() || !seen.insert(selector) {
+            return Err(invalid("duplicate method or incompatible Gradle task"));
+        }
+    }
+    Ok(task)
+}
+
 pub(crate) fn prepare(
     cmd: &mut Command,
     root: &Path,
     dir: &Path,
     job: &Job,
     build: &Build,
-    grant: &Start,
-) -> Result<String> {
-    let name = grant
-        .selector
-        .as_ref()
-        .filter(|s| {
-            job.adapter == Kind::AndroidJvm
-                && grant.identity.adapter == Kind::AndroidJvm.id()
-                && **s == grant.identity.logical_path
+    grants: &[Start],
+) -> Result<Vec<String>> {
+    let names = grants
+        .iter()
+        .map(|grant| {
+            grant
+                .selector
+                .as_ref()
+                .filter(|s| {
+                    job.adapter == Kind::AndroidJvm
+                        && grant.identity.adapter == Kind::AndroidJvm.id()
+                        && **s == grant.identity.logical_path
+                })
+                .cloned()
+                .ok_or_else(|| invalid("missing or changed test selection"))
         })
-        .ok_or_else(|| invalid("missing or changed test selection"))?;
-    build.selected_task(name)?;
-    tools::mount(cmd, root, dir, job, Some((name.clone(), build.clone())))?;
-    Ok(name.clone())
+        .collect::<Result<Vec<_>>>()?;
+    selected_task(build, &names)?;
+    tools::mount(cmd, root, dir, job, Some((names.clone(), build.clone())))?;
+    Ok(names)
 }
 
-pub(crate) fn result(
+pub(crate) fn results(
     dir: &Path,
-    file: String,
+    names: &[String],
     build: &Build,
     child: (ExitStatus, Option<String>, u64),
-) -> Result<MemberResult> {
+) -> Result<Vec<MemberResult>> {
     let (status, aborted, elapsed) = child;
     if aborted.is_some() || !status.success() {
         let hint = if aborted.is_none() {
-            let task = build.selected_task(&file)?;
+            let task = selected_task(build, names)?;
             let failure = missing_report(dir).unwrap_or_else(|| {
                 super::diagnostics::BuildHint::android(components::Versions {
                     platform: build.platform.to_string(),
@@ -201,28 +230,29 @@ pub(crate) fn result(
         } else {
             None
         };
-        return Ok(MemberResult {
-            outcome: if aborted.is_some() {
-                Outcome::Aborted
-            } else {
-                Outcome::InfrastructureError
-            },
-            reason: Some(aborted.unwrap_or_else(|| format!("Android JVM execution {status}"))),
-            runtime: Runtime::Incomplete {
-                lower_bound_nanos: 0,
-            },
-            phases: vec![],
-            adapter_report: hint,
-        });
+        return Ok(names
+            .iter()
+            .map(|_| MemberResult {
+                outcome: if aborted.is_some() {
+                    Outcome::Aborted
+                } else {
+                    Outcome::InfrastructureError
+                },
+                reason: Some(
+                    aborted
+                        .clone()
+                        .unwrap_or_else(|| format!("Android JVM execution {status}")),
+                ),
+                runtime: Runtime::Incomplete {
+                    lower_bound_nanos: 0,
+                },
+                phases: vec![],
+                adapter_report: hint.clone(),
+            })
+            .collect());
     }
-    let receipt: Receipt = serde_json::from_reader(File::open(dir.join(REPORT))?)?;
-    if receipt.selector != file
-        || receipt.build != build.for_selector(&file)?
-        || receipt.nanos > elapsed
-    {
-        return Err(invalid("unexpected result binding or duration"));
-    }
-    report::result(receipt)
+    let receipts: Vec<Receipt> = serde_json::from_reader(File::open(dir.join(REPORT))?)?;
+    report::results(receipts, names, build, elapsed)
 }
 
 /// Internal command, invoked in the isolated checkout for both phases.

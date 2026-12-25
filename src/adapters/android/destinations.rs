@@ -32,7 +32,7 @@ gradle.beforeProject { p ->
 
 fn selected(request: &Request) -> Result<Vec<String>> {
     match &request.run {
-        Some((selector, build)) => Ok(vec![build.selected_task(selector)?.into()]),
+        Some((names, build)) => Ok(vec![selected_task(build, names)?.into()]),
         None => request.profile.tasks(),
     }
 }

@@ -58,7 +58,7 @@ pub(super) fn check(
                     root,
                     &area,
                     &job,
-                    Some((String::new(), *build.clone())),
+                    Some((vec![], *build.clone())),
                 )?
             }
             (Kind::Flutter, None) => {
