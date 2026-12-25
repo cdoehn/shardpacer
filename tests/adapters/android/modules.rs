@@ -168,3 +168,121 @@ fn missing_task_rejects_submission_and_a_failure_keeps_the_other_modules_result(
     );
     assert!(!results[BETA].2.contains(":alpha:"));
 }
+
+// A wrapper double exercises the same pre-task Rust callback as Gradle. No
+// host paths or fresh-looking unrelated XML may supply a missing result.
+#[test]
+fn report_destination_rejects_stale_unbound_aliased_and_outside_xml() {
+    let f = Fixture::new(1);
+    let (repo, _) = multi(&f);
+    let custom = repo.join("custom junit");
+    fs::create_dir(&custom).unwrap();
+    let xml = r#"<testsuite tests="1" failures="0" errors="0" skipped="1"><testcase classname="probe.JavaTest" name="sameName" time="0"><skipped/></testcase></testsuite>"#;
+    fs::write(custom.join("TEST-old.xml"), xml).unwrap();
+    for (script, message) in [
+        (
+            r#"bind "$alpha" "$dir"
+mkdir -p alpha/build/test-results/testDebugUnitTest
+cp "$src" alpha/build/test-results/testDebugUnitTest/TEST-foreign.xml"#,
+            "missing JUnit XML",
+        ),
+        (
+            r#"bind "$alpha" "$dir"
+bind "$beta" "$dir""#,
+            "ambiguous Gradle report",
+        ),
+        (
+            r#"bind "$alpha" "$dir"
+bind "$alpha" /work/different"#,
+            "ambiguous Gradle report",
+        ),
+        (
+            r#"bind "$alpha" "$dir"
+echo '[":alpha:testDebugUnitTest","/work/other"]' >> /run/shardpacer-junit.json"#,
+            "ambiguous Gradle report",
+        ),
+        (
+            r#"bind :other:testDebugUnitTest "$dir""#,
+            "unselected Gradle report",
+        ),
+        (r#"bind "$alpha" /tmp/out"#, "outside workspace"),
+        (r#"bind "$alpha" /work/../tmp"#, "invalid JUnit directory"),
+        (
+            r#"ln -s "$dir" shortcut
+bind "$alpha" /work/shortcut/new"#,
+            "directory link",
+        ),
+        (
+            r#"bind "$alpha" "$dir"
+mv "$dir" replaced
+ln -s replaced "$dir""#,
+            "directory link",
+        ),
+        (
+            r#"bind "$alpha" "$dir"
+ln -s "$src" "$dir/TEST-linked.xml""#,
+            "report file type",
+        ),
+        (
+            r#"bind "$alpha" "$dir"
+ln "$src" "$dir/TEST-alias.xml""#,
+            "report file type",
+        ),
+    ] {
+        fs::write(
+            repo.join("gradlew"),
+            format!(
+                r#"#!/bin/sh
+set -eu
+alpha=:alpha:testDebugUnitTest
+beta=:beta:testReleaseUnitTest
+dir='/work/custom junit'
+src=/work/unrelated.xml
+cp "$dir/TEST-old.xml" "$src"
+bind() {{ /shardpacer runner-android-report "$@"; }}
+{script}
+"#
+            ),
+        )
+        .unwrap();
+        reject(&f, &repo, message);
+        assert_eq!(
+            fs::read_to_string(custom.join("TEST-old.xml")).unwrap(),
+            xml
+        );
+        assert!(!repo.join("unrelated.xml").exists());
+    }
+}
+
+#[test]
+fn report_destination_uses_only_the_selected_task_in_each_phase() {
+    let f = Fixture::new(1);
+    let (repo, _) = multi(&f);
+    fs::write(repo.join("gradlew"),r#"#!/bin/sh
+set -eu
+report() {
+    out="/work/generated junit/$2"
+    /shardpacer runner-android-report "$1" "$out"
+    mkdir -p "$out"
+    printf '<testsuite tests="1" failures="0" errors="0" skipped="%s"><testcase classname="probe.JavaTest" name="sameName" time="0.001">%s</testcase></testsuite>' "$count" "$mark" > "$out/TEST-local.xml"
+}
+case "$*" in
+    *--test-dry-run*)
+        count=1; mark='<skipped/>'
+        report :beta:testReleaseUnitTest beta-dry
+        report :alpha:testDebugUnitTest alpha-dry ;;
+    *--tests*)
+        count=0; mark=''
+        report :beta:testReleaseUnitTest beta-run ;;
+    *) exit 44 ;;
+esac
+"#).unwrap();
+    let beta = ":beta:testReleaseUnitTest#probe.JavaTest.sameName";
+    let list = invoke(&f, &repo, "alpha", &["test", "list"], &[]);
+    assert_eq!(list.lines().collect::<Vec<_>>(), [JAVA, beta]);
+    let batch = invoke(&f, &repo, "alpha", &["batch", "submit"], &["--test", beta]);
+    let passed = reports(&f, &batch, 0);
+    assert_eq!(passed.len(), 1);
+    assert_eq!(passed[beta].1.outcome, Outcome::Passed);
+    assert!(!repo.join("generated junit").exists());
+}

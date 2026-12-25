@@ -2,6 +2,7 @@
 use super::*;
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -22,7 +23,8 @@ fn files(dir: &Path) -> Result<Vec<PathBuf>> {
         let filename = entry.file_name();
         let name = filename.to_string_lossy();
         if name.starts_with("TEST-") && name.ends_with(".xml") {
-            if !entry.file_type()?.is_file() {
+            let metadata = entry.metadata()?;
+            if !metadata.file_type().is_file() || metadata.nlink() != 1 {
                 return Err(invalid("unexpected report file type"));
             }
             xml.push(entry.path());

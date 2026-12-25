@@ -1,7 +1,8 @@
 //! Gradle resolves providers lazily. Read the task's effective destination
 //! immediately before it writes XML, in the same invocation as the test.
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufReader, Write};
 use std::path::{Component, PathBuf};
 
 const INDEX: &str = "/run/shardpacer-junit.json";
@@ -44,7 +45,7 @@ pub(super) fn mount(cmd: &mut Command, area: &Path, request: &Request) -> Result
         &bridge,
         BRIDGE.replace("@TASKS@", &serde_json::to_string(&tasks)?),
     )?;
-    fs::write(&index, "{}")?;
+    File::create(&index)?;
     cmd.arg("--ro-bind")
         .arg(bridge)
         .arg(INIT)
@@ -80,14 +81,22 @@ fn validate(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+// Keep each task announcement separate. A second entry must never silently
+// overwrite the first, even if the same directory is spelled differently.
 pub(super) fn load(request: &Request) -> Result<Targets> {
-    let targets: Targets = serde_json::from_reader(File::open(INDEX)?)?;
+    let reader = BufReader::new(File::open(INDEX)?);
     let tasks = selected(request)?;
-    for (task, dir) in &targets {
-        if !tasks.contains(task) {
+    let mut targets = Targets::new();
+    let mut directories = BTreeSet::new();
+    for record in serde_json::Deserializer::from_reader(reader).into_iter::<(String, PathBuf)>() {
+        let (task, dir) = record?;
+        if !tasks.contains(&task) {
             return Err(invalid("unselected Gradle report task"));
         }
-        validate(dir)?;
+        validate(&dir)?;
+        if !directories.insert(dir.clone()) || targets.insert(task, dir).is_some() {
+            return Err(invalid("ambiguous Gradle report directory"));
+        }
     }
     Ok(targets)
 }
@@ -102,7 +111,7 @@ pub(super) fn locate<'a>(targets: &'a Targets, task: &str) -> Result<&'a Path> {
 // Gradle runs with a single worker. This handshake completes before the
 // selected task starts and never reads a path from human-readable stdout.
 pub(super) fn register(request: &Request, task: String, dir: PathBuf) -> Result<()> {
-    let mut targets = load(request)?;
+    let targets = load(request)?;
     if !selected(request)?.contains(&task) {
         return Err(invalid("unselected Gradle report task"));
     }
@@ -111,7 +120,7 @@ pub(super) fn register(request: &Request, task: String, dir: PathBuf) -> Result<
         return Err(invalid("ambiguous Gradle report directory"));
     }
     report::clear(&dir)?;
-    targets.insert(task, dir);
-    serde_json::to_writer(File::create(INDEX)?, &targets)?;
+    let mut index = File::options().append(true).open(INDEX)?;
+    writeln!(index, "{}", serde_json::to_string(&(task, dir))?)?;
     Ok(())
 }
