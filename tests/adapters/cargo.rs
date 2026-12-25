@@ -24,15 +24,25 @@ fn cargo_build_script_and_test_see_the_same_pinned_git_revision() {
         let git = std::process::Command::new("git").args(["rev-parse","HEAD"]).output().unwrap();
         assert!(git.status.success());
         println!("cargo:rustc-env=BUILT_AT={}",String::from_utf8(git.stdout).unwrap().trim());
+        println!("cargo:rustc-check-cfg=cfg(has_commit)");
+        let subject=std::process::Command::new("git").args(["log","-1","--format=%s"]).output().unwrap();
+        if subject.status.success() {
+            assert_eq!(String::from_utf8(subject.stdout).unwrap().trim(),"fixture");
+            println!("cargo:rustc-cfg=has_commit");
+        }
     }"#,
     )
     .unwrap();
-    fs::write(repo.join("src/lib.rs"),r#"#[test]
-    fn version() {
+    fs::write(repo.join("src/lib.rs"),r#"fn verify(object: bool) {
         let git=std::process::Command::new("git").args(["rev-parse","--short=12","HEAD"]).output().unwrap();
         assert!(git.status.success());
         assert_eq!(String::from_utf8(git.stdout).unwrap().trim(),&env!("BUILT_AT")[..12]);
-    }"#).unwrap();
+        let commit=std::process::Command::new("git").args(["cat-file","-t","HEAD"]).output().unwrap();
+        assert_eq!(commit.status.success(),object);
+    }
+    #[cfg(has_commit)] #[test] fn object_view() { verify(true); }
+    #[cfg(not(has_commit))] #[test] fn id_view() { verify(false); }
+    "#).unwrap();
     git(&repo, &["init", "-q", "--object-format=sha1"]);
     git(&repo, &["add", "Cargo.toml", "build.rs", "src/lib.rs"]);
     git(&repo, &["commit", "-qm", "fixture"]);
@@ -42,8 +52,14 @@ fn cargo_build_script_and_test_see_the_same_pinned_git_revision() {
         "compile_error!(\"uncommitted source\");",
     )
     .unwrap();
-    let batch = checked(
-        Command::new(binary())
+    // A previous build of the same commit must never change this mode.
+    for (object, expected) in [
+        (false, "id_view"),
+        (true, "object_view"),
+        (false, "id_view"),
+    ] {
+        let mut submit = Command::new(binary());
+        submit
             .arg("--server")
             .arg(&f.socket)
             .args([
@@ -59,14 +75,18 @@ fn cargo_build_script_and_test_see_the_same_pinned_git_revision() {
                 "cargo",
                 "--repo",
             ])
-            .arg(&repo)
-            .output()
-            .unwrap(),
-    );
-    assert_eq!(
-        confirmed(&f, &batch, Outcome::Passed).identity.adapter,
-        "cargo/v1"
-    );
+            .arg(&repo);
+        if object {
+            submit.arg("--git-commit-object");
+        }
+        let batch = checked(submit.output().unwrap());
+        let start = confirmed(&f, &batch, Outcome::Passed);
+        assert_eq!(start.identity.adapter, "cargo/v1");
+        assert!(
+            start.selector.as_deref().unwrap().contains(expected),
+            "{start:?}"
+        );
+    }
 }
 #[test]
 fn cargo_lists_targets_and_runs_only_the_selected_rust_test_over_ssh() {

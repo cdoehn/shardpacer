@@ -40,17 +40,7 @@ impl Job {
             Ok(_) => return Err(Error::Conflict("snapshot already contains .git".into())),
         }
         let view = area.join("revision");
-        sandbox::create_private(&view)?;
-        for dir in ["objects", "refs"] {
-            sandbox::create_private(&view.join(dir))?;
-        }
-        fs::write(view.join("HEAD"), format!("{expected}\n"))?;
-        if expected.len() == 64 {
-            fs::write(
-                view.join("config"),
-                "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = sha256\n",
-            )?;
-        }
+        create_view(&view, expected)?;
         if let Some(object) = &stored.manifest.commit_object {
             object::write(&view, expected, object)?;
         }
@@ -64,6 +54,23 @@ impl Job {
         ]);
         Ok(())
     }
+}
+
+// Start with an ID-only view in the snapshot's object format. Both modes
+// use the same empty, private repository and the same read-only mount.
+fn create_view(view: &Path, expected: &str) -> Result<()> {
+    sandbox::create_private(view)?;
+    for dir in ["objects", "refs"] {
+        sandbox::create_private(&view.join(dir))?;
+    }
+    fs::write(view.join("HEAD"), format!("{expected}\n"))?;
+    if expected.len() == 64 {
+        fs::write(
+            view.join("config"),
+            "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = sha256\n",
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

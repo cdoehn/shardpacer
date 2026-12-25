@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 708eb464950d5023f8060a8490350963ac416c6936ddfe8d575ae482ee97467d
+model\_root\_sha256: 3ee206f675d441c331754f643ffcd28ad02a9f6a5333a7f35087b55b36b04b20
 
 tool\_version: 1\.2\.1
 
@@ -3126,7 +3126,7 @@ Eine ausdrückliche Erweiterung der Git\-Ansicht aus SP\-03\.32 stellt das zur b
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d334531423953364439573841354154484e305258514d4530424e"></a>
 

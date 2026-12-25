@@ -81,11 +81,7 @@ mod tests {
         let input = d.path().join("input");
         fs::write(&input, &body).unwrap();
         let view = d.path().join("view");
-        fs::create_dir(&view).unwrap();
-        for path in ["refs", "objects"] {
-            fs::create_dir(view.join(path)).unwrap();
-        }
-        fs::write(view.join("HEAD"), format!("{}\n", "1".repeat(40))).unwrap();
+        create_view(&view, &"1".repeat(40)).unwrap();
         let raw = isolated_git(&view)
             .args(["hash-object", "-t", "commit"])
             .arg(input)
