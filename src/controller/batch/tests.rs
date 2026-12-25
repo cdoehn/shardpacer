@@ -202,3 +202,36 @@ mod boundary;
 mod dispatch;
 
 mod advice;
+
+#[test]
+fn saved_profile_rejects_unfinished_batches_and_unsafe_stored_values() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let id = submit(&store, vec!["test.py::one".into()], Default::default())?;
+    assert!(matches!(
+        store.save_batch_profile(id, "pending".into()),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        store.batch_profile("pending"),
+        Err(Error::Missing(_))
+    ));
+    for (name, env) in [
+        ("ok", "https://user:password@example.invalid"),
+        ("ok", "python3\nTOKEN=example"),
+        ("ok", "user@localhost"),
+        ("displaced", "python3"),
+    ] {
+        let value = serde_json::json!({"name":name,"environment":env,"adapter":"pytest","git_revision":false,"git_commit_object":false,"single_session":false,"no_retry":false});
+        store.write(move |db| {
+            db.execute(
+                "INSERT OR REPLACE INTO saved_batch_profiles VALUES('ok',?)",
+                [value.to_string()],
+            )?;
+            Ok(())
+        })?;
+        let failure = store.batch_profile("ok").unwrap_err();
+        assert!(!failure.to_string().contains(env));
+    }
+    Ok(())
+}
