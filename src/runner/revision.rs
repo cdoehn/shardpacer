@@ -1,5 +1,6 @@
 //! Opt-in Git metadata is generated outside the shared checkout. No Git
-//! directory, refs, credentials, hooks or objects are copied from the caller.
+//! directory, credentials, hooks or unrelated objects are copied from the caller.
+mod object;
 use super::{Job, sandbox, source_cache};
 use crate::{Error, Result, domain::SnapshotId, snapshot::Snapshot};
 use std::fs;
@@ -50,6 +51,9 @@ impl Job {
                 "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = sha256\n",
             )?;
         }
+        if let Some(object) = &stored.manifest.commit_object {
+            object::write(&view, expected, object)?;
+        }
         cmd.arg("--ro-bind").arg(view).arg("/work/.git").args([
             "--setenv",
             "GIT_CONFIG_NOSYSTEM",
@@ -75,6 +79,7 @@ mod tests {
 
     fn fixture(root: &Path, commit: &str) -> (Job, Snapshot) {
         let manifest = Manifest {
+            commit_object: None,
             source: "fixture".into(),
             revision: commit.into(),
             files: [(

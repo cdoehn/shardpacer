@@ -1,6 +1,8 @@
 //! Capture a source revision once; both discovery and execution consume those exact bytes.
+mod git_object;
 use crate::domain::{SnapshotId, digest, is_digest};
 use crate::{Error, Result};
+pub(crate) use git_object::CommitObject;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -17,6 +19,10 @@ pub struct Member {
 }
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Manifest {
+    // The manifest digest binds the build, including the metadata mode.
+    // Old and ID-only snapshots keep their exact previous representation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) commit_object: Option<CommitObject>,
     pub source: String,
     pub revision: String,
     pub files: BTreeMap<String, Member>,
@@ -168,6 +174,9 @@ impl Snapshot {
             || self.manifest.source.is_empty()
         {
             return Err(error("snapshot manifest mismatch"));
+        }
+        if self.manifest.commit_object.is_some() {
+            self.commit()?;
         }
         for (p, m) in &self.manifest.files {
             let path = relative(p)?;
@@ -372,7 +381,16 @@ pub fn source(repo: &Path) -> Result<String> {
     Ok(format!("repo-{}", digest(loc.as_bytes())))
 }
 pub fn capture(root: &Path, repo: &Path, requested: &str) -> Result<Snapshot> {
-    capture_source(root, repo, requested, None)
+    capture_build(root, repo, requested, false)
+}
+
+pub(crate) fn capture_build(
+    root: &Path,
+    repo: &Path,
+    requested: &str,
+    git_commit_object: bool,
+) -> Result<Snapshot> {
+    capture_source(root, repo, requested, None, git_commit_object)
 }
 
 pub(crate) fn capture_script(
@@ -382,7 +400,7 @@ pub(crate) fn capture_script(
     inputs: &BTreeMap<String, String>,
     objects: &crate::artifacts::Objects,
 ) -> Result<Snapshot> {
-    capture_source(root, repo, requested, Some((inputs, objects)))
+    capture_source(root, repo, requested, Some((inputs, objects)), false)
 }
 
 type Inputs<'a> = (&'a BTreeMap<String, String>, &'a crate::artifacts::Objects);
@@ -411,6 +429,9 @@ fn revision_key(
 impl Manifest {
     pub(crate) fn revision_keys(&self) -> Result<Vec<String>> {
         let mut keys = Vec::new();
+        if let Some(object) = &self.commit_object {
+            return Ok(vec![object.cache_key(&self.source, &self.revision)?]);
+        }
         if self.revision == "WORKTREE" {
             return Ok(keys);
         }
@@ -446,6 +467,7 @@ fn capture_source(
     repo: &Path,
     requested: &str,
     script: Option<Inputs<'_>>,
+    git_commit_object: bool,
 ) -> Result<Snapshot> {
     let base = fs::canonicalize(repo)?;
     if requested.is_empty() {
@@ -478,12 +500,23 @@ fn capture_source(
             ],
         )?
     };
+    let commit_object = if git_commit_object {
+        if worktree {
+            return Err(error("--git-commit-object needs a pinned Git commit"));
+        }
+        Some(CommitObject::capture(&base, &revision)?)
+    } else {
+        None
+    };
     // Git commits are immutable. Mutable worktrees must be read again on each submission.
     let mut index = None;
     if !worktree {
         let revisions = root.join("revisions");
         fs::create_dir_all(&revisions)?;
-        let key = revision_key(&source, &revision, script.map(|(inputs, _)| inputs), false)?;
+        let key = match &commit_object {
+            Some(data) => data.cache_key(&source, &revision)?,
+            None => revision_key(&source, &revision, script.map(|(inputs, _)| inputs), false)?,
+        };
         let mut file = File::options()
             .create(true)
             .truncate(false)
@@ -496,7 +529,10 @@ fn capture_source(
         if is_digest(&recorded) && root.join(&recorded).is_dir() {
             let id: SnapshotId = recorded.try_into()?;
             let saved = Snapshot::load(root, &id)?;
-            if saved.manifest.source != source || saved.manifest.revision != revision {
+            if saved.manifest.source != source
+                || saved.manifest.revision != revision
+                || saved.manifest.commit_object != commit_object
+            {
                 return Err(error("cached revision binding mismatch"));
             }
             File::open(root.join(id.as_str()))?.set_modified(std::time::SystemTime::now())?;
@@ -534,6 +570,7 @@ fn capture_source(
         }
     }
     let manifest = Manifest {
+        commit_object,
         source,
         revision,
         files,

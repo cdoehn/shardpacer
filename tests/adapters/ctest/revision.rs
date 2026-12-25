@@ -188,3 +188,68 @@ fn unpinned_sources_cannot_request_a_revision() {
         0
     );
 }
+
+// AK-184. The configuring process and the selected CTest case both read
+// the commit. The tree and parents must remain unavailable as Git objects.
+fn object_project(f: &Fixture, format: &str) -> PathBuf {
+    let repo = setup(f, format);
+    fs::write(repo.join("CMakeLists.txt"),r#"cmake_minimum_required(VERSION 3.21)
+project(object LANGUAGES NONE)
+enable_testing()
+execute_process(COMMAND git rev-parse HEAD OUTPUT_VARIABLE head OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND git log -1 --format=%s HEAD OUTPUT_VARIABLE subject OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND git branch --show-current OUTPUT_VARIABLE branch OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+add_test(NAME "seen-${head}-${subject}-${branch}" COMMAND /bin/sh check.sh "${head}" "${subject}" "${branch}" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+"#).unwrap();
+    fs::write(
+        repo.join("check.sh"),
+        r#"set -eu
+test "$(git rev-parse HEAD)" = "$1"
+test "$(git log -1 --format=%s)" = "$2"
+test "$(git branch --show-current)" = "${3-}"
+test "$(git cat-file -t HEAD)" = commit
+test "$(git rev-list --count HEAD)" = 1
+test -z "$(git remote)"
+test ! -e .git/hooks
+test ! -e .git/index
+test ! -e .git/logs
+test -z "$(git config --get test.secret || true)"
+test "$(find .git/objects -type f | wc -l)" -eq 1
+if git cat-file -e 'HEAD^{tree}' 2>/dev/null; then exit 17; fi
+if git cat-file -e 'HEAD^' 2>/dev/null; then exit 18; fi
+if touch .git/write 2>/dev/null; then exit 19; fi
+if git config --local test.key value 2>/dev/null; then exit 20; fi
+"#,
+    )
+    .unwrap();
+    git(&repo, &["add", "CMakeLists.txt", "check.sh"]);
+    git(&repo, &["commit", "-qm", "pinned"]);
+    repo
+}
+
+const WITH_OBJECT: [&str; 2] = ["--git-revision", "--git-commit-object"];
+
+#[test]
+fn git_object_view_is_read_only_and_shared_by_discovery_and_ctest() {
+    let f = Fixture::new(1);
+    let repo = object_project(&f, "sha1");
+    let id = git(&repo, &["rev-parse", "HEAD"]);
+    let expected = format!("seen-{id}-pinned-main");
+    let list = checked(
+        cli(&f, &repo, &id, &["test", "list"])
+            .args(WITH_OBJECT)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(list.trim(), expected);
+    let batch = checked(
+        cli(&f, &repo, &id, &["batch", "submit", "--all"])
+            .args(WITH_OBJECT)
+            .output()
+            .unwrap(),
+    );
+    let result = reports(&f, &batch, 0);
+    assert_eq!(result[&expected].1.outcome, Outcome::Passed);
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), id);
+    assert_eq!(git(&repo, &["config", "--get", "test.secret"]), "private");
+}

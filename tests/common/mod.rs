@@ -338,6 +338,7 @@ impl Fixture {
             &self.socket,
             batch::Submission {
                 git_revision: false,
+                git_commit_object: false,
                 adapter: Default::default(),
                 source: "repo".into(),
                 snapshot: "work".into(),

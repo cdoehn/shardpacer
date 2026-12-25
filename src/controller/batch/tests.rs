@@ -25,6 +25,7 @@ fn submit_with_groups(
 ) -> Result<BatchId> {
     let submission = Submission {
         git_revision: false,
+        git_commit_object: false,
         adapter: Default::default(),
         source: "repo".into(),
         snapshot: "WORKTREE".into(),

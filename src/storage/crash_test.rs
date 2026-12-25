@@ -100,6 +100,7 @@ fn delivery_fixture(socket: &Path, pair: bool) -> (Start, Finish, Vec<u8>) {
     let node = start.identity.logical_path.clone();
     let h = crate::batch::Submission {
         git_revision: false,
+        git_commit_object: false,
         adapter: Default::default(),
         source: start.identity.source.clone(),
         snapshot: "main".into(),

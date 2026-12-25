@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 7077f202cc3582df1e146047b08ad404d76bac408c8dfce2747dfbe276ea6e14
+model\_root\_sha256: 27ec61e56efb392929855dcb01098ae92767aa14c1602f6cfc56b7570b5ffb06
 
 tool\_version: 1\.2\.1
 
@@ -3122,11 +3122,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Eine ausdrückliche Erweiterung der Git\-Ansicht aus SP\-03\.32 stellt das zur bestätigten Snapshot\-Revision gehörende Commit\-Objekt nur lesend bereit\. Ein Branchname darf nur aus einer nachgewiesenen eindeutigen Zuordnung zur Revision stammen\. Modus und Metadaten sind an den Build gebunden\. Ohne Erweiterung bleibt das bisherige Verhalten erhalten\. Keine Historie, fremden Objekte, lokalen Einstellungen, Remotes, Hooks oder Zugangsdaten übernehmen\.
+Eine ausdrückliche Erweiterung der Git\-Ansicht aus SP\-03\.32 stellt das zur bestätigten Snapshot\-Revision gehörende Commit\-Objekt nur lesend bereit\. Ein Branchname darf nur aus einer nachgewiesenen eindeutigen Zuordnung zur Revision stammen\. Modus und Metadaten sind an den Build gebunden\. Ohne Erweiterung bleibt das bisherige Verhalten erhalten\. Keine Historie, fremden Objekte, lokalen Einstellungen, Remotes, Hooks oder Zugangsdaten übernehmen\. Bei test list und batch submit aktiviert \-\-git\-commit\-object die Erweiterung zusätzlich zu \-\-git\-revision\. Der Name stammt ausschließlich von genau einem lokalen Branch mit derselben Commit\-ID zum Zeitpunkt der Snapshot\-Erfassung\. Fehlt er oder ist die Zuordnung mehrdeutig, bleibt HEAD abgelöst\. Die im Objekt enthaltenen Angaben wie Autor, Nachricht und Eltern\-IDs sind bei dieser Wahl lesbar, die Elternobjekte selbst bleiben ausgeschlossen\.
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d334531423953364439573841354154484e305258514d4530424e"></a>
 
@@ -6184,7 +6184,7 @@ text\_direction: auto
 181. **Fehlende optionale Rust\-Werkzeuge nennen\.** Vergleiche fehlendes rustfmt und cargo\-fmt mit installierter Komponente und einem Projekt ohne Formatiererbedarf\. Prüfe gewöhnlichen Compilerfehler und unbekanntes Programm als Gegenproben\. Kein ungefragtes Nachinstallieren\.
 182. **Wiederkehrende Pytest\-Fehler als Sitzungshinweis nutzen\.** Vergleiche zwei getrennte Aufrufe mit identischem Setup\-Fehler mit einem gemeinsamen Aufruf\. Prüfe einzelne Fehler, verschiedene Dateien, unterschiedliche Ursachen und wiederholte Übermittlung\. Der Hinweis startet keinen Test und ändert keinen Ausgang\.
 183. **Tatsächliche JUnit\-Ausgabe je Gradle\-Task lesen\.** Prüfe Standardpfad, verlegtes Build\-Verzeichnis, abweichendes Task\-Ziel und zwei Module mit gleichnamigen Methoden\. Prüfe alte, fehlende, fremde und mehrdeutige Berichte sowie Pfadausbruch und symbolische Links\. Vergleiche Ermittlung und Teilmengen mit Gradle\.
-184. **Verifiziertes Commit\-Objekt optional bereitstellen\.** Prüfe einen Leser für HEAD, einen Objektleser sowie einen eindeutigen, fehlenden und mehrdeutigen Branch\. Vergleiche ID\- und Objektmodus\. Weise ein fremdes oder verändertes Objekt und WORKTREE ab\. Prüfe Schreibschutz und Abwesenheit weiterer Objekte und lokaler Konfiguration\.
+184. **Verifiziertes Commit\-Objekt optional bereitstellen\.** Prüfe einen Leser für HEAD, einen Objektleser sowie einen eindeutigen, fehlenden und mehrdeutigen Branch\. Vergleiche ID\- und Objektmodus\. Weise ein fremdes oder verändertes Objekt und WORKTREE ab\. Prüfe Schreibschutz und Abwesenheit weiterer Objekte und lokaler Konfiguration\. Prüfe bei test list und batch submit die Kombination aus \-\-git\-revision und \-\-git\-commit\-object sowie die Ablehnung der Erweiterung ohne \-\-git\-revision\. Prüfe bei gleicher Commit\-ID nach Änderung der lokalen Branchnamen die neue Zuordnung und den unveränderten ursprünglichen Snapshot\.
 185. **Vorbereitete Maven\-Testbibliotheken gezielt einbinden\.** Führe eine JVM\-Auswahl ohne Netz mit ausschließlich lokal verfügbarer Testabhängigkeit aus\. Prüfe fehlendes Artefakt, geänderten Bestand, ausbrechenden Link, geschützte Vorlage und zwei parallele Aufträge\. Ohne Profilangabe wird kein Benutzerbestand übernommen\.
 186. **Erfolgreiche Profile außerhalb des Repositories wiederverwenden\.** Speichere nach erfolgreichem Lauf eine Konfiguration und verwende sie für einen weiteren Stand\. Vergleiche effektive Auswahl und Werkzeuge\. Prüfe ungültige Namen, Kollision, fehlgeschlagenen Auftrag, geänderte Voraussetzungen und widersprüchliche Optionen\. Das Repository bleibt unverändert\.
 187. **Kompatible JVM\-Methoden desselben Tasks bündeln\.** Vergleiche Einzelaufrufe und Bündel mit gemischten Ausgängen\. Miss Anzahl der Gradle\-Starts, Vorbereitungszeit und Batchdauer bei identischer Auswahl\. Belege weniger Starts für kompatible Methoden\. Prüfe Modulgrenzen, Abbruch, fehlende oder doppelte Einträge, Neustart und Ergebniswiederholung\.

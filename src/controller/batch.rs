@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS grouped_members(batch_id TEXT NOT NULL,selector TEXT 
 pub struct Submission {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub git_revision: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub git_commit_object: bool,
     #[serde(default, skip_serializing_if = "crate::adapter::Kind::is_pytest")]
     pub adapter: crate::adapter::Kind,
     pub source: String,

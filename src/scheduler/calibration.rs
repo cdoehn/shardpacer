@@ -214,6 +214,7 @@ impl Engine {
             resolved,
             header: Submission {
                 git_revision: false,
+                git_commit_object: false,
                 adapter: Default::default(),
                 source: source.snapshot.manifest.source.clone(),
                 snapshot: inputs.revision,

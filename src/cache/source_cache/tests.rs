@@ -453,6 +453,7 @@ fn incoming_manifest_rejects_external_targets_before_publication() {
             digest: digest(bytes),
         };
         let manifest = Manifest {
+            commit_object: None,
             source: "repo".into(),
             revision: "worktree".into(),
             files: BTreeMap::from([(name.to_owned(), member)]),

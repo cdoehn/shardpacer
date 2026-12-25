@@ -28,6 +28,7 @@ impl Source {
             .map_err(|e| Error::Invalid(format!("repository {}: {e}", self.repo.display())))?;
         Ok(Inquiry {
             git_revision: false,
+            git_commit_object: false,
             adapter: Default::default(),
             repo,
             revision: self.snapshot,
@@ -48,6 +49,9 @@ pub struct Discovery {
     /// Expose the pinned Git commit to isolated builds as a read-only HEAD.
     #[arg(long)]
     git_revision: bool,
+    /// Also expose the verified commit object and any uniquely matching local branch.
+    #[arg(long, requires = "git_revision")]
+    git_commit_object: bool,
     #[command(flatten)]
     source: Source,
     /// Use pytest (default), cargo, ctest, flutter, android-jvm or script (submit only). Android JVM needs a named --env profile. CTest and Flutter accept --env ctest or --env flutter respectively, a tool path or a runner profile.
@@ -59,6 +63,7 @@ impl Discovery {
         let mut query = self.source.query()?;
         query.adapter = self.adapter;
         query.git_revision = self.git_revision;
+        query.git_commit_object = self.git_commit_object;
         Ok(query)
     }
 }

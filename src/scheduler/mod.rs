@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS collection_slots(id TEXT PRIMARY KEY,host TEXT NOT NU
 pub struct Inquiry {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub git_revision: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub git_commit_object: bool,
     #[serde(default, skip_serializing_if = "crate::adapter::Kind::is_pytest")]
     pub adapter: crate::adapter::Kind,
     pub repo: PathBuf,
@@ -247,6 +249,11 @@ impl Engine {
         self.wake.notify_all()
     }
     pub fn inquire(&self, mut query: Inquiry, received: Stamp) -> Result<Reply> {
+        if query.git_commit_object && !query.git_revision {
+            return Err(Error::Invalid(
+                "--git-commit-object requires --git-revision".into(),
+            ));
+        }
         if query.git_revision && !profiles::required(query.adapter) {
             return Err(Error::Invalid(
                 "--git-revision requires a Cargo, CTest, Flutter or Android JVM build".into(),
@@ -986,7 +993,8 @@ impl Engine {
             Ok(())
         })?;
         let result = (|| -> Result<Reply> {
-            let captured = snapshot::capture(&self.root, &q.repo, &q.revision)?;
+            let captured =
+                snapshot::capture_build(&self.root, &q.repo, &q.revision, q.git_commit_object)?;
             let source = self.remember_source(captured)?;
             let snapshot = &source.snapshot;
             let git_revision = if q.git_revision {
@@ -1254,6 +1262,7 @@ impl Engine {
 fn header(q: &Inquiry) -> Submission {
     Submission {
         git_revision: q.git_revision,
+        git_commit_object: q.git_commit_object,
         adapter: q.adapter,
         source: q.repo.to_string_lossy().to_string(),
         snapshot: q.revision.clone(),
