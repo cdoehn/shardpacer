@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 453fb221befa17530e786024a376d46dc00a71c934e159c19a8b5e0ba78dffbc
+model\_root\_sha256: 9701ce3259d0274aa9bf6589521731c20c650f32f231ed18d923260a31c03865
 
 tool\_version: 1\.2\.1
 
@@ -3144,7 +3144,7 @@ Das externe Android\-Profil kann separat vom Gradle\-Cache einen vorbereiteten l
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 text\_direction: auto
 

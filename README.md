@@ -306,6 +306,19 @@ Use the diagnostic to compare `platform`, `build_tools` or `ndk` in the runner p
 
 To prepare the optional `gradle_user_home`, run the project's wrapper with that `GRADLE_USER_HOME` and the selected local task once on each runner. The adapter exposes private writable views of `wrapper/dists` and `caches/modules-2`, plus existing dependency transforms under `caches/<version>/transforms`. It passes `--offline` to Gradle. Cache the exact wrapper distribution too, as the wrapper starts before Gradle processes this flag. Omit the field for a fresh Gradle home with online dependency resolution.
 
+**Local Maven dependencies.** Some JVM tests also load libraries from the Java user's Maven repository. On the development branch, add the optional field `"maven_repository": "/srv/mobile-maven/repository"` to the runner profile. Point it at a dedicated, populated package directory with identical relative paths and files on all eligible runners. Leave personal settings and credentials outside this directory. Use regular files without symlinks or hard links. Each invocation gets its own writable view at `/home/test/.m2/repository`. ShardPacer checks the contents against discovery before the build. Omit the field for a fresh Java home without preinstalled Maven packages.
+
+For an offline check, keep `gradle_user_home` in the profile as well. In a separate checkout with a prepared wrapper and Gradle cache, run the same task first with a dedicated Java home. The example assumes its `.m2/repository` already contains the required packages. Copy only those packages to each runner before submitting.
+
+```bash
+JAVA_TOOL_OPTIONS="-Duser.home=/srv/java-reference" GRADLE_USER_HOME=/srv/gradle-mobile \
+  ./gradlew --offline --no-daemon :app:testDebugUnitTest
+mkdir -p /srv/mobile-maven/repository
+cp -R /srv/java-reference/.m2/repository/. /srv/mobile-maven/repository/
+```
+
+The two caches are independent. Only `gradle_user_home` enables Gradle's offline mode. Test code may use its own download mechanism. The Maven option preserves the existing network policy.
+
 ```bash
 shardpacer test list --adapter android-jvm --repo . --snapshot HEAD --env mobile
 batch=$(shardpacer batch submit --adapter android-jvm --repo . --snapshot HEAD \

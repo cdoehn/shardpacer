@@ -84,7 +84,7 @@ fn event(selector: &str, failed: bool) -> String {
     format!("{name} {status}")
 }
 
-fn gradle(dir: &Path, f: &Fixture) -> Command {
+pub(super) fn gradle(dir: &Path, f: &Fixture) -> Command {
     let sdk = env("SHARDPACER_TEST_ANDROID_SDK");
     let mut run = Command::new(dir.join("gradlew"));
     run.current_dir(dir)
@@ -126,15 +126,14 @@ pub(super) fn listed(dir: &Path, f: &Fixture, task: &str) -> Vec<String> {
         .collect()
 }
 
-fn native(
+pub(super) fn native(
     dir: &Path,
-    f: &Fixture,
+    mut run: Command,
     module: &str,
     selectors: &[String],
     exit: i32,
 ) -> BTreeMap<String, Option<String>> {
     let sdk = env("SHARDPACER_TEST_ANDROID_SDK");
-    let mut run = gradle(dir, f);
     let task = format!(":{module}:testDebugUnitTest");
     run.args([&task, "--rerun"]);
     for name in selectors {
@@ -215,7 +214,7 @@ fn matches_direct_gradle_for_the_same_local_test_in_two_modules_and_a_native_fai
         batches.push((module, selected, exit, results));
     }
     for (module, selected, exit, results) in batches {
-        let expected = native(&dir, &f, module, &selected, exit);
+        let expected = native(&dir, gradle(&dir, &f), module, &selected, exit);
         for id in &selected {
             let (_, finish, stdout) = &results[id];
             let failure = &expected[id];

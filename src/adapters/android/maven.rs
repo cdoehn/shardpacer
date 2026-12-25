@@ -17,17 +17,7 @@ pub(super) fn mount(cmd: &mut Command, area: &Path, repo: &Path) -> Result<()> {
             "maven_repository must be an absolute, unlinked local repository directory",
         ));
     }
-    let upper = area.join("maven-upper");
-    let work = area.join("maven-work");
-    fs::create_dir(&upper)?;
-    fs::create_dir(&work)?;
-    cmd.arg("--overlay-src")
-        .arg(repo)
-        .arg("--overlay")
-        .arg(upper)
-        .arg(work)
-        .arg(LOCAL);
-    Ok(())
+    tools::overlay(cmd, area, repo, "maven", LOCAL)
 }
 
 pub(super) fn bind(root: Option<&Path>, expected: Option<&Build>) -> Result<Option<String>> {
@@ -46,7 +36,7 @@ fn fingerprint(root: &Path) -> Result<String> {
     let mut found = false;
     while let Some(dir) = pending.pop() {
         let mut entries = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
-        entries.sort_unstable_by_key(|e| e.file_name());
+        entries.sort_by_cached_key(|e| e.file_name());
         for entry in entries {
             let path = entry.path();
             let relative = path.strip_prefix(root).expect("entry under repository");

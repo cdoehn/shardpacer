@@ -80,6 +80,23 @@ fn maven_repository_provides_a_local_test_dependency_in_a_private_view() {
     );
     assert!(!packages.join("private-copy").exists());
     assert!(!repo.join(".m2").exists());
+    // Resolve the very same JAR via the wrapper outside of ShardPacer.
+    // Use a clean private Java home for the direct comparison too.
+    let clean = f.root.join("reference-maven");
+    let relative = "offline/sample/helper/1.0";
+    let dest = clean.join(".m2/repository").join(relative);
+    fs::create_dir_all(&dest).unwrap();
+    for file in ["helper-1.0.jar", "helper-1.0.pom"] {
+        fs::copy(packages.join(relative).join(file), dest.join(file)).unwrap();
+    }
+    let mut gradle = reference::gradle(&repo, &f);
+    gradle.env(
+        "JAVA_TOOL_OPTIONS",
+        format!("-Duser.home={}", clean.display()),
+    );
+    let direct = reference::native(&repo, gradle, "alpha", &[JAVA.to_owned()], 0);
+    assert_eq!(direct[JAVA], None);
+    assert!(clean.join(".m2/repository/private-copy").is_file());
 }
 
 #[test]

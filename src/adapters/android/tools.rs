@@ -43,6 +43,28 @@ fn directory(path: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
+// The runner area is private to one probe, discovery or attempt. Both
+// dependency stores require writable lock files, even for offline builds.
+pub(super) fn overlay(
+    cmd: &mut Command,
+    area: &Path,
+    source: &Path,
+    key: &str,
+    target: &str,
+) -> Result<()> {
+    let upper = area.join(format!("{key}-upper"));
+    let work = area.join(format!("{key}-work"));
+    fs::create_dir(&upper)?;
+    fs::create_dir(&work)?;
+    cmd.arg("--overlay-src")
+        .arg(source)
+        .arg("--overlay")
+        .arg(upper)
+        .arg(work)
+        .arg(target);
+    Ok(())
+}
+
 // Gradle stores expensive dependency transforms separately for each release.
 // Only expose that subtree. Execution history and cached test outputs stay private.
 fn cache_parts(home: &Path) -> Result<Vec<String>> {
@@ -177,16 +199,13 @@ pub(super) fn configure(
             if !source.starts_with(&home) {
                 return Err(invalid("cache escapes Gradle home"));
             }
-            let upper = area.join(format!("gradle-{index}-upper"));
-            let work = area.join(format!("gradle-{index}-work"));
-            fs::create_dir(&upper)?;
-            fs::create_dir(&work)?;
-            cmd.arg("--overlay-src")
-                .arg(source)
-                .arg("--overlay")
-                .arg(upper)
-                .arg(work)
-                .arg(format!("/home/test/.gradle/{part}"));
+            overlay(
+                cmd,
+                area,
+                &source,
+                &format!("gradle-{index}"),
+                &format!("/home/test/.gradle/{part}"),
+            )?;
         }
     }
     if let Some(repo) = &p.maven_repository {
