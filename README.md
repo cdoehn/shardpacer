@@ -3,7 +3,7 @@
 </h1>
 
 [![Tests on Ubuntu 24.04 and 26.04](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml/badge.svg?branch=dev&event=workflow_dispatch)](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml?query=branch%3Adev)
-[![Release v1.2.1](https://img.shields.io/badge/release-v1.2.1-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.2.1)
+[![Release v1.3.0](https://img.shields.io/badge/release-v1.3.0-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.3.0)
 [![Linux x86-64](https://img.shields.io/badge/Linux-x86__64-444444?logo=linux&logoColor=white)](#requirements)
 [![Ubuntu CI targets](https://img.shields.io/badge/Ubuntu_CI-24.04_%7C_26.04-E95420?logo=ubuntu&logoColor=white)](#ci)
 [![Rust toolchain](https://img.shields.io/badge/Rust-1.97.1-95522b?logo=rust&logoColor=white)](rust-toolchain.toml)
@@ -13,7 +13,7 @@ ShardPacer distributes a batch of tests across Linux machines over SSH. One cont
 
 A **batch** is one request to run a selection against one snapshot. If you send the same 500 tests again as a new request, the two runs have independent IDs and priorities. Raise the priority of an urgent batch while the others are running. Already started tests keep their slots until they finish.
 
-ShardPacer v1.2.1 supports pytest, [Rust tests with Cargo](#cargo-preview), [C and C++ tests with CTest](#ctest-preview), [Flutter unit and widget tests](#flutter-preview), [local Android JVM tests](#android-preview) and [external script jobs](#script-jobs). The controller and adapters are written in Rust. Each runner needs the toolchain for the selected workload.
+ShardPacer v1.3.0 supports pytest, [Rust tests with Cargo](#cargo-preview), [C and C++ tests with CTest](#ctest-preview), [Flutter unit and widget tests](#flutter-preview), [local Android JVM tests](#android-preview) and [external script jobs](#script-jobs). The controller and adapters are written in Rust. Each runner needs the toolchain for the selected workload.
 
 **Source** · [Rust entry point](src/main.rs) · [Library](src/lib.rs) · [Scheduler](src/scheduler/) · [Runner](src/runner/) · [Adapters](src/adapters/) · [Helper crates](crates/) · [Integration tests](tests/) · [Benchmarks](benches/)
 
@@ -58,14 +58,16 @@ bwrap --unshare-user --unshare-pid --ro-bind / / /usr/bin/true
 <a id="install"></a>
 ### Install the release
 
-Sign in with `gh` using an account that can read the repository. Run these commands in a new directory on each machine, or copy the verified installation tree to each runner. The checksum file covers the complete set of downloads.
+For Ubuntu on amd64, the [signed APT repository](https://cdoehn.github.io/shardpacer/) lists the available package and setup instructions. Check the candidate version with `apt-cache policy shardpacer` and use the same version on every machine. If you have an older manual installation, check `command -v shardpacer` for a binary earlier in your `PATH`.
+
+To install the v1.3.0 archive directly, sign in with `gh` using an account that can read the repository. Run these commands in a new directory on each machine, or copy the verified installation tree to each runner. The checksum file covers the complete set of downloads.
 
 ```sh
-gh release download v1.2.1 --repo cdoehn/shardpacer --dir downloads
+gh release download v1.3.0 --repo cdoehn/shardpacer --dir downloads
 (cd downloads && sha256sum -c SHA256SUMS)
-prefix="$HOME/.local/opt/shardpacer-1.2.1"
+prefix="$HOME/.local/opt/shardpacer-1.3.0"
 mkdir -p "$prefix"
-tar -xzf downloads/shardpacer-1.2.1-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
+tar -xzf downloads/shardpacer-1.3.0-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
 export PATH="$prefix/bin:$PATH"
 shardpacer --version
 ```
@@ -97,7 +99,7 @@ Start in a pytest repository. Replace the example SSH destination, executable an
 shardpacer server start
 shardpacer server status
 shardpacer runner add worker-a --ssh ci@worker-a.example.org --slots 2 \
-  --binary /home/ci/.local/opt/shardpacer-1.2.1/bin/shardpacer \
+  --binary /home/ci/.local/opt/shardpacer-1.3.0/bin/shardpacer \
   --known-hosts "$HOME/.ssh/known_hosts"
 shardpacer runner check worker-a
 
@@ -128,7 +130,7 @@ shardpacer batch submit --repo . --snapshot WORKTREE --env "$python_env" \
 
 ShardPacer records the root directory and configuration file that pytest selects during discovery, including the absence of a configuration file. Each shard uses the same snapshot-relative settings even if a nested directory contains its own `pytest.ini`. Discovery reports configurations outside the snapshot before the batch starts.
 
-On the development branch, a session with at least 128 full node IDs from one ordinary Python file can pass the file once to pytest. The native hook selects the approved items in order. Missing, repeated or unexpected IDs stop the session before the first test. Plugin deselections stay in effect. ShardPacer never starts a second session to retry a conflicting selection. Smaller sessions and selections across files keep their normal argument list.
+A session with at least 128 full node IDs from one ordinary Python file can pass the file once to pytest. The native hook selects the approved items in order. Missing, repeated or unexpected IDs stop the session before the first test. Plugin deselections stay in effect. ShardPacer never starts a second session to retry a conflicting selection. Smaller sessions and selections across files keep their normal argument list.
 
 For tests that share a fixture, give `--group` the selected node IDs that must run in one pytest process. Repeat it for each additional group. The shared working directory survives through the last group member. `--single-session` runs the whole selection together. A group file is a JSON array of arrays, for example `[["test_api.py::test_create","test_api.py::test_read"]]`.
 
@@ -143,7 +145,7 @@ A retry replaces an interrupted attempt. A parallel copy is an explicit opt-in f
 <a id="batch-profiles"></a>
 ### Reuse settings from a successful batch
 
-On the development branch, a controller can remember a working combination of adapter and runner environment. Once `batch wait` has returned zero, save a new name. After switching commits, inspect the profile and collect the current tests before submitting.
+A controller can remember a working combination of adapter and runner environment. Once `batch wait` has returned zero, save a new name. After switching commits, inspect the profile and collect the current tests before submitting.
 
 ```sh
 shardpacer batch wait "$BATCH" && shardpacer batch save-profile "$BATCH" local-tests
@@ -194,7 +196,7 @@ shardpacer --json batch results "$batch"
 
 Each JSON selector includes the Cargo package, target kind, target name and full libtest name. Even when two workspace packages use the same target and test name, each selection belongs to just one package. Pass the entire JSON line back to the CLI. A compilation failure reports the snapshot and the Cargo diagnostic before admission. Replaying a request ID returns the original batch. Changing adapters under that ID is rejected. The runner builds in a private workspace using the submitted project's test profile, checks the toolchain, Linux target and lockfile, then selects the exact harness test. Ignored tests are left out. This first implementation builds again for each attempt. The recorded test duration covers harness execution. Build time still affects batch completion.
 
-On the development branch, the runner prepares the workspace with `cargo test --workspace --no-run`. This also builds ordinary examples that integration tests may need. An example that fails to compile stops collection. Example and benchmark harnesses stay out of the list of selectable tests, even when their manifest sets `test = true`.
+The runner prepares the workspace with `cargo test --workspace --no-run`. This also builds ordinary examples that integration tests may need. An example that fails to compile stops collection. Example and benchmark harnesses stay out of the list of selectable tests, even when their manifest sets `test = true`.
 
 If your tests run `rustfmt` or `cargo fmt`, install the `rustfmt` component for the selected toolchain on each eligible runner. ShardPacer exposes `rustfmt` and `cargo-fmt` from that toolchain as read-only executables. Projects that do not use them can run with a minimal toolchain. If the build or a failing test reports a missing formatter, check the selected toolchain on the affected runner. The discovery error or the diagnosis in `batch attempts` names the missing program.
 
@@ -272,14 +274,14 @@ With `pub_cache` set, ShardPacer uses `pub get --offline`. Omit the field to all
 
 `shardpacer --json attempt show ATTEMPT_ID` includes the exact file and the counts under `record.result.adapter_report.flutter`. The mandatory `stdout` artifact retains the complete machine stream, including individual results, skips and failure diagnostics. A failed case fails its file while the other cases remain visible in that stream.
 
-On the development branch, a file with no runnable VM cases (for example a browser-only suite) is marked `skipped` when the SDK returns 79 with a complete, successful empty report. Other files continue. Check `batch tests` for the reason or `record.result.adapter_report.flutter.no_vm_tests` for the flag. If every selected file is empty, `batch wait` returns 2 with a diagnosis. A visible test skipped by the suite still counts as a case. A file with only such skips returns 0. Neither kind of skip supplies a runtime sample.
+A file with no runnable VM cases (for example a browser-only suite) is marked `skipped` when the SDK returns 79 with a complete, successful empty report. Other files continue. Check `batch tests` for the reason or `record.result.adapter_report.flutter.no_vm_tests` for the flag. If every selected file is empty, `batch wait` returns 2 with a diagnosis. A visible test skipped by the suite still counts as a case. A file with only such skips returns 0. Neither kind of skip supplies a runtime sample.
 
 <a id="android-preview"></a>
 ### Run local Android JVM tests
 
 Use a regular Android Gradle project with an executable `gradlew`, its wrapper JAR and properties. The Linux runner uses the project's local unit test tasks. No emulator, connected device or ShardPacer file in the project is needed. The wrapper must support `--test-dry-run`. The adapter has been tested with Gradle 8.10.2, Android Gradle Plugin 8.8.2, JDK 17, Kotlin 2.1.10 and JUnit 4.13.2.
 
-On the development branch, ShardPacer honors the project's Gradle configuration cache setting for both discovery and execution. Each call uses a private workspace, disables the build cache and reruns the selected test task. Supply any required offline artifacts in the runner profile.
+ShardPacer honors the project's Gradle configuration cache setting for both discovery and execution. Each call uses a private workspace, disables the build cache and reruns the selected test task. Supply any required offline artifacts in the runner profile.
 
 Create `environments/mobile/android-jvm.json` under each eligible runner's state directory. Use absolute paths to a matching JDK and Android SDK. The module uses its Gradle path and the variant uses lower camel case. For example, `:app` and `debug` select `:app:testDebugUnitTest`.
 
@@ -296,7 +298,7 @@ Create `environments/mobile/android-jvm.json` under each eligible runner's state
 }
 ```
 
-On the development branch, you can select several module and variant pairs from the same Gradle build. Replace the two top-level fields `module` and `variant` with a single `modules` array. Keep the remaining fields as shown above.
+You can select several module and variant pairs from the same Gradle build. Replace the two top-level fields `module` and `variant` with a single `modules` array. Keep the remaining fields as shown above.
 
 ```json
 {
@@ -325,7 +327,7 @@ Use the diagnostic to compare `platform`, `build_tools` or `ndk` in the runner p
 
 To prepare the optional `gradle_user_home`, run the project's wrapper with that `GRADLE_USER_HOME` and the selected local task once on each runner. The adapter exposes private writable views of `wrapper/dists` and `caches/modules-2`, plus existing dependency transforms under `caches/<version>/transforms`. It passes `--offline` to Gradle. Cache the exact wrapper distribution too, as the wrapper starts before Gradle processes this flag. Omit the field for a fresh Gradle home with online dependency resolution.
 
-**Local Maven dependencies.** Some JVM tests also load libraries from the Java user's Maven repository. On the development branch, add the optional field `"maven_repository": "/srv/mobile-maven/repository"` to the runner profile. Point it at a dedicated, populated package directory with identical relative paths and files on all eligible runners. Leave personal settings and credentials outside this directory. Use regular files without symlinks or hard links. Each invocation gets its own writable view at `/home/test/.m2/repository`. ShardPacer checks the contents against discovery before the build. Omit the field for a fresh Java home without preinstalled Maven packages.
+**Local Maven dependencies.** Some JVM tests also load libraries from the Java user's Maven repository. Add the optional field `"maven_repository": "/srv/mobile-maven/repository"` to the runner profile. Point it at a dedicated, populated package directory with identical relative paths and files on all eligible runners. Leave personal settings and credentials outside this directory. Use regular files without symlinks or hard links. Each invocation gets its own writable view at `/home/test/.m2/repository`. ShardPacer checks the contents against discovery before the build. Omit the field for a fresh Java home without preinstalled Maven packages.
 
 For an offline check, keep `gradle_user_home` in the profile as well. In a separate checkout with a prepared wrapper and Gradle cache, run the same task first with a dedicated Java home. The example assumes its `.m2/repository` already contains the required packages. Copy only those packages to each runner before submitting.
 
@@ -1068,7 +1070,7 @@ shardpacer artifact get "$sha256" --output ./test.log
 
 ### Timing
 
-**Upgrading from v1.1.0 or v1.0.8.** Let running batches finish, stop the services and back up controller and runner state. Upgrade the controller, all runners and the pytest extension together. Check the profiles for the adapters you plan to use before submitting a batch.
+**Upgrading from v1.2.1, v1.1.0 or v1.0.8.** Let running batches finish, stop the services and back up controller and runner state. Upgrade the controller, all runners and the pytest extension together. Check the profiles for the adapters you plan to use before submitting a batch.
 
 **Upgrading from v1.0.6 or earlier.** The controller starts a new scheduling history once. Earlier results and individual timings remain available for inspection. Old measurements, pending deliveries from previous attempts and prior learning decisions cannot seed the new predictions. Subsequent restarts preserve the new history. No manual database cleanup is needed.
 
@@ -1487,7 +1489,7 @@ The script transfer tests send data through a real SSH runner. The reuse test ch
 
 ### Release and measurement checks
 
-The [release workflow](.github/workflows/release.yml) builds the Linux package and its licensing attachments. The [acceptance guide](tools/release/README.md) describes the 173 product checks (156 existing and 17 new), their host requirements and resumption. To test the release tooling with the Python environment of an installed SpecRoad CLI, run the following from the repository root.
+The [release workflow](.github/workflows/release.yml) builds the Linux package and its licensing attachments. The [acceptance guide](tools/release/README.md) describes the 188 product checks (173 existing and 15 new), their host requirements and resumption. To test the release tooling with the Python environment of an installed SpecRoad CLI, run the following from the repository root.
 
 ```sh
 "$(dirname "$(realpath "$(command -v specroad)")")/python3" -B -m unittest discover -s tools/release/tests -v
@@ -1520,8 +1522,8 @@ cargo test --locked -p shardpacer --test runners -- integration::public_cli_meas
 
 The [native ShardPacer SpecRoad project](specroad/README.md) is the sole source of truth for the product specification. The views below are generated from that project.
 
-- [Markdown specification](specroad/generated/ShardPacer.md) · [HTML specification](specroad/generated/ShardPacer.html) · [v1.2.1 implementation plan](specroad/generated/ShardPacer-Implementierungsplan-v1.2.0.html) · [v1.0.7 implementation plan](specroad/generated/ShardPacer-Implementierungsplan-v1.0.7.html) · [V1–V3 plan](specroad/generated/ShardPacer-Implementierungsplan.html)
+- [Markdown specification](specroad/generated/ShardPacer.md) · [HTML specification](specroad/generated/ShardPacer.html) · [v1.3.0 implementation plan](specroad/generated/ShardPacer-Implementierungsplan-v1.3.0.html) · [v1.2.1 implementation plan](specroad/generated/ShardPacer-Implementierungsplan-v1.2.0.html) · [v1.0.7 implementation plan](specroad/generated/ShardPacer-Implementierungsplan-v1.0.7.html) · [V1–V3 plan](specroad/generated/ShardPacer-Implementierungsplan.html)
 - [SpecRoad project, acceptance cases and decisions](specroad/README.md) · [Development instructions](AGENTS.md)
 - [Feasibility study](phase0/specroad/generated/Machbarkeitsstudie.html) · [Measurement report](phase0/ShardPacer_Machbarkeitsstudie_Ergebnisse.md)
 
-The project documents are maintained in German. Download the HTML files to view them locally. The [v1.2.1 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.2.1) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.
+The project documents are maintained in German. Download the HTML files to view them locally. The [v1.3.0 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.3.0) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.

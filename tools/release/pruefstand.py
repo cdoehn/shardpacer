@@ -58,10 +58,8 @@ def registration(cases):
     require(names_in(plan, "extra") == SPECIAL, "Incomplete product controls")
     for case, control in (("AK-103", "script_transfer"), ("AK-104", "script_resume")):
         require(plan[case].get("extra") == [control], f"Missing large transfer for {case}")
-    require(
-        all(plan[f"AK-{i}"].get("runners") for i in (*range(100, 108), *range(157, 189))),
-        "Missing adapter checks",
-    )
+    adapters = {f"AK-{i}" for i in range(100, 108)} | check.PREVIOUS_CASES | check.CURRENT_CASES
+    require(all(plan[case].get("runners") for case in adapters), "Missing adapter checks")
     return plan
 
 
