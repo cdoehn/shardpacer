@@ -1,6 +1,7 @@
 //! Summaries cross the CLI boundary. Only reproduce known structured facts,
 //! never the original command, environment or free-form tool output.
 mod compiler;
+mod tools;
 
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read};
@@ -100,6 +101,10 @@ pub(crate) struct BuildHint {
     compiler: Option<compiler::Error>,
     throttled: bool,
     missing_xml: bool,
+    #[serde(skip)]
+    cargo: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    missing_formatter: Option<tools::Formatter>,
 }
 fn identifier(s: &str) -> bool {
     !s.is_empty()
@@ -166,6 +171,12 @@ fn throttled(line: &str) -> bool {
 }
 
 impl BuildHint {
+    pub(crate) fn cargo() -> Self {
+        Self {
+            cargo: true,
+            ..Default::default()
+        }
+    }
     // Both captured discovery output and sealed attempt logs pass through
     // this reader. Truncate an oversized line, never skip the next diagnostic.
     fn scan(&mut self, mut input: impl BufRead) {
@@ -190,6 +201,9 @@ impl BuildHint {
             let raw = String::from_utf8_lossy(&bytes);
             let plain = plain(raw.trim_end_matches(['\r', '\n']));
             let line = plain.trim_start_matches([' ', '>', '\t']);
+            if self.cargo && self.missing_formatter.is_none() {
+                self.missing_formatter = tools::Formatter::missing(line);
+            }
             if !self.throttled && self.compiler.is_none() {
                 self.compiler = compiler.line(line);
                 if resolution(line) {
@@ -223,7 +237,10 @@ impl BuildHint {
         }
     }
     pub(crate) fn from_logs(dir: &Path, selected: &str) -> Self {
-        let mut hint = Self::default();
+        Self::default().read_logs(dir, selected)
+    }
+    pub(crate) fn read_logs(self, dir: &Path, selected: &str) -> Self {
+        let mut hint = self;
         for name in ["stderr", "stdout"] {
             if let Ok(file) = std::fs::File::open(dir.join(name)) {
                 hint.scan(BufReader::new(file));
@@ -235,7 +252,8 @@ impl BuildHint {
         hint
     }
     pub(crate) fn report(self) -> Option<serde_json::Value> {
-        (self.missing_xml
+        (self.missing_formatter.is_some()
+            || self.missing_xml
             || self.compiler.is_some()
             || self.throttled
             || self.task.is_some()
@@ -259,6 +277,9 @@ impl BuildHint {
                 "HTTP 429 while resolving dependencies · use a prepared local cache · {text}"
             );
         }
+        if let Some(formatter) = self.missing_formatter {
+            text = format!("{} · {text}", formatter.advice());
+        }
         // Revalidate metadata from the runner when projecting a stored result.
         if let Some(t) = self.task.as_deref().filter(|t| task(t)) {
             text.push_str(&format!(" · task {t}"));
@@ -271,33 +292,39 @@ impl BuildHint {
 }
 
 pub(crate) fn discovery(output: &std::process::Output, prefix: String) -> String {
-    let mut hint = BuildHint::default();
-    hint.scan(output.stderr.as_slice());
-    hint.scan(output.stdout.as_slice());
-    if hint.compiler.is_some() || hint.throttled {
-        return hint.render(prefix);
-    }
-    // Keep adapter-specific context for unknown errors. Never copy a complete
-    // unbounded stream or a line with credentials into a collection reply.
-    let mut text = prefix;
-    for stream in [&output.stderr, &output.stdout] {
-        let mut left = 4096_usize;
-        for raw in String::from_utf8_lossy(&stream[..stream.len().min(MAX_LINE)]).lines() {
-            if left == 0 {
-                break;
-            }
-            let plain = plain(raw);
-            let line = if sensitive(&plain) {
-                "[details withheld]"
-            } else {
-                plain.as_ref()
-            };
-            text.push('\n');
-            text.extend(line.chars().take(left));
-            left = left.saturating_sub(line.len() + 1);
+    BuildHint::default().discovery(output, prefix)
+}
+
+impl BuildHint {
+    pub(crate) fn discovery(self, output: &std::process::Output, prefix: String) -> String {
+        let mut hint = self;
+        hint.scan(output.stderr.as_slice());
+        hint.scan(output.stdout.as_slice());
+        if hint.compiler.is_some() || hint.throttled || hint.missing_formatter.is_some() {
+            return hint.render(prefix);
         }
+        // Keep adapter-specific context for unknown errors. Never copy a complete
+        // unbounded stream or a line with credentials into a collection reply.
+        let mut text = prefix;
+        for stream in [&output.stderr, &output.stdout] {
+            let mut left = 4096_usize;
+            for raw in String::from_utf8_lossy(&stream[..stream.len().min(MAX_LINE)]).lines() {
+                if left == 0 {
+                    break;
+                }
+                let plain = plain(raw);
+                let line = if sensitive(&plain) {
+                    "[details withheld]"
+                } else {
+                    plain.as_ref()
+                };
+                text.push('\n');
+                text.extend(line.chars().take(left));
+                left = left.saturating_sub(line.len() + 1);
+            }
+        }
+        text
     }
-    text
 }
 
 pub(crate) fn failed_build(dir: &Path, aborted: bool) -> Option<serde_json::Value> {

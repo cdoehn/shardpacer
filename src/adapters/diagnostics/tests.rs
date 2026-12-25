@@ -153,3 +153,31 @@ fn build_diagnoses_use_bounded_streams_for_discovery_and_stored_results() {
         "Test failed · task :app:test"
     );
 }
+
+#[test]
+fn build_diagnoses_limit_optional_tools_to_selected_cargo_failures() {
+    for (message, tool) in [
+        ("error: no such command: `fmt`", "cargo-fmt"),
+        ("sh: 1: rustfmt: not found", "rustfmt"),
+        (
+            "error: 'rustfmt' is not installed for the toolchain 'stable'",
+            "rustfmt",
+        ),
+        ("/toolchain/bin/cargo-fmt: command not found", "cargo-fmt"),
+        ("error: no such command: `other`", ""),
+        ("sh: 1: myrustfmt: not found", ""),
+        ("error: rustfmt configuration does not exist", ""),
+        ("error: cannot find function `rustfmt` in this scope", ""),
+    ] {
+        let mut hint = BuildHint::cargo();
+        hint.scan(message.as_bytes());
+        let advice = hint.render("failed".into());
+        assert_eq!(
+            advice.contains("install the rustfmt component"),
+            !tool.is_empty(),
+            "{message}"
+        );
+        assert!(advice.contains(tool));
+        assert!(!parse(message).contains("install the rustfmt component"));
+    }
+}

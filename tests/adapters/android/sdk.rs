@@ -114,12 +114,39 @@ fn does_not_replace_a_missing_linked_or_mislabelled_component() {
             "{error}"
         );
     };
-    reject("37.2", NDK, "android-37.2");
-    reject("37.1", "29.1.1", "29.1.1");
+    reject(
+        "37.2",
+        NDK,
+        "missing SDK component platforms/android-37.2 · profile platform=37.2",
+    );
+    reject(
+        "37.1",
+        "29.1.1",
+        "missing SDK component ndk/29.1.1 · profile ndk=29.1.1",
+    );
+    let tools = sdk.join("build-tools/35.0.0");
+    fs::rename(&tools, sdk.join("other-tools")).unwrap();
+    reject(
+        "37.1",
+        NDK,
+        "missing SDK component build-tools/35.0.0 · profile build_tools=35.0.0",
+    );
+    fs::rename(sdk.join("other-tools"), &tools).unwrap();
+    write(&tools, "source.properties", "Pkg.Revision=34.0.1");
+    reject(
+        "37.1",
+        NDK,
+        "build tools revision · profile build_tools=35.0.0 · installed 34.0.1",
+    );
+    write(&tools, "source.properties", "Pkg.Revision=35.0.0");
     reject("37.1", "../../outside", "revision");
     let platform = sdk.join("platforms/android-37.1");
     write(&platform, "source.properties", "AndroidVersion.ApiLevel=37");
-    reject("37.1", NDK, "platform version");
+    reject(
+        "37.1",
+        NDK,
+        "platform version · profile platform=37.1 · installed 37",
+    );
     write(
         &platform,
         "source.properties",
@@ -127,7 +154,11 @@ fn does_not_replace_a_missing_linked_or_mislabelled_component() {
     );
     let ndk = sdk.join("ndk").join(NDK);
     write(&ndk, "source.properties", &format!("Pkg.Revision={OTHER}"));
-    reject("37.1", NDK, "NDK revision");
+    reject(
+        "37.1",
+        NDK,
+        &format!("NDK revision · profile ndk={NDK} · installed {OTHER}"),
+    );
     write(
         &ndk,
         "source.properties",

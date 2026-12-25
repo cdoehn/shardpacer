@@ -120,14 +120,28 @@ pub(crate) fn mount(
         ));
     }
     cmd.arg("--ro-bind").arg(jdk).arg("/tools/jdk");
-    for part in [
-        format!("platforms/android-{}", profile.platform),
-        format!("build-tools/{}", profile.build_tools),
+    for (field, version, prefix) in [
+        (
+            "platform",
+            profile.platform.to_string(),
+            "platforms/android-",
+        ),
+        ("build_tools", profile.build_tools.clone(), "build-tools/"),
     ]
     .into_iter()
-    .chain(profile.ndk.as_ref().map(|version| format!("ndk/{version}")))
-    {
+    .chain(
+        profile
+            .ndk
+            .iter()
+            .map(|version| ("ndk", version.clone(), "ndk/")),
+    ) {
+        let part = format!("{prefix}{version}");
         let requested = sdk.join(&part);
+        if !requested.try_exists()? {
+            return Err(invalid(format!(
+                "missing SDK component {part} · profile {field}={version} · provision this version in android_sdk"
+            )));
+        }
         let source = directory(&requested)?;
         if source != requested {
             return Err(invalid(format!("unexpected SDK component link: {part}")));

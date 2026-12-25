@@ -188,7 +188,13 @@ pub(crate) fn result(
         } else {
             Outcome::InfrastructureError
         };
-        let hint = super::diagnostics::failed_build(dir, aborted.is_some());
+        let hint = if aborted.is_some() {
+            None
+        } else {
+            super::diagnostics::BuildHint::cargo()
+                .read_logs(dir, "")
+                .report()
+        };
         return Ok(MemberResult {
             outcome,
             reason: Some(aborted.unwrap_or_else(|| format!("Cargo execution {status}"))),
@@ -226,10 +232,10 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
         mount(&mut cmd, &area, job, None)?;
         let out = cmd.stdin(Stdio::null()).output()?;
         if !out.status.success() {
-            return Err(Error::Invalid(super::diagnostics::discovery(
-                &out,
-                format!("Cargo discovery {}", out.status),
-            )));
+            return Err(Error::Invalid(
+                super::diagnostics::BuildHint::cargo()
+                    .discovery(&out, format!("Cargo discovery {}", out.status)),
+            ));
         }
         let (build, selectors): (Build, Vec<String>) =
             serde_json::from_reader(File::open(area.join("cargo.json"))?)?;

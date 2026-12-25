@@ -628,3 +628,35 @@ fn a_minimal_toolchain_lists_only_normal_tests_even_with_an_example_harness() {
     let batch = checked(submit(&["batch", "submit"]).arg("--all").output().unwrap());
     confirmed(&f, &batch, Outcome::Passed);
 }
+
+#[test]
+fn cargo_formatter_error_in_a_real_build_script_reports_the_selected_toolchain() {
+    let f = Fixture::new(1);
+    f.add();
+    projects(
+        &f,
+        &[
+            ("Cargo.toml", MANIFEST),
+            ("src/lib.rs", PASS),
+            (
+                "build.rs",
+                r#"fn main() {
+            eprintln!("error: no such command: `fmt`");
+            std::process::exit(1);
+        }"#,
+            ),
+        ],
+    );
+    let output = command(&f, &f.root.join("repo"), env!("CARGO"), &["test", "list"])
+        .args(["--adapter", "cargo", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let diagnosis = reply["diagnosis"].as_str().unwrap();
+    assert!(
+        diagnosis.contains("Missing cargo-fmt")
+            && diagnosis.contains("rustfmt component in the selected Rust toolchain"),
+        "{reply}"
+    );
+}

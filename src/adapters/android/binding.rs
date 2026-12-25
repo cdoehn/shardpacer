@@ -45,8 +45,21 @@ fn property(root: &Path, key: &str) -> Result<String> {
 }
 
 fn check_revision(path: &Path, revision: &str, component: &str) -> Result<()> {
-    if property(path, "Pkg.Revision")? != revision {
-        return Err(invalid(format!("unexpected {component} revision")));
+    let actual = property(path, "Pkg.Revision")?;
+    if actual != revision {
+        let field = if component == "NDK" {
+            "ndk"
+        } else {
+            "build_tools"
+        };
+        let actual = if sdk::revision(&actual) {
+            &actual
+        } else {
+            "unknown"
+        };
+        return Err(invalid(format!(
+            "unexpected {component} revision · profile {field}={revision} · installed {actual} · check android_sdk"
+        )));
     }
     Ok(())
 }
@@ -81,7 +94,19 @@ pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> 
         if api != context.platform.to_string()
             && !matches!(context.platform, sdk::Platform::Api(n) if api == format!("{n}.0"))
         {
-            return Err(invalid("unexpected Android platform version"));
+            let installed = if sdk::Platform::Minor(api.clone()).valid()
+                || api
+                    .parse::<u32>()
+                    .is_ok_and(|n| n > 0 && n.to_string() == api)
+            {
+                &api
+            } else {
+                "unknown"
+            };
+            return Err(invalid(format!(
+                "unexpected Android platform version · profile platform={} · installed {installed} · check android_sdk",
+                context.platform
+            )));
         }
     }
     check_revision(&tools, &context.build_tools, "build tools")?;
