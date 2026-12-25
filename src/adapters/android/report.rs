@@ -281,6 +281,34 @@ mod tests {
     }
 
     #[test]
+    fn gradle_bundle_matches_the_whole_set_before_returning_any_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("TEST-example.xml");
+        let body = r#"<testsuite tests="2" failures="0" errors="0" skipped="1"><testcase name="b" classname="x.T" time="0"><skipped/></testcase><testcase name="a" classname="x.T" time="0.023"/></testsuite>"#;
+        fs::write(&file, body).unwrap();
+        let names = ["x.T.a", "x.T.b"];
+        let cases = selected(dir.path(), &names).unwrap();
+        assert_eq!(cases[0].name, "x.T.a");
+        assert!(cases[1].skipped);
+        for wrong in [
+            &["x.T.a"][..],
+            &["x.T.a", "x.T.a"],
+            &["x.T.a", "x.T.c"],
+            &["x.T.a", "x.T.b", "x.T.c"],
+        ] {
+            assert!(selected(dir.path(), wrong).is_err());
+        }
+        for wrong in [
+            body.replace("name=\"b\"", "name=\"a\""),
+            body.replace("tests=\"2\"", "tests=\"1\""),
+            body.replace("0.023", "-1"),
+        ] {
+            fs::write(&file, wrong).unwrap();
+            assert!(selected(dir.path(), &names).is_err());
+        }
+    }
+
+    #[test]
     fn a_checked_in_report_or_an_extra_case_cannot_satisfy_a_selection() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("TEST-example.xml");

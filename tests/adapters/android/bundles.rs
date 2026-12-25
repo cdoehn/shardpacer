@@ -58,3 +58,103 @@ fn gradle_bundle_shares_one_start_after_learning_and_keeps_each_junit_time() {
         crate::collection::await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
     }
 }
+
+fn after_learning(f: &Fixture, body: &str) -> (PathBuf, String) {
+    let dir = library(f);
+    let path = dir.join("gradlew");
+    let script=fs::read_to_string(&path).unwrap().replace("#!/bin/sh","#!/bin/bash")
+        .replace("echo \"wrapper $args\"", &format!("echo \"wrapper $args\"\ncase \"$args\" in *'--tests '*'--tests '*)\n{body}\n;; esac"));
+    fs::write(path, script).unwrap();
+    let first = invoke(f, &dir, "alpha", &["batch", "submit"], &["--all"]);
+    let cold = reports(f, &first, 0);
+    assert_ne!(cold[JAVA].0.occupancy_id, cold[KOTLIN].0.occupancy_id);
+    crate::collection::await_value(f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+    let batch = invoke(f, &dir, "alpha", &["batch", "submit"], &["--all"]);
+    (dir, batch.trim().to_owned())
+}
+
+#[test]
+fn gradle_bundle_exit_one_keeps_passed_sibling_and_replays_each_result_after_restart() {
+    use shardpacer::protocol::{Reply, Request};
+    let f = Fixture::new(1);
+    let (dir, batch) = after_learning(
+        &f,
+        r#"
+cat > "$out/TEST-local.xml" <<'XML'
+<testsuite tests="2" failures="1" errors="0" skipped="0">
+<testcase classname="probe.JavaTest" name="sameName" time="0"/>
+<testcase classname="probe.KotlinTest" name="sameName" time="0.001"><failure message="intentional"/></testcase>
+</testsuite>
+XML
+exit 1"#,
+    );
+    let result = reports(&f, &batch, 1);
+    assert_eq!(result[JAVA].0.occupancy_id, result[KOTLIN].0.occupancy_id);
+    assert_eq!(result[JAVA].1.outcome, Outcome::Passed);
+    assert_eq!(result[JAVA].1.runtime, Runtime::Measured { nanos: 0 });
+    assert_eq!(result[KOTLIN].1.outcome, Outcome::Failed);
+    assert_eq!(result[KOTLIN].1.reason.as_deref(), Some("intentional"));
+    crate::collection::await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+    f.stop_controller();
+    f.start_controller();
+    for (_, finish, _) in result.values() {
+        let Reply::Ack(ack) = f.call(&Request::Result(finish.clone())) else {
+            panic!("identical replay rejected")
+        };
+        assert_eq!(ack.key, finish.key);
+        let mut changed = finish.clone();
+        changed.reason = Some("tampered".into());
+        assert!(matches!(
+            f.call(&Request::Result(changed)),
+            Reply::Error { .. }
+        ));
+    }
+    assert_eq!(reports(&f, &batch, 1).len(), 2);
+    assert!(!dir.join("results").exists());
+}
+
+#[test]
+fn gradle_bundle_abort_of_a_member_stops_the_shared_process_and_releases_its_slot() {
+    use shardpacer::protocol::{Reply, Request};
+    let f = Fixture::new(1);
+    let barrier = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    barrier.set_nonblocking(true).unwrap();
+    let (_, batch) = after_learning(
+        &f,
+        &format!(
+            "exec 3<>/dev/tcp/127.0.0.1/{}\nprintf A >&3\nread -r -t 45 reply <&3",
+            barrier.local_addr().unwrap().port()
+        ),
+    );
+    let mut process = crate::planning::step(&barrier, b'A');
+    let db = database(&f);
+    let attempt: String = db
+        .query_row(
+            "SELECT attempt_id FROM attempts WHERE batch_id=? ORDER BY rowid DESC LIMIT 1",
+            [&batch],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let reply = f.call(&Request::RunnerAbort {
+        attempt_id: attempt.try_into().unwrap(),
+        reason: "stop shared Gradle".into(),
+    });
+    assert!(matches!(reply, Reply::RunnerAttempt { .. }), "{reply:?}");
+    assert_eq!(std::io::Read::read(&mut process, &mut [0]).unwrap(), 0);
+    crate::collection::await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+    let mut q = db
+        .prepare(
+            "SELECT r.delivery FROM attempts a JOIN results r USING(attempt_id) WHERE a.batch_id=?",
+        )
+        .unwrap();
+    let deliveries = q
+        .query_map([batch], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|r| serde_json::from_str::<Finish>(&r.unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(deliveries.len(), 2);
+    for finish in deliveries {
+        assert_eq!(finish.outcome, Outcome::Aborted);
+        assert!(matches!(finish.runtime, Runtime::Incomplete { .. }));
+    }
+}

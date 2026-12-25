@@ -180,14 +180,12 @@ fn selected_task<'a>(build: &Build, selectors: &'a [String]) -> Result<&'a str> 
     Ok(task)
 }
 
-pub(crate) fn prepare(
-    cmd: &mut Command,
-    root: &Path,
-    dir: &Path,
-    job: &Job,
-    build: &Build,
-    grants: &[Start],
-) -> Result<Vec<String>> {
+/// Check the exact unit before reservation on the runner and again from
+/// the persisted grants when a supervisor is (re)started.
+pub(crate) fn validate_grants(build: &Build, grants: &[Start]) -> Result<Vec<String>> {
+    let leader = grants
+        .first()
+        .ok_or_else(|| invalid("empty Gradle selection"))?;
     let names = grants
         .iter()
         .map(|grant| {
@@ -195,7 +193,12 @@ pub(crate) fn prepare(
                 .selector
                 .as_ref()
                 .filter(|s| {
-                    job.adapter == Kind::AndroidJvm
+                    grant.key.batch_id == leader.key.batch_id
+                        && grant.occupancy_id == leader.occupancy_id
+                        && grant.snapshot_id == leader.snapshot_id
+                        && grant.host_id == leader.host_id
+                        && grant.worker_id == leader.worker_id
+                        && grant.environment == leader.environment
                         && grant.identity.adapter == Kind::AndroidJvm.id()
                         && **s == grant.identity.logical_path
                 })
@@ -204,6 +207,18 @@ pub(crate) fn prepare(
         })
         .collect::<Result<Vec<_>>>()?;
     selected_task(build, &names)?;
+    Ok(names)
+}
+
+pub(crate) fn prepare(
+    cmd: &mut Command,
+    root: &Path,
+    dir: &Path,
+    job: &Job,
+    build: &Build,
+    grants: &[Start],
+) -> Result<Vec<String>> {
+    let names = validate_grants(build, grants)?;
     tools::mount(cmd, root, dir, job, Some((names.clone(), build.clone())))?;
     Ok(names)
 }

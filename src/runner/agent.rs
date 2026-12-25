@@ -532,6 +532,9 @@ fn accept(
     let grant = grants
         .first()
         .ok_or_else(|| Error::Invalid("empty session".into()))?;
+    if let Some(crate::adapter::Environment::AndroidJvm(build)) = environment {
+        crate::adapter::android::validate_grants(build, grants)?;
+    }
     let _pin = super::source_cache::pin_checkout(root, &job.checkout, &grant.snapshot_id)?;
     let key = &grant.key;
     if grants
