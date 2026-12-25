@@ -59,6 +59,7 @@ pub trait TestAdapter {
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+pub(crate) mod diagnostics;
 pub(crate) mod execution;
 mod selection;
 pub(crate) use selection::execution_units;

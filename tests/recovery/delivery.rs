@@ -897,6 +897,19 @@ def test_never_started(): assert False, 'no grant after batch termination'
             std::thread::sleep(std::time::Duration::from_millis(10));
         };
         assert_eq!(exit.code(), Some(expected));
+        // AK-177. A terminal outcome and the last released slot are separate events.
+        let show = || -> Value {
+            serde_json::from_str(&checked(cli(&f, &["--json", "batch", "show", &id]))).unwrap()
+        };
+        let early = show();
+        assert_eq!(early["completion"]["exit_code"], expected);
+        assert_eq!(early["completion"]["outstanding_after_completion"], 1);
+        assert!(
+            early["completion"]["occupied_after_completion"]
+                .as_u64()
+                .unwrap()
+                >= 1
+        );
         let db = database(&f);
         let counts = || {
             db.query_row(
@@ -955,6 +968,29 @@ def test_never_started(): assert False, 'no grant after batch termination'
             shardpacer::domain::Outcome::InfrastructureError
         );
         let bytes = b"original-result-bytes\x00\xff";
+        let ledger = || -> Value {
+            serde_json::from_str(&checked(cli(&f, &["--json", "batch", "attempts", &id]))).unwrap()
+        };
+        let report = ledger();
+        assert_eq!(report["infrastructure_failures"][0]["count"], 1);
+        assert_eq!(
+            report["infrastructure_failures"][0]["runners"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        for finish in [regular, failure] {
+            let item = report["attempts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["attempt_id"] == finish.key.attempt_id.as_str())
+                .unwrap();
+            for name in ["stdout", "stderr"] {
+                assert_eq!(item["logs"][name]["sha256"], finish.artifacts[name].sha256);
+            }
+        }
         let hash = &regular.artifacts["stderr"].sha256;
         assert_eq!(hash, &digest(bytes));
         let path = f.root.join("download");
@@ -990,8 +1026,14 @@ def test_never_started(): assert False, 'no grant after batch termination'
                 *binding
             );
         }
-        let show: Value =
-            serde_json::from_str(&checked(cli(&f, &["--json", "batch", "show", &id]))).unwrap();
+        let show = show();
+        assert_eq!(show["completion"]["exit_code"], expected);
+        assert_eq!(show["completion"]["outstanding_after_completion"], 0);
+        assert_eq!(show["completion"]["occupied_after_completion"], 0);
+        assert_eq!(
+            ledger()["infrastructure_failures"],
+            report["infrastructure_failures"]
+        );
         if infrastructure_first {
             let diagnostic = &show["infrastructure_failure"];
             assert_eq!(diagnostic["attempt_id"], failure.key.attempt_id.as_str());

@@ -303,7 +303,11 @@ impl Screen {
             Tab::Batches => {
                 let b = v.batches.get(i)?;
                 let role = if !b.open {
-                    Ready
+                    if b.exit_code.is_some_and(|code| code != 0) {
+                        Error
+                    } else {
+                        Ready
+                    }
                 } else if b.wait_reason.as_deref() == Some("disk_reserve") {
                     Error
                 } else if b.running_attempts > 0 {

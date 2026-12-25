@@ -390,6 +390,7 @@ mod tests {
             running_attempts: 1,
             occupied_slots: 1,
             cleanup_slots: 0,
+            exit_code: None,
             waiting_without_focus_ms: Some(0),
             remaining_ms: Some(720_000),
             estimated_finish_unix_ms: Some(wall + 720_000),

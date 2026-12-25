@@ -135,6 +135,19 @@ pub struct Completion {
     pub wait_reason: Option<String>,
     pub last_required_result: Option<Stamp>,
     pub occupied_after_completion: u32,
+    #[serde(default)]
+    pub outstanding_after_completion: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+}
+
+// One slot may execute multiple tests. Acknowledged results can precede
+// release, so neither the number of slots nor the number of grants suffices.
+pub(crate) fn live_usage(db: &Connection, batch: &str) -> Result<(u32, u64)> {
+    Ok(db.prepare_cached("SELECT count(DISTINCT b.attempt),count(*)-count(r.attempt_id)
+            FROM runner_bookings b INDEXED BY runner_live CROSS JOIN attempts a ON a.attempt_id=b.attempt
+            LEFT JOIN runner_parts p ON p.leader=b.attempt LEFT JOIN results r ON r.attempt_id=coalesce(p.attempt,b.attempt)
+            WHERE b.active AND a.batch_id=?")?.query_row([batch],|r|Ok((r.get(0)?,r.get(1)?)))?)
 }
 
 impl Store {
@@ -145,7 +158,7 @@ impl Store {
         observed_unix_ms: u64,
     ) -> Result<Completion> {
         let batch = id.as_str();
-        let (open,remaining):(bool,u64)=db.query_row("SELECT b.open,w.remaining FROM batches b JOIN batch_work w USING(batch_id) WHERE batch_id=?",[batch],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let (open,remaining,exit_code):(bool,u64,Option<i32>)=db.query_row("SELECT b.open,w.remaining,t.exit_code FROM batches b JOIN batch_work w USING(batch_id) LEFT JOIN batch_terminal t USING(batch_id) WHERE b.batch_id=?",[batch],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         let mut status = Completion {
             remaining_tests: remaining,
             server_transfers: self.transfers.status(),
@@ -155,6 +168,8 @@ impl Store {
             wait_reason: None,
             last_required_result: None,
             occupied_after_completion: 0,
+            outstanding_after_completion: 0,
+            exit_code,
         };
         if !open {
             status.remaining_ms = Some(0);
@@ -164,7 +179,10 @@ impl Store {
                     stamp.map(|s| serde_json::from_str(&s)).transpose()?;
                 status.estimated_finish_unix_ms = finish;
             }
-            status.occupied_after_completion=db.query_row("SELECT count(*) FROM runner_bookings k JOIN attempts a ON a.attempt_id=k.attempt WHERE a.batch_id=? AND k.active",[batch],|r|r.get(0))?;
+            (
+                status.occupied_after_completion,
+                status.outstanding_after_completion,
+            ) = live_usage(db, batch)?;
             return Ok(status);
         }
         let missing = crate::adapter::script::MISSING_PROFILE;

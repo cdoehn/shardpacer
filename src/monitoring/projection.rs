@@ -41,6 +41,8 @@ pub struct BatchView {
     pub running_attempts: u64,
     pub occupied_slots: u32,
     pub cleanup_slots: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
     pub waiting_without_focus_ms: Option<u64>,
     pub estimated_finish_unix_ms: Option<u64>,
     pub remaining_ms: Option<u64>,
@@ -219,6 +221,7 @@ impl Status {
                 running_attempts,
                 occupied_slots,
                 cleanup_slots: completion.occupied_after_completion,
+                exit_code: completion.exit_code,
                 waiting_without_focus_ms: row.get(4)?,
                 estimated_finish_unix_ms: completion.estimated_finish_unix_ms,
                 remaining_ms: completion.remaining_ms,

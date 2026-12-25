@@ -28,10 +28,20 @@ use theme::{Role, Theme};
 
 fn timing(b: &BatchView) -> String {
     if !b.open {
+        let result = match b.exit_code {
+            Some(1) => "Tests failed",
+            Some(2) => "No tests",
+            Some(3) => "Infrastructure failure",
+            Some(4) => "Cancelled",
+            _ => "Completed",
+        };
         return if b.cleanup_slots > 0 {
-            format!("Completed · cleanup on {} slots", b.cleanup_slots)
+            format!(
+                "{result} · cleanup · {} pending · {} slots",
+                b.running_attempts, b.cleanup_slots
+            )
         } else {
-            "Completed".into()
+            result.into()
         };
     }
     if let (Some(at), Some(left)) = (b.estimated_finish_unix_ms, b.remaining_ms) {

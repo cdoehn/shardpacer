@@ -370,10 +370,14 @@ impl Service {
                 }
                 Ok(Reply::Settings { values })
             }
-            Request::BatchAttempts { batch_id, test } => Ok(Reply::Attempts {
-                attempts: self.store.batch_attempts(&batch_id, test.as_deref())?,
-                batch_id,
-            }),
+            Request::BatchAttempts { batch_id, test } => {
+                let attempts = self.store.batch_attempts(&batch_id, test.as_deref())?;
+                Ok(Reply::Attempts {
+                    infrastructure_failures: crate::history::infrastructure_failures(&attempts),
+                    attempts,
+                    batch_id,
+                })
+            }
             Request::BatchTests { batch_id } => {
                 let tests = self.store.batch_tests(&batch_id)?;
                 let totals = tests.iter().map(|t| t.status.as_str()).collect();

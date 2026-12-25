@@ -1,11 +1,12 @@
 //! Read a consistent view of actual grants, unpublished copy preparations and their logical winner.
 use crate::clock::{Interval, Stamp};
-use crate::domain::{BatchId, Runtime};
+use crate::domain::{Artifact, BatchId, Runtime};
 use crate::store::Store;
 use crate::{Error, Result};
 use rusqlite::{Row, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// CTest and Android store an intentional skip as a successful delivery with
 /// an incomplete time. Preserve that receipt and project the native result at
@@ -42,6 +43,36 @@ pub struct AttemptSummary {
     pub runtime: Option<Runtime>,
     pub phases: Vec<Interval>,
     pub slot_released: Option<bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub logs: BTreeMap<String, Artifact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnosis: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FailureGroup {
+    pub diagnosis: String,
+    pub count: usize,
+    pub runners: BTreeSet<String>,
+}
+
+pub(crate) fn infrastructure_failures(attempts: &[AttemptSummary]) -> Vec<FailureGroup> {
+    let mut groups = BTreeMap::new();
+    for a in attempts {
+        if a.outcome.as_deref() != Some("infrastructure_error") {
+            continue;
+        }
+        if let Some(reason) = &a.diagnosis {
+            let group = groups.entry(reason).or_insert_with(|| FailureGroup {
+                diagnosis: reason.clone(),
+                count: 0,
+                runners: BTreeSet::new(),
+            });
+            group.count += 1;
+            group.runners.insert(a.host_id.clone());
+        }
+    }
+    groups.into_values().collect()
 }
 
 fn field<T: DeserializeOwned>(row: &Row<'_>, column: usize) -> Result<Option<T>> {
@@ -168,7 +199,11 @@ pub(crate) fn attempts(
                 CASE WHEN l.revoked OR l.draft THEN 0 WHEN e.attempt IS NOT NULL
                     OR json_extract(r.delivery,'$.outcome') IN ('passed','failed','skipped') THEN 1 END,
                 {DISPLAY_OUTCOME},l.origin,w.attempt_id,l.original_remaining_ns,l.copy_ns,
-                l.grant_sent,r.durable,r.binding,coalesce(t.runtime,json_extract(r.delivery,'$.runtime')),json_extract(r.delivery,'$.phases'),NOT k.active
+                l.grant_sent,r.durable,r.binding,coalesce(t.runtime,json_extract(r.delivery,'$.runtime')),json_extract(r.delivery,'$.phases'),NOT k.active,
+                CASE WHEN json_extract(r.delivery,'$.outcome') IN ('failed','infrastructure_error') THEN
+                   (SELECT json_group_object(name,json_object('sha256',sha256,'length',length))
+                    FROM artifact_refs WHERE attempt_id=l.attempt_id AND name IN ('stdout','stderr')) END,
+                json_extract(r.delivery,'$.phase'),json_extract(r.delivery,'$.reason')
             FROM ledger l LEFT JOIN winners w ON w.batch_id=?1 AND w.test_id=l.test_id
             LEFT JOIN results r ON r.attempt_id=l.attempt_id LEFT JOIN pending_deliveries pending ON pending.attempt_id=l.attempt_id
             LEFT JOIN timings t ON t.attempt_id=l.attempt_id LEFT JOIN execution_starts e ON e.attempt=l.attempt_id
@@ -178,7 +213,18 @@ pub(crate) fn attempts(
     let mut rows = stmt.query(params![batch.as_str(), value, limit])?;
     let mut summaries = Vec::new();
     while let Some(row) = rows.next()? {
+        let outcome: Option<String> = row.get(8)?;
+        let diagnosis = match outcome.as_deref() {
+            Some("infrastructure_error") => Some(crate::adapter::diagnostics::summary(
+                row.get::<_, Option<String>>(20)?.as_deref(),
+                row.get::<_, Option<String>>(21)?.as_deref(),
+            )),
+            Some("failed") => Some("Test failed".into()),
+            _ => None,
+        };
         summaries.push(AttemptSummary {
+            logs: field(row, 19)?.unwrap_or_default(),
+            diagnosis,
             test_id: row.get(0)?,
             selector: row.get(1)?,
             attempt_id: row.get(2)?,
@@ -187,7 +233,7 @@ pub(crate) fn attempts(
             purpose: row.get(5)?,
             state: row.get(6)?,
             started: row.get(7)?,
-            outcome: row.get(8)?,
+            outcome,
             origin_attempt_id: row.get(9)?,
             winning_attempt_id: row.get(10)?,
             original_remaining_ns: row.get(11)?,

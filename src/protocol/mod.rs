@@ -215,6 +215,8 @@ pub enum Reply {
     Attempts {
         batch_id: BatchId,
         attempts: Vec<crate::history::AttemptSummary>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        infrastructure_failures: Vec<crate::history::FailureGroup>,
     },
     Tests {
         batch_id: BatchId,
