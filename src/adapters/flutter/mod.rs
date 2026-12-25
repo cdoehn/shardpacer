@@ -133,7 +133,7 @@ pub(crate) fn result(
 ) -> Result<MemberResult> {
     let (status, aborted, elapsed) = child;
     if aborted.is_some() || !status.success() {
-        let hint=aborted.is_none().then(||serde_json::json!({"build_failure":super::diagnostics::BuildHint::from_logs(dir,"")}));
+        let hint = super::diagnostics::failed_build(dir, aborted.is_some());
         return Ok(MemberResult {
             outcome: if aborted.is_some() {
                 Outcome::Aborted

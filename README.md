@@ -1424,6 +1424,9 @@ cargo test --locked -p shardpacer --test runners -- integration::public_cli_meas
 | A runner will not become ready | Check non-interactive SSH authentication, the trusted host key, the remote binary path, disk reserve and the Bubblewrap probe. Run `runner check HOST` again after fixing the reported problem. |
 | Collection fails before a batch ID appears | Inspect the collection ID, snapshot and diagnostic. Check the interpreter and plugins on the runner or reproduce the Cargo build for that snapshot. |
 | Tests need a shared session | Submit a group or the entire pytest selection with `--single-session`. |
+| A build failed before tests started | Check the first compiler error, file name and line in the discovery diagnostic or `batch attempts`. ShardPacer scans failed build output one line at a time and considers up to 16 KiB per line. Keep the original logs for details. |
+| Gradle succeeded but a JUnit XML report is missing | Check the report output for the named local test task. A previous report cannot confirm this run. |
+| A dependency download returned HTTP 429 | Use a prepared local cache for the affected component. The diagnostic itself triggers no new request or test attempt. |
 | A batch appears to wait after a test exits | Check `batch attempts` and `attempt show` for the outstanding result and required artifacts. The controller confirms completion after durable storage. |
 | An installation cannot import the pytest adapter | Check that the executable and native extension share a prefix and that the extension filename starts with an underscore. |
 

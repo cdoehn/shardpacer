@@ -188,7 +188,7 @@ pub(crate) fn result(
         } else {
             Outcome::InfrastructureError
         };
-        let hint=aborted.is_none().then(||serde_json::json!({"build_failure":super::diagnostics::BuildHint::from_logs(dir,"")}));
+        let hint = super::diagnostics::failed_build(dir, aborted.is_some());
         return Ok(MemberResult {
             outcome,
             reason: Some(aborted.unwrap_or_else(|| format!("Cargo execution {status}"))),

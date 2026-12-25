@@ -86,3 +86,70 @@ fn build_diagnoses_bound_and_clean_multilingual_compiler_messages() {
     ));
     assert!(long.contains("Long.kt:2") && long.len() < 460);
 }
+
+#[test]
+fn build_diagnoses_only_copy_known_task_and_coordinate_syntax() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("stdout"),b"> Execution failed for task ':app:compileDebugKotlin'.\n> Could not resolve org.sample:lib:1.0.\n> GET https://user:pw@example/?token=k").unwrap();
+    let hint = BuildHint::from_logs(root.path(), ":app:testDebugUnitTest");
+    assert_eq!(
+        hint.render("build".into()),
+        "build · task :app:compileDebugKotlin · dependency org.sample:lib:1.0"
+    );
+    assert_eq!(
+        summary(Some("secret"), Some("password=abc"), None),
+        "infrastructure · infrastructure error"
+    );
+}
+
+#[test]
+fn build_diagnoses_use_bounded_streams_for_discovery_and_stored_results() {
+    use std::os::unix::process::ExitStatusExt;
+    let root = tempfile::tempdir().unwrap();
+    let failure = "\nCould not resolve org.sample:first:2.\nHTTP 404\nCould not resolve org.sample:second:2.\nHTTP 429\n";
+    let mut stderr = vec![b'x'; MAX_LINE * 32];
+    stderr.extend_from_slice(failure.as_bytes());
+    stderr.extend(std::iter::repeat_n(b'y', MAX_LINE * 32));
+    stderr.extend_from_slice(b"\nMore.c:29:4: error: later failure");
+    std::fs::write(root.path().join("stderr"), &stderr).unwrap();
+    let output = std::process::Output {
+        stderr,
+        stdout: vec![],
+        status: std::process::ExitStatus::from_raw(256),
+    };
+    let text = discovery(&output, "discovery".into());
+    assert!(
+        text.contains("HTTP 429")
+            && text.contains("org.sample:second:2")
+            && !text.contains("first"),
+        "{text}"
+    );
+    let report = failed_build(root.path(), false).unwrap();
+    assert_eq!(
+        text,
+        summary(
+            Some("execution"),
+            Some("Cargo execution exit status: 1"),
+            Some(&report["build_failure"].to_string())
+        )
+        .replace("execution · Cargo exited with status 1", "discovery")
+    );
+    assert!(failed_build(root.path(), true).is_none());
+    let output = std::process::Output {
+        stderr: b"https://user:pw@host/?secret=hidden\nunknown build failure\n".to_vec(),
+        stdout: vec![b'y'; MAX_LINE * 2],
+        ..output
+    };
+    let text = discovery(&output, "failed".into());
+    assert!(
+        text.contains("unknown build failure") && !text.contains("hidden") && text.len() < 5000
+    );
+    assert_eq!(
+        failed_test(Some("setup_error"), None),
+        "pytest setup failed"
+    );
+    assert_eq!(
+        failed_test(None, Some(":app:test")),
+        "Test failed · task :app:test"
+    );
+}

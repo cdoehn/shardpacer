@@ -180,7 +180,7 @@ pub(crate) fn result(
             let task = build.selected_task(&file)?;
             let failure = missing_report(dir)
                 .unwrap_or_else(|| super::diagnostics::BuildHint::from_logs(dir, task));
-            Some(serde_json::json!({"build_failure":failure}))
+            failure.report()
         } else {
             None
         };

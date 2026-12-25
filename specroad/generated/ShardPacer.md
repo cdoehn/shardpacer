@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 4b62d57ac6f4f2429e1dd6e3025e60c8d6aaaa9c26fa404045683e990f9a2200
+model\_root\_sha256: 4ba9fa542773b46c0824a412c11ddcc72f4b1b37c03679d9d938bb478ef89191
 
 tool\_version: 1\.2\.1
 
@@ -3018,7 +3018,7 @@ Bei einem gescheiterten Build erhält der Nutzer die erste belegte Compilerdiagn
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d33575a4a305046304847395145534b4346503153394b56584734"></a>
 
@@ -3036,7 +3036,7 @@ Ein belegter HTTP\-Status 429 beim Auflösen einer Abhängigkeit führt zu einer
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d354a5052564a415a584838475856354857304b564e3751424e36"></a>
 

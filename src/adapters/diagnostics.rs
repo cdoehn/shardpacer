@@ -2,6 +2,52 @@
 //! never the original command, environment or free-form tool output.
 mod compiler;
 
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
+const MAX_LINE: usize = 16 * 1024;
+
+fn sensitive(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    let sensitive = [
+        "token",
+        "password",
+        "secret",
+        "authorization",
+        "api_key",
+        "api-key",
+        "apikey",
+        "passphrase",
+        "passwd",
+        "access_key",
+        "cookie",
+        "signature=",
+        "basic ",
+        "credential",
+        "bearer ",
+        "private key",
+        "://",
+        "?",
+        "@",
+    ];
+    value.chars().any(|c| c.is_control() && c != '\t')
+        || sensitive.iter().any(|needle| lower.contains(needle))
+}
+
+pub(crate) fn failed_test(outcome: Option<&str>, task_name: Option<&str>) -> String {
+    let label = match outcome {
+        Some("setup_error") => "pytest setup failed",
+        Some("teardown_error") => "pytest teardown failed",
+        Some("xpass_strict") => "pytest unexpected pass (strict)",
+        Some("failed") => "pytest test failed",
+        _ => "Test failed",
+    };
+    if let Some(name) = task_name.filter(|v| task(v)) {
+        return format!("{label} · task {name}");
+    }
+    label.into()
+}
+
 pub(crate) fn summary(phase: Option<&str>, reason: Option<&str>, hint: Option<&str>) -> String {
     let text = basic(phase, reason);
     match hint.and_then(|s| serde_json::from_str::<BuildHint>(s).ok()) {
@@ -45,10 +91,6 @@ fn basic(phase: Option<&str>, reason: Option<&str>) -> String {
     }
     format!("{phase} · infrastructure error")
 }
-
-use serde::{Deserialize, Serialize};
-use std::io::Read;
-use std::path::Path;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -124,11 +166,29 @@ fn throttled(line: &str) -> bool {
 }
 
 impl BuildHint {
-    fn scan(&mut self, bytes: &[u8]) {
+    // Both captured discovery output and sealed attempt logs pass through
+    // this reader. Truncate an oversized line, never skip the next diagnostic.
+    fn scan(&mut self, mut input: impl BufRead) {
         let mut compiler = compiler::Parser::default();
         let mut context = 0_u8;
-        for raw in String::from_utf8_lossy(&bytes[..bytes.len().min(256 * 1024)]).lines() {
-            let plain = plain(raw);
+        let mut bytes = Vec::new();
+        loop {
+            bytes.clear();
+            match input
+                .by_ref()
+                .take(MAX_LINE as u64)
+                .read_until(b'\n', &mut bytes)
+            {
+                Ok(0) | Err(_) => break,
+                Ok(MAX_LINE) if bytes.last() != Some(&b'\n') => {
+                    if input.skip_until(b'\n').is_err() {
+                        break;
+                    }
+                }
+                Ok(_) => {}
+            }
+            let raw = String::from_utf8_lossy(&bytes);
+            let plain = plain(raw.trim_end_matches(['\r', '\n']));
             let line = plain.trim_start_matches([' ', '>', '\t']);
             if !self.throttled && self.compiler.is_none() {
                 self.compiler = compiler.line(line);
@@ -149,7 +209,8 @@ impl BuildHint {
             {
                 self.task = Some(name.into());
             }
-            if self.dependency.is_none()
+            if !self.throttled
+                && self.compiler.is_none()
                 && let Some(value) = line
                     .strip_prefix("Could not resolve ")
                     .or_else(|| line.strip_prefix("Could not find "))
@@ -165,16 +226,21 @@ impl BuildHint {
         let mut hint = Self::default();
         for name in ["stderr", "stdout"] {
             if let Ok(file) = std::fs::File::open(dir.join(name)) {
-                let mut bytes = Vec::new();
-                if file.take(256 * 1024).read_to_end(&mut bytes).is_ok() {
-                    hint.scan(&bytes);
-                }
+                hint.scan(BufReader::new(file));
             }
         }
         if hint.task.is_none() && task(selected) {
             hint.task = Some(selected.into());
         }
         hint
+    }
+    pub(crate) fn report(self) -> Option<serde_json::Value> {
+        (self.missing_xml
+            || self.compiler.is_some()
+            || self.throttled
+            || self.task.is_some()
+            || self.dependency.is_some())
+        .then(|| serde_json::json!({"build_failure":self}))
     }
     pub(crate) fn missing_xml(name: &str) -> Self {
         Self {
@@ -206,31 +272,39 @@ impl BuildHint {
 
 pub(crate) fn discovery(output: &std::process::Output, prefix: String) -> String {
     let mut hint = BuildHint::default();
-    hint.scan(&output.stderr);
-    hint.scan(&output.stdout);
+    hint.scan(output.stderr.as_slice());
+    hint.scan(output.stdout.as_slice());
     if hint.compiler.is_some() || hint.throttled {
         return hint.render(prefix);
     }
-    format!(
-        "{prefix}: {}\n{}",
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
-    )
+    // Keep adapter-specific context for unknown errors. Never copy a complete
+    // unbounded stream or a line with credentials into a collection reply.
+    let mut text = prefix;
+    for stream in [&output.stderr, &output.stdout] {
+        let mut left = 4096_usize;
+        for raw in String::from_utf8_lossy(&stream[..stream.len().min(MAX_LINE)]).lines() {
+            if left == 0 {
+                break;
+            }
+            let plain = plain(raw);
+            let line = if sensitive(&plain) {
+                "[details withheld]"
+            } else {
+                plain.as_ref()
+            };
+            text.push('\n');
+            text.extend(line.chars().take(left));
+            left = left.saturating_sub(line.len() + 1);
+        }
+    }
+    text
 }
 
-#[test]
-fn build_diagnoses_only_copy_known_task_and_coordinate_syntax() {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("stdout"),b"> Execution failed for task ':app:compileDebugKotlin'.\n> Could not resolve org.sample:lib:1.0.\n> GET https://user:pw@example/?token=k").unwrap();
-    let hint = BuildHint::from_logs(root.path(), ":app:testDebugUnitTest");
-    assert_eq!(
-        hint.render("build".into()),
-        "build · task :app:compileDebugKotlin · dependency org.sample:lib:1.0"
-    );
-    assert_eq!(
-        summary(Some("secret"), Some("password=abc"), None),
-        "infrastructure · infrastructure error"
-    );
+pub(crate) fn failed_build(dir: &Path, aborted: bool) -> Option<serde_json::Value> {
+    if aborted {
+        return None;
+    }
+    BuildHint::from_logs(dir, "").report()
 }
 
 #[cfg(test)]

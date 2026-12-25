@@ -19,32 +19,7 @@ pub(super) struct Error {
 
 fn message(raw: &str) -> String {
     let value = raw.trim();
-    let lower = value.to_ascii_lowercase();
-    let sensitive = [
-        "token",
-        "password",
-        "secret",
-        "authorization",
-        "api_key",
-        "api-key",
-        "apikey",
-        "passphrase",
-        "passwd",
-        "access_key",
-        "cookie",
-        "signature=",
-        "basic ",
-        "credential",
-        "bearer ",
-        "private key",
-        "://",
-        "?",
-        "@",
-    ];
-    if value.is_empty()
-        || value.chars().any(char::is_control)
-        || sensitive.iter().any(|needle| lower.contains(needle))
-    {
+    if value.is_empty() || super::sensitive(value) {
         return "compiler error (details withheld)".into();
     }
     value.chars().take(180).collect()

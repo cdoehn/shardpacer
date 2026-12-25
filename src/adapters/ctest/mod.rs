@@ -162,7 +162,7 @@ pub(crate) fn results(
         } else {
             Outcome::InfrastructureError
         };
-        let hint=aborted.is_none().then(||serde_json::json!({"build_failure":super::diagnostics::BuildHint::from_logs(dir,"")}));
+        let hint = super::diagnostics::failed_build(dir, aborted.is_some());
         let reason = aborted.unwrap_or_else(|| format!("CTest execution {status}"));
         return Ok(grants
             .iter()
