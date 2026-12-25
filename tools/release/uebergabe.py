@@ -217,11 +217,10 @@ def handoff(folder, token, update):
         )
         require(state["aktiv"] and state["lauf"] == token, "Release stopped")
 
-    if os.environ.get("SHARDPACER_RELEASE_CI") == "1":
-        update("Release · Ubuntu", "Prüfe die Ubuntu-Matrix am bestätigten dev-Commit.")
-        ubuntu_tests(folder, commit, live, update)
-        require(verify_series(folder, token) == commit, "Series changed during CI")
-        github.verify_release_repository()
+    update("Release · Ubuntu", "Prüfe die Ubuntu-Matrix am bestätigten dev-Commit.")
+    ubuntu_tests(folder, commit, live, update)
+    require(verify_series(folder, token) == commit, "Series changed during CI")
+    github.verify_release_repository()
     live()
     ensure_tag(commit)
     remote = github.GitHub(commit)

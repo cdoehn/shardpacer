@@ -128,7 +128,11 @@ class LoopTest(unittest.TestCase):
         with (mock.patch.object(dev.shutil, "which", return_value=sys.executable),
               mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0)),
               mock.patch.object(self.loop, "resume") as resume, mock.patch.object(dev.time, "sleep") as sleep):
-            for wrong in ({"tag":"v1.0.6"},{"tag":"v1.2.0"},{"commit":"b"*40},{"acceptance_passed":172}):
+            for wrong in (
+                {"tag": "v1.0.6"}, {"tag": "v1.2.0"}, {"tag": "v1.2.1"},
+                {"commit": "b" * 40}, {"acceptance_passed": 172},
+                {"acceptance_passed": 173}, {"acceptance_passed": 187},
+            ):
                 dev.save(path, {**valid, **wrong})
                 with self.assertRaisesRegex(RuntimeError, "geprüften Commit"):
                     self.loop.after_worker(folder,token,0)

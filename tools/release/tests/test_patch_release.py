@@ -69,14 +69,36 @@ class PatchRelease(unittest.TestCase):
         records[self.subjects[0]]["maturity"] = "rejected"
         self.assertFalse(gate.authorized(records, self.cases, self.ids))
 
-    def test_previous_draft_cannot_use_current_exception(self):
+    def test_neither_previous_draft_nor_previous_release_can_use_current_exception(self):
         records = {k: dict(self.records[k], maturity="draft") for k in self.ids}
-        records[check.RELEASE]["name"] = "v1.2.0"
-        self.assertFalse(gate.authorized(records, self.cases, self.ids))
-        with self.assertRaisesRegex(ValueError, "Wrong release version"):
-            check.assignment(records, self.entries, finished=False)
-        with patch.object(pkg, "TAG", "v1.2.0"):
-            self.assertFalse(gate.authorized(records, self.cases, self.ids))
+        for tag in ("v1.2.0", "v1.2.1"):
+            with self.subTest(tag=tag):
+                records[check.RELEASE]["name"] = tag
+                self.assertFalse(gate.authorized(records, self.cases, self.ids))
+                with self.assertRaisesRegex(ValueError, "Wrong release version"):
+                    check.assignment(records, self.entries, finished=False)
+                with patch.object(pkg, "TAG", tag):
+                    self.assertFalse(gate.authorized(records, self.cases, self.ids))
+
+    def test_ubuntu_failure_or_change_of_dev_prevents_the_tag_even_without_ci_setting(self):
+        commit = "b" * 40
+        rows = [dict(row, implemented=True) for row in self.entries]
+        for failure, reason in ((ValueError("Ubuntu failed"), "Ubuntu failed"), (None, "Series changed")):
+            with (
+                self.subTest(reason=reason),
+                tempfile.TemporaryDirectory() as name,
+                patch.dict(os.environ, {"SHARDPACER_RELEASE_CI": "0"}),
+                patch.object(uebergabe, "verify_series", side_effect=[commit, "c" * 40]),
+                patch.object(check, "load", return_value=(self.records, rows)),
+                patch.object(uebergabe.github, "verify_release_repository"),
+                patch.object(uebergabe, "ubuntu_tests", side_effect=failure) as matrix,
+                patch.object(uebergabe, "ensure_tag") as tag,
+                self.assertRaisesRegex(ValueError, reason),
+            ):
+                uebergabe.handoff(Path(name), "trial", lambda *_: None)
+            matrix.assert_called_once()
+            self.assertEqual(matrix.call_args.args[1], commit)
+            tag.assert_not_called()
 
     def native_report(self):
         binding = {
@@ -300,6 +322,23 @@ class PatchRelease(unittest.TestCase):
         previous["relations"].append(edge)
         with self.assertRaisesRegex(ValueError, "Wrong case owner"):
             check.assignment(self.records, rows, finished=False)
+
+    def test_current_case_requires_its_own_r_step_and_all_four_plans(self):
+        rows = deepcopy(self.entries)
+        current = next(s for s in rows if s["display_id"] == self.cases["AK-188"]["step"])
+        previous = next(s for s in rows if s["display_id"] == "120-13.R")
+        edge = next(r for r in current["relations"] if r["target"] == self.cases["AK-188"]["test"])
+        current["relations"].remove(edge)
+        previous["relations"].append(edge)
+        with self.assertRaisesRegex(ValueError, "Wrong case owner"):
+            check.assignment(self.records, rows, finished=False)
+        for missing in check.PLAN_STEPS:
+            records = dict(self.records)
+            release = deepcopy(self.records[check.RELEASE])
+            records[check.RELEASE] = release
+            release["readiness_policy"]["planning_coverage"]["plan_ids"].remove(missing)
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, "Incomplete planning policy"):
+                check.assignment(records, self.entries, finished=False)
 
     def test_unlisted_case_cannot_default_to_the_original_plan(self):
         records = deepcopy(self.records)

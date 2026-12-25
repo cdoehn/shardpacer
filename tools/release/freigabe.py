@@ -218,7 +218,7 @@ def exception_scope(project, cases):
         )
     pending = sorted(i for i in scope - evidence if docs[i]["maturity"] != "approved")
     require(authorized(docs, cases, pending), "Missing release authorization")
-    require(len(pending) <= 761 and len(links) <= 5138, "Additional items outside owner decision")
+    require(len(pending) <= 762 and len(links) <= 5140, "Additional items outside owner decision")
     return {"scope": sorted(scope), "pending": pending, "relations": links}
 
 

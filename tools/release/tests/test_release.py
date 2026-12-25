@@ -113,6 +113,7 @@ class ReleaseTest(unittest.TestCase):
                 ("GITHUB_REPOSITORY", "copy/shardpacer"), ("GITHUB_REPOSITORY_ID", "1"),
                 ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_REF", "refs/tags/v1.0.8"),
                 ("GITHUB_REF", "refs/tags/v1.2.0"),
+                ("GITHUB_REF", "refs/tags/v1.2.1"),
                 ("GITHUB_SHA", "a" * 40),
             ):
                 with self.subTest(key=key), patch.dict(gh.os.environ, {key: value}), patch.object(gh, "api") as api:
@@ -149,7 +150,9 @@ class ReleaseTest(unittest.TestCase):
         remote = gh.GitHub(COMMIT)
         prior = {"tag_name": "v1.2.0", "prerelease": False, "draft": True, "body": "old candidate"}
         current = {"tag_name": pkg.TAG, "prerelease": False, "draft": True, "body": remote.marker}
-        with patch.object(gh, "api", side_effect=[[prior], [prior, current], [current, prior]]) as api:
+        published = {"tag_name": "v1.2.1", "prerelease": False, "draft": False, "body": "old release"}
+        pages = [[prior, published], [prior, published, current], [current, published, prior]]
+        with patch.object(gh, "api", side_effect=pages) as api:
             self.assertIsNone(remote.find())
             self.assertIs(remote.find(), current)
             self.assertIs(remote.find(), current)
