@@ -1,0 +1,123 @@
+use super::*;
+use crate::domain::{Finish, Outcome, Runtime};
+
+// Use real admission, durable receipt, replay and winner selection. Only the
+// invocation membership is supplied here instead of starting a separate runner.
+fn record(
+    store: &Store,
+    batch: &BatchId,
+    selector: &str,
+    attempt: &str,
+    phase: &str,
+    reason: &str,
+) -> Result<()> {
+    let start = grant(store, batch, &item(selector), attempt)?;
+    store.start(start.clone(), store.clock.now(), store.clock.now())?;
+    let key = start.key.clone();
+    store.write(move |db| {
+        db.execute(
+            "INSERT INTO runner_parts VALUES(?1,?1,?2,0)",
+            params![key.attempt_id.as_str(), key.batch_id.as_str()],
+        )?;
+        Ok(())
+    })?;
+    let result = Finish {
+        key: start.key,
+        outcome: Outcome::Failed,
+        runtime: Runtime::Measured { nanos: 1 },
+        adapter_report: Some(serde_json::json!({"nodeid":selector, "outcome":phase})),
+        reason: Some(reason.into()),
+        artifacts: Default::default(),
+        optional_artifacts: Default::default(),
+        phase: None,
+        phases: vec![],
+    };
+    store.finish(result.clone())?;
+    store.finish(result)?;
+    Ok(())
+}
+
+#[test]
+fn pytest_session_advice_requires_distinct_winners_with_one_file_phase_and_cause() -> Result<()> {
+    for (other, phase, cause, expected) in [
+        ("other.py::two", "setup_error", "same", false),
+        ("test.py::two", "setup_error", "different", false),
+        ("test.py::two", "teardown_error", "same", false),
+        ("test.py::two", "failed", "same", false),
+        ("test.py::two", "xpass_strict", "same", false),
+        ("test.py::two[param]", "setup_error", "same", true),
+    ] {
+        let root = tempfile::tempdir()?;
+        let store = Store::open(root.path())?;
+        let first = "test.py::one";
+        let batch = submit(&store, vec![first.into(), other.into()], Default::default())?;
+        record(&store, &batch, first, "first", "setup_error", "same")?;
+        let mut db = store.read()?;
+        forbid_full_reads(&mut db)?;
+        assert!(
+            session::advice(&db, batch.as_str())?.is_none(),
+            "one result replayed"
+        );
+        record(&store, &batch, other, "second", phase, cause)?;
+        assert_eq!(
+            session::advice(&db, batch.as_str())?.is_some(),
+            expected,
+            "{other} {phase} {cause}"
+        );
+        if expected {
+            store.write(|db| {
+                db.execute(
+                    "UPDATE runner_parts SET leader='first' WHERE attempt='second'",
+                    [],
+                )?;
+                Ok(())
+            })?;
+            assert!(
+                session::advice(&db, batch.as_str())?.is_none(),
+                "one shared invocation"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn pytest_session_advice_rejects_missing_or_truncated_evidence_and_unrelated_batches() -> Result<()>
+{
+    let root = tempfile::tempdir()?;
+    let store = Store::open(root.path())?;
+    let db = store.read()?;
+    for (i, reason) in ["", "  ", &"ä".repeat(512)].iter().enumerate() {
+        let names = ["test.py::one", "test.py::two"];
+        let batch = submit(
+            &store,
+            names.map(str::to_owned).to_vec(),
+            Default::default(),
+        )?;
+        for (n, name) in names.into_iter().enumerate() {
+            record(
+                &store,
+                &batch,
+                name,
+                &format!("a-{i}-{n}"),
+                "failed",
+                reason,
+            )?;
+        }
+        assert!(session::advice(&db, batch.as_str())?.is_none());
+    }
+    for n in 0..2 {
+        let name = format!("test.py::case_{n}");
+        let batch = submit(&store, vec![name.clone()], Default::default())?;
+        record(
+            &store,
+            &batch,
+            &name,
+            &format!("b-{n}"),
+            "failed",
+            "AssertionError: same",
+        )?;
+        assert!(session::advice(&db, batch.as_str())?.is_none());
+    }
+    Ok(())
+}

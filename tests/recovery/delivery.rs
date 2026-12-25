@@ -1128,12 +1128,18 @@ def test_two(): pass
 "#,
     )
     .unwrap();
-    for together in [false, true] {
+    for options in [
+        &[][..],
+        &["--single-session"],
+        &[
+            "--group",
+            "test_state.py::test_one",
+            "test_state.py::test_two",
+        ],
+    ] {
+        let together = !options.is_empty();
         let mut submit = command(&f, &repo, &python, &["batch", "submit"]);
-        submit.arg("--all");
-        if together {
-            submit.arg("--single-session");
-        }
+        submit.arg("--all").args(options);
         let id = checked(submit.output().unwrap()).trim().to_owned();
         let wait = cli(&f, &["--json", "batch", "wait", &id]);
         assert_eq!(wait.status.code(), Some(1), "{wait:?}");
