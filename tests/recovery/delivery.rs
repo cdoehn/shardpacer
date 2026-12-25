@@ -1168,6 +1168,21 @@ def test_two(): pass
             )
             .unwrap();
         assert_eq!(counts, (2, if together { 1 } else { 2 }));
+        if !together {
+            f.stop_controller();
+            f.start_controller();
+            let repeated = cli(&f, &["batch", "wait", &id]);
+            assert_eq!(repeated.status.code(), Some(1));
+            assert!(String::from_utf8_lossy(&repeated.stdout).contains("--single-session"));
+            let count: usize = database(&f)
+                .query_row(
+                    "SELECT count(*) FROM attempts WHERE batch_id=?",
+                    [&id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 2, "querying the diagnosis must not start more tests");
+        }
         for reply in [&result, &show] {
             let text = reply["diagnosis"].as_str().unwrap_or_default();
             assert_eq!(text.contains("--single-session"), !together, "{reply}");

@@ -65,6 +65,9 @@ fn pytest_session_advice_requires_distinct_winners_with_one_file_phase_and_cause
             "{other} {phase} {cause}"
         );
         if expected {
+            for code in [None, Some(0), Some(2), Some(3), Some(4)] {
+                assert!(session::for_exit(&db, batch.as_str(), code)?.is_none());
+            }
             store.write(|db| {
                 db.execute(
                     "UPDATE runner_parts SET leader='first' WHERE attempt='second'",
@@ -87,7 +90,10 @@ fn pytest_session_advice_rejects_missing_or_truncated_evidence_and_unrelated_bat
     let root = tempfile::tempdir()?;
     let store = Store::open(root.path())?;
     let db = store.read()?;
-    for (i, reason) in ["", "  ", &"ä".repeat(512)].iter().enumerate() {
+    for (i, reason) in ["", "  ", &"ä".repeat(crate::pytest::REASON_LIMIT)]
+        .iter()
+        .enumerate()
+    {
         let names = ["test.py::one", "test.py::two"];
         let batch = submit(
             &store,

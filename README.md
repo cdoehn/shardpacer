@@ -1426,6 +1426,7 @@ cargo test --locked -p shardpacer --test runners -- integration::public_cli_meas
 | A runner will not become ready | Check non-interactive SSH authentication, the trusted host key, the remote binary path, disk reserve and the Bubblewrap probe. Run `runner check HOST` again after fixing the reported problem. |
 | Collection fails before a batch ID appears | Inspect the collection ID, snapshot and diagnostic. Check the interpreter and plugins on the runner or reproduce the Cargo build for that snapshot. |
 | Tests need a shared session | Submit a group or the entire pytest selection with `--single-session`. |
+| `batch wait` or `batch show` suggests `--single-session` | Two or more tests in the same file failed with the same error in the same phase across separate pytest invocations. Try a new submission in one session to check whether session boundaries contributed. ShardPacer preserves the original results and never reruns tests based on this hint. |
 | A build failed before tests started | Check the first compiler error, file name and line in the discovery diagnostic or `batch attempts`. ShardPacer scans failed build output one line at a time and considers up to 16 KiB per line. Keep the original logs for details. |
 | Gradle succeeded but a JUnit XML report is missing | Check the report output for the named local test task. A previous report cannot confirm this run. |
 | A dependency download returned HTTP 429 | Use a prepared local cache for the affected component. The diagnostic itself triggers no new request or test attempt. |

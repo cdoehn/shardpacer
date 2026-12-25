@@ -2,17 +2,30 @@
 //! independent of which worker or machine executed it.
 use crate::Result;
 use rusqlite::Connection;
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 
 const ADVICE: &str = "Tests in one file failed in separate pytest sessions with the same error. Session boundaries may contribute. Try --single-session on a new submission.";
 
-pub(in crate::controller) fn advice(db: &Connection, batch: &str) -> Result<Option<String>> {
-    let mut statement = db.prepare(
+pub(in crate::controller) fn for_exit(
+    db: &Connection,
+    batch: &str,
+    code: Option<i32>,
+) -> Result<Option<String>> {
+    if code != Some(1) {
+        return Ok(None);
+    }
+    advice(db, batch)
+}
+
+pub(super) fn advice(db: &Connection, batch: &str) -> Result<Option<String>> {
+    // Resolve the stored outcome before decoding the grant. Read no test
+    // selection, source manifest or logs, even for large batches.
+    let mut statement = db.prepare_cached(
         "SELECT json_extract(a.start,'$.selector'),json_extract(r.delivery,'$.adapter_report.outcome'),
                 json_extract(r.delivery,'$.reason'),p.leader
          FROM winners w
-         JOIN attempts a USING(attempt_id,batch_id,test_id)
          JOIN results r USING(attempt_id)
+         JOIN attempts a USING(attempt_id,batch_id,test_id)
          JOIN runner_parts p ON p.attempt=w.attempt_id AND p.batch_id=w.batch_id
          JOIN batch_contexts c ON c.batch_id=w.batch_id
          WHERE w.batch_id=?1 AND c.single_session=0 AND r.durable IS NOT NULL
@@ -35,20 +48,21 @@ pub(in crate::controller) fn advice(db: &Connection, batch: &str) -> Result<Opti
         let phase: String = row.get(1)?;
         let reason: String = row.get(2)?;
         let invocation: String = row.get(3)?;
-        // A 512-character summary can be a truncated prefix of a different failure.
+        // A summary at the size limit can be a truncated prefix of a different failure.
         if file.is_empty()
             || test.is_empty()
             || invocation.is_empty()
             || reason.trim().is_empty()
-            || reason.chars().count() >= 512
+            || reason.chars().count() >= crate::pytest::REASON_LIMIT
         {
             continue;
         }
-        let first = seen
-            .entry((file.to_owned(), phase, reason))
-            .or_insert_with(|| invocation.clone());
-        if first != &invocation {
-            return Ok(Some(ADVICE.into()));
+        match seen.entry((file.to_owned(), phase, reason)) {
+            Entry::Vacant(slot) => {
+                slot.insert(invocation);
+            }
+            Entry::Occupied(slot) if slot.get() != &invocation => return Ok(Some(ADVICE.into())),
+            _ => {}
         }
     }
     Ok(None)

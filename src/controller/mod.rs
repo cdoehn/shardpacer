@@ -38,11 +38,9 @@ fn batch_finished(store: &Store, batch_id: crate::domain::BatchId, exit_code: i3
             let cleanup = crate::progress::live_usage(&db, id)
                 .ok()
                 .and_then(|usage| crate::progress::cleanup_note(id, usage));
-            let advice = if exit_code == 1 {
-                batch::session::advice(&db, id).ok().flatten()
-            } else {
-                None
-            };
+            let advice = batch::session::for_exit(&db, id, Some(exit_code))
+                .ok()
+                .flatten();
             match (cleanup, advice) {
                 (Some(note), Some(hint)) => Some(format!("{note} {hint}")),
                 (note, hint) => note.or(hint),

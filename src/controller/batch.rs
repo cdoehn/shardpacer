@@ -417,9 +417,7 @@ impl Store {
             id.as_str(),
         )?));
         let completion = crate::monitor::batch_completion(&tx, self, engine, id)?;
-        if completion.exit_code == Some(1) {
-            batch.diagnosis = session::advice(&tx, id.as_str())?;
-        }
+        batch.diagnosis = session::for_exit(&tx, id.as_str(), completion.exit_code)?;
         batch.completion = Some(completion);
         Ok(batch)
     }

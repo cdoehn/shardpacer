@@ -935,6 +935,8 @@ pub(crate) fn public_status<'a>(stored: &'a str, native: Option<&str>) -> &'a st
     }
 }
 
+pub(crate) const REASON_LIMIT: usize = 512;
+
 impl TestReport {
     pub(crate) fn reason(&self) -> Option<String> {
         match self.outcome.as_str() {
@@ -966,7 +968,7 @@ impl TestReport {
                             .filter(|s| !s.is_empty())
                     })
                     .or_else(|| details.lines().rev().map(str::trim).find(|s| !s.is_empty()))?;
-                Some(summary.chars().take(512).collect())
+                Some(summary.chars().take(REASON_LIMIT).collect())
             }
             "xpass_strict" => self.reports.iter().find_map(|r| {
                 r.details
