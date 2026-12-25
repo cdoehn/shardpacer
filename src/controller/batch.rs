@@ -6,6 +6,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+pub(super) mod session;
+
 pub(crate) const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS batches(
  seq INTEGER PRIMARY KEY, batch_id TEXT NOT NULL UNIQUE,
@@ -53,6 +55,8 @@ pub struct Submission {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Batch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnosis: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<Box<crate::monitor::BatchTiming>>,
     pub batch_id: BatchId,
@@ -412,7 +416,11 @@ impl Store {
             &tx,
             id.as_str(),
         )?));
-        batch.completion = Some(crate::monitor::batch_completion(&tx, self, engine, id)?);
+        let completion = crate::monitor::batch_completion(&tx, self, engine, id)?;
+        if completion.exit_code == Some(1) {
+            batch.diagnosis = session::advice(&tx, id.as_str())?;
+        }
+        batch.completion = Some(completion);
         Ok(batch)
     }
     fn batch_from(conn: &Connection, id: &BatchId) -> Result<Batch> {
@@ -433,6 +441,7 @@ impl Store {
         #[cfg(test)]
         tests::FULL_DECODES.set(tests::FULL_DECODES.get() + 1);
         Ok(Batch {
+            diagnosis: None,
             timing: None,
             completion: None,
             batch_id: id.clone(),

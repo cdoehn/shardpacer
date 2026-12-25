@@ -1108,3 +1108,65 @@ def test_never_started(): assert False, 'no grant after batch termination'
         );
     }
 }
+
+// AK-182. Exercise real runner invocations and the durable, user-visible views.
+#[test]
+fn pytest_session_advice_compares_confirmed_setup_failures_without_restarting_tests() {
+    let python = pytest_python();
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    fs::write(
+        repo.join("test_state.py"),
+        r#"import pytest
+@pytest.fixture(autouse=True)
+def unavailable():
+    raise RuntimeError("shared precondition missing")
+def test_one(): pass
+def test_two(): pass
+"#,
+    )
+    .unwrap();
+    for together in [false, true] {
+        let mut submit = command(&f, &repo, &python, &["batch", "submit"]);
+        submit.arg("--all");
+        if together {
+            submit.arg("--single-session");
+        }
+        let id = checked(submit.output().unwrap()).trim().to_owned();
+        let wait = cli(&f, &["--json", "batch", "wait", &id]);
+        assert_eq!(wait.status.code(), Some(1), "{wait:?}");
+        let result: Value = serde_json::from_slice(&wait.stdout).unwrap();
+        let show: Value =
+            serde_json::from_str(&checked(cli(&f, &["--json", "batch", "show", &id]))).unwrap();
+        let tests: Value =
+            serde_json::from_str(&checked(cli(&f, &["--json", "batch", "tests", &id]))).unwrap();
+        let rows = tests["tests"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row["status"], "failed", "{tests}");
+            assert!(
+                row["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("shared precondition missing"),
+                "{tests}"
+            );
+        }
+        let counts: (usize, usize) = database(&f)
+            .query_row(
+                "SELECT count(*), count(DISTINCT leader) FROM runner_parts WHERE batch_id=?",
+                [&id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(counts, (2, if together { 1 } else { 2 }));
+        for reply in [&result, &show] {
+            let text = reply["diagnosis"].as_str().unwrap_or_default();
+            assert_eq!(text.contains("--single-session"), !together, "{reply}");
+            assert_eq!(text.contains("may contribute"), !together);
+            assert!(!text.contains("shared precondition missing"));
+        }
+    }
+}
