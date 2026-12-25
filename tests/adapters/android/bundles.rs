@@ -158,3 +158,63 @@ fn gradle_bundle_abort_of_a_member_stops_the_shared_process_and_releases_its_slo
         assert!(matches!(finish.runtime, Runtime::Incomplete { .. }));
     }
 }
+
+/// Measure one invocation once even though both method receipts link the
+/// shared Gradle output. Times here describe the real wrapper on this runner.
+pub(super) fn clock_wrapper(dir: &Path) {
+    let path = dir.join("gradlew");
+    let script = fs::read_to_string(&path).unwrap().replacen(
+        '\n',
+        "\necho \"wrapper-ms $(date +%s%3N)\"\n",
+        1,
+    );
+    fs::write(path, script).unwrap();
+    let path = dir.join("build.gradle");
+    let script = fs::read_to_string(&path).unwrap().replacen(
+        "doFirst {",
+        "doFirst {\n                logger.lifecycle('task-ms ' + System.currentTimeMillis())",
+        1,
+    );
+    fs::write(path, script).unwrap();
+}
+
+pub(super) fn record(
+    mode: &str,
+    rows: &BTreeMap<String, (Start, Finish, String)>,
+    expected: usize,
+    elapsed: std::time::Duration,
+) {
+    let mut starts = 0;
+    let mut preparation = 0;
+    let mut wrapper_ms = 0;
+    let mut occupancies = std::collections::BTreeSet::new();
+    for (start, finish, log) in rows.values() {
+        occupancies.insert(start.occupancy_id.as_str());
+        let Some(nanos) =
+            finish.adapter_report.as_ref().unwrap()["gradle_invocation_nanos"].as_u64()
+        else {
+            continue;
+        };
+        assert_eq!(
+            log.lines().filter(|s| s.starts_with("wrapper-ms ")).count(),
+            1
+        );
+        let stamp = |prefix: &str| {
+            log.lines()
+                .find_map(|s| s.strip_prefix(prefix))
+                .unwrap()
+                .parse::<i64>()
+                .unwrap()
+        };
+        preparation += stamp("task-ms ") - stamp("wrapper-ms ");
+        starts += 1;
+        wrapper_ms += nanos / 1_000_000;
+    }
+    assert_eq!(occupancies.len(), expected);
+    assert_eq!(starts, expected);
+    eprintln!(
+        "Gradle {mode} methods={} starts={starts} prepare_ms={preparation} wrapper_ms={wrapper_ms} batch_ms={}",
+        rows.len(),
+        elapsed.as_millis()
+    );
+}

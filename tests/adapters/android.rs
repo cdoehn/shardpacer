@@ -196,6 +196,7 @@ fn lists_and_runs_local_kotlin_and_java_without_device_tests_over_ssh() {
     let _guard = GRADLE_CACHE.lock().unwrap();
     let f = Fixture::new(1);
     let dir = project(&f);
+    bundles::clock_wrapper(&dir);
     let files = invoke(&f, &dir, "alpha", &["test", "list"], &[]);
     assert_eq!(files.lines().collect::<Vec<_>>(), [JAVA, BROKEN, KOTLIN]);
     assert!(
@@ -206,24 +207,34 @@ fn lists_and_runs_local_kotlin_and_java_without_device_tests_over_ssh() {
             .starts_with(b"collect-")),
         "Gradle discovery left a private workspace behind"
     );
-    let batch = invoke(
-        &f,
-        &dir,
-        "alpha",
-        &["batch", "submit"],
-        &["--test", JAVA, "--test", KOTLIN],
-    );
-    let result = reports(&f, &batch, 0);
-    assert_eq!(result.len(), 2);
-    for name in [JAVA, KOTLIN] {
-        let (_, finish, stdout) = &result[name];
-        assert_eq!(finish.outcome, Outcome::Passed);
-        assert_eq!(
-            finish.adapter_report.as_ref().unwrap()["android_jvm"]["skipped"],
-            false
+    for (phase, limit, expected) in [
+        ("learning", "1", 2),
+        ("individual", "1", 2),
+        ("automatic", "1000", 1),
+    ] {
+        crate::planning::cli(&f, &["config", "set", "bundle_max_tests", limit]);
+        let started = std::time::Instant::now();
+        let batch = invoke(
+            &f,
+            &dir,
+            "alpha",
+            &["batch", "submit"],
+            &["--test", JAVA, "--test", KOTLIN],
         );
-        assert!(stdout.contains("> Task :alpha:testDebugUnitTest"));
-        assert!(!stdout.contains(":beta:") && !stdout.contains("AndroidTest"));
+        let result = reports(&f, &batch, 0);
+        assert_eq!(result.len(), 2);
+        for name in [JAVA, KOTLIN] {
+            let (_, finish, stdout) = &result[name];
+            assert_eq!(finish.outcome, Outcome::Passed);
+            assert_eq!(
+                finish.adapter_report.as_ref().unwrap()["android_jvm"]["skipped"],
+                false
+            );
+            assert!(stdout.contains("> Task :alpha:testDebugUnitTest"));
+            assert!(!stdout.contains(":beta:") && !stdout.contains("AndroidTest"));
+        }
+        bundles::record(phase, &result, expected, started.elapsed());
+        crate::collection::await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
     }
     assert!(!dir.join("alpha/build").exists() && !dir.join(".gradle").exists());
 }
