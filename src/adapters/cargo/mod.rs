@@ -213,6 +213,14 @@ pub(crate) fn result(
     {
         return Err(Error::Conflict("invalid Cargo harness result".into()));
     }
+    let mut details = serde_json::to_value(&report)?;
+    if report.outcome == Outcome::Failed
+        && let Some(hint) = super::diagnostics::BuildHint::cargo()
+            .read_logs(dir, "")
+            .formatter_failure()
+    {
+        details["build_failure"] = hint;
+    }
     Ok(MemberResult {
         outcome: report.outcome,
         reason: None,
@@ -220,7 +228,7 @@ pub(crate) fn result(
             nanos: report.nanos,
         },
         phases: Vec::new(),
-        adapter_report: Some(serde_json::to_value(report)?),
+        adapter_report: Some(details),
     })
 }
 

@@ -87,6 +87,22 @@ fn build_diagnoses_distinguish_success_without_a_report_from_failed_compilation(
     for (script, needle) in [
         (misleading, "missing JUnit XML"),
         (
+            "echo \"Failed to find target with hash string 'android-37.10' in: /tools/android\" >&2; exit 1",
+            "SDK version mismatch · Gradle requires 37.10 · profile platform=35",
+        ),
+        (
+            "echo 'Failed to find Build Tools revision 36.0.0' >&2; exit 1",
+            "SDK version mismatch · Gradle requires 36.0.0 · profile build_tools=35.0.0",
+        ),
+        (
+            "echo \"NDK not configured. Download it with SDK manager. Preferred NDK version is '27.0.12077973'.\" >&2; exit 1",
+            "missing SDK component · Gradle prefers 27.0.12077973 · profile ndk=unset",
+        ),
+        (
+            "echo 'NDK not configured.' >&2; exit 1",
+            "missing SDK component · required version unknown · profile ndk=unset",
+        ),
+        (
             "echo 'e: file:///work/View.kt:27:3 Invalid type' >&2; exit 1",
             "View.kt:27",
         ),
@@ -146,5 +162,39 @@ esac
             let bytes = fs::read(dest).unwrap();
             assert_eq!(shardpacer::domain::digest(&bytes), hash);
         }
+    }
+}
+
+#[test]
+fn build_diagnoses_preserve_android_sdk_versions_and_unknown_requests() {
+    let f = Fixture::new(1);
+    let repo = project(&f);
+    for (message, needle) in [
+        (
+            "Failed to find target with hash string 'android-37.1' in: /tools/android",
+            "Gradle requires 37.1 · profile platform=35",
+        ),
+        (
+            "Failed to find Build Tools revision 35.0.0",
+            "missing SDK component · Gradle requires 35.0.0 · profile build_tools=35.0.0",
+        ),
+        (
+            "Missing SDK packages: ndk;29.0.14206865",
+            "Gradle requires 29.0.14206865 · profile ndk=unset",
+        ),
+        (
+            "NDK not configured. Download it with SDK manager.",
+            "required version unknown · profile ndk=unset",
+        ),
+        (
+            "Failed to find Build Tools revision bad.data",
+            "required version unknown · profile build_tools=35.0.0",
+        ),
+    ] {
+        let text = failed_discovery(&f, &repo, &format!("echo \"{message}\" >&2\nexit 1"));
+        assert!(
+            text.contains(needle) && !text.contains("bad.data"),
+            "{text}"
+        );
     }
 }

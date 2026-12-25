@@ -627,6 +627,43 @@ fn a_minimal_toolchain_lists_only_normal_tests_even_with_an_example_harness() {
     assert_eq!(selector["test"], "nested::same");
     let batch = checked(submit(&["batch", "submit"]).arg("--all").output().unwrap());
     confirmed(&f, &batch, Outcome::Passed);
+    for (script, expected) in [
+        ("cargo fmt --version", Some("cargo-fmt")),
+        ("/toolchain/bin/rustfmt --version", Some("rustfmt")),
+        ("otherformatter --version", None),
+    ] {
+        let test = format!(
+            r#"#[test] fn requires_tool() {{
+            assert!(std::process::Command::new("sh").args(["-c", "{script}"]).status().unwrap().success());
+        }}"#
+        );
+        fs::write(f.root.join("repo/src/lib.rs"), test).unwrap();
+        let batch = checked(submit(&["batch", "submit"]).arg("--all").output().unwrap());
+        confirmed(&f, &batch, Outcome::Failed);
+        let ledger = checked(
+            Command::new(binary())
+                .arg("--server")
+                .arg(&f.socket)
+                .args(["--json", "batch", "attempts", batch.trim()])
+                .output()
+                .unwrap(),
+        );
+        let reply: Value = serde_json::from_str(&ledger).unwrap();
+        let attempts = reply["attempts"].as_array().unwrap();
+        assert_eq!(attempts.len(), 1);
+        let text = attempts[0]["diagnosis"].as_str().unwrap();
+        if let Some(program) = expected {
+            assert!(
+                text.starts_with("Test failed · ")
+                    && text.contains(&format!("Missing {program}"))
+                    && text.contains("selected Rust toolchain"),
+                "{text}"
+            );
+        } else {
+            assert_eq!(text, "Test failed");
+        }
+        assert!(!tools.join("bin/rustfmt").exists() && !tools.join("bin/cargo-fmt").exists());
+    }
 }
 
 #[test]

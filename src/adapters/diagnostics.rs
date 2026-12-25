@@ -2,6 +2,7 @@
 //! never the original command, environment or free-form tool output.
 mod compiler;
 mod tools;
+use super::android::components;
 
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read};
@@ -35,7 +36,11 @@ fn sensitive(value: &str) -> bool {
         || sensitive.iter().any(|needle| lower.contains(needle))
 }
 
-pub(crate) fn failed_test(outcome: Option<&str>, task_name: Option<&str>) -> String {
+pub(crate) fn failed_test(
+    outcome: Option<&str>,
+    task_name: Option<&str>,
+    hint: Option<&str>,
+) -> String {
     let label = match outcome {
         Some("setup_error") => "pytest setup failed",
         Some("teardown_error") => "pytest teardown failed",
@@ -45,6 +50,12 @@ pub(crate) fn failed_test(outcome: Option<&str>, task_name: Option<&str>) -> Str
     };
     if let Some(name) = task_name.filter(|v| task(v)) {
         return format!("{label} · task {name}");
+    }
+    if let Some(tool) = hint
+        .and_then(|s| serde_json::from_str::<BuildHint>(s).ok())
+        .and_then(|h| h.missing_formatter)
+    {
+        return format!("{label} · {}", tool.advice());
     }
     label.into()
 }
@@ -105,6 +116,10 @@ pub(crate) struct BuildHint {
     cargo: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     missing_formatter: Option<tools::Formatter>,
+    #[serde(skip)]
+    android: Option<components::Versions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sdk_issue: Option<components::Issue>,
 }
 fn identifier(s: &str) -> bool {
     !s.is_empty()
@@ -171,6 +186,13 @@ fn throttled(line: &str) -> bool {
 }
 
 impl BuildHint {
+    pub(crate) fn android(profile: components::Versions) -> Self {
+        Self {
+            android: Some(profile),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn cargo() -> Self {
         Self {
             cargo: true,
@@ -201,6 +223,11 @@ impl BuildHint {
             let raw = String::from_utf8_lossy(&bytes);
             let plain = plain(raw.trim_end_matches(['\r', '\n']));
             let line = plain.trim_start_matches([' ', '>', '\t']);
+            if self.sdk_issue.is_none()
+                && let Some(profile) = &self.android
+            {
+                self.sdk_issue = profile.detect(line);
+            }
             if self.cargo && self.missing_formatter.is_none() {
                 self.missing_formatter = tools::Formatter::missing(line);
             }
@@ -251,8 +278,14 @@ impl BuildHint {
         }
         hint
     }
+    pub(crate) fn formatter_failure(self) -> Option<serde_json::Value> {
+        self.missing_formatter
+            .map(|fmt| serde_json::json!({"missing_formatter":fmt}))
+    }
+
     pub(crate) fn report(self) -> Option<serde_json::Value> {
-        (self.missing_formatter.is_some()
+        (self.sdk_issue.is_some()
+            || self.missing_formatter.is_some()
             || self.missing_xml
             || self.compiler.is_some()
             || self.throttled
@@ -277,6 +310,9 @@ impl BuildHint {
                 "HTTP 429 while resolving dependencies · use a prepared local cache · {text}"
             );
         }
+        if let Some(advice) = self.sdk_issue.as_ref().and_then(components::Issue::advice) {
+            text = format!("{advice} · {text}");
+        }
         if let Some(formatter) = self.missing_formatter {
             text = format!("{} · {text}", formatter.advice());
         }
@@ -300,7 +336,11 @@ impl BuildHint {
         let mut hint = self;
         hint.scan(output.stderr.as_slice());
         hint.scan(output.stdout.as_slice());
-        if hint.compiler.is_some() || hint.throttled || hint.missing_formatter.is_some() {
+        if hint.compiler.is_some()
+            || hint.throttled
+            || hint.missing_formatter.is_some()
+            || hint.sdk_issue.is_some()
+        {
             return hint.render(prefix);
         }
         // Keep adapter-specific context for unknown errors. Never copy a complete

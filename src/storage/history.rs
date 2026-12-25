@@ -178,16 +178,17 @@ pub(crate) fn attempts(
             257,
         ),
     };
+    let pytest = crate::adapter::Kind::Pytest.id();
     let sql=format!("WITH ledger AS (
             SELECT a.rowid seq,0 draft,a.test_id,{selector} selector,a.attempt_id,
                 json_extract(a.start,'$.host_id') host,json_extract(a.start,'$.worker_id') worker,
                 json_extract(a.start,'$.purpose') purpose,c.origin,c.original_remaining_ns,c.copy_ns,
-                a.grant_sent,c.revoked
+                a.grant_sent,c.revoked,json_extract(a.start,'$.identity.adapter') adapter
             FROM attempts a LEFT JOIN end_copy_orders c ON c.attempt=a.attempt_id
             WHERE a.batch_id=?1 AND {regular}
             UNION ALL
             SELECT c.unit_no,1,c.test_id,json_extract(u.items,'$[0].nodeid'),NULL,c.host,NULL,'copy',
-                c.origin,c.original_remaining_ns,c.copy_ns,NULL,c.revoked
+                c.origin,c.original_remaining_ns,c.copy_ns,NULL,c.revoked,NULL
             FROM end_copy_orders c JOIN prepared_units u USING(batch_id,unit_no)
             WHERE c.batch_id=?1 AND c.attempt IS NULL AND
                 {copy})
@@ -205,7 +206,7 @@ pub(crate) fn attempts(
                     FROM artifact_refs WHERE attempt_id=l.attempt_id AND name IN ('stdout','stderr')) END,
                 CASE json_extract(r.delivery,'$.outcome')
                   WHEN 'infrastructure_error' THEN json_extract(r.delivery,'$.phase')
-                  WHEN 'failed' THEN CAST(json_extract(r.delivery,'$.adapter_report.outcome') AS TEXT) END,
+                  WHEN 'failed' THEN CASE WHEN l.adapter='{pytest}' THEN CAST(json_extract(r.delivery,'$.adapter_report.outcome') AS TEXT) END END,
                 CASE json_extract(r.delivery,'$.outcome')
                   WHEN 'infrastructure_error' THEN json_extract(r.delivery,'$.reason')
                   WHEN 'failed' THEN CAST(json_extract(r.delivery,'$.adapter_report.build.task') AS TEXT) END,
@@ -229,6 +230,7 @@ pub(crate) fn attempts(
             Some("failed") => Some(crate::adapter::diagnostics::failed_test(
                 row.get::<_, Option<String>>(20)?.as_deref(),
                 row.get::<_, Option<String>>(21)?.as_deref(),
+                row.get::<_, Option<String>>(22)?.as_deref(),
             )),
             _ => None,
         };

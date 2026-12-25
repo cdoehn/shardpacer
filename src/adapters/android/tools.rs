@@ -80,6 +80,16 @@ pub(crate) fn mount(
     job: &Job,
     run: Option<(String, Build)>,
 ) -> Result<()> {
+    configure(cmd, root, area, job, run).map(|_| ())
+}
+
+pub(super) fn configure(
+    cmd: &mut Command,
+    root: &Path,
+    area: &Path,
+    job: &Job,
+    run: Option<(String, Build)>,
+) -> Result<Request> {
     let path = &job.python;
     let [Component::Normal(_)] = path.components().collect::<Vec<_>>()[..] else {
         return Err(invalid("expected a registered profile name"));
@@ -172,14 +182,12 @@ pub(crate) fn mount(
         }
     }
     let file = area.join("android-request.json");
-    serde_json::to_writer(
-        File::create(&file)?,
-        &Request {
-            profile,
-            offline: p.gradle_user_home.is_some(),
-            run,
-        },
-    )?;
+    let request = Request {
+        profile,
+        offline: p.gradle_user_home.is_some(),
+        run,
+    };
+    serde_json::to_writer(File::create(&file)?, &request)?;
     cmd.arg("--ro-bind").arg(file).arg(REQUEST);
     for (name, target) in [(REPORT, RESULT), ("pytest-events.jsonl", EVENTS)] {
         let path = area.join(name);
@@ -208,7 +216,7 @@ pub(crate) fn mount(
         "/shardpacer",
         "runner-android-jvm",
     ]);
-    Ok(())
+    Ok(request)
 }
 
 #[cfg(test)]

@@ -34,6 +34,10 @@ impl Platform {
     }
 }
 
+pub(super) fn platform_version(version: &str) -> bool {
+    (version != "0" && number(version)) || Platform::Minor(version.to_owned()).valid()
+}
+
 pub(super) fn revision(value: &str) -> bool {
     value.split('.').count() == 3 && value.split('.').all(number)
 }

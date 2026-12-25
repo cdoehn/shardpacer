@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 7b6da0ecb6dbc0c05ab1e1d6275be20d487b8ba3312aa0736d6ac773c660c02d
+model\_root\_sha256: 6e8c54c7a777856881a07e12dceedc854ac1d94a4f6ae074207ef6af83791aa5
 
 tool\_version: 1\.2\.1
 
@@ -3054,7 +3054,7 @@ Belegte Abweichungen von Android\-Plattform, Build Tools oder NDK benennen das b
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d363447345354364e3243393531534b4332434d565a4547345634"></a>
 
@@ -3072,7 +3072,7 @@ Erfordert der konkrete Build oder Test ein fehlendes optionales Werkzeug der Rus
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d303347334a4a31534d51385441395a30364d4833484544533734"></a>
 

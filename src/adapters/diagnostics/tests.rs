@@ -145,11 +145,11 @@ fn build_diagnoses_use_bounded_streams_for_discovery_and_stored_results() {
         text.contains("unknown build failure") && !text.contains("hidden") && text.len() < 5000
     );
     assert_eq!(
-        failed_test(Some("setup_error"), None),
+        failed_test(Some("setup_error"), None, None),
         "pytest setup failed"
     );
     assert_eq!(
-        failed_test(None, Some(":app:test")),
+        failed_test(None, Some(":app:test"), None),
         "Test failed · task :app:test"
     );
 }
@@ -180,4 +180,32 @@ fn build_diagnoses_limit_optional_tools_to_selected_cargo_failures() {
         assert!(advice.contains(tool));
         assert!(!parse(message).contains("install the rustfmt component"));
     }
+}
+
+#[test]
+fn build_diagnoses_ignore_untrusted_sdk_metadata_and_ordinary_warnings() {
+    let mut hint = BuildHint::android(components::Versions {
+        platform: "37.10".into(),
+        build_tools: "35.0.0".into(),
+        ndk: Some("29.0.14206865".into()),
+    });
+    hint.scan(
+        b"Warning: Observed package id 'platforms;android-37.0' in inconsistent location\n"
+            .as_slice(),
+    );
+    assert_eq!(hint.render("failed".into()), "failed");
+    hint.scan(b"Missing SDK packages: ndk;27.0.12077973\n".as_slice());
+    let mut stored = hint.report().unwrap()["build_failure"].take();
+    let text = summary(None, None, Some(&stored.to_string()));
+    assert!(
+        text.contains("SDK version mismatch")
+            && text.contains("Gradle requires 27.0.12077973")
+            && text.contains("profile ndk=29.0.14206865"),
+        "{text}"
+    );
+    stored["sdk_issue"]["requested"] = serde_json::json!("27.0.1\nsecret");
+    assert_eq!(
+        summary(None, None, Some(&stored.to_string())),
+        "infrastructure · infrastructure error"
+    );
 }

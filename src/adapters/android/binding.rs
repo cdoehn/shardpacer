@@ -94,11 +94,7 @@ pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> 
         if api != context.platform.to_string()
             && !matches!(context.platform, sdk::Platform::Api(n) if api == format!("{n}.0"))
         {
-            let installed = if sdk::Platform::Minor(api.clone()).valid()
-                || api
-                    .parse::<u32>()
-                    .is_ok_and(|n| n > 0 && n.to_string() == api)
-            {
+            let installed = if sdk::platform_version(&api) {
                 &api
             } else {
                 "unknown"

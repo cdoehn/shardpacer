@@ -1,5 +1,6 @@
 //! Select a local test by Gradle task and JVM class/method. Device tasks are outside this adapter.
 mod binding;
+pub(super) mod components;
 mod native;
 mod report;
 mod sdk;
@@ -106,16 +107,21 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
     let result = sandbox::with_collection(root, |area| {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         job.mount_revision(&mut cmd, root, &area, snapshot)?;
-        tools::mount(&mut cmd, root, &area, job, None)?;
+        let request = tools::configure(&mut cmd, root, &area, job, None)?;
         let output = cmd.stdin(Stdio::null()).output()?;
         if !output.status.success() {
             if let Some(hint) = missing_report(&area) {
                 return Err(invalid(hint.render("discovery".into())));
             }
-            return Err(invalid(super::diagnostics::discovery(
-                &output,
-                format!("discovery {}", output.status),
-            )));
+            let profile = request.profile;
+            let hint = super::diagnostics::BuildHint::android(components::Versions {
+                platform: profile.platform.to_string(),
+                build_tools: profile.build_tools,
+                ndk: profile.ndk,
+            });
+            return Err(invalid(
+                hint.discovery(&output, format!("discovery {}", output.status)),
+            ));
         }
         let discovery: Discovery = serde_json::from_reader(File::open(area.join(REPORT))?)?;
         Ok(Collection {
@@ -178,8 +184,14 @@ pub(crate) fn result(
     if aborted.is_some() || !status.success() {
         let hint = if aborted.is_none() {
             let task = build.selected_task(&file)?;
-            let failure = missing_report(dir)
-                .unwrap_or_else(|| super::diagnostics::BuildHint::from_logs(dir, task));
+            let failure = missing_report(dir).unwrap_or_else(|| {
+                super::diagnostics::BuildHint::android(components::Versions {
+                    platform: build.platform.to_string(),
+                    build_tools: build.build_tools.clone(),
+                    ndk: build.ndk.as_ref().map(|n| n.revision.clone()),
+                })
+                .read_logs(dir, task)
+            });
             failure.report()
         } else {
             None
