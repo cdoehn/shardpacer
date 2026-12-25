@@ -1,5 +1,7 @@
 //! Summaries cross the CLI boundary. Only reproduce known structured facts,
 //! never the original command, environment or free-form tool output.
+mod compiler;
+
 pub(crate) fn summary(phase: Option<&str>, reason: Option<&str>, hint: Option<&str>) -> String {
     let text = basic(phase, reason);
     match hint.and_then(|s| serde_json::from_str::<BuildHint>(s).ok()) {
@@ -53,6 +55,8 @@ use std::path::Path;
 pub(crate) struct BuildHint {
     task: Option<String>,
     dependency: Option<String>,
+    compiler: Option<compiler::Error>,
+    throttled: bool,
 }
 fn identifier(s: &str) -> bool {
     !s.is_empty()
@@ -71,8 +75,43 @@ fn coordinate(s: &str) -> bool {
 }
 impl BuildHint {
     fn scan(&mut self, bytes: &[u8]) {
-        for raw in String::from_utf8_lossy(bytes).lines() {
+        let mut compiler = compiler::Parser::default();
+        let mut resolving = false;
+        for raw in String::from_utf8_lossy(&bytes[..bytes.len().min(256 * 1024)]).lines() {
             let line = raw.trim_start_matches([' ', '>', '\t']);
+            if !self.throttled && self.compiler.is_none() {
+                self.compiler = compiler.line(line);
+                resolving |= [
+                    "Could not resolve ",
+                    "Could not download ",
+                    "Could not GET ",
+                    "Could not HEAD ",
+                    "failed to download ",
+                    "failed to get ",
+                    "Resolving dependencies",
+                ]
+                .iter()
+                .any(|token| line.contains(token));
+                if self.compiler.is_none()
+                    && resolving
+                    && [
+                        "HTTP 429",
+                        "HTTP/1.1 429",
+                        "HTTP/2 429",
+                        "status code 429",
+                        "response: 429",
+                        "status 429",
+                    ]
+                    .iter()
+                    .any(|token| {
+                        line.split_once(token).is_some_and(|(_, tail)| {
+                            !tail.starts_with(|c: char| c.is_ascii_digit())
+                        })
+                    })
+                {
+                    self.throttled = true;
+                }
+            }
             if self.task.is_none()
                 && let Some(name) = line
                     .strip_prefix("Execution failed for task '")
@@ -94,7 +133,7 @@ impl BuildHint {
             }
         }
     }
-    pub(crate) fn gradle(dir: &Path, selected: &str) -> Self {
+    pub(crate) fn from_logs(dir: &Path, selected: &str) -> Self {
         let mut hint = Self::default();
         for name in ["stderr", "stdout"] {
             if let Ok(file) = std::fs::File::open(dir.join(name)) {
@@ -110,6 +149,13 @@ impl BuildHint {
         hint
     }
     fn render(&self, mut text: String) -> String {
+        if let Some(report) = self.compiler.as_ref().and_then(compiler::Error::display) {
+            text = format!("Compiler error · {report} · {text}");
+        } else if self.throttled {
+            text = format!(
+                "HTTP 429 while resolving dependencies · use a prepared local cache · {text}"
+            );
+        }
         // Revalidate metadata from the runner when projecting a stored result.
         if let Some(t) = self.task.as_deref().filter(|t| task(t)) {
             text.push_str(&format!(" · task {t}"));
@@ -121,11 +167,25 @@ impl BuildHint {
     }
 }
 
+pub(crate) fn discovery(output: &std::process::Output, prefix: String) -> String {
+    let mut hint = BuildHint::default();
+    hint.scan(&output.stderr);
+    hint.scan(&output.stdout);
+    if hint.compiler.is_some() || hint.throttled {
+        return hint.render(prefix);
+    }
+    format!(
+        "{prefix}: {}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    )
+}
+
 #[test]
 fn build_diagnoses_only_copy_known_task_and_coordinate_syntax() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("stdout"),b"> Execution failed for task ':app:compileDebugKotlin'.\n> Could not resolve org.sample:lib:1.0.\n> GET https://user:pw@example/?token=k").unwrap();
-    let hint = BuildHint::gradle(root.path(), ":app:testDebugUnitTest");
+    let hint = BuildHint::from_logs(root.path(), ":app:testDebugUnitTest");
     assert_eq!(
         hint.render("build".into()),
         "build · task :app:compileDebugKotlin · dependency org.sample:lib:1.0"

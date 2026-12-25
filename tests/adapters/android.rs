@@ -1,3 +1,4 @@
+mod diagnostics;
 mod modules;
 mod reference;
 mod sdk;

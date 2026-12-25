@@ -87,12 +87,9 @@ pub(crate) fn collect(
         let request = tools::mount(&mut cmd, root, &area, job, selectors, None)?;
         let output = cmd.stdin(Stdio::null()).output()?;
         if !output.status.success() {
-            return Err(invalid(format!(
-                "{} discovery {}: {}\n{}",
-                request.configuration,
-                output.status,
-                String::from_utf8_lossy(&output.stderr),
-                String::from_utf8_lossy(&output.stdout)
+            return Err(invalid(super::diagnostics::discovery(
+                &output,
+                format!("{} discovery {}", request.configuration, output.status),
             )));
         }
         let discovery: Discovery =
@@ -165,6 +162,7 @@ pub(crate) fn results(
         } else {
             Outcome::InfrastructureError
         };
+        let hint=aborted.is_none().then(||serde_json::json!({"build_failure":super::diagnostics::BuildHint::from_logs(dir,"")}));
         let reason = aborted.unwrap_or_else(|| format!("CTest execution {status}"));
         return Ok(grants
             .iter()
@@ -175,7 +173,7 @@ pub(crate) fn results(
                     lower_bound_nanos: 0,
                 },
                 phases: Vec::new(),
-                adapter_report: None,
+                adapter_report: hint.clone(),
             })
             .collect());
     }

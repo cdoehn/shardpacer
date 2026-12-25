@@ -70,11 +70,9 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
         tools::mount(&mut cmd, root, &area, job, None)?;
         let output = cmd.stdin(Stdio::null()).output()?;
         if !output.status.success() {
-            return Err(invalid(format!(
-                "discovery {}: {}\n{}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr),
-                String::from_utf8_lossy(&output.stdout)
+            return Err(invalid(super::diagnostics::discovery(
+                &output,
+                format!("discovery {}", output.status),
             )));
         }
         let discovery: Discovery = serde_json::from_reader(File::open(area.join(REPORT))?)?;
@@ -135,6 +133,7 @@ pub(crate) fn result(
 ) -> Result<MemberResult> {
     let (status, aborted, elapsed) = child;
     if aborted.is_some() || !status.success() {
+        let hint=aborted.is_none().then(||serde_json::json!({"build_failure":super::diagnostics::BuildHint::from_logs(dir,"")}));
         return Ok(MemberResult {
             outcome: if aborted.is_some() {
                 Outcome::Aborted
@@ -146,7 +145,7 @@ pub(crate) fn result(
                 lower_bound_nanos: 0,
             },
             phases: vec![],
-            adapter_report: None,
+            adapter_report: hint,
         });
     }
     let receipt: Receipt = serde_json::from_reader(File::open(dir.join(REPORT))?)?;

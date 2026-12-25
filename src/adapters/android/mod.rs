@@ -96,11 +96,9 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
         tools::mount(&mut cmd, root, &area, job, None)?;
         let output = cmd.stdin(Stdio::null()).output()?;
         if !output.status.success() {
-            return Err(invalid(format!(
-                "discovery {}: {}\n{}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr),
-                String::from_utf8_lossy(&output.stdout)
+            return Err(invalid(super::diagnostics::discovery(
+                &output,
+                format!("discovery {}", output.status),
             )));
         }
         let discovery: Discovery = serde_json::from_reader(File::open(area.join(REPORT))?)?;
@@ -165,7 +163,7 @@ pub(crate) fn result(
         let hint = if aborted.is_none() {
             let task = build.selected_task(&file)?;
             Some(
-                serde_json::json!({"build_failure":super::diagnostics::BuildHint::gradle(dir,task)}),
+                serde_json::json!({"build_failure":super::diagnostics::BuildHint::from_logs(dir,task)}),
             )
         } else {
             None

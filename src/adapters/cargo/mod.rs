@@ -188,6 +188,7 @@ pub(crate) fn result(
         } else {
             Outcome::InfrastructureError
         };
+        let hint=aborted.is_none().then(||serde_json::json!({"build_failure":super::diagnostics::BuildHint::from_logs(dir,"")}));
         return Ok(MemberResult {
             outcome,
             reason: Some(aborted.unwrap_or_else(|| format!("Cargo execution {status}"))),
@@ -195,7 +196,7 @@ pub(crate) fn result(
                 lower_bound_nanos: 0,
             },
             phases: Vec::new(),
-            adapter_report: None,
+            adapter_report: hint,
         });
     }
     let report: Report = serde_json::from_reader(File::open(dir.join("cargo.json"))?)?;
@@ -225,10 +226,9 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
         mount(&mut cmd, &area, job, None)?;
         let out = cmd.stdin(Stdio::null()).output()?;
         if !out.status.success() {
-            return Err(Error::Invalid(format!(
-                "Cargo discovery {}: {}",
-                out.status,
-                String::from_utf8_lossy(&out.stderr)
+            return Err(Error::Invalid(super::diagnostics::discovery(
+                &out,
+                format!("Cargo discovery {}", out.status),
             )));
         }
         let (build, selectors): (Build, Vec<String>) =
