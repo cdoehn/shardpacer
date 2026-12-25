@@ -143,6 +143,16 @@ fn sha256_follows_verified_commits_and_request_keys_include_the_view() {
             .unwrap()
     };
     let pinned = checked(retry());
+    let other_mode = submit(&first)
+        .args(["--request-id", "pinned", "--git-commit-object"])
+        .output()
+        .unwrap();
+    assert!(
+        !other_mode.status.success()
+            && String::from_utf8_lossy(&other_mode.stderr)
+                .contains("different original submission"),
+        "{other_mode:?}"
+    );
     assert_eq!(reports(&f, &pinned, 0)[&before].1.outcome, Outcome::Passed);
     assert_eq!(checked(retry()), pinned);
     let changed = cli(
@@ -252,4 +262,82 @@ fn git_object_view_is_read_only_and_shared_by_discovery_and_ctest() {
     assert_eq!(result[&expected].1.outcome, Outcome::Passed);
     assert_eq!(git(&repo, &["rev-parse", "HEAD"]), id);
     assert_eq!(git(&repo, &["config", "--get", "test.secret"]), "private");
+}
+
+#[test]
+fn git_object_view_uses_only_an_unambiguous_local_branch_for_sha256() {
+    let f = Fixture::new(1);
+    let repo = object_project(&f, "sha256");
+    let id = git(&repo, &["rev-parse", "HEAD"]);
+    assert_eq!(id.len(), 64);
+    let run = |branch: &str| {
+        let expected = format!("seen-{id}-pinned-{branch}");
+        let batch = checked(
+            cli(&f, &repo, &id, &["batch", "submit", "--all"])
+                .args(WITH_OBJECT)
+                .output()
+                .unwrap(),
+        );
+        let results = reports(&f, &batch, 0);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[&expected].1.outcome, Outcome::Passed);
+        database(&f)
+            .query_row(
+                "SELECT snapshot FROM batches WHERE batch_id=?",
+                [batch.trim()],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    git(&repo, &["update-ref", "refs/remotes/origin/alibi", &id]);
+    git(&repo, &["tag", "suggested", &id]);
+    let first = run("main");
+    git(&repo, &["branch", "second", &id]);
+    let ambiguous = run("");
+    assert_ne!(first, ambiguous);
+    git(&repo, &["branch", "-D", "second"]);
+    assert_eq!(run("main"), first);
+    git(&repo, &["branch", "-m", "topic/here"]);
+    let renamed = run("topic/here");
+    assert_ne!(renamed, first);
+    assert_ne!(renamed, ambiguous);
+    // Detach HEAD without a checkout. The fixture contains a private hook.
+    git(&repo, &["update-ref", "--no-deref", "HEAD", &id]);
+    git(&repo, &["branch", "-D", "topic/here"]);
+    assert_eq!(run(""), ambiguous);
+}
+
+#[test]
+fn git_object_view_requires_explicit_pinned_opt_in_for_both_calls() {
+    let f = Fixture::new(1);
+    let repo = object_project(&f, "sha1");
+    let plain = f.root.join("plain-source");
+    fs::create_dir(&plain).unwrap();
+    fs::write(plain.join("CMakeLists.txt"), PROJECT).unwrap();
+    for args in [&["batch", "submit", "--all"][..], &["test", "list"]] {
+        let missing = cli(&f, &repo, "HEAD", args)
+            .arg("--git-commit-object")
+            .output()
+            .unwrap();
+        assert!(
+            !missing.status.success()
+                && String::from_utf8_lossy(&missing.stderr).contains("--git-revision"),
+            "{missing:?}"
+        );
+        for (dir, rev) in [(&repo, "WORKTREE"), (&plain, "HEAD")] {
+            let out = cli(&f, dir, rev, args).args(WITH_OBJECT).output().unwrap();
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr).contains("needs a pinned Git commit"),
+                "{out:?}"
+            );
+        }
+    }
+    assert_eq!(
+        database(&f)
+            .query_row("SELECT count(*) FROM batches", [], |row| row
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
 }

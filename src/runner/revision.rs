@@ -207,4 +207,35 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn git_object_view_rejects_another_commit_even_in_a_consistent_manifest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let (mut job, mut snapshot) = fixture(root, &"a".repeat(40));
+        snapshot.manifest.commit_object=Some(crate::snapshot::CommitObject{
+            body:b"tree 1234567890123456789012345678901234567890\nauthor Test <test@example.invalid> 1700000000 +0000\ncommitter Test <test@example.invalid> 1700000000 +0000\n\nforeign\n".to_vec(),
+            branch:None,
+        });
+        snapshot.id = digest(&serde_json::to_vec(&snapshot.manifest).unwrap())
+            .try_into()
+            .unwrap();
+        job.checkout = source_cache::tree(root, &snapshot.id).unwrap();
+        fs::create_dir_all(&job.checkout).unwrap();
+        fs::write(
+            job.checkout.with_file_name("manifest"),
+            serde_json::to_vec(&snapshot).unwrap(),
+        )
+        .unwrap();
+        snapshot.check().unwrap();
+        let mut cmd = Command::new("bwrap");
+        let failed = job
+            .mount_revision(&mut cmd, root, root, &snapshot.id)
+            .unwrap_err();
+        assert!(
+            failed.to_string().contains("Git commit object differs"),
+            "{failed}"
+        );
+        assert_eq!(cmd.get_args().len(), 0);
+    }
 }
