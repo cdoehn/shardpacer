@@ -268,6 +268,17 @@ enum BatchCommand {
     Wait { batch: String },
     /// Submit a complete test selection for asynchronous execution.
     Submit(Box<submission::Submit>),
+    /// Save a successful batch's reusable settings on this controller.
+    SaveProfile {
+        batch: String,
+        /// New name. Existing profiles cannot be overwritten.
+        name: String,
+    },
+    /// Show the effective settings of a saved batch profile.
+    Profile {
+        /// Name assigned by batch save-profile.
+        name: String,
+    },
     /// Show the submitted selection, priority and completion of a batch.
     Show { batch: String },
     /// Change this batch priority for future grants.
@@ -386,6 +397,24 @@ fn run(cli: Cli) -> Result<i32> {
         .server
         .or_else(|| std::env::var_os("SHARDPACER_SERVER").map(PathBuf::from))
         .unwrap_or_else(|| root.join("controller.sock"));
+    let name = match &cli.action {
+        Action::Batch {
+            command: BatchCommand::Submit(submit),
+        } => submit.profile(),
+        Action::Test {
+            command: submission::Test::List(source),
+        } => source.profile.as_deref(),
+        _ => None,
+    };
+    let profile = if let Some(name) = name {
+        match service::request(&socket, &Request::BatchProfile { name: name.into() })? {
+            Reply::BatchProfile { profile } if profile.name == name => Some(profile),
+            other @ Reply::Error { .. } => return display(&socket, cli.json, other, None),
+            _ => return Err(Error::Conflict("invalid batch profile response".into())),
+        }
+    } else {
+        None
+    };
     let reply = match cli.action {
         Action::Status {
             batch,
@@ -579,10 +608,22 @@ fn run(cli: Cli) -> Result<i32> {
         } => service::request(&socket, &Request::Stop)?,
         Action::Test {
             command: submission::Test::List(source),
-        } => service::request(&socket, &Request::Inquire(source.query()?))?,
+        } => service::request(&socket, &Request::Inquire(source.query(profile.as_ref())?))?,
         Action::Batch {
             command: BatchCommand::Submit(submit),
-        } => service::request(&socket, &Request::Inquire(submit.query()?))?,
+        } => service::request(&socket, &Request::Inquire(submit.query(profile.as_ref())?))?,
+        Action::Batch {
+            command: BatchCommand::SaveProfile { batch, name },
+        } => service::request(
+            &socket,
+            &Request::BatchSaveProfile {
+                batch_id: batch.try_into()?,
+                name,
+            },
+        )?,
+        Action::Batch {
+            command: BatchCommand::Profile { name },
+        } => service::request(&socket, &Request::BatchProfile { name })?,
         Action::Batch {
             command: BatchCommand::List { repo },
         } => service::request(
@@ -684,12 +725,21 @@ fn run(cli: Cli) -> Result<i32> {
             return Ok(0);
         }
     };
+    display(&socket, cli.json, reply, profile.as_ref())
+}
+
+fn display(
+    socket: &Path,
+    json: bool,
+    reply: Reply,
+    profile: Option<&shardpacer::batch::SavedProfile>,
+) -> Result<i32> {
     let code = match &reply {
         Reply::BatchFinished { exit_code, .. } => *exit_code,
         Reply::Error { code, .. } | Reply::CollectionFailed { code, .. } => *code,
         _ => 0,
     };
-    if cli.json {
+    if json {
         match &reply {
             Reply::Error { message, .. } => eprintln!("{message}"),
             Reply::CollectionFailed {
@@ -697,19 +747,31 @@ fn run(cli: Cli) -> Result<i32> {
             } => eprintln!("{origin}: {diagnosis}"),
             _ => (),
         }
-        if let Reply::Batch { batch } = &reply {
+        if let Some(selected) = profile {
+            let mut value = serde_json::to_value(&reply)?;
+            value["profile"] = serde_json::to_value(selected)?;
+            println!("{value}");
+        } else if let Reply::Batch { batch } = &reply {
             println!("{}", serde_json::to_string(batch)?);
         } else {
             println!("{}", serde_json::to_string(&reply)?);
         }
     } else {
+        if let Some(selected) = profile {
+            eprintln!(
+                "Using batch profile {} · {} · {}",
+                selected.name,
+                selected.adapter.id(),
+                selected.environment
+            );
+        }
         match &reply {
             Reply::CleanedDetails { key } => println!("{}: cleaned", key.attempt_id.as_str()),
             Reply::Logs { logs, .. } => {
                 for (name, artifact) in logs {
                     let dir = tempfile::tempdir()?;
                     let path = dir.path().join(name);
-                    service::download(&socket, artifact.sha256.clone(), &path)?;
+                    service::download(socket, artifact.sha256.clone(), &path)?;
                     let mut file = std::fs::File::open(path)?;
                     if name == "stdout" {
                         std::io::copy(&mut file, &mut std::io::stdout().lock())?;

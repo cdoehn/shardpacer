@@ -81,6 +81,7 @@ impl Service {
                     | Request::CleanStatus { .. }
                     | Request::BatchWait { .. }
                     | Request::BatchShow { .. }
+                    | Request::BatchProfile { .. }
                     | Request::BatchList { .. }
                     | Request::RunnerList
                     | Request::RunnerShow { .. }
@@ -409,6 +410,12 @@ impl Service {
                 let code = self.store.wait_batch(&batch_id)?;
                 Ok(batch_finished(&self.store, batch_id, code))
             }
+            Request::BatchProfile { name } => Ok(Reply::BatchProfile {
+                profile: self.store.batch_profile(&name)?,
+            }),
+            Request::BatchSaveProfile { batch_id, name } => Ok(Reply::BatchProfile {
+                profile: self.store.save_batch_profile(batch_id, name)?,
+            }),
             Request::BatchShow { batch_id } => Ok(Reply::Batch {
                 batch: Box::new(self.store.batch_status(&batch_id, &self.engine)?),
             }),

@@ -665,7 +665,7 @@ shardpacer test --help
 
 Collect tests for one snapshot and print one selector per line. Use the same repository, environment, adapter and snapshot when submitting the list. A discovery error identifies the snapshot.
 
-**Usage** `shardpacer test list [OPTIONS] --repo <REPO> --snapshot <SNAPSHOT> --env <ENV>`
+**Usage** `shardpacer test list [OPTIONS] --repo <REPO> --snapshot <SNAPSHOT> <--env <ENV>|--profile <PROFILE>>`
 
 ```sh
 shardpacer test list --repo . --snapshot HEAD --env "$python_env"
@@ -678,6 +678,7 @@ shardpacer test list --repo . --snapshot HEAD --env "$python_env"
 | `--repo <REPO>` | Path to the repository on the submitting computer. A dot means the current directory. |
 | `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
 | `--env <ENV>` | Select a runner toolchain, interpreter, virtual environment or named profile. |
+| `--profile <PROFILE>` | Load saved controller settings instead of specifying the environment, adapter or Git options. The selected tools are checked again. |
 | `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter` or `android-jvm`. Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
 | `--git-revision` | Expose the verified Git commit as a read-only HEAD in Cargo, CTest, Flutter or Android JVM builds. Requires a Git snapshot. |
 | `--git-commit-object` | With `--git-revision`, also expose the verified Git commit object and a uniquely matching local branch. |
@@ -691,7 +692,7 @@ Submit work, change its priority, track its tests and retrieve the final outcome
 
 **Usage** `shardpacer batch [OPTIONS] <COMMAND>`
 
-**Commands** · [`batch attempts`](#cmd-batch-attempts) · [`batch cancel`](#cmd-batch-cancel) · [`batch list`](#cmd-batch-list) · [`batch results`](#cmd-batch-results) · [`batch set-priority`](#cmd-batch-set-priority) · [`batch show`](#cmd-batch-show) · [`batch submit`](#cmd-batch-submit) · [`batch tests`](#cmd-batch-tests) · [`batch wait`](#cmd-batch-wait)
+**Commands** · [`batch attempts`](#cmd-batch-attempts) · [`batch cancel`](#cmd-batch-cancel) · [`batch list`](#cmd-batch-list) · [`batch profile`](#cmd-batch-profile) · [`batch results`](#cmd-batch-results) · [`batch save-profile`](#cmd-batch-save-profile) · [`batch set-priority`](#cmd-batch-set-priority) · [`batch show`](#cmd-batch-show) · [`batch submit`](#cmd-batch-submit) · [`batch tests`](#cmd-batch-tests) · [`batch wait`](#cmd-batch-wait)
 
 ```sh
 shardpacer batch --help
@@ -748,6 +749,19 @@ shardpacer batch list --repo .
 | --- | --- |
 | `--repo <REPO>` | Identify the code source using the repository path on the client. |
 
+<a id="cmd-batch-profile"></a>
+#### `shardpacer batch profile`
+
+Inspect the settings stored under a controller-local name before using them on a new snapshot.
+
+**Usage** `shardpacer batch profile [OPTIONS] <NAME>`
+
+```sh
+shardpacer batch profile local-tests
+```
+
+[Global options](#global-options) apply here.
+
 <a id="cmd-batch-results"></a>
 #### `shardpacer batch results`
 
@@ -766,6 +780,19 @@ shardpacer batch results "$batch" --test "$selector"
 | Switch | Meaning |
 | --- | --- |
 | `--test <TEST>` | Match one exact test ID or adapter selector. |
+
+<a id="cmd-batch-save-profile"></a>
+#### `shardpacer batch save-profile`
+
+Save the adapter, environment reference, Git options and batch-wide single-session and retry settings of a successful batch. Names start with an ASCII letter or digit and take up to 64 letters, digits, dots, underscores or hyphens. An existing name is never replaced.
+
+**Usage** `shardpacer batch save-profile [OPTIONS] <BATCH> <NAME>`
+
+```sh
+shardpacer batch save-profile "$BATCH" local-tests
+```
+
+[Global options](#global-options) apply here.
 
 <a id="cmd-batch-set-priority"></a>
 #### `shardpacer batch set-priority`
@@ -805,7 +832,7 @@ shardpacer batch show --json "$batch"
 
 Select exactly one input method. Use `--all`, repeat `--test`, supply `--tests-from`, or select `--adapter script --job-from` for an external process. Successful admission prints the batch ID. Save it before waiting.
 
-**Usage** `shardpacer batch submit [OPTIONS] --repo <REPO> --snapshot <SNAPSHOT> --env <ENV> <--all|--test <TEST>|--tests-from <TESTS_FROM>|--job-from <JOB_FROM>>`
+**Usage** `shardpacer batch submit [OPTIONS] --repo <REPO> --snapshot <SNAPSHOT> <--env <ENV>|--profile <PROFILE>> <--all|--test <TEST>|--tests-from <TESTS_FROM>|--job-from <JOB_FROM>>`
 
 ```sh
 shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all --priority 5
@@ -818,6 +845,7 @@ shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all --pri
 | `--repo <REPO>` | Path to the repository on the submitting computer. A dot means the current directory. |
 | `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
 | `--env <ENV>` | Select a runner toolchain, interpreter, virtual environment or named profile. |
+| `--profile <PROFILE>` | Load saved controller settings instead of specifying the environment, adapter or Git options. The selected tools are checked again. |
 | `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter`, `android-jvm` or `script`. Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
 | `--git-revision` | Expose the verified Git commit as a read-only HEAD in Cargo, CTest, Flutter or Android JVM builds. Requires a Git snapshot. |
 | `--git-commit-object` | With `--git-revision`, also expose the verified Git commit object and a uniquely matching local branch. |

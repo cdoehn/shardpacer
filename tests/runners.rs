@@ -18,6 +18,7 @@ mod integration {
     mod phase_timing;
     mod public_cli;
     mod public_cli_measure;
+    mod saved_profiles;
     mod timeline;
 }
 mod recovery {

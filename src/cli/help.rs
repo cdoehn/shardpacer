@@ -48,6 +48,8 @@ fn example(path: &str) -> String {
         "shardpacer batch submit" => {
             "--repo . --snapshot WORKTREE --env python3 --all --priority 5"
         }
+        "shardpacer batch save-profile" => "\"$BATCH\" local-tests",
+        "shardpacer batch profile" => "local-tests",
         "shardpacer batch set-priority" => "\"$BATCH\" 5",
         "shardpacer attempt" => "show \"$ATTEMPT\"",
         "shardpacer artifact" => "get \"$SHA256\" --output result.bin",

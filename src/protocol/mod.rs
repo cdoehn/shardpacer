@@ -118,6 +118,13 @@ pub enum Request {
     BatchWait {
         batch_id: BatchId,
     },
+    BatchProfile {
+        name: String,
+    },
+    BatchSaveProfile {
+        batch_id: BatchId,
+        name: String,
+    },
     BatchShow {
         batch_id: BatchId,
     },
@@ -204,6 +211,9 @@ pub enum Reply {
     },
     RunnerAttempt {
         response: crate::runner::AgentReply,
+    },
+    BatchProfile {
+        profile: crate::batch::SavedProfile,
     },
     Accepted {
         batch_id: BatchId,

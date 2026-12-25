@@ -6,9 +6,12 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+mod saved;
+pub use saved::SavedProfile;
 pub(super) mod session;
 
 pub(crate) const SCHEMA:&str="
+CREATE TABLE IF NOT EXISTS saved_batch_profiles(name TEXT PRIMARY KEY,settings TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS batches(
  seq INTEGER PRIMARY KEY, batch_id TEXT NOT NULL UNIQUE,
  source TEXT NOT NULL, request_id TEXT, requested TEXT NOT NULL, snapshot TEXT NOT NULL,

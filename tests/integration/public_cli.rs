@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-fn client(f: &Fixture, args: &[&str]) -> Output {
+pub(super) fn client(f: &Fixture, args: &[&str]) -> Output {
     Command::new(binary())
         .env("SHARDPACER_SERVER", &f.socket)
         .stdin(Stdio::null())
@@ -15,7 +15,7 @@ fn client(f: &Fixture, args: &[&str]) -> Output {
         .output()
         .unwrap()
 }
-fn query(f: &Fixture, args: &[&str]) -> Value {
+pub(super) fn query(f: &Fixture, args: &[&str]) -> Value {
     let output = Command::new(binary())
         .arg("--server")
         .arg(&f.socket)
