@@ -189,6 +189,12 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
         p if p.starts_with("shardpacer clean") => {
             "Preview lists matched, protected and unreachable data. --apply submits a durable cleanup job. Use clean status ID to follow each location."
         }
+        "shardpacer batch save-profile" => {
+            "Wait for exit code 0. Choose a new controller-local name. Adapter, environment reference, Git options, single-session mode and batch-wide no-retry are saved. Supply the repository, snapshot and selection again."
+        }
+        "shardpacer batch profile" => {
+            "Use --profile NAME with test list or batch submit. Profiles store references to runner environments. Their tools are checked again on every new request."
+        }
         "shardpacer batch submit" => {
             "The selected tests must collect successfully. On acceptance stdout contains the batch ID. Retry a lost reply using the same --request-id and inputs."
         }

@@ -341,3 +341,64 @@ fn git_object_view_requires_explicit_pinned_opt_in_for_both_calls() {
         0
     );
 }
+
+// AK-186. Resolve the saved runner settings against the new commit.
+// Use CTest so that both levels of the Git view are required for success.
+#[test]
+fn saved_profile_reuses_ctest_tools_and_git_mode_across_commits() {
+    let f = Fixture::new(1);
+    let repo = object_project(&f, "sha1");
+    let submit = checked(
+        cli(&f, &repo, "HEAD", &["batch", "submit", "--all"])
+            .args(WITH_OBJECT)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(reports(&f, &submit, 0).len(), 1);
+    let client = |args: &[&str]| {
+        let mut c = Command::new(binary());
+        c.arg("--server").arg(&f.socket).args(args);
+        c
+    };
+    let saved = checked(
+        client(&[
+            "--json",
+            "batch",
+            "save-profile",
+            submit.trim(),
+            "native-tools",
+        ])
+        .output()
+        .unwrap(),
+    );
+    let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved["profile"]["adapter"], "ctest");
+    assert_eq!(saved["profile"]["environment"], "native");
+    assert_eq!(saved["profile"]["git_revision"], true);
+    assert_eq!(saved["profile"]["git_commit_object"], true);
+    git(&repo, &["commit", "--allow-empty", "-qm", "next"]);
+    let expected = format!("seen-{}-next-main", git(&repo, &["rev-parse", "HEAD"]));
+    let via_profile = |args: &[&str], revision: &str| {
+        client(args)
+            .arg("--repo")
+            .arg(&repo)
+            .args(["--snapshot", revision, "--profile", "native-tools"])
+            .output()
+            .unwrap()
+    };
+    let list = via_profile(&["test", "list"], "HEAD");
+    assert!(String::from_utf8_lossy(&list.stderr).contains("native-tools"));
+    assert_eq!(checked(list).trim(), expected);
+    let batch = checked(via_profile(
+        &["batch", "submit", "--test", &expected],
+        "HEAD",
+    ));
+    assert_eq!(reports(&f, &batch, 0)[&expected].1.outcome, Outcome::Passed);
+    let rejected = via_profile(&["test", "list"], "WORKTREE");
+    assert!(
+        !rejected.status.success()
+            && String::from_utf8_lossy(&rejected.stderr).contains("pinned Git commit"),
+        "{rejected:?}"
+    );
+    assert!(git(&repo, &["status", "--porcelain"]).is_empty());
+}

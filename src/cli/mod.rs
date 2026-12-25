@@ -748,9 +748,20 @@ fn display(
             _ => (),
         }
         if let Some(selected) = profile {
-            let mut value = serde_json::to_value(&reply)?;
-            value["profile"] = serde_json::to_value(selected)?;
-            println!("{value}");
+            // Serialize large selector lists once, without an intermediate JSON tree.
+            #[derive(serde::Serialize)]
+            struct ProfileReply<'a> {
+                #[serde(flatten)]
+                reply: &'a Reply,
+                profile: &'a shardpacer::batch::SavedProfile,
+            }
+            println!(
+                "{}",
+                serde_json::to_string(&ProfileReply {
+                    reply: &reply,
+                    profile: selected
+                })?
+            );
         } else if let Reply::Batch { batch } = &reply {
             println!("{}", serde_json::to_string(batch)?);
         } else {

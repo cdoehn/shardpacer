@@ -140,6 +140,25 @@ shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all \
 
 A retry replaces an interrupted attempt. A parallel copy is an explicit opt-in for independent pytest tests that are safe to run concurrently. Leave copies disabled for tests that share external state. If the submission reply is lost, resend **the same request** with its original `--request-id`. Reusing the ID with a different selection or adapter causes a conflict.
 
+<a id="batch-profiles"></a>
+### Reuse settings from a successful batch
+
+On the development branch, a controller can remember a working combination of adapter and runner environment. Once `batch wait` has returned zero, save a new name. After switching commits, inspect the profile and collect the current tests before submitting.
+
+```sh
+shardpacer batch wait "$BATCH" && shardpacer batch save-profile "$BATCH" local-tests
+shardpacer batch profile local-tests
+shardpacer test list --repo . --snapshot HEAD --profile local-tests
+next=$(shardpacer batch submit --repo . --snapshot HEAD --profile local-tests --all)
+shardpacer batch wait "$next"
+```
+
+The profile lives in the controller's SQLite database. It records the adapter, environment reference, Git options, `--single-session` and batch-wide `--no-retry`. It can refer to an existing CTest, Android or Flutter runner profile. Tool paths and named environments must still work on the runners. The controller checks them again for each new request. Reuse an existing name with `--profile`, or save a different name for changed settings.
+
+Supply the repository, snapshot, selection and any groups, priority, request ID, per-test rules or permission for parallel copies each time. Script profiles require a fresh `--job-from` on submission. The saved settings exclude test names, parameters, job contents and results. Use an environment name or a local path without credentials.
+
+Choose either `--profile` or explicit `--env`, adapter and Git options. Saved single-session execution rules out explicit groups. A batch-wide retry restriction rules out per-test retry settings. Text output names the selected profile on stderr, keeping stdout suitable for pipelines. With `--json`, read the selected settings in `profile`.
+
 <a id="scheduling"></a>
 ### Scheduling, measurements and stored results
 
@@ -752,7 +771,7 @@ shardpacer batch list --repo .
 <a id="cmd-batch-profile"></a>
 #### `shardpacer batch profile`
 
-Inspect the settings stored under a controller-local name before using them on a new snapshot.
+Inspect the [saved settings](#batch-profiles) under a controller-local name before using them on a new snapshot.
 
 **Usage** `shardpacer batch profile [OPTIONS] <NAME>`
 

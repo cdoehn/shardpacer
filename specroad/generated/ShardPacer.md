@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 892b7ce31c12a5115514b7f934d7b316c6c63e9b5a9ba61cd473626215435532
+model\_root\_sha256: e54bb8166e3faba1d2e0be2a94d45b185a8812b6fa050639383d9c31fbe7f13c
 
 tool\_version: 1\.2\.1
 
@@ -2146,7 +2146,7 @@ Auf ausdrücklichen Wunsch kann der Nutzer die reproduzierbaren Einstellungen ei
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 text\_direction: auto
 
