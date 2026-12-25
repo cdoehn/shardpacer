@@ -403,7 +403,15 @@ mod tests {
         assert_eq!(timing(&batch), "Waiting · required artifacts pending");
         batch.open = false;
         batch.cleanup_slots = 1;
-        assert!(timing(&batch).contains("cleanup"));
+        batch.exit_code = Some(3);
+        assert_eq!(
+            timing(&batch),
+            "Infrastructure failure · cleanup · 1 pending · slots 1"
+        );
+        batch.running_attempts = 0;
+        assert!(timing(&batch).contains("0 pending"));
+        batch.cleanup_slots = 0;
+        assert_eq!(timing(&batch), "Infrastructure failure");
     }
 
     #[test]

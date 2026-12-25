@@ -901,6 +901,35 @@ def test_never_started(): assert False, 'no grant after batch termination'
         let show = || -> Value {
             serde_json::from_str(&checked(cli(&f, &["--json", "batch", "show", &id]))).unwrap()
         };
+        let observe = |pending: u64| {
+            let mut reader = shardpacer::monitor::Reader::connect(&f.socket).unwrap();
+            let timeout = std::time::Duration::from_secs(8);
+            reader.set_read_timeout(Some(timeout)).unwrap();
+            let end = std::time::Instant::now() + timeout;
+            loop {
+                let frame = reader.receive().unwrap();
+                if let Some(b) = frame.batches.iter().find(|b| b.batch_id.as_str() == id)
+                    && !b.open
+                    && b.running_attempts == pending
+                    && (b.cleanup_slots > 0) == (pending > 0)
+                {
+                    assert_eq!(b.exit_code, Some(expected));
+                    assert_eq!(b.occupied_slots, b.cleanup_slots);
+                    break;
+                }
+                assert!(std::time::Instant::now() < end, "{:?}", frame.batches);
+            }
+        };
+        let report_wait = cli(&f, &["--json", "batch", "wait", &id]);
+        assert_eq!(report_wait.status.code(), Some(expected));
+        let waiting: Value = serde_json::from_slice(&report_wait.stdout).unwrap();
+        assert!(
+            waiting["diagnosis"]
+                .as_str()
+                .unwrap()
+                .contains("Pending results: 1")
+        );
+        observe(1);
         let early = show();
         assert_eq!(early["completion"]["exit_code"], expected);
         assert_eq!(early["completion"]["outstanding_after_completion"], 1);
@@ -941,6 +970,7 @@ def test_never_started(): assert False, 'no grant after batch termination'
                 .execute_batch("DROP TRIGGER withhold_infra_ack")
                 .unwrap();
         }
+        observe(1);
         peers.remove(last).unwrap().write_all(b"1").unwrap();
         await_value(&f, "SELECT count(*) FROM results", 2);
         await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
@@ -1026,6 +1056,7 @@ def test_never_started(): assert False, 'no grant after batch termination'
                 *binding
             );
         }
+        observe(0);
         let show = show();
         assert_eq!(show["completion"]["exit_code"], expected);
         assert_eq!(show["completion"]["outstanding_after_completion"], 0);

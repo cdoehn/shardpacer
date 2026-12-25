@@ -503,3 +503,53 @@ fn native_skip_metadata_survives_reload_in_rows_filters_counts_and_details() {
     assert_eq!(page.totals.failed, 2);
     assert_eq!(page.totals.passed, 1);
 }
+
+// AK-176. The ledger contains one row per durable outcome even when the
+// runner sent two logs or the attempt never produced any artifact.
+#[test]
+fn build_diagnoses_group_across_runners_and_reject_untrusted_metadata() {
+    let (_tmp, db) = db_with(4);
+    for (i, (runner, task)) in [
+        ("east", ":app:compileKotlin"),
+        ("west", ":app:compileKotlin"),
+        ("east", ":lib:compileJava"),
+        ("east", "https://secret:token@invalid/?p=hidden"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("build-{i}");
+        grant(&db, &id, i + 1, runner, "regular");
+        let dependency = if i == 3 {
+            "https://example/?token=value"
+        } else {
+            "org.sample:lib:1.0"
+        };
+        let receipt = json!({"outcome":"infrastructure_error","phase":if i==3{"token=value"}else{"execution"},
+            "reason":if i==3{"password=private"}else{"Android JVM execution exit status: 1"},
+            "adapter_report":{"build_failure":{"task":task,"dependency":dependency}}});
+        db.execute(
+            "INSERT INTO results VALUES(?1,?2,'hash',NULL,99)",
+            params![id, receipt.to_string()],
+        )
+        .unwrap();
+    }
+    db.execute_batch("INSERT INTO artifact_refs VALUES('build-0','stderr','abc',20),('build-0','stdout','def',6),('build-1','metadata','ghi',1)").unwrap();
+    let attempts =
+        crate::history::attempts(&db, &query().batch, crate::history::Filter::Single(None))
+            .unwrap();
+    assert_eq!(attempts.len(), 4);
+    assert_eq!(attempts[0].logs["stderr"].length, 20);
+    assert_eq!(attempts[0].logs["stdout"].sha256, "def");
+    assert!(attempts[1..].iter().all(|a| a.logs.is_empty()));
+    let groups = crate::history::infrastructure_failures(&attempts);
+    assert_eq!(groups.len(), 3);
+    let common = groups.iter().find(|g| g.count == 2).unwrap();
+    assert_eq!(common.runners, ["east".into(), "west".into()].into());
+    assert!(common.diagnosis.contains("task :app:compileKotlin"));
+    assert!(common.diagnosis.contains("dependency org.sample:lib:1.0"));
+    let text = serde_json::to_string(&attempts).unwrap();
+    for secret in ["secret", "password", "token", "hidden", "https://"] {
+        assert!(!text.contains(secret));
+    }
+}

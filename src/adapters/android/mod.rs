@@ -162,6 +162,14 @@ pub(crate) fn result(
 ) -> Result<MemberResult> {
     let (status, aborted, elapsed) = child;
     if aborted.is_some() || !status.success() {
+        let hint = if aborted.is_none() {
+            let task = build.selected_task(&file)?;
+            Some(
+                serde_json::json!({"build_failure":super::diagnostics::BuildHint::gradle(dir,task)}),
+            )
+        } else {
+            None
+        };
         return Ok(MemberResult {
             outcome: if aborted.is_some() {
                 Outcome::Aborted
@@ -173,7 +181,7 @@ pub(crate) fn result(
                 lower_bound_nanos: 0,
             },
             phases: vec![],
-            adapter_report: None,
+            adapter_report: hint,
         });
     }
     let receipt: Receipt = serde_json::from_reader(File::open(dir.join(REPORT))?)?;

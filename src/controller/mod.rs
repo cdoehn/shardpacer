@@ -29,11 +29,19 @@ pub struct Service {
     clean: crate::clean::Worker,
     restart: AtomicBool,
 }
-fn batch_finished(batch_id: crate::domain::BatchId, exit_code: i32) -> Reply {
+fn batch_finished(store: &Store, batch_id: crate::domain::BatchId, exit_code: i32) -> Reply {
+    let diagnosis=match exit_code {
+        2=>Some("No runnable Flutter VM tests in the selection".into()),
+        // The exit code is already durable. A diagnostic read must not change it.
+        1|3|4 => store.read().and_then(|db|crate::progress::live_usage(&db,batch_id.as_str())).ok()
+            .filter(|(slots,_)|*slots>0).map(|(slots,pending)|format!("Batch closed. Pending results: {pending}. Slots still occupied: {slots}. Follow cleanup with batch show {}.",batch_id.as_str())),
+        _=>None,
+    };
+
     Reply::BatchFinished {
         batch_id,
         exit_code,
-        diagnosis: (exit_code == 2).then(|| "No runnable Flutter VM tests in the selection".into()),
+        diagnosis,
     }
 }
 
@@ -349,7 +357,7 @@ impl Service {
             Request::BatchCancel { batch_id } => {
                 let exit_code = self.store.cancel_batch(batch_id.clone())?;
                 self.engine.inventory_changed();
-                Ok(batch_finished(batch_id, exit_code))
+                Ok(batch_finished(&self.store, batch_id, exit_code))
             }
             Request::BatchResults { batch_id, test } => {
                 let results = self.store.logical_results(&batch_id, test.as_deref())?;
@@ -389,7 +397,7 @@ impl Service {
             }
             Request::BatchWait { batch_id } => {
                 let code = self.store.wait_batch(&batch_id)?;
-                Ok(batch_finished(batch_id, code))
+                Ok(batch_finished(&self.store, batch_id, code))
             }
             Request::BatchShow { batch_id } => Ok(Reply::Batch {
                 batch: Box::new(self.store.batch_status(&batch_id, &self.engine)?),

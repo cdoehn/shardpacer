@@ -37,7 +37,7 @@ fn timing(b: &BatchView) -> String {
         };
         return if b.cleanup_slots > 0 {
             format!(
-                "{result} · cleanup · {} pending · {} slots",
+                "{result} · cleanup · {} pending · slots {}",
                 b.running_attempts, b.cleanup_slots
             )
         } else {

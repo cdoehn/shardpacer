@@ -203,7 +203,8 @@ pub(crate) fn attempts(
                 CASE WHEN json_extract(r.delivery,'$.outcome') IN ('failed','infrastructure_error') THEN
                    (SELECT json_group_object(name,json_object('sha256',sha256,'length',length))
                     FROM artifact_refs WHERE attempt_id=l.attempt_id AND name IN ('stdout','stderr')) END,
-                json_extract(r.delivery,'$.phase'),json_extract(r.delivery,'$.reason')
+                json_extract(r.delivery,'$.phase'),json_extract(r.delivery,'$.reason'),
+                CASE WHEN json_type(r.delivery,'$.adapter_report.build_failure')='object' THEN json_extract(r.delivery,'$.adapter_report.build_failure') END
             FROM ledger l LEFT JOIN winners w ON w.batch_id=?1 AND w.test_id=l.test_id
             LEFT JOIN results r ON r.attempt_id=l.attempt_id LEFT JOIN pending_deliveries pending ON pending.attempt_id=l.attempt_id
             LEFT JOIN timings t ON t.attempt_id=l.attempt_id LEFT JOIN execution_starts e ON e.attempt=l.attempt_id
@@ -218,6 +219,7 @@ pub(crate) fn attempts(
             Some("infrastructure_error") => Some(crate::adapter::diagnostics::summary(
                 row.get::<_, Option<String>>(20)?.as_deref(),
                 row.get::<_, Option<String>>(21)?.as_deref(),
+                row.get::<_, Option<String>>(22)?.as_deref(),
             )),
             Some("failed") => Some("Test failed".into()),
             _ => None,
