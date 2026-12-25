@@ -1,4 +1,5 @@
 use super::*;
+use components::Field;
 use std::path::{Component, PathBuf};
 
 #[derive(Deserialize)]
@@ -132,22 +133,27 @@ pub(super) fn configure(
     cmd.arg("--ro-bind").arg(jdk).arg("/tools/jdk");
     for (field, version, prefix) in [
         (
-            "platform",
+            Field::Platform,
             profile.platform.to_string(),
             "platforms/android-",
         ),
-        ("build_tools", profile.build_tools.clone(), "build-tools/"),
+        (
+            Field::BuildTools,
+            profile.build_tools.clone(),
+            "build-tools/",
+        ),
     ]
     .into_iter()
     .chain(
         profile
             .ndk
             .iter()
-            .map(|version| ("ndk", version.clone(), "ndk/")),
+            .map(|version| (Field::Ndk, version.clone(), "ndk/")),
     ) {
         let part = format!("{prefix}{version}");
         let requested = sdk.join(&part);
         if !requested.try_exists()? {
+            let field = field.name();
             return Err(invalid(format!(
                 "missing SDK component {part} · profile {field}={version} · provision this version in android_sdk"
             )));

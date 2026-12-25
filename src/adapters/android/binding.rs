@@ -1,5 +1,6 @@
 //! Compute the binding inside the read-only toolchain namespace before running Gradle.
 use super::*;
+use components::Field;
 use sha2::{Digest, Sha256};
 use std::io;
 
@@ -44,29 +45,17 @@ fn property(root: &Path, key: &str) -> Result<String> {
     }
 }
 
-fn check_revision(path: &Path, revision: &str, component: &str) -> Result<()> {
+fn check_revision(path: &Path, revision: &str, field: Field) -> Result<()> {
     let actual = property(path, "Pkg.Revision")?;
     if actual != revision {
-        let field = if component == "NDK" {
-            "ndk"
-        } else {
-            "build_tools"
-        };
-        let actual = if sdk::revision(&actual) {
-            &actual
-        } else {
-            "unknown"
-        };
-        return Err(invalid(format!(
-            "unexpected {component} revision · profile {field}={revision} · installed {actual} · check android_sdk"
-        )));
+        return Err(field.mismatch(revision, &actual));
     }
     Ok(())
 }
 
 fn ndk(sdk: &Path, revision: &str) -> Result<sdk::Ndk> {
     let path = sdk.join("ndk").join(revision);
-    check_revision(&path, revision, "NDK")?;
+    check_revision(&path, revision, Field::Ndk)?;
     let files = [
         "source.properties",
         "ndk-build",
@@ -94,18 +83,10 @@ pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> 
         if api != context.platform.to_string()
             && !matches!(context.platform, sdk::Platform::Api(n) if api == format!("{n}.0"))
         {
-            let installed = if sdk::platform_version(&api) {
-                &api
-            } else {
-                "unknown"
-            };
-            return Err(invalid(format!(
-                "unexpected Android platform version · profile platform={} · installed {installed} · check android_sdk",
-                context.platform
-            )));
+            return Err(Field::Platform.mismatch(&context.platform.to_string(), &api));
         }
     }
-    check_revision(&tools, &context.build_tools, "build tools")?;
+    check_revision(&tools, &context.build_tools, Field::BuildTools)?;
     let build = Build {
         task: tasks.next().ok_or_else(|| invalid("missing Gradle task"))?,
         additional_tasks: tasks.collect(),

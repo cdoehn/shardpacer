@@ -104,6 +104,15 @@ fn basic(phase: Option<&str>, reason: Option<&str>) -> String {
     format!("{phase} · infrastructure error")
 }
 
+// This context is local to the reader. A stored result can never select an adapter.
+#[derive(Default)]
+enum Toolchain {
+    #[default]
+    Generic,
+    Cargo,
+    Android(components::Versions),
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct BuildHint {
@@ -113,11 +122,9 @@ pub(crate) struct BuildHint {
     throttled: bool,
     missing_xml: bool,
     #[serde(skip)]
-    cargo: bool,
+    toolchain: Toolchain,
     #[serde(skip_serializing_if = "Option::is_none")]
     missing_formatter: Option<tools::Formatter>,
-    #[serde(skip)]
-    android: Option<components::Versions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sdk_issue: Option<components::Issue>,
 }
@@ -188,14 +195,14 @@ fn throttled(line: &str) -> bool {
 impl BuildHint {
     pub(crate) fn android(profile: components::Versions) -> Self {
         Self {
-            android: Some(profile),
+            toolchain: Toolchain::Android(profile),
             ..Self::default()
         }
     }
 
     pub(crate) fn cargo() -> Self {
         Self {
-            cargo: true,
+            toolchain: Toolchain::Cargo,
             ..Default::default()
         }
     }
@@ -223,13 +230,14 @@ impl BuildHint {
             let raw = String::from_utf8_lossy(&bytes);
             let plain = plain(raw.trim_end_matches(['\r', '\n']));
             let line = plain.trim_start_matches([' ', '>', '\t']);
-            if self.sdk_issue.is_none()
-                && let Some(profile) = &self.android
-            {
-                self.sdk_issue = profile.detect(line);
-            }
-            if self.cargo && self.missing_formatter.is_none() {
-                self.missing_formatter = tools::Formatter::missing(line);
+            match &self.toolchain {
+                Toolchain::Android(profile) if self.sdk_issue.is_none() => {
+                    self.sdk_issue = profile.detect(line);
+                }
+                Toolchain::Cargo if self.missing_formatter.is_none() => {
+                    self.missing_formatter = tools::Formatter::missing(line);
+                }
+                _ => {}
             }
             if !self.throttled && self.compiler.is_none() {
                 self.compiler = compiler.line(line);
@@ -283,15 +291,17 @@ impl BuildHint {
             .map(|fmt| serde_json::json!({"missing_formatter":fmt}))
     }
 
-    pub(crate) fn report(self) -> Option<serde_json::Value> {
-        (self.sdk_issue.is_some()
+    fn has_cause(&self) -> bool {
+        self.sdk_issue.is_some()
             || self.missing_formatter.is_some()
             || self.missing_xml
             || self.compiler.is_some()
             || self.throttled
-            || self.task.is_some()
-            || self.dependency.is_some())
-        .then(|| serde_json::json!({"build_failure":self}))
+    }
+
+    pub(crate) fn report(self) -> Option<serde_json::Value> {
+        (self.has_cause() || self.task.is_some() || self.dependency.is_some())
+            .then(|| serde_json::json!({"build_failure":self}))
     }
     pub(crate) fn missing_xml(name: &str) -> Self {
         Self {
@@ -336,11 +346,7 @@ impl BuildHint {
         let mut hint = self;
         hint.scan(output.stderr.as_slice());
         hint.scan(output.stdout.as_slice());
-        if hint.compiler.is_some()
-            || hint.throttled
-            || hint.missing_formatter.is_some()
-            || hint.sdk_issue.is_some()
-        {
+        if hint.has_cause() {
             return hint.render(prefix);
         }
         // Keep adapter-specific context for unknown errors. Never copy a complete

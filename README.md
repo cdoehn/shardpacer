@@ -175,7 +175,7 @@ Each JSON selector includes the Cargo package, target kind, target name and full
 
 On the development branch, the runner prepares the workspace with `cargo test --workspace --no-run`. This also builds ordinary examples that integration tests may need. An example that fails to compile stops collection. Example and benchmark harnesses stay out of the list of selectable tests, even when their manifest sets `test = true`.
 
-If your tests run `rustfmt` or `cargo fmt`, install the `rustfmt` component for the selected toolchain on each eligible runner. ShardPacer exposes `rustfmt` and `cargo-fmt` from that toolchain as read-only executables. Projects that do not use them can run with a minimal toolchain.
+If your tests run `rustfmt` or `cargo fmt`, install the `rustfmt` component for the selected toolchain on each eligible runner. ShardPacer exposes `rustfmt` and `cargo-fmt` from that toolchain as read-only executables. Projects that do not use them can run with a minimal toolchain. If the build or a failing test reports a missing formatter, check the selected toolchain on the affected runner. The discovery error or the diagnosis in `batch attempts` names the missing program.
 
 Cargo supports individually selected unit and integration tests using the standard harness. Pytest groups, per-test retry overrides and parallel copies are unavailable for Cargo. Omit `--adapter` to use pytest, including in repositories containing both Python and Rust.
 
@@ -299,6 +299,8 @@ Use an integer for a whole API level such as `35`. For a minor version, use a st
 ```
 
 Omit `ndk` for projects without a native toolchain. Install the exact components on each eligible runner. Both discovery and execution mount only the selected components, read-only. ShardPacer checks the platform JAR, tool revisions and build inputs before invoking Gradle. A missing minor version or NDK stops the run. The adapter disables Gradle SDK downloads.
+
+Use the diagnostic to compare `platform`, `build_tools` or `ndk` in the runner profile with the installed SDK and the version requested by Gradle. Check minor versions carefully. A preferred NDK version is a suggestion. If the required version is unknown, check the build configuration before editing the profile. ShardPacer never switches versions automatically.
 
 To prepare the optional `gradle_user_home`, run the project's wrapper with that `GRADLE_USER_HOME` and the selected local task once on each runner. The adapter exposes private writable views of `wrapper/dists` and `caches/modules-2`, plus existing dependency transforms under `caches/<version>/transforms`. It passes `--offline` to Gradle. Cache the exact wrapper distribution too, as the wrapper starts before Gradle processes this flag. Omit the field for a fresh Gradle home with online dependency resolution.
 

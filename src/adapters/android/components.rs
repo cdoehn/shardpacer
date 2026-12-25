@@ -4,19 +4,36 @@ use super::{Deserialize, Serialize, sdk};
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Field {
+pub(super) enum Field {
     Platform,
     BuildTools,
     Ndk,
 }
 
 impl Field {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Platform => "platform",
             Self::BuildTools => "build_tools",
             Self::Ndk => "ndk",
         }
+    }
+
+    pub(super) fn mismatch(self, configured: &str, installed: &str) -> crate::Error {
+        let label = match self {
+            Self::Platform => "Android platform version",
+            Self::BuildTools => "build tools revision",
+            Self::Ndk => "NDK revision",
+        };
+        let field = self.name();
+        let actual = if self.valid(installed) {
+            installed
+        } else {
+            "unknown"
+        };
+        super::invalid(format!(
+            "unexpected {label} · profile {field}={configured} · installed {actual} · check android_sdk"
+        ))
     }
 
     fn valid(self, version: &str) -> bool {
@@ -57,9 +74,11 @@ impl Versions {
     }
 
     pub(crate) fn detect(&self, line: &str) -> Option<Issue> {
-        let quoted = |s: &str| s.split_once('\'').map(|(value, _)| value.to_owned());
+        fn quoted(s: &str) -> Option<&str> {
+            Some(s.split_once('\'')?.0)
+        }
         if let Some(api) = line.strip_prefix("Failed to find target with hash string 'android-") {
-            return Some(self.issue(Field::Platform, quoted(api).as_deref(), false));
+            return Some(self.issue(Field::Platform, quoted(api), false));
         }
         if let Some(rev) = line.strip_prefix("Failed to find Build Tools revision") {
             return Some(self.issue(Field::BuildTools, rev.split_whitespace().next(), false));
@@ -68,14 +87,23 @@ impl Versions {
             let preferred = line
                 .split_once("Preferred NDK version is '")
                 .and_then(|(_, s)| quoted(s));
-            return Some(self.issue(Field::Ndk, preferred.as_deref(), preferred.is_some()));
+            return Some(self.issue(Field::Ndk, preferred, preferred.is_some()));
         }
-        if let Some(packages) = line.strip_prefix("Failed to install the following SDK components:")
-            .or_else(||line.strip_prefix("Failed to install the following Android SDK packages as some licences have not been accepted:"))
-            .or_else(||line.strip_prefix("Missing SDK packages:")) {
+        const PACKAGE_ERRORS: [&str; 3] = [
+            "Failed to install the following SDK components:",
+            "Failed to install the following Android SDK packages as some licences have not been accepted:",
+            "Missing SDK packages:",
+        ];
+        if let Some(packages) = PACKAGE_ERRORS
+            .iter()
+            .find_map(|prefix| line.strip_prefix(prefix))
+        {
             for package in packages.split_whitespace() {
-                for (prefix, field) in [("platforms;android-", Field::Platform),
-                    ("build-tools;",Field::BuildTools),("ndk;",Field::Ndk)] {
+                for (prefix, field) in [
+                    ("platforms;android-", Field::Platform),
+                    ("build-tools;", Field::BuildTools),
+                    ("ndk;", Field::Ndk),
+                ] {
                     if let Some(version) = package.strip_prefix(prefix) {
                         return Some(self.issue(field, Some(version), false));
                     }
