@@ -29,6 +29,8 @@ pub(super) fn run(request: Request) -> Result<()> {
     }
     let mut gradle = Command::new("./gradlew");
     gradle.stdin(Stdio::null()).args([
+        "--init-script",
+        destinations::INIT,
         "--no-daemon",
         "--max-workers=1",
         "--no-build-cache",
@@ -40,22 +42,23 @@ pub(super) fn run(request: Request) -> Result<()> {
     if request.offline {
         gradle.arg("--offline");
     }
-    let Some((selector, _)) = request.run else {
+    let Some((selector, _)) = &request.run else {
         for task in build.tasks() {
-            report::clear(&selection::reports(task))?;
             gradle.args([task, "--rerun", "--test-dry-run"]);
         }
         let status = gradle.status()?;
         if !status.success() {
             return Err(invalid(format!("Gradle discovery {status}")));
         }
+        let targets = destinations::load(&request)?;
         let mut tests = Vec::new();
         for task in build.tasks() {
             tests.extend(
                 checked_report(
                     task,
                     true,
-                    report::discover(&selection::reports(task), task),
+                    destinations::locate(&targets, task)
+                        .and_then(|path| report::discover(path, task)),
                 )
                 .map_err(|e| invalid(format!("{task}: {e}")))?,
             );
@@ -63,11 +66,9 @@ pub(super) fn run(request: Request) -> Result<()> {
         serde_json::to_writer(File::create(RESULT)?, &Discovery { build, tests })?;
         return Ok(());
     };
-    let build = build.for_selector(&selector)?;
-    let reports = selection::reports(&build.task);
-    report::clear(&reports)?;
+    let build = build.for_selector(selector)?;
     gradle.args([&build.task, "--rerun"]);
-    let name = selection::name(&build.task, &selector)?;
+    let name = selection::name(&build.task, selector)?;
     let mut events = File::create(EVENTS)?;
     let mut journal = |kind: &str| -> Result<()> {
         writeln!(
@@ -86,15 +87,16 @@ pub(super) fn run(request: Request) -> Result<()> {
     let exit_code = status
         .code()
         .ok_or_else(|| invalid("Gradle terminated by signal"))?;
+    let targets = destinations::load(&request)?;
     let case = checked_report(
         &build.task,
         status.success(),
-        report::selected(&reports, name),
+        destinations::locate(&targets, &build.task).and_then(|path| report::selected(path, name)),
     )?;
     serde_json::to_writer(
         File::create(RESULT)?,
         &Receipt {
-            selector,
+            selector: selector.clone(),
             build,
             exit_code,
             case,

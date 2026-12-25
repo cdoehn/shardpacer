@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: f789d4b61841558a7e40601158a23b47212381d3f01249ca8caea6e365a7e9f1
+model\_root\_sha256: f1ca5b8a7be97239c53fd722cf984f1c6a03f219a391967522b23f9ac5dd7a05
 
 tool\_version: 1\.2\.1
 
@@ -3108,7 +3108,7 @@ Für Ermittlung und Ausführung lokaler Android\-JVM\-Tests verwendet ShardPacer
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d31374d3247523735394438394852584b36564153423932393943"></a>
 

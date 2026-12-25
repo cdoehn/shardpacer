@@ -1,6 +1,7 @@
 //! Select a local test by Gradle task and JVM class/method. Device tasks are outside this adapter.
 mod binding;
 pub(super) mod components;
+mod destinations;
 mod native;
 mod report;
 mod sdk;
@@ -222,8 +223,17 @@ pub(crate) fn result(
 
 /// Internal command, invoked in the isolated checkout for both phases.
 pub fn inside() -> Result<()> {
+    native::run(inside_request()?)
+}
+
+/// Private Gradle callback, confined to this invocation's runner namespace.
+pub fn before_report(task: String, dir: std::path::PathBuf) -> Result<()> {
+    destinations::register(&inside_request()?, task, dir)
+}
+
+fn inside_request() -> Result<Request> {
     if !Path::new(RESULT).is_file() || std::env::current_dir()? != Path::new("/work") {
         return Err(invalid("missing runner namespace"));
     }
-    native::run(serde_json::from_reader(File::open(REQUEST)?)?)
+    Ok(serde_json::from_reader(File::open(REQUEST)?)?)
 }

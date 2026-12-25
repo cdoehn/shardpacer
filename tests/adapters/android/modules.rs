@@ -127,7 +127,7 @@ fn missing_second_report_cannot_admit_a_partial_batch_or_reuse_stale_xml() {
     fs::create_dir_all(&second).unwrap();
     let xml = r#"<testsuite tests="1" failures="0" errors="0" skipped="1"><testcase classname="probe.JavaTest" name="sameName" time="0"><skipped/></testcase></testsuite>"#;
     fs::write(second.join("TEST-old.xml"), xml).unwrap();
-    fs::write(repo.join("gradlew"),format!("#!/bin/sh\nset -eu\nout=alpha/build/test-results/testDebugUnitTest\nmkdir -p $out\nprintf '%s' '{xml}' > $out/TEST-local.xml\n")).unwrap();
+    fs::write(repo.join("gradlew"),format!("#!/bin/sh\nset -eu\nout=alpha/build/test-results/testDebugUnitTest\n/shardpacer runner-android-report :alpha:testDebugUnitTest \"$PWD/$out\"\nmkdir -p $out\nprintf '%s' '{xml}' > $out/TEST-local.xml\n")).unwrap();
     reject(&f, &repo, ":beta:testReleaseUnitTest");
     assert_eq!(
         fs::read_to_string(second.join("TEST-old.xml")).unwrap(),

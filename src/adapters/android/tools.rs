@@ -194,6 +194,10 @@ pub(super) fn configure(
         run,
     };
     serde_json::to_writer(File::create(&file)?, &request)?;
+    // A runner readiness probe has no selected method and never runs Gradle.
+    if !matches!(&request.run, Some((selector, _)) if selector.is_empty()) {
+        destinations::mount(cmd, area, &request)?;
+    }
     cmd.arg("--ro-bind").arg(file).arg(REQUEST);
     for (name, target) in [(REPORT, RESULT), ("pytest-events.jsonl", EVENTS)] {
         let path = area.join(name);

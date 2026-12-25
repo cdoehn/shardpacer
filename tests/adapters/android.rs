@@ -235,8 +235,13 @@ fn respects_project_configuration_cache_during_discovery_and_execution() {
             + "android.aapt2FromMavenOverride=/tools/android/build-tools/35.0.0/aapt2\n",
     )
     .unwrap();
+    // AK-183. Both discovery and execution must honor the relocated build
+    // directory even when Gradle stores its configuration.
+    fs::write(dir.join("alpha/build.gradle"),
+        "layout.buildDirectory.set(rootProject.layout.projectDirectory.dir('out/alpha artifacts'))\n").unwrap();
     let batch = invoke(&f, &dir, "alpha", &["batch", "submit"], &["--test", JAVA]);
     let results = reports(&f, &batch, 0);
+    assert!(!dir.join("out").exists());
     assert_eq!(results.len(), 1);
     assert_eq!(results[JAVA].1.outcome, Outcome::Passed);
     assert!(!dir.join("alpha/build").exists() && !dir.join(".gradle").exists());

@@ -91,6 +91,8 @@ enum Action {
     #[command(hide = true)]
     RunnerAndroidJvm,
     #[command(hide = true)]
+    RunnerAndroidReport { task: String, directory: PathBuf },
+    #[command(hide = true)]
     RunnerCargo {
         build: Option<String>,
         selector: Option<String>,
@@ -437,6 +439,10 @@ fn run(cli: Cli) -> Result<i32> {
         }
         Action::RunnerScript { argv } => {
             shardpacer::adapter::script::inside(argv)?;
+            return Ok(0);
+        }
+        Action::RunnerAndroidReport { task, directory } => {
+            shardpacer::adapter::android::before_report(task, directory)?;
             return Ok(0);
         }
         Action::RunnerAndroidJvm => {

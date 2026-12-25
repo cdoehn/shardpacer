@@ -1,6 +1,5 @@
 //! Bind a local JVM selector to its exact module, variant and method.
 use super::*;
-use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,13 +77,6 @@ impl Target {
     }
 }
 
-pub(super) fn reports(task: &str) -> PathBuf {
-    let (module, test) = task.rsplit_once(':').expect("validated local Gradle task");
-    let mut base = PathBuf::from("/work");
-    base.extend(module.split(':').filter(|part| !part.is_empty()));
-    base.join("build/test-results").join(test)
-}
-
 pub(super) fn selectable(name: &str) -> bool {
     name.split_once('.')
         .is_some_and(|(class, method)| !class.trim().is_empty() && !method.trim().is_empty())
@@ -148,10 +140,6 @@ mod tests {
         };
         let task = profile.task().unwrap();
         assert_eq!(task, ":shop:app:testDemoDebugUnitTest");
-        assert_eq!(
-            reports(&task),
-            Path::new("/work/shop/app/build/test-results/testDemoDebugUnitTest")
-        );
         for name in [
             ":shop:..",
             ":app/../../run",

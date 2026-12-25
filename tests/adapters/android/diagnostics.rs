@@ -119,6 +119,7 @@ set -eu
 case "$*" in
     *--test-dry-run*)
         out=alpha/build/test-results/testDebugUnitTest
+/shardpacer runner-android-report :alpha:testDebugUnitTest "$PWD/$out"
         mkdir -p "$out"
         printf '%s' '{xml}' > "$out/TEST-local.xml"
         exit 0 ;;

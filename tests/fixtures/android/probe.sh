@@ -17,6 +17,7 @@ case " $* " in
     *) exit 32 ;;
 esac
 out=alpha/build/test-results/testDebugUnitTest
+/shardpacer runner-android-report :alpha:testDebugUnitTest "$PWD/$out"
 mkdir -p "$out"
 cat > "$out/TEST-probe.xml" <<XML
 <testsuite tests="1" failures="0" errors="0" skipped="$skip">
