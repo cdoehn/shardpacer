@@ -200,6 +200,37 @@ pub(super) fn check_session(build: &Build, items: &[Item]) -> Result<()> {
     Ok(())
 }
 
+/// The controller checks membership separately. In explicit mode distinct
+/// selectors must cover that entire selection. Automatic starts stay task-local.
+pub(crate) fn check_scope(grants: &[Start], session_size: Option<usize>) -> Result<()> {
+    fn task(grant: &Start) -> Option<&str> {
+        grant
+            .selector
+            .as_deref()?
+            .split_once('#')
+            .map(|(name, _)| name)
+    }
+    if let Some(size) = session_size {
+        let distinct = grants
+            .iter()
+            .filter_map(|g| g.selector.as_deref())
+            .collect::<std::collections::HashSet<_>>();
+        if grants.len() != size || distinct.len() != size {
+            return Err(Error::Conflict(
+                "start requires the full Gradle selection".into(),
+            ));
+        }
+    } else if grants.len() > 1 {
+        let expected = task(&grants[0]);
+        if expected.is_none() || grants.iter().any(|g| task(g) != expected) {
+            return Err(Error::Conflict(
+                "multiple Gradle tasks require --single-session".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Check the exact unit before reservation on the runner and again from
 /// the persisted grants when a supervisor is (re)started.
 pub(crate) fn validate_grants(build: &Build, grants: &[Start]) -> Result<Vec<String>> {

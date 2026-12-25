@@ -890,39 +890,18 @@ pub(crate) fn reserve(db: &Connection, grants: &[Start], bound_unit: bool) -> Re
         return Err(Error::Conflict(reason));
     }
     if first.identity.adapter == crate::adapter::Kind::AndroidJvm.id() {
-        // Per-selector membership below plus a distinct complete grant prevents
-        // a fragmented explicit session. Automatic starts stay within one task.
-        if context.single_session {
-            let count: usize = db
-                .prepare_cached("SELECT count(*) FROM batch_members WHERE batch_id=?")?
-                .query_row([batch.as_str()], |row| row.get(0))?;
-            if !bound_unit
-                || grants.len() != count
-                || grants
-                    .iter()
-                    .map(|g| g.selector.as_deref())
-                    .collect::<HashSet<_>>()
-                    .len()
-                    != count
-            {
-                return Err(Error::Conflict(
-                    "start requires the full Gradle selection".into(),
-                ));
+        let session_size = if context.single_session {
+            if !bound_unit {
+                return Err(Error::Conflict("group_start_required".into()));
             }
-        } else if grants.len() > 1 {
-            fn task(g: &Start) -> Option<&str> {
-                g.selector
-                    .as_deref()
-                    .and_then(|s| s.split_once('#'))
-                    .map(|(task, _)| task)
-            }
-            let expected = task(first);
-            if expected.is_none() || grants.iter().any(|g| task(g) != expected) {
-                return Err(Error::Conflict(
-                    "multiple Gradle tasks require --single-session".into(),
-                ));
-            }
-        }
+            Some(
+                db.prepare_cached("SELECT count(*) FROM batch_members WHERE batch_id=?")?
+                    .query_row([batch.as_str()], |row| row.get(0))?,
+            )
+        } else {
+            None
+        };
+        crate::adapter::android::check_scope(grants, session_size)?;
     }
     let mut membership = db.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM batch_members WHERE batch_id=?1 AND selector=?2),

@@ -349,6 +349,18 @@ Copy the exact selector from the list. ShardPacer first runs methods with unknow
 
 Use `batch submit --adapter android-jvm --single-session` to run the full selection or a filtered subset in one Gradle invocation, even across tasks in the same build. The controller checks the selected runner profile before admission. Each task receives only its own method filters. The runner does not split or retry this invocation. The monitor labels the selection as `Single session`. In `--json batch show`, inspect `submission.single_session`.
 
+The following example selects two methods from different tasks in the same build. Both tasks must be part of the `mobile` profile.
+
+```bash
+batch=$(shardpacer batch submit --repo . --snapshot HEAD --env mobile \
+  --adapter android-jvm --single-session \
+  --test ':app:testDebugUnitTest#example.PriceTest.total' \
+  --test ':core:testReleaseUnitTest#example.TaxTest.rate')
+shardpacer batch wait "$batch"
+```
+
+A confirmed Gradle process abort closes the open batch with exit code 4. A prior `batch cancel` stays final even if an already started task sends results later.
+
 Each method retains its own result, acknowledgment and JUnit time. The native `gradle_methods` field gives the invocation size. Only the first method reports `gradle_invocation_nanos`, the shared wrapper duration. A skipped case provides no new timing sample. Gradle can report a zero duration for a fast method.
 
 ShardPacer asks each Gradle test task for its effective JUnit XML directory just before execution. Both discovery and execution honor relocated build directories and task-specific `reports.junitXml.outputLocation` settings. Keep XML reporting enabled and choose a distinct directory inside the project workspace for each selected task. The runner clears stale test XML in its private workspace and rejects linked or ambiguous reports. This requires no changes to the checkout. The adapter checks the task and tool fingerprints again before execution. An extra, missing or different case cannot count as a pass. A JUnit failure still fails the test when Gradle returns zero with `ignoreFailures` enabled. The adapter report preserves the wrapper exit code. Inspect `record.result.adapter_report.android_jvm` in `shardpacer --json attempt show ATTEMPT_ID` for the native name, duration, skip flag and failure message. The `stdout` and `stderr` artifacts retain the Gradle diagnostics.

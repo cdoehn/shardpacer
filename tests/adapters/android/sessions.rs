@@ -259,3 +259,142 @@ fn interrupt_session(kill_process: bool) {
     }
     remains_closed(&f, &id, 4, if kill_process { 0 } else { 4 });
 }
+
+// Compare Gradle's test listener with the adapter's independent JUnit receipts.
+// The fixture uses a single Gradle worker, so task and method events are ordered.
+fn native_session(f: &Fixture, repo: &Path, subset: bool) -> BTreeMap<String, String> {
+    let mut run = reference::gradle(repo, f);
+    run.arg("--continue");
+    for id in [JAVA, BETA_KOTLIN] {
+        let (task, method) = id.split_once('#').unwrap();
+        run.args([task, "--rerun"]);
+        if subset {
+            run.args(["--tests", method]);
+        }
+    }
+    let started = std::time::Instant::now();
+    let output = run.output().unwrap();
+    let elapsed = started.elapsed();
+    let log = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(if subset { 0 } else { 1 }),
+        "{log}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut task = None;
+    let mut cases = BTreeMap::new();
+    let mut unit_tasks = Vec::new();
+    for line in log.lines() {
+        if let Some(path) = line.strip_prefix("task-start ") {
+            task = Some(path);
+        }
+        // Only Test.doFirst emits this marker. Java compilation tasks
+        // also have names ending in UnitTest.
+        if line.starts_with("task-ms ") {
+            unit_tasks.push(task.expect("missing task start"));
+        }
+        if let Some(entry) = line.strip_prefix("case-end ") {
+            let (method, status) = entry.rsplit_once(' ').unwrap();
+            let id = format!(
+                "{}#{method}",
+                task.expect("method must belong to the active task")
+            );
+            assert!(cases.insert(id, status.to_owned()).is_none());
+        }
+    }
+    assert_eq!(
+        unit_tasks,
+        [":alpha:testDebugUnitTest", ":beta:testReleaseUnitTest"]
+    );
+    assert_eq!(
+        log.lines().filter(|l| l.starts_with("wrapper-ms ")).count(),
+        1
+    );
+    let stamp = |prefix: &str| {
+        log.lines()
+            .find_map(|s| s.strip_prefix(prefix))
+            .unwrap()
+            .parse::<i64>()
+            .unwrap()
+    };
+    let preparation = stamp("task-ms ") - stamp("wrapper-ms ");
+    eprintln!(
+        "Direct Gradle subset={subset} methods={} starts=1 prepare_ms={preparation} wrapper_ms={}",
+        cases.len(),
+        elapsed.as_millis()
+    );
+    cases
+}
+
+#[test]
+fn android_session_real_compare_full_and_filtered_two_task_gradle_runs() {
+    let _guard = GRADLE_CACHE.lock().unwrap();
+    let f = Fixture::new(1);
+    let (repo, _) = modules::multi(&f);
+    bundles::clock_wrapper(&repo);
+    let build = repo.join("build.gradle");
+    let script = fs::read_to_string(&build).unwrap();
+    // Require --continue to reach the second module after the first real failure.
+    fs::write(
+        build,
+        script.replace(
+            r#"ignoreFailures = project.name == "alpha""#,
+            "ignoreFailures = false",
+        ),
+    )
+    .unwrap();
+    let java = repo.join("beta/src/test/java/probe/JavaTest.java");
+    let source = fs::read_to_string(&java).unwrap();
+    fs::write(
+        java,
+        source.replace("@Test public", "@org.junit.Ignore @Test public"),
+    )
+    .unwrap();
+
+    let run = |mode, options: &[&str], code| {
+        let started = std::time::Instant::now();
+        let id = invoke(&f, &repo, "alpha", &["batch", "submit"], options);
+        let rows = reports(&f, &id, code);
+        bundles::record(mode, &rows, 1, started.elapsed());
+        rows.into_iter()
+            .map(|(name, (_, finish, _))| {
+                let result = match finish.outcome {
+                    Outcome::Passed
+                        if finish.adapter_report.as_ref().unwrap()["android_jvm"]["skipped"]
+                            == true =>
+                    {
+                        "SKIPPED"
+                    }
+                    Outcome::Passed => "SUCCESS",
+                    Outcome::Failed => "FAILURE",
+                    other => panic!("unexpected outcome for {name}: {other:?}"),
+                };
+                (name, result.to_owned())
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let subset = run(
+        "filtered",
+        &["--single-session", "--test", BETA_KOTLIN, "--test", JAVA],
+        0,
+    );
+    let full = run("complete", &["--single-session", "--all"], 1);
+    assert_eq!(subset.len(), 2);
+    assert_eq!(subset[JAVA], "SUCCESS");
+    assert_eq!(subset[BETA_KOTLIN], "SUCCESS");
+    assert_eq!(full.len(), 6);
+    assert_eq!(full[BETA_JAVA], "SKIPPED");
+    assert_eq!(full[BROKEN], "FAILURE");
+    assert_eq!(
+        full[":beta:testReleaseUnitTest#probe.KotlinTest.intentionalFailure"],
+        "FAILURE"
+    );
+    for module in ["alpha", "beta"] {
+        assert!(!repo.join(module).join("build").exists());
+    }
+    assert!(!repo.join(".gradle").exists());
+    // Direct runs create build products and must follow both WORKTREE snapshots.
+    assert_eq!(native_session(&f, &repo, true), subset);
+    assert_eq!(native_session(&f, &repo, false), full);
+}

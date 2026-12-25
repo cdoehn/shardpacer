@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 199b32f339cf871cb97342fc1e6cd2d98456e26919974553b810622945225c37
+model\_root\_sha256: 567e87596f544b2a6c1a7fe2dd6f53f52d8097a5874f0d3b35f5b68d5d6ebf90
 
 tool\_version: 1\.2\.1
 
@@ -4462,7 +4462,7 @@ Auf ausdrückliche Wahl läuft die gesamte zulässige lokale Android\-JVM\-Auswa
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 
