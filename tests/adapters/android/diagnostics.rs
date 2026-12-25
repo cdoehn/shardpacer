@@ -70,3 +70,81 @@ exit 1"#,
         "{text}"
     );
 }
+
+#[test]
+fn build_diagnoses_distinguish_success_without_a_report_from_failed_compilation() {
+    let f = Fixture::new(1);
+    let repo = project(&f);
+    let misleading = "echo 'e: file:///work/Old.kt:7:1 Historical error' >&2";
+    let text = failed_discovery(&f, &repo, misleading);
+    assert!(
+        text.contains("missing JUnit XML")
+            && text.contains(":alpha:testDebugUnitTest")
+            && !text.contains("Old.kt"),
+        "{text}"
+    );
+    let xml = r#"<testsuite tests="1" failures="0" errors="0" skipped="1"><testcase classname="probe.JavaTest" name="sameName" time="0"><skipped/></testcase></testsuite>"#;
+    for (script, needle) in [
+        (misleading, "missing JUnit XML"),
+        (
+            "echo 'e: file:///work/View.kt:27:3 Invalid type' >&2; exit 1",
+            "View.kt:27",
+        ),
+        (
+            "echo 'Could not resolve org.sample:module:1.2.' >&2; echo 'HTTP 429 Too Many Requests' >&2; exit 1",
+            "prepared local cache",
+        ),
+    ] {
+        fs::write(
+            repo.join("gradlew"),
+            format!(
+                r#"#!/bin/sh
+set -eu
+case "$*" in
+    *--test-dry-run*)
+        out=alpha/build/test-results/testDebugUnitTest
+        mkdir -p "$out"
+        printf '%s' '{xml}' > "$out/TEST-local.xml"
+        exit 0 ;;
+esac
+{script}
+"#
+            ),
+        )
+        .unwrap();
+        let id = invoke(&f, &repo, "alpha", &["batch", "submit"], &["--test", JAVA]);
+        let call = |action: &str| {
+            Command::new(binary())
+                .arg("--server")
+                .arg(&f.socket)
+                .args(["--json", "batch", action, id.trim()])
+                .output()
+                .unwrap()
+        };
+        let wait = call("wait");
+        assert_eq!(wait.status.code(), Some(3), "{wait:?}");
+        let ledger: Value = serde_json::from_slice(&call("attempts").stdout).unwrap();
+        let attempts = ledger["attempts"].as_array().unwrap();
+        assert_eq!(attempts.len(), 1, "{ledger}");
+        let diagnosis = attempts[0]["diagnosis"].as_str().unwrap();
+        assert!(
+            diagnosis.contains(needle) && !diagnosis.contains("Old.kt"),
+            "{diagnosis}"
+        );
+        assert_eq!(ledger["infrastructure_failures"][0]["diagnosis"], diagnosis);
+        for name in ["stdout", "stderr"] {
+            let hash = attempts[0]["logs"][name]["sha256"].as_str().unwrap();
+            let dest = f.root.join(format!("{}-{name}", id.trim()));
+            let output = Command::new(binary())
+                .arg("--server")
+                .arg(&f.socket)
+                .args(["artifact", "get", hash, "--output"])
+                .arg(&dest)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let bytes = fs::read(dest).unwrap();
+            assert_eq!(shardpacer::domain::digest(&bytes), hash);
+        }
+    }
+}

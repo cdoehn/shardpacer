@@ -111,7 +111,14 @@ fn parse(xml: &str, cases: &mut BTreeMap<String, Case>) -> Result<()> {
 
 fn read(dir: &Path) -> Result<BTreeMap<String, Case>> {
     let mut cases = BTreeMap::new();
-    for path in files(dir)? {
+    let reports = match files(dir) {
+        Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        other => other?,
+    };
+    if reports.is_empty() {
+        return Err(Error::Missing("JUnit XML report".into()));
+    }
+    for path in reports {
         parse(&fs::read_to_string(path)?, &mut cases)?;
     }
     if cases.is_empty() {

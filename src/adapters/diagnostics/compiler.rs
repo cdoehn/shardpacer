@@ -1,6 +1,14 @@
 //! Extract a location and the first compiler error. Ignore source excerpts,
 //! stack frames and warnings. Keep paths relative to a single file name.
-use super::{Deserialize, Serialize, identifier};
+use super::{Deserialize, Serialize};
+
+fn filename(name: &str) -> bool {
+    name.len() <= 160
+        && name.contains('.')
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || "_.-+ ".contains(c))
+}
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Error {
@@ -19,6 +27,13 @@ fn message(raw: &str) -> String {
         "authorization",
         "api_key",
         "api-key",
+        "apikey",
+        "passphrase",
+        "passwd",
+        "access_key",
+        "cookie",
+        "signature=",
+        "basic ",
         "credential",
         "bearer ",
         "private key",
@@ -38,7 +53,7 @@ impl Error {
     fn new(file: &str, line: &str, reason: &str) -> Option<Self> {
         let file = file.rsplit('/').next()?;
         let line = line.parse::<u32>().ok()?;
-        if !identifier(file) || line == 0 {
+        if !filename(file) || line == 0 {
             return None;
         }
         Some(Self {
@@ -48,7 +63,7 @@ impl Error {
         })
     }
     pub(super) fn display(&self) -> Option<String> {
-        (identifier(&self.file) && self.line > 0)
+        (filename(&self.file) && self.line > 0)
             .then(|| format!("{}:{} · {}", self.file, self.line, message(&self.message)))
     }
 }
@@ -74,7 +89,12 @@ impl Parser {
         let line = kotlin.unwrap_or(line);
         let mut fields = line.strip_prefix("file://").unwrap_or(line).splitn(3, ':');
         let file = fields.next()?;
-        let number = fields.next()?;
+        let raw_number = fields.next()?.trim();
+        let number = if kotlin.is_some() && raw_number.starts_with('(') {
+            raw_number.trim_start_matches('(').split_once(',')?.0
+        } else {
+            raw_number
+        };
         let tail = fields.next()?.trim_start();
         let body = tail
             .trim_start_matches(|c: char| c.is_ascii_digit())

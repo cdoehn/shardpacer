@@ -84,6 +84,19 @@ struct Receipt {
     nanos: u64,
 }
 
+#[derive(Serialize, Deserialize)]
+struct MissingReport {
+    missing_report_for: String,
+}
+fn missing_report(dir: &Path) -> Option<super::diagnostics::BuildHint> {
+    use std::io::Read;
+    let file = File::open(dir.join(REPORT)).ok()?;
+    let marker: MissingReport = serde_json::from_reader(file.take(1024)).ok()?;
+    Some(super::diagnostics::BuildHint::missing_xml(
+        &marker.missing_report_for,
+    ))
+}
+
 fn invalid(message: impl std::fmt::Display) -> Error {
     Error::Invalid(format!("Android JVM: {message}"))
 }
@@ -96,6 +109,9 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
         tools::mount(&mut cmd, root, &area, job, None)?;
         let output = cmd.stdin(Stdio::null()).output()?;
         if !output.status.success() {
+            if let Some(hint) = missing_report(&area) {
+                return Err(invalid(hint.render("discovery".into())));
+            }
             return Err(invalid(super::diagnostics::discovery(
                 &output,
                 format!("discovery {}", output.status),
@@ -162,9 +178,9 @@ pub(crate) fn result(
     if aborted.is_some() || !status.success() {
         let hint = if aborted.is_none() {
             let task = build.selected_task(&file)?;
-            Some(
-                serde_json::json!({"build_failure":super::diagnostics::BuildHint::from_logs(dir,task)}),
-            )
+            let failure = missing_report(dir)
+                .unwrap_or_else(|| super::diagnostics::BuildHint::from_logs(dir, task));
+            Some(serde_json::json!({"build_failure":failure}))
         } else {
             None
         };
