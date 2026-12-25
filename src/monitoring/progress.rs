@@ -138,16 +138,28 @@ pub struct Completion {
     #[serde(default)]
     pub outstanding_after_completion: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
 }
 
 // One slot may execute multiple tests. Acknowledged results can precede
 // release, so neither the number of slots nor the number of grants suffices.
+pub(crate) const LIVE_COUNTS: &str = "count(DISTINCT b.attempt),count(*)-count(r.attempt_id)
+    FROM runner_bookings b INDEXED BY runner_live CROSS JOIN attempts a ON a.attempt_id=b.attempt
+    LEFT JOIN runner_parts p ON p.leader=b.attempt
+    LEFT JOIN results r ON r.attempt_id=coalesce(p.attempt,b.attempt)
+    WHERE b.active";
+
 pub(crate) fn live_usage(db: &Connection, batch: &str) -> Result<(u32, u64)> {
-    Ok(db.prepare_cached("SELECT count(DISTINCT b.attempt),count(*)-count(r.attempt_id)
-            FROM runner_bookings b INDEXED BY runner_live CROSS JOIN attempts a ON a.attempt_id=b.attempt
-            LEFT JOIN runner_parts p ON p.leader=b.attempt LEFT JOIN results r ON r.attempt_id=coalesce(p.attempt,b.attempt)
-            WHERE b.active AND a.batch_id=?")?.query_row([batch],|r|Ok((r.get(0)?,r.get(1)?)))?)
+    let sql = format!("SELECT {LIVE_COUNTS} AND a.batch_id=?");
+    Ok(db
+        .prepare_cached(&sql)?
+        .query_row([batch], |r| Ok((r.get(0)?, r.get(1)?)))?)
+}
+
+pub(crate) fn cleanup_note(batch: &str, (slots, pending): (u32, u64)) -> Option<String> {
+    (slots>0).then(||format!("Batch closed. Pending results: {pending}. Slots still occupied: {slots}. Follow cleanup with batch show {batch}."))
 }
 
 impl Store {
@@ -156,6 +168,7 @@ impl Store {
         db: &Connection,
         id: &BatchId,
         observed_unix_ms: u64,
+        observed_usage: Option<(u32, u64)>,
     ) -> Result<Completion> {
         let batch = id.as_str();
         let (open,remaining,exit_code):(bool,u64,Option<i32>)=db.query_row("SELECT b.open,w.remaining,t.exit_code FROM batches b JOIN batch_work w USING(batch_id) LEFT JOIN batch_terminal t USING(batch_id) WHERE b.batch_id=?",[batch],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
@@ -169,6 +182,7 @@ impl Store {
             last_required_result: None,
             occupied_after_completion: 0,
             outstanding_after_completion: 0,
+            cleanup_note: None,
             exit_code,
         };
         if !open {
@@ -179,10 +193,15 @@ impl Store {
                     stamp.map(|s| serde_json::from_str(&s)).transpose()?;
                 status.estimated_finish_unix_ms = finish;
             }
+            let usage = match observed_usage {
+                Some(known) => known,
+                None => live_usage(db, batch)?,
+            };
             (
                 status.occupied_after_completion,
                 status.outstanding_after_completion,
-            ) = live_usage(db, batch)?;
+            ) = usage;
+            status.cleanup_note = cleanup_note(batch, usage);
             return Ok(status);
         }
         let missing = crate::adapter::script::MISSING_PROFILE;

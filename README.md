@@ -686,6 +686,8 @@ shardpacer batch --help
 
 Show prepared and actual attempts in `BATCH`. Inspect the selected winner and any decisions about parallel copies.
 
+For failed attempts, `logs` lists the available stdout and stderr objects. Use `shardpacer artifact get SHA256 --output FILE` to retrieve one. The compact `diagnosis` uses known facts from the attempt. The `infrastructure_failures` list groups matching diagnoses and shows how many attempts and which runners were affected. A test filter also limits these counts. Log files can contain sensitive data.
+
 **Usage** `shardpacer batch attempts [OPTIONS] <BATCH>`
 
 ```sh
@@ -769,6 +771,8 @@ The timing summary separates initial discovery from cumulative worker time. Pyte
 
 Use `shardpacer batch show --json BATCH` for exact values. Under `timing`, `discovery` reports `preparation_ns` and `selection_ns`. Each of `preparation`, `selection` and `execution` includes a measured subtotal in `total_ns` and counts for `measured` and `unknown`. A missing duration is `null`. A measured zero is `0`.
 
+Once the batch closes, `completion.exit_code` keeps the first durable outcome. A closed batch can still have outstanding results (`outstanding_after_completion`) and occupied slots (`occupied_after_completion`). One slot can run several tests and remain busy during cleanup after the last result. The monitor updates both counts until the last slot is free.
+
 **Usage** `shardpacer batch show [OPTIONS] <BATCH>`
 
 ```sh
@@ -829,6 +833,8 @@ shardpacer batch tests "$batch"
 #### `shardpacer batch wait`
 
 Wait for the durable terminal decision of `BATCH`. An empty Flutter VM selection returns 2 and a `diagnosis`. In a script, preserve the exit code before collecting diagnostic output.
+
+An early failure or cancellation can return while other workers finish. Follow the remaining work with `batch show` or the monitor.
 
 **Usage** `shardpacer batch wait [OPTIONS] <BATCH>`
 

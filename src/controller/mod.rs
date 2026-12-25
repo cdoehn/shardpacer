@@ -30,14 +30,16 @@ pub struct Service {
     restart: AtomicBool,
 }
 fn batch_finished(store: &Store, batch_id: crate::domain::BatchId, exit_code: i32) -> Reply {
-    let diagnosis=match exit_code {
-        2=>Some("No runnable Flutter VM tests in the selection".into()),
+    let diagnosis = match exit_code {
+        2 => Some("No runnable Flutter VM tests in the selection".into()),
         // The exit code is already durable. A diagnostic read must not change it.
-        1|3|4 => store.read().and_then(|db|crate::progress::live_usage(&db,batch_id.as_str())).ok()
-            .filter(|(slots,_)|*slots>0).map(|(slots,pending)|format!("Batch closed. Pending results: {pending}. Slots still occupied: {slots}. Follow cleanup with batch show {}.",batch_id.as_str())),
-        _=>None,
+        1 | 3 | 4 => store
+            .read()
+            .and_then(|db| crate::progress::live_usage(&db, batch_id.as_str()))
+            .ok()
+            .and_then(|usage| crate::progress::cleanup_note(batch_id.as_str(), usage)),
+        _ => None,
     };
-
     Reply::BatchFinished {
         batch_id,
         exit_code,

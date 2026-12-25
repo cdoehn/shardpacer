@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 46dc9e4f01cfbb9059e56a25e72b98a203089262715cc6a95946987e0090bd00
+model\_root\_sha256: 835ecadd7d732b43cbc7247dbd1d3d2e850de36f3ad1af31d556619f75bf11d5
 
 tool\_version: 1\.2\.1
 
@@ -5932,7 +5932,7 @@ Für gescheiterte Versuche einschließlich Infrastrukturfehlern zeigt die Versuc
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d314a46424850385832543941415347593536515958314e384837"></a>
 
@@ -5950,7 +5950,7 @@ Nach einem vorzeitigen Batchende zeigen CLI und Monitor den Ausgang getrennt von
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 

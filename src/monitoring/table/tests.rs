@@ -553,3 +553,24 @@ fn build_diagnoses_group_across_runners_and_reject_untrusted_metadata() {
         assert!(!text.contains(secret));
     }
 }
+
+#[test]
+fn shared_slot_and_outstanding_attempts_drain_independently() {
+    let (_tmp, db) = db_with(2);
+    for (i, id) in ["a", "b"].into_iter().enumerate() {
+        grant(&db, id, i + 1, "west", "regular");
+        db.execute("INSERT INTO runner_parts VALUES(?,'a','batch',1)", [id])
+            .unwrap();
+    }
+    db.execute_batch("INSERT INTO runner_bookings VALUES('a','west','slot','ticket','{}',1)")
+        .unwrap();
+    let counts = || crate::progress::live_usage(&db, "batch").unwrap();
+    assert_eq!(counts(), (1, 2));
+    finish(&db, "a", 1, true);
+    assert_eq!(counts(), (1, 1));
+    finish(&db, "b", 3, false);
+    assert_eq!(counts(), (1, 0));
+    db.execute("UPDATE runner_bookings SET active=0", [])
+        .unwrap();
+    assert_eq!(counts(), (0, 0));
+}

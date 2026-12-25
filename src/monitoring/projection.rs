@@ -119,7 +119,7 @@ pub(crate) fn batch_completion(
     id: &BatchId,
 ) -> Result<Completion> {
     let wall = wall_time(db)?;
-    let own = store.completion(db, id, wall)?;
+    let own = store.completion(db, id, wall, None)?;
     if own.wait_reason.as_deref() != Some("execution_pending") {
         return Ok(own);
     }
@@ -131,7 +131,7 @@ pub(crate) fn batch_completion(
         if batch == *id {
             return forecast.project(id, own);
         }
-        forecast.project(&batch, store.completion(db, &batch, wall)?)?;
+        forecast.project(&batch, store.completion(db, &batch, wall, None)?)?;
     }
     Ok(own)
 }
@@ -176,10 +176,11 @@ impl Status {
         let mut uses = BTreeMap::new();
         // Drive the join from live slots even when SQLite can group all past
         // attempts in batch order without a sort.
-        let mut q=db.prepare("SELECT a.batch_id,count(DISTINCT b.attempt),count(*)-count(r.attempt_id)
-            FROM runner_bookings b INDEXED BY runner_live CROSS JOIN attempts a ON a.attempt_id=b.attempt
-            LEFT JOIN runner_parts p ON p.leader=b.attempt LEFT JOIN results r ON r.attempt_id=coalesce(p.attempt,b.attempt)
-            WHERE b.active GROUP BY a.batch_id")?;
+        let sql = format!(
+            "SELECT a.batch_id,{} GROUP BY a.batch_id",
+            crate::progress::LIVE_COUNTS
+        );
+        let mut q = db.prepare_cached(&sql)?;
         for entry in q.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -210,7 +211,15 @@ impl Status {
             let id: BatchId = row.get::<_, String>(0)?.try_into()?;
             let open: bool = row.get(2)?;
             let (occupied_slots, running_attempts) = uses.remove(id.as_str()).unwrap_or_default();
-            let completion = forecast.project(&id, store.completion(db, &id, observed_unix_ms)?)?;
+            let completion = forecast.project(
+                &id,
+                store.completion(
+                    db,
+                    &id,
+                    observed_unix_ms,
+                    Some((occupied_slots, running_attempts)),
+                )?,
+            )?;
             batches.push(BatchView {
                 pytest: super::PytestCounts::read(row)?,
                 batch_id: id,

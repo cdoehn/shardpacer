@@ -934,6 +934,12 @@ def test_never_started(): assert False, 'no grant after batch termination'
         assert_eq!(early["completion"]["exit_code"], expected);
         assert_eq!(early["completion"]["outstanding_after_completion"], 1);
         assert!(
+            early["completion"]["cleanup_note"]
+                .as_str()
+                .unwrap()
+                .contains("Pending results: 1")
+        );
+        assert!(
             early["completion"]["occupied_after_completion"]
                 .as_u64()
                 .unwrap()
@@ -1060,6 +1066,7 @@ def test_never_started(): assert False, 'no grant after batch termination'
         let show = show();
         assert_eq!(show["completion"]["exit_code"], expected);
         assert_eq!(show["completion"]["outstanding_after_completion"], 0);
+        assert!(show["completion"].get("cleanup_note").is_none());
         assert_eq!(show["completion"]["occupied_after_completion"], 0);
         assert_eq!(
             ledger()["infrastructure_failures"],
