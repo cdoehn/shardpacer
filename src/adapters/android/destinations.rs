@@ -84,11 +84,16 @@ fn validate(dir: &Path) -> Result<()> {
 // Keep each task announcement separate. A second entry must never silently
 // overwrite the first, even if the same directory is spelled differently.
 pub(super) fn load(request: &Request) -> Result<Targets> {
+    checked(request, None)
+}
+
+fn checked(request: &Request, candidate: Option<(String, PathBuf)>) -> Result<Targets> {
     let reader = BufReader::new(File::open(INDEX)?);
     let tasks = selected(request)?;
     let mut targets = Targets::new();
     let mut directories = BTreeSet::new();
-    for record in serde_json::Deserializer::from_reader(reader).into_iter::<(String, PathBuf)>() {
+    let records = serde_json::Deserializer::from_reader(reader).into_iter::<(String, PathBuf)>();
+    for record in records.chain(candidate.map(Ok)) {
         let (task, dir) = record?;
         if !tasks.contains(&task) {
             return Err(invalid("unselected Gradle report task"));
@@ -111,14 +116,7 @@ pub(super) fn locate<'a>(targets: &'a Targets, task: &str) -> Result<&'a Path> {
 // Gradle runs with a single worker. This handshake completes before the
 // selected task starts and never reads a path from human-readable stdout.
 pub(super) fn register(request: &Request, task: String, dir: PathBuf) -> Result<()> {
-    let targets = load(request)?;
-    if !selected(request)?.contains(&task) {
-        return Err(invalid("unselected Gradle report task"));
-    }
-    validate(&dir)?;
-    if targets.contains_key(&task) || targets.values().any(|other| other == &dir) {
-        return Err(invalid("ambiguous Gradle report directory"));
-    }
+    checked(request, Some((task.clone(), dir.clone())))?;
     report::clear(&dir)?;
     let mut index = File::options().append(true).open(INDEX)?;
     writeln!(index, "{}", serde_json::to_string(&(task, dir))?)?;

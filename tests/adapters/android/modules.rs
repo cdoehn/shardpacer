@@ -22,6 +22,21 @@ fn lists_two_variants_and_runs_only_selected_methods_in_their_own_tasks() {
     let _guard = GRADLE_CACHE.lock().unwrap();
     let f = Fixture::new(1);
     let (repo, _) = multi(&f);
+    // Compare a relocated build and a task-specific JUnit path with the
+    // independent Gradle trace. Both modules use identical class names.
+    fs::write(
+        repo.join("alpha/build.gradle"),
+        "layout.buildDirectory.set(rootProject.layout.projectDirectory.dir('relocated/alpha'))\n",
+    )
+    .unwrap();
+    fs::write(repo.join("beta/build.gradle"), r#"
+// The Android plugin sets the location during task registration.
+gradle.projectsEvaluated {
+    tasks.named("testReleaseUnitTest", Test).configure {
+        reports.junitXml.outputLocation.set(rootProject.layout.projectDirectory.dir("effective results/beta/$name"))
+    }
+}
+"#).unwrap();
     let list = invoke(&f, &repo, "alpha", &["test", "list"], &[]);
     assert_eq!(
         list.lines().collect::<Vec<_>>(),
@@ -52,11 +67,18 @@ fn lists_two_variants_and_runs_only_selected_methods_in_their_own_tasks() {
             "{log}"
         );
     }
+    assert!(!repo.join("relocated").exists() && !repo.join("effective results").exists());
     let direct = [":alpha:testDebugUnitTest", ":beta:testReleaseUnitTest"]
         .into_iter()
         .flat_map(|task| reference::listed(&repo, &f, task))
         .collect::<Vec<_>>();
     assert_eq!(list.lines().collect::<Vec<_>>(), direct);
+    for xml in [
+        "relocated/alpha/test-results/testDebugUnitTest/TEST-probe.JavaTest.xml",
+        "effective results/beta/testReleaseUnitTest/TEST-probe.KotlinTest.xml",
+    ] {
+        assert!(repo.join(xml).is_file(), "{xml}");
+    }
 }
 
 fn reject(f: &Fixture, dir: &Path, needle: &str) {
