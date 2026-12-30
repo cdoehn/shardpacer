@@ -41,6 +41,7 @@ mod runner {
 }
 mod scheduler {
     mod copies;
+    mod exchange;
     pub(crate) mod learning;
     mod learning_deadline;
     pub(crate) mod planning;
