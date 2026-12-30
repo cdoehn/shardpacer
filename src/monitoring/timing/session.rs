@@ -1,7 +1,7 @@
-//! Controller wall times for an explicitly requested single session.
+//! Controller elapsed times for an explicitly requested single session.
 //! Keep different grants separate, even when a retry uses the same runner.
 use super::PhaseTotal;
-use crate::clock::{Interval, Stamp};
+use crate::clock::Stamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -14,16 +14,6 @@ pub struct SessionTiming {
     pub wait_ns: Option<u64>,
     pub elapsed_ns: Option<u64>,
     pub execution: PhaseTotal,
-}
-
-fn elapsed(start: &Stamp, end: &Stamp) -> Option<u64> {
-    let interval = Interval {
-        phase: "session".into(),
-        start: start.clone(),
-        end: end.clone(),
-    };
-    interval.validate().ok()?;
-    Some(end.nanos - start.nanos)
 }
 
 struct Session {
@@ -52,9 +42,9 @@ impl Sessions {
                 .and_then(|v| serde_json::from_str(v).ok()))
         };
         let grant = stamp("grant_sent")?;
-        let session = self.0.entry(leader.clone()).or_insert_with(|| Session {
+        let session = self.0.entry(leader).or_insert_with_key(|key| Session {
             report: SessionTiming {
-                leader,
+                leader: key.clone(),
                 runner: runner.clone(),
                 ..Default::default()
             },
@@ -72,7 +62,7 @@ impl Sessions {
         if row.get::<_, bool>("winner")? {
             report.confirmed += 1;
             if let Some(duration) =
-                stamp("durable")?.and_then(|end| elapsed(session.grant.as_ref()?, &end))
+                stamp("durable")?.and_then(|end| end.elapsed_since(session.grant.as_ref()?))
             {
                 report.elapsed_ns = Some(report.elapsed_ns.unwrap_or(0).max(duration));
             } else {
@@ -91,7 +81,7 @@ impl Sessions {
                     report.wait_ns = session
                         .grant
                         .as_ref()
-                        .and_then(|grant| elapsed(received, grant));
+                        .and_then(|grant| grant.elapsed_since(received));
                 }
                 if !session.leader_seen || !session.complete || report.confirmed != report.members {
                     report.elapsed_ns = None;

@@ -877,6 +877,17 @@ Read the selection, priority and completion state for `BATCH`, the ID returned b
 
 The timing summary separates initial discovery from cumulative worker time. Pytest reports process preparation up to session start and selection during collection once per invocation. Each measured test contributes its own execution time. Overlapping workers can accumulate more time than the batch takes to finish. Other adapters report native discovery where available. Missing boundaries appear as `Unknown`. These measurements work with profiling switched off.
 
+For a batch submitted with `--single-session`, `batch show --json` includes `timing.single_sessions`. Each entry identifies the runner and the leading attempt of one invocation. A retry has a separate entry, even on the same runner.
+
+| Field | What it measures |
+|---|---|
+| `wait_ns` | Time from batch receipt to the session grant, including discovery and queueing. |
+| `elapsed_ns` | Time from the grant to the last required result committed by the controller. An unfinished or interrupted session has no final duration. |
+| `execution.total_ns` | Sum of measured test durations. Check `execution.measured` and `execution.unknown` for gaps. A valid measurement can count here even when it cannot be used for learning. |
+| `confirmed` and `members` | Required results confirmed for this grant and the total number of members. |
+
+The individual test times fall within the session. Adding them to the session duration would count work twice. Compare repeated runs of the same selection when evaluating runners. Missing or incompatible timestamps give `null` for the affected interval and `Unknown` in the human-readable output. The session report does not change placement or the stored test timings.
+
 The `timing.learning` summary counts each confirmed attempt once, including retries. `marked_attempts` counts those assigned for learning. `new_pairs` counts the first eligible sample for each test and runner in the same environment and performance profile. A regular attempt can supply a first sample. A requested remeasurement can be marked and still add no new pair. A repeated upload adds nothing. Later measurements can replace the planning time without changing an earlier batch's gain.
 
 For example, four confirmed attempts may yield one new pair, an opaque parameter, one skip and one expected failure. The marking count and `junit_reported_zero` overlap these categories. When evidence is incomplete after an upgrade or timing cleanup, the affected totals stay unknown (`null` in JSON). The breakdown includes an unknown count. Inspecting the summary starts no work.

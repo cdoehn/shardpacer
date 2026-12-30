@@ -47,13 +47,18 @@ impl Clock {
         }
     }
 }
+impl Stamp {
+    /// Compare monotonic readings only within a known clock domain.
+    pub(crate) fn elapsed_since(&self, start: &Self) -> Option<u64> {
+        if self.domain.is_empty() || self.domain != start.domain {
+            return None;
+        }
+        self.nanos.checked_sub(start.nanos)
+    }
+}
 impl Interval {
     pub fn validate(&self) -> Result<()> {
-        if self.phase.is_empty()
-            || self.start.domain.is_empty()
-            || self.start.domain != self.end.domain
-            || self.start.nanos > self.end.nanos
-        {
+        if self.phase.is_empty() || self.end.elapsed_since(&self.start).is_none() {
             return Err(Error::Invalid(
                 "incomparable or reversed phase interval".into(),
             ));

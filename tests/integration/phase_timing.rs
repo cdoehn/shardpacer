@@ -245,6 +245,10 @@ fn single_session_times_follow_the_last_required_receipt_on_each_runner() {
         "import socket\ndef test_first(): assert True\ndef test_last():\n    with socket.create_connection(('127.0.0.1',{}),timeout=30) as c:\n        c.sendall(b'L')\n        assert c.recv(1)==b'G'\n",
         listener.local_addr().unwrap().port()
     )).unwrap();
+    let first = "test_session.py::test_first";
+    let last_selector = "test_session.py::test_last";
+    let path = f.root.join("selection.txt");
+    fs::write(&path, format!("{first}\n{last_selector}\n")).unwrap();
     let clock = shardpacer::clock::Clock::linux().unwrap();
     let mut selection = None;
     let mut previous = None;
@@ -255,14 +259,14 @@ fn single_session_times_follow_the_last_required_receipt_on_each_runner() {
         }
         let mut forecasts = 0;
         for i in 0..3 {
-            let id = checked(
-                command(&f, &repo, &python(), &["batch", "submit"])
-                    .args(["--all", "--single-session"])
-                    .output()
-                    .unwrap(),
-            )
-            .trim()
-            .to_owned();
+            let mut submit = command(&f, &repo, &python(), &["batch", "submit"]);
+            submit.arg("--single-session");
+            match i {
+                0 => submit.arg("--all"),
+                1 => submit.args(["--test", first, "--test", last_selector]),
+                _ => submit.arg("--tests-from").arg(&path),
+            };
+            let id = checked(submit.output().unwrap()).trim().to_owned();
             let mut last = crate::planning::step(&listener, b'L');
             let before = clock.now();
             let live = inspect(&f, &id);
