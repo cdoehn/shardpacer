@@ -1,6 +1,8 @@
 //! Prepare a batch's comparable host costs once and consume its assigned queues on slot events.
 use super::optimization as greedy;
 pub(super) mod bundle;
+#[cfg(test)]
+mod exchange;
 mod preview;
 mod sparse;
 use super::{Engine, Program, Queue, Slot};
