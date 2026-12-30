@@ -61,9 +61,20 @@ fn two_idle_runners_keep_one_grant_per_test_and_report_new_pairs() {
         let end = &report["completion"]["last_required_result"];
         assert_eq!(start["domain"], end["domain"]);
         let elapsed = end["nanos"].as_u64().unwrap() - start["nanos"].as_u64().unwrap();
-        let counts = db.query_row("SELECT count(*),count(DISTINCT a.test_id),count(DISTINCT c.host),count(w.attempt_id)
-            FROM attempts a JOIN learning_context c ON c.attempt=a.attempt_id
-            LEFT JOIN winners w USING(attempt_id) WHERE a.batch_id=?",[&id],|r|Ok((r.get::<_,usize>(0)?,r.get::<_,usize>(1)?,r.get::<_,usize>(2)?,r.get::<_,usize>(3)?))).unwrap();
+        let counts: (usize,usize,usize,usize) = db.query_row(
+            "SELECT count(*), count(DISTINCT a.test_id), count(DISTINCT c.host), count(w.attempt_id)
+             FROM attempts a JOIN learning_context c ON c.attempt=a.attempt_id
+             LEFT JOIN winners w USING(attempt_id) WHERE a.batch_id=?",
+            [&id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
+        ).unwrap();
+        let same_host: usize = db.query_row(
+            "SELECT count(*) FROM attempts a JOIN learning_context c ON c.attempt=a.attempt_id
+             JOIN runner_parts p ON p.attempt=c.attempt WHERE a.batch_id=?1
+             AND c.host=CASE p.unit_no WHEN (SELECT min(unit_no) FROM runner_parts WHERE batch_id=?1)
+             THEN 'fixture' ELSE 'second' END", [&id], |r|r.get(0)
+        ).unwrap();
+        assert_eq!(same_host, if requested { 0 } else { 2 });
+        assert!(elapsed > 0);
         eprintln!(
             "PAIR requested={requested} elapsed={elapsed} starts={} new={} marked={}",
             counts.0, summary["new_pairs"], summary["marked_attempts"]

@@ -1,8 +1,10 @@
-//! Compare one reciprocal learning opportunity without reserving a worker.
+//! Test-only comparison for a reciprocal learning opportunity. The two
+//! additional observations cost more elapsed time in the paired SSH runs.
+//! Keep normal dispatch and the single-move overload guard unchanged.
 use super::{Agenda, Measured, sparse::Source};
 
 impl Agenda {
-    fn price(&self, row: usize, lane: usize) -> Option<&Measured> {
+    fn comparable_sample(&self, row: usize, lane: usize) -> Option<&Measured> {
         let entry = self.entries.get(row)?;
         let [id] = entry.ids.as_slice() else {
             return None;
@@ -19,7 +21,10 @@ impl Agenda {
     }
 
     fn fills_gap(&self, row: usize, from: usize, to: usize) -> bool {
-        let (Some(current), Some(other)) = (self.price(row, from), self.price(row, to)) else {
+        let (Some(current), Some(other)) = (
+            self.comparable_sample(row, from),
+            self.comparable_sample(row, to),
+        ) else {
             return false;
         };
         current.source == Source::Local
@@ -60,7 +65,6 @@ impl Agenda {
     }
 }
 
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::scheduler::planning::{Entry, bundle::Scope, greedy, preview};
@@ -173,6 +177,7 @@ mod tests {
         }
         assert!(agenda.remaining.is_empty());
     }
+
     fn untouched(mut p: Agenda, free: &[usize]) {
         assert_eq!(p.learning_exchange(0, 0, free, 0), None);
         assert_eq!(p.schedule.assigned_slot(0), Some(0));

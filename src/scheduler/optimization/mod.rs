@@ -214,35 +214,6 @@ impl Plan {
             .map(|(_, _, row, slot)| (row, slot))
     }
 
-    /// Only consider lanes with no other queued work. In particular neither
-    /// row can change the membership or setup charge of a following bundle.
-    #[cfg(test)]
-    pub fn sole_ready(&self, lane: usize, now: u128) -> Option<usize> {
-        let queue = &self.lanes[lane];
-        if queue.len() == 1 && self.free_at[lane] <= now {
-            return Some(queue.first()?.1);
-        }
-        None
-    }
-
-    /// The caller holds the queue. Check both new costs before changing
-    /// either assignment. Other lanes keep their original finish times.
-    #[cfg(test)]
-    pub fn exchange_ready(&mut self, a: usize, b: usize, now: u128) -> bool {
-        let (Some(x), Some(y)) = (self.sole_ready(a, now), self.sole_ready(b, now)) else {
-            return false;
-        };
-        let (Some(xb), Some(ya)) = (self.rows[x].cost[b], self.rows[y].cost[a]) else {
-            return false;
-        };
-        if a == b || xb.max(ya) > self.assigned_cost(x, a).max(self.assigned_cost(y, b)) {
-            return false;
-        }
-        self.relocate(x, a, b);
-        self.relocate(y, b, a);
-        true
-    }
-
     pub fn assigned_slot(&self, row: usize) -> Option<usize> {
         let slot = self.owner[row];
         self.lanes
@@ -397,6 +368,37 @@ impl Plan {
             }
             return false;
         }
+        true
+    }
+}
+
+// This comparison is deliberately excluded from production dispatch.
+#[cfg(test)]
+impl Plan {
+    /// Only consider lanes with no other queued work. In particular neither
+    /// row can change the membership or setup charge of a following bundle.
+    pub fn sole_ready(&self, lane: usize, now: u128) -> Option<usize> {
+        let queue = &self.lanes[lane];
+        if queue.len() == 1 && self.free_at[lane] <= now {
+            return Some(queue.first()?.1);
+        }
+        None
+    }
+
+    /// The caller holds the queue. Check both new costs before changing
+    /// either assignment. Other lanes keep their original finish times.
+    pub fn exchange_ready(&mut self, a: usize, b: usize, now: u128) -> bool {
+        let (Some(x), Some(y)) = (self.sole_ready(a, now), self.sole_ready(b, now)) else {
+            return false;
+        };
+        let (Some(xb), Some(ya)) = (self.rows[x].cost[b], self.rows[y].cost[a]) else {
+            return false;
+        };
+        if a == b || xb.max(ya) > self.assigned_cost(x, a).max(self.assigned_cost(y, b)) {
+            return false;
+        }
+        self.relocate(x, a, b);
+        self.relocate(y, b, a);
         true
     }
 }

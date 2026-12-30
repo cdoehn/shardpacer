@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 522798b1e110c1913a5fd3fafac5dcd37c8f35dd0db4bfd6edf86b3544f04501
+model\_root\_sha256: 7c04ff8e3347fe125f38d29e77b84c995d591722b3aaf700f537eac222249583
 
 tool\_version: 1\.2\.1
 
@@ -4414,7 +4414,7 @@ Ein Tausch zweier unabhängiger Zuteilungen zur Erweiterung der Lernabdeckung ko
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 text\_direction: auto
 
