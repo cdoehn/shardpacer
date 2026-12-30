@@ -101,6 +101,48 @@ struct Receipt {
     nanos: u64,
 }
 
+#[derive(Serialize, Deserialize, Default)]
+struct Mismatches {
+    mismatches: std::collections::BTreeMap<String, TaskMismatch>,
+}
+#[derive(Serialize, Deserialize)]
+struct TaskMismatch {
+    difference: super::diagnostics::junit::Difference,
+    missing_xml: bool,
+}
+
+impl Mismatches {
+    /// Match the report to the original task at the sandbox boundary. A
+    /// valid sibling still belongs to the failed invocation, with no receipt.
+    fn hints(
+        dir: &Path,
+        tasks: &std::collections::BTreeMap<&str, Vec<&str>>,
+    ) -> std::collections::BTreeMap<String, serde_json::Value> {
+        use std::io::Read;
+        let mut hints = std::collections::BTreeMap::new();
+        let data = File::open(dir.join(REPORT))
+            .ok()
+            .and_then(|f| serde_json::from_reader::<_, Self>(f.take(4 * 1024 * 1024)).ok());
+        if let Some(data) = data {
+            for (name, entry) in data.mismatches {
+                if tasks
+                    .get(name.as_str())
+                    .is_some_and(|methods| methods.len() == entry.difference.expected)
+                    && let Some(hint) = super::diagnostics::BuildHint::junit(
+                        &name,
+                        entry.difference,
+                        entry.missing_xml,
+                    )
+                    .report()
+                {
+                    hints.insert(name, hint);
+                }
+            }
+        }
+        hints
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct MissingReport {
     missing_report_for: String,
@@ -293,8 +335,15 @@ pub(crate) fn results(
 ) -> Result<Vec<MemberResult>> {
     let (status, aborted, elapsed) = child;
     if aborted.is_some() || !status.success() {
-        let hint = if aborted.is_none() {
-            let tasks = by_task(build, names.iter().map(String::as_str))?;
+        let tasks = by_task(build, names.iter().map(String::as_str))?;
+        let differences = if aborted.is_none() {
+            Mismatches::hints(dir, &tasks)
+        } else {
+            Default::default()
+        };
+        let hint = if let Some((_, first)) = differences.first_key_value() {
+            Some(first.clone())
+        } else if aborted.is_none() {
             let task = if tasks.len() == 1 {
                 *tasks.first_key_value().unwrap().0
             } else {
@@ -314,7 +363,7 @@ pub(crate) fn results(
         };
         return Ok(names
             .iter()
-            .map(|_| MemberResult {
+            .map(|name| MemberResult {
                 outcome: if aborted.is_some() {
                     Outcome::Aborted
                 } else {
@@ -329,7 +378,11 @@ pub(crate) fn results(
                     lower_bound_nanos: 0,
                 },
                 phases: vec![],
-                adapter_report: hint.clone(),
+                adapter_report: name
+                    .split_once('#')
+                    .and_then(|(task, _)| differences.get(task))
+                    .or(hint.as_ref())
+                    .cloned(),
             })
             .collect());
     }

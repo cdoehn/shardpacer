@@ -1,5 +1,6 @@
 //! Accept only a fresh Gradle JUnit XML report for the requested local task.
 use super::*;
+use crate::adapter::diagnostics::junit::{Difference, Setup};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
@@ -43,7 +44,15 @@ pub(super) fn clear(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn parse(xml: &str, cases: &mut BTreeMap<String, Case>) -> Result<()> {
+#[derive(Default)]
+struct Report {
+    cases: BTreeMap<String, Case>,
+    reported: usize,
+    duplicates: std::collections::BTreeSet<String>,
+    setup: BTreeMap<String, Setup>,
+}
+
+fn parse(xml: &str, report: &mut Report) -> Result<()> {
     let doc = roxmltree::Document::parse(xml).map_err(invalid)?;
     let suite = doc.root_element();
     if !suite.has_tag_name("testsuite") {
@@ -84,6 +93,13 @@ fn parse(xml: &str, cases: &mut BTreeMap<String, Case>) -> Result<()> {
                 }
                 "failure" | "error" => {
                     counts[if kind == "failure" { 2 } else { 3 }] += 1;
+                    if matches!(method, "classMethod" | "initializationError") {
+                        let evidence = Setup::read(
+                            node.attribute("message").unwrap_or_default(),
+                            node.text().unwrap_or_default(),
+                        );
+                        report.setup.insert(name.clone(), evidence);
+                    }
                     case.failure = Some(
                         node.attribute("message")
                             .or_else(|| node.text())
@@ -96,8 +112,9 @@ fn parse(xml: &str, cases: &mut BTreeMap<String, Case>) -> Result<()> {
                 _ => return Err(invalid("unexpected case element")),
             }
         }
-        if cases.insert(name, case).is_some() {
-            return Err(invalid("duplicate case"));
+        report.reported += 1;
+        if report.cases.insert(name.clone(), case).is_some() {
+            report.duplicates.insert(name);
         }
     }
     for (field, count) in ["tests", "skipped", "failures", "errors"]
@@ -111,8 +128,8 @@ fn parse(xml: &str, cases: &mut BTreeMap<String, Case>) -> Result<()> {
     Ok(())
 }
 
-fn read(dir: &Path) -> Result<BTreeMap<String, Case>> {
-    let mut cases = BTreeMap::new();
+fn read(dir: &Path) -> Result<Report> {
+    let mut report = Report::default();
     let reports = match files(dir) {
         Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => vec![],
         other => other?,
@@ -121,16 +138,21 @@ fn read(dir: &Path) -> Result<BTreeMap<String, Case>> {
         return Err(Error::Missing("JUnit XML report".into()));
     }
     for path in reports {
-        parse(&fs::read_to_string(path)?, &mut cases)?;
+        parse(&fs::read_to_string(path)?, &mut report)?;
     }
-    if cases.is_empty() {
-        return Err(invalid("no local JVM tests reported"));
-    }
-    Ok(cases)
+    Ok(report)
 }
 
 pub(super) fn discover(dir: &Path, task: &str) -> Result<Vec<String>> {
-    read(dir)?
+    let report = read(dir)?;
+    if !report.duplicates.is_empty() {
+        return Err(invalid("duplicate case"));
+    }
+    if report.cases.is_empty() {
+        return Err(invalid("no local JVM tests reported"));
+    }
+    report
+        .cases
         .into_values()
         .map(|case| {
             if !case.skipped {
@@ -141,21 +163,36 @@ pub(super) fn discover(dir: &Path, task: &str) -> Result<Vec<String>> {
         .collect()
 }
 
-pub(super) fn selected(dir: &Path, names: &[&str]) -> Result<Vec<Case>> {
-    let mut cases = read(dir)?;
-    if cases.len() != names.len() {
-        return Err(invalid(
-            "Gradle ran extra tests or omitted selected methods",
-        ));
+pub(super) enum Selection {
+    Complete(Vec<Case>),
+    Mismatch(Difference, bool),
+}
+
+pub(super) fn selection(dir: Result<&Path>, names: &[&str], success: bool) -> Result<Selection> {
+    let (mut report, missing_xml) = match dir.and_then(read) {
+        Ok(report) => (report, false),
+        Err(Error::Missing(_)) if success => (Report::default(), true),
+        Err(e) => return Err(e),
+    };
+    if let Some(diff) = Difference::compare(
+        names,
+        &report.cases,
+        report.reported,
+        &report.duplicates,
+        &report.setup,
+    ) {
+        return Ok(Selection::Mismatch(diff, missing_xml));
     }
-    names
+    let cases = names
         .iter()
         .map(|name| {
-            cases
+            report
+                .cases
                 .remove(*name)
                 .ok_or_else(|| invalid("Gradle ran a different test"))
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Selection::Complete(cases))
 }
 
 // The process exit describes the entire invocation. Validate every receipt
@@ -236,6 +273,13 @@ fn result(r: Receipt) -> Result<MemberResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn selected(dir: &Path, names: &[&str]) -> Result<Vec<Case>> {
+        match selection(Ok(dir), names, true)? {
+            Selection::Complete(cases) => Ok(cases),
+            Selection::Mismatch(..) => Err(invalid("JUnit selection mismatch")),
+        }
+    }
 
     #[test]
     fn ignore_failures_does_not_hide_a_failure_or_excuse_a_build_error() {

@@ -119,15 +119,32 @@ pub(super) fn run(request: Request) -> Result<()> {
         .ok_or_else(|| invalid("Gradle terminated by signal"))?;
     let targets = destinations::load(&request)?;
     let mut by_selector = std::collections::BTreeMap::new();
+    let mut failures = Mismatches::default();
     for (task, names) in tasks {
-        let cases = checked_report(
-            task,
+        let cases = match report::selection(
+            destinations::locate(&targets, task),
+            &names,
             status.success(),
-            destinations::locate(&targets, task).and_then(|path| report::selected(path, &names)),
-        )?;
+        )? {
+            report::Selection::Complete(cases) => cases,
+            report::Selection::Mismatch(difference, missing_xml) => {
+                failures.mismatches.insert(
+                    task.to_owned(),
+                    TaskMismatch {
+                        difference,
+                        missing_xml,
+                    },
+                );
+                continue;
+            }
+        };
         for (name, case) in names.into_iter().zip(cases) {
             by_selector.insert(format!("{task}#{name}"), case);
         }
+    }
+    if !failures.mismatches.is_empty() {
+        serde_json::to_writer(File::create(RESULT)?, &failures)?;
+        return Err(invalid("JUnit selection mismatch"));
     }
     let receipts = selectors
         .iter()

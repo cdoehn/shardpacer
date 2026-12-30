@@ -1,6 +1,7 @@
 //! Summaries cross the CLI boundary. Only reproduce known structured facts,
 //! never the original command, environment or free-form tool output.
 mod compiler;
+pub(crate) mod junit;
 mod tools;
 use super::android::components;
 
@@ -121,6 +122,8 @@ pub(crate) struct BuildHint {
     compiler: Option<compiler::Error>,
     throttled: bool,
     missing_xml: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    junit: Option<Box<junit::Difference>>,
     #[serde(skip)]
     toolchain: Toolchain,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -297,6 +300,7 @@ impl BuildHint {
         self.sdk_issue.is_some()
             || self.missing_formatter.is_some()
             || self.missing_xml
+            || self.junit.is_some()
             || self.compiler.is_some()
             || self.throttled
     }
@@ -304,6 +308,14 @@ impl BuildHint {
     pub(crate) fn report(self) -> Option<serde_json::Value> {
         (self.has_cause() || self.task.is_some() || self.dependency.is_some())
             .then(|| serde_json::json!({"build_failure":self}))
+    }
+    pub(crate) fn junit(name: &str, difference: junit::Difference, missing_xml: bool) -> Self {
+        Self {
+            task: task(name).then(|| name.to_owned()),
+            junit: Some(Box::new(difference)),
+            missing_xml,
+            ..Default::default()
+        }
     }
     pub(crate) fn missing_xml(name: &str) -> Self {
         Self {
@@ -321,6 +333,13 @@ impl BuildHint {
             text = format!(
                 "HTTP 429 while resolving dependencies · use a prepared local cache · {text}"
             );
+        }
+        if let Some(report) = &self.junit {
+            text = report.render(if self.missing_xml {
+                text
+            } else {
+                String::new()
+            });
         }
         if let Some(advice) = self.sdk_issue.as_ref().and_then(components::Issue::advice) {
             text = format!("{advice} · {text}");

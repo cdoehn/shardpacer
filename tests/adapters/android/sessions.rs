@@ -476,3 +476,84 @@ fn android_session_real_compare_full_and_filtered_two_task_gradle_runs() {
     assert_eq!(native_session(&f, &repo, true), subset);
     assert_eq!(native_session(&f, &repo, false), full);
 }
+
+fn mismatched_session(f: &Fixture, replace_reports: &str) -> (String, Value) {
+    let dir = session_project(f);
+    let path = dir.join("gradlew");
+    let script = fs::read_to_string(&path).unwrap();
+    // Discovery is correct. Execution claims success but changes its XML.
+    fs::write(
+        &path,
+        format!("{script}\nif [ \"$dry\" = 0 ]; then\n{replace_reports}\nfi\nexit 0\n"),
+    )
+    .unwrap();
+    let id = invoke(
+        f,
+        &dir,
+        "alpha",
+        &["batch", "submit"],
+        &["--all", "--single-session"],
+    );
+    session_exit(f, "wait", &id, 3);
+    // The first infrastructure error closes the batch. The remaining
+    // deliveries can still be persisting their mandatory artifacts.
+    crate::collection::await_value(
+        f,
+        "SELECT count(*) FROM results WHERE durable IS NOT NULL",
+        4,
+    );
+    let response = Command::new(binary())
+        .arg("--server")
+        .arg(&f.socket)
+        .args(["--json", "batch", "attempts", id.trim()])
+        .output()
+        .unwrap();
+    assert!(response.status.success(), "{response:?}");
+    let ledger: Value = serde_json::from_slice(&response.stdout).unwrap();
+    let attempts = ledger["attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 4, "{ledger}");
+    assert!(
+        attempts
+            .iter()
+            .all(|row| row["outcome"] == "infrastructure_error"),
+        "{ledger}"
+    );
+    (id, ledger)
+}
+
+#[test]
+fn junit_mismatch_identifies_a_class_setup_failure_and_rejects_all_receipts() {
+    let f = Fixture::new(1);
+    let (id, ledger) = mismatched_session(
+        &f,
+        r#"
+cat > "/work/generated/$beta/TEST-local.xml" <<'XML'
+<testsuite tests="1" failures="1" errors="0" skipped="0">
+  <testcase classname="probe.JavaTest" name="classMethod" time="0">
+    <failure message="Failed to fetch maven artifact org.demo:sample:1.2.3">
+      at MavenArtifactFetcher.java:129
+      Caused by: java.io.IOException: Server returned HTTP response code: 429 for URL: https://example.invalid/private
+    </failure>
+  </testcase>
+</testsuite>
+XML"#,
+    );
+    for row in ledger["attempts"].as_array().unwrap() {
+        let diag = row["diagnosis"].as_str().unwrap();
+        for part in [
+            ":beta:testReleaseUnitTest",
+            "expected 2, reported 1",
+            "probe.KotlinTest.sameName",
+            "probe.JavaTest.classMethod",
+            "class setup",
+            "HTTP 429",
+            "org.demo:sample:1.2.3",
+            "maven_repository",
+            "gradle_user_home",
+        ] {
+            assert!(diag.contains(part), "{part} missing in {diag}");
+        }
+        assert!(!diag.contains("example.invalid"), "{diag}");
+    }
+    remains_closed(&f, &id, 3, 0);
+}
