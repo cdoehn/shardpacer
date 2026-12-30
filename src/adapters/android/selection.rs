@@ -94,6 +94,35 @@ pub(super) fn name<'a>(task: &str, selector: &'a str) -> Result<&'a str> {
         .ok_or_else(|| invalid("invalid selection for the bound task"))
 }
 
+/// Only produced for a full, explicit session. This is separate from the
+/// build fingerprint so subset and full runs remain comparable.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FullSelection(std::collections::BTreeMap<String, String>);
+
+impl FullSelection {
+    // by_task already rejected duplicates and checked the task on both sides.
+    fn digest(task: &str, names: &[&str]) -> Result<String> {
+        let mut sorted = names.to_vec();
+        sorted.sort_unstable();
+        Ok(crate::domain::digest(&serde_json::to_vec(&(task, sorted))?))
+    }
+
+    pub(super) fn capture(tasks: std::collections::BTreeMap<&str, Vec<&str>>) -> Result<Self> {
+        let mut digests = std::collections::BTreeMap::new();
+        for (task, names) in tasks {
+            digests.insert(task.to_owned(), Self::digest(task, &names)?);
+        }
+        Ok(Self(digests))
+    }
+
+    pub(super) fn covers(&self, task: &str, names: &[&str]) -> Result<bool> {
+        let Some(expected) = self.0.get(task) else {
+            return Ok(false);
+        };
+        Ok(*expected == Self::digest(task, names)?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

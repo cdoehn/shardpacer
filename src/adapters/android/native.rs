@@ -24,8 +24,8 @@ fn select_task(
     proof: Option<&FullSelection>,
 ) -> Result<()> {
     gradle.args([task, "--rerun"]);
-    if let Some(expected) = proof.and_then(|full| full.0.get(task))
-        && *expected == selection_digest(task, names)?
+    if let Some(full) = proof
+        && full.covers(task, names)?
     {
         return Ok(());
     }
@@ -152,12 +152,33 @@ pub(super) fn run(request: Request) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn old_runner_jobs_retain_method_filters() {
+        let legacy = json!({"checkout":"/work","python":"jvm","adapter":"android-jvm"});
+        let job: Job = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&job).unwrap(), legacy);
+        let mut cmd = Command::new("./gradlew");
+        select_task(
+            &mut cmd,
+            ":app:testDebugUnitTest",
+            &["probe.T.a"],
+            job.gradle_selection.as_deref(),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            [":app:testDebugUnitTest", "--rerun", "--tests", "probe.T.a"]
+        );
+    }
+
+    #[test]
     fn filter_exemption_checks_task_and_exact_membership_independently() {
         let task = ":lib:testDebugUnitTest";
         let other = ":app:testDebugUnitTest";
         let original = ["probe.Test.a", "probe.Test.b"];
-        let hash = selection_digest(task, &original).unwrap();
-        let proof = FullSelection([(task.into(), hash.clone()), (other.into(), hash)].into());
+        let proof = FullSelection::capture([(task, original.to_vec())].into()).unwrap();
+        let mut stored = serde_json::to_value(proof).unwrap();
+        stored[other] = stored[task].clone();
+        let proof: FullSelection = serde_json::from_value(stored).unwrap();
         let args = |id: &str, names: &[&str], proof: Option<&FullSelection>| {
             let mut cmd = Command::new("./gradlew");
             select_task(&mut cmd, id, names, proof).unwrap();

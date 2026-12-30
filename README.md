@@ -349,7 +349,9 @@ shardpacer batch wait "$batch"
 
 Copy the exact selector from the list. ShardPacer first runs methods with unknown durations separately. On later batches it can run measured methods of the same module, variant and Gradle task together. The count and duration limits for automatic bundles apply. Use `shardpacer config set bundle_max_tests 1` to disable automatic bundling. A running Gradle invocation is one cancellation unit.
 
-Use `batch submit --adapter android-jvm --single-session` to run the full selection or a filtered subset in one Gradle invocation, even across tasks in the same build. The controller checks the selected runner profile before admission. Each task receives only its own method filters. The runner does not split or retry this invocation. The monitor labels the selection as `Single session`. In `--json batch show`, inspect `submission.single_session`.
+Use `batch submit --adapter android-jvm --single-session` to run the full selection or a filtered subset in one Gradle invocation, even across tasks in the same build. The controller checks the selected runner profile before admission. The runner checks each task against the methods discovered for this submission. The runner does not split or retry this invocation. The monitor labels the selection as `Single session`. In `--json batch show`, inspect `submission.single_session`.
+
+With `--all --single-session`, ShardPacer uses `--rerun` without method filters for each task whose complete set of methods still matches discovery. This preserves JUnit reports for ignored classes. A saved single-session profile follows the same rule on each new submission. Explicit lists (even a list of every method), automatic bundles and older jobs without that information keep their method filters. A failure never triggers an unfiltered retry.
 
 The following example selects two methods from different tasks in the same build. Both tasks must be part of the `mobile` profile.
 

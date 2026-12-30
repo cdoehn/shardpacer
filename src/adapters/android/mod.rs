@@ -192,16 +192,7 @@ fn by_task<'a>(
     Ok(tasks)
 }
 
-/// One commitment per discovered task, independent of order and never part
-/// of the build fingerprint. Explicit filters and automatic units have none.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct FullSelection(std::collections::BTreeMap<String, String>);
-
-fn selection_digest(task: &str, names: &[&str]) -> Result<String> {
-    let mut sorted = names.to_vec();
-    sorted.sort_unstable();
-    Ok(crate::domain::digest(&serde_json::to_vec(&(task, sorted))?))
-}
+pub use selection::FullSelection;
 
 pub(super) fn check_session(
     build: &Build,
@@ -217,11 +208,7 @@ pub(super) fn check_session(
     if !all {
         return Ok(None);
     }
-    let mut digests = std::collections::BTreeMap::new();
-    for (task, names) in tasks {
-        digests.insert(task.to_owned(), selection_digest(task, &names)?);
-    }
-    Ok(Some(Box::new(FullSelection(digests))))
+    Ok(Some(Box::new(FullSelection::capture(tasks)?)))
 }
 
 /// The controller checks membership separately. In explicit mode distinct

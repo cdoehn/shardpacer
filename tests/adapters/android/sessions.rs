@@ -105,6 +105,25 @@ fn android_session_binds_each_task_filter_and_reuses_the_saved_mode() {
     );
     let all = reports(&f, &next, 0);
     assert_eq!(all.len(), 4);
+    let read = |id: &str| {
+        let record: String = database(&f)
+            .query_row(
+                "SELECT program FROM prepared_batches WHERE batch_id=?",
+                [id.trim()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        serde_json::from_str::<shardpacer::flow::Program>(&record).unwrap()
+    };
+    let subset = read(&batch);
+    let complete = read(&next);
+    assert!(subset.gradle_selection.is_none());
+    assert!(complete.gradle_selection.is_some());
+    let mut legacy = serde_json::to_value(&complete).unwrap();
+    legacy.as_object_mut().unwrap().remove("gradle_selection");
+    let restored: shardpacer::flow::Program = serde_json::from_value(legacy).unwrap();
+    assert!(restored.gradle_selection.is_none());
+    assert_eq!(restored.fingerprint, subset.fingerprint);
     for id in [JAVA, BETA_JAVA, KOTLIN, BETA_KOTLIN] {
         assert_eq!(all[id].0.occupancy_id, all[JAVA].0.occupancy_id);
         assert_eq!(all[id].1.outcome, Outcome::Passed);
