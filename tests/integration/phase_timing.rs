@@ -64,6 +64,32 @@ fn one_process_charges_preparation_and_selection_once_and_retains_each_test_time
             display.contains("Cumulative worker time") && display.contains("Test selection"),
             "{display}"
         );
+        if size > 1 {
+            let sessions = timing["single_sessions"].as_array().unwrap();
+            assert_eq!(sessions.len(), 1);
+            let session = &sessions[0];
+            assert_eq!(session["runner"], "fixture");
+            assert_eq!(session["members"], size);
+            assert_eq!(session["confirmed"], size);
+            assert_eq!(session["execution"], timing["execution"]);
+            let wait = session["wait_ns"].as_u64().unwrap();
+            let elapsed = session["elapsed_ns"].as_u64().unwrap();
+            assert_eq!(
+                wait + elapsed,
+                batch["completion"]["last_required_result"]["nanos"]
+                    .as_u64()
+                    .unwrap()
+                    - batch["received"]["nanos"].as_u64().unwrap()
+            );
+            assert!(
+                display.contains("Grant to last required result")
+                    && display.contains("Wait before grant")
+                    && display.contains("Individual test times")
+            );
+        } else {
+            assert!(timing.get("single_sessions").is_none());
+            assert!(!display.contains("Single sessions"));
+        }
         // The command reference places global options after the command path.
         // Both that spelling and the global prefix must expose the same raw data.
         let documented: Value =

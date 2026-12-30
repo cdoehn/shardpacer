@@ -1,8 +1,10 @@
 //! Invocation timing is diagnostic. It never feeds single-test runtime learning.
+mod session;
 use crate::learning::evidence::{Evidence, Sample};
 use crate::{Result, domain::Runtime};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+pub use session::SessionTiming;
 
 /// Shared costs of one process, kept apart from the individual member times.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,12 +105,18 @@ pub struct BatchTiming {
     pub execution: PhaseTotal,
     #[serde(default)]
     pub learning: LearningSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub single_sessions: Option<Vec<SessionTiming>>,
 }
 
 impl BatchTiming {
     // Only explicit batch inspections need this projection. The attempt primary
     // key rules out duplicate uploads, including a replay after a lost ACK.
-    pub(crate) fn read(db: &Connection, batch: &str) -> Result<Self> {
+    pub(crate) fn read(
+        db: &Connection,
+        batch: &str,
+        session_received: Option<&crate::clock::Stamp>,
+    ) -> Result<Self> {
         let discovery: Option<String> = db
             .query_row(
                 "SELECT json_extract(program,'$.discovery') FROM prepared_batches WHERE batch_id=?",
@@ -124,16 +132,51 @@ impl BatchTiming {
         // A regular measurement is already an integer in the timing store.
         // Leave cleared samples unknown. Reading the delivery as a fallback
         // would restore a deleted measurement and decode every report.
-        let mut stmt = db.prepare_cached(
-            "SELECT p.attempt=p.leader,
+        // Preserve the cheap projection for ordinary batches. Explicit sessions
+        // also need pending members so a partial response never looks complete.
+        macro_rules! members {
+            ($fields:literal, $join:literal, $extra:literal) => {
+                concat!(
+                    "SELECT p.attempt=p.leader,
                     CASE WHEN p.attempt=p.leader AND t.value IS NOT NULL
                          THEN r.delivery -> '$.adapter_report.invocation_timing' END,
-                    t.value,t.evidence
-             FROM runner_parts p JOIN results r ON r.attempt_id=p.attempt
-             LEFT JOIN timing_values t ON t.attempt_id=p.attempt WHERE p.batch_id=?",
-        )?;
+                    t.value,t.evidence",
+                    $fields,
+                    "
+             FROM runner_parts p ",
+                    $join,
+                    " JOIN results r ON r.attempt_id=p.attempt
+             LEFT JOIN timing_values t ON t.attempt_id=p.attempt ",
+                    $extra,
+                    " WHERE p.batch_id=?"
+                )
+            };
+        }
+        let mut sessions = session::Sessions::default();
+        let mut stmt = db.prepare_cached(if session_received.is_some() {
+            members!(",p.leader,json_extract(a.start,'$.host_id') AS runner,a.grant_sent,
+                      r.durable,w.attempt_id IS NOT NULL AS winner,r.attempt_id IS NOT NULL AS delivered",
+                      "LEFT", "JOIN attempts a ON a.attempt_id=p.attempt
+                       LEFT JOIN winners w ON w.batch_id=p.batch_id AND w.test_id=a.test_id
+                                          AND w.attempt_id=p.attempt")
+        } else {
+            members!("","","")
+        })?;
         let mut rows = stmt.query([batch])?;
         while let Some(row) = rows.next()? {
+            let nanos = match row.get_ref(2)? {
+                rusqlite::types::ValueRef::Null => None,
+                value => match crate::store::timing::runtime(value) {
+                    Ok(Runtime::Measured { nanos }) => Some(nanos),
+                    _ => None,
+                },
+            };
+            if session_received.is_some() {
+                sessions.observe(row, nanos)?;
+                if !row.get::<_, bool>("delivered")? {
+                    continue;
+                }
+            }
             if row.get::<_, bool>(0)? {
                 let timing: InvocationTiming = row
                     .get_ref(1)?
@@ -145,15 +188,9 @@ impl BatchTiming {
                 report.selection.add(timing.selection_ns);
             }
             report.learning.add(Evidence::decode(row.get(3)?));
-            let nanos = match row.get_ref(2)? {
-                rusqlite::types::ValueRef::Null => None,
-                value => match crate::store::timing::runtime(value) {
-                    Ok(Runtime::Measured { nanos }) => Some(nanos),
-                    _ => None,
-                },
-            };
             report.execution.add(nanos);
         }
+        report.single_sessions = session_received.map(|received| sessions.finish(received));
         // A permission request can prove an interpreter was started even
         // when it exited before returning its leader's timings.
         let started: Option<u64> = db
@@ -204,7 +241,7 @@ mod tests {
                 ('b','{"quality":"incomplete","lower_bound_nanos":8}'),
                 ('c','{"quality":"measured","nanos":42}');
         "#).unwrap();
-        let data = BatchTiming::read(&db, "old").unwrap();
+        let data = BatchTiming::read(&db, "old", None).unwrap();
         assert_eq!(data.discovery, None);
         assert_eq!(data.learning.new_pairs, None);
         assert_eq!(data.learning.unknown, 3);
@@ -253,7 +290,7 @@ mod tests {
           INSERT INTO timing_values(attempt_id,value,evidence) SELECT attempt,3500001,1 FROM runner_parts;
         "#).unwrap();
         let start = std::time::Instant::now();
-        let data = BatchTiming::read(&db, "cold").unwrap();
+        let data = BatchTiming::read(&db, "cold", None).unwrap();
         eprintln!(
             "Timing query for 10000 cases across 100 invocations: {:?}",
             start.elapsed()
@@ -266,7 +303,7 @@ mod tests {
         assert_eq!(data.preparation.measured, 100);
         db.execute("DELETE FROM timing_values WHERE attempt_id='a0'", [])
             .unwrap();
-        let after = BatchTiming::read(&db, "cold").unwrap();
+        let after = BatchTiming::read(&db, "cold", None).unwrap();
         assert_eq!(after.execution.measured, 9999);
         assert_eq!(after.learning.new_pairs, None);
         assert_eq!(after.learning.unknown, 1);

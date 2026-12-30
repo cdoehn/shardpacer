@@ -421,6 +421,7 @@ impl Store {
         batch.timing = Some(Box::new(crate::monitor::BatchTiming::read(
             &tx,
             id.as_str(),
+            batch.submission.single_session.then_some(&batch.received),
         )?));
         let completion = crate::monitor::batch_completion(&tx, self, engine, id)?;
         batch.diagnosis = session::for_exit(&tx, id.as_str(), completion.exit_code)?;

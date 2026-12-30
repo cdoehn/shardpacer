@@ -86,7 +86,7 @@ fn entry(row: &Timing) -> Entry<'_> {
 
 pub(super) fn summary(timing: &BatchTiming) -> serde_json::Value {
     let l = &timing.learning;
-    serde_json::json!({
+    let mut report = serde_json::json!({
         "Discovery": timing.discovery.as_ref().map(discovery).unwrap_or_else(|| "Unknown".to_owned()),
         "Confirmed attempts": l.confirmed_attempts,
         "Marked learning attempts": count(l.marked_attempts),
@@ -107,7 +107,26 @@ pub(super) fn summary(timing: &BatchTiming) -> serde_json::Value {
             "Test selection": total(&timing.selection),
             "Test execution": total(&timing.execution),
         }
-    })
+    });
+    if let Some(sessions) = &timing.single_sessions {
+        report["Single sessions"] = serde_json::Value::Array(
+            sessions
+                .iter()
+                .map(|session| {
+                    serde_json::json!({
+                        "Runner": session.runner,
+                        "Leader attempt":session.leader,
+                        "Members":session.members,
+                        "Confirmed results":session.confirmed,
+                        "Wait before grant": value(session.wait_ns),
+                        "Grant to last required result": value(session.elapsed_ns),
+                        "Individual test times":total(&session.execution),
+                    })
+                })
+                .collect(),
+        );
+    }
+    report
 }
 
 #[cfg(test)]
