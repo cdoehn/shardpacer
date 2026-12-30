@@ -557,3 +557,63 @@ XML"#,
     }
     remains_closed(&f, &id, 3, 0);
 }
+
+#[test]
+fn junit_mismatch_separates_duplicate_missing_and_extra_cases_by_task() {
+    let f = Fixture::new(1);
+    let (id, ledger) = mismatched_session(
+        &f,
+        r#"
+cat > "/work/generated/$alpha/TEST-local.xml" <<'XML'
+<testsuite tests="2" failures="0" errors="0" skipped="0">
+  <testcase classname="probe.JavaTest" name="sameName" time="0"/>
+  <testcase classname="probe.JavaTest" name="sameName" time="0"/>
+</testsuite>
+XML
+cat > "/work/generated/$beta/TEST-local.xml" <<'XML'
+<testsuite tests="3" failures="0" errors="0" skipped="0">
+  <testcase classname="probe.JavaTest" name="sameName" time="0"/>
+  <testcase classname="probe.KotlinTest" name="sameName" time="0"/>
+  <testcase classname="probe.Other" name="newMethod" time="0"/>
+</testsuite>
+XML"#,
+    );
+    let mut tasks = BTreeMap::new();
+    for row in ledger["attempts"].as_array().unwrap() {
+        let diag = row["diagnosis"].as_str().unwrap();
+        let name = row["selector"].as_str().unwrap();
+        let (task, _) = name.split_once('#').unwrap();
+        assert!(diag.contains(task), "{diag}");
+        let record: String = database(&f)
+            .query_row(
+                "SELECT delivery FROM results WHERE attempt_id=?",
+                [row["attempt_id"].as_str().unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let delivery: Value = serde_json::from_str(&record).unwrap();
+        let hint = &delivery["adapter_report"]["build_failure"];
+        assert_eq!(hint["task"], task);
+        let diff = &hint["junit"];
+        assert_eq!(diff["expected"], 2);
+        if task.starts_with(":alpha:") {
+            assert!(
+                diag.contains("duplicate") && diag.contains("expected 2, reported 2"),
+                "{diag}"
+            );
+            assert_eq!(diff["reported"], 2);
+            assert_eq!(diff["missing"][0], "probe.KotlinTest.sameName");
+            assert_eq!(diff["duplicates"][0], "probe.JavaTest.sameName");
+        } else {
+            assert!(
+                diag.contains("extra") && diag.contains("expected 2, reported 3"),
+                "{diag}"
+            );
+            assert_eq!(diff["reported"], 3);
+            assert_eq!(diff["extra"][0], "probe.Other.newMethod");
+        }
+        *tasks.entry(task).or_insert(0) += 1;
+    }
+    assert_eq!(tasks.into_values().collect::<Vec<_>>(), [2, 2]);
+    remains_closed(&f, &id, 3, 0);
+}

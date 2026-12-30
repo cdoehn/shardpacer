@@ -48,8 +48,18 @@ pub(super) fn clear(dir: &Path) -> Result<()> {
 struct Report {
     cases: BTreeMap<String, Case>,
     reported: usize,
+    inconsistent_field: Option<&'static str>,
     duplicates: std::collections::BTreeSet<String>,
     setup: BTreeMap<String, Setup>,
+}
+
+impl Report {
+    fn check_totals(&self) -> Result<()> {
+        if let Some(field) = self.inconsistent_field {
+            return Err(invalid(format!("inconsistent report field {field}")));
+        }
+        Ok(())
+    }
 }
 
 fn parse(xml: &str, report: &mut Report) -> Result<()> {
@@ -122,7 +132,9 @@ fn parse(xml: &str, report: &mut Report) -> Result<()> {
         .zip(counts)
     {
         if suite.attribute(field).and_then(|n| n.parse::<usize>().ok()) != Some(count) {
-            return Err(invalid(format!("inconsistent report field {field}")));
+            // Preserve the actual list for a more specific mismatch, but
+            // never admit a report whose summary contradicts its cases.
+            report.inconsistent_field.get_or_insert(field);
         }
     }
     Ok(())
@@ -145,6 +157,7 @@ fn read(dir: &Path) -> Result<Report> {
 
 pub(super) fn discover(dir: &Path, task: &str) -> Result<Vec<String>> {
     let report = read(dir)?;
+    report.check_totals()?;
     if !report.duplicates.is_empty() {
         return Err(invalid("duplicate case"));
     }
@@ -183,6 +196,7 @@ pub(super) fn selection(dir: Result<&Path>, names: &[&str], success: bool) -> Re
     ) {
         return Ok(Selection::Mismatch(diff, missing_xml));
     }
+    report.check_totals()?;
     let cases = names
         .iter()
         .map(|name| {
@@ -375,5 +389,51 @@ mod tests {
             fs::write(&extra, text).unwrap();
             assert!(selected(dir.path(), &["shop.Test.price"]).is_err());
         }
+    }
+
+    #[test]
+    fn junit_mismatch_separates_setup_from_network_errors_and_normal_tests() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = ["p.A.one", "p.A.two", "p.B.one", "p.C.one"];
+        let check = |failure: &str| {
+            let suite = format!(
+                r#"<testsuite tests="4" failures="4" errors="0" skipped="0">
+               <testcase classname="p.A" name="classMethod" time="0"><failure>{failure}</failure></testcase>
+               <testcase classname="p.A" name="initializationError" time="0"><failure/></testcase>
+               <testcase classname="p.B" name="initializationError" time="0"><failure/></testcase>
+               <testcase classname="p.C" name="changedName" time="0"><failure>HTTP 429</failure></testcase>
+             </testsuite>"#
+            );
+            fs::write(dir.path().join("TEST-class.xml"), suite).unwrap();
+            let Selection::Mismatch(diff, false) = selection(Ok(dir.path()), &names, true).unwrap()
+            else {
+                panic!("expected a changed selection")
+            };
+            let json = serde_json::to_value(diff).unwrap();
+            assert_eq!(json["failed_classes"], 2);
+            assert_eq!(json["reported"], json["expected"]);
+            assert_eq!(json["missing"].as_array().unwrap().len(), 3);
+            assert_eq!(json["extra"].as_array().unwrap().len(), 3);
+            json
+        };
+        for cause in [
+            "java.io.IOException",
+            "HTTP 200 OK pom.xml",
+            "unrelated HTTP 429",
+            "MavenArtifactFetcher metadata HTTP 200 OK",
+        ] {
+            let json = check(cause);
+            assert_eq!(json["maven_fetch"], false);
+            assert!(json.get("dependency").is_none() && json.get("http_status").is_none());
+        }
+        let json = check(
+            "MavenArtifactFetcher.java:129\nCaused by: java.io.IOException\nHTTP 200 OK pom.xml",
+        );
+        assert_eq!(json["maven_fetch"], true);
+        assert!(json.get("http_status").is_none() && json.get("dependency").is_none());
+        let json = check(
+            "MavenArtifactFetcher.java:129\nCaused by: java.io.IOException\nHTTP 200 OK pom.xml\nHTTP 429 Too Many Requests",
+        );
+        assert_eq!(json["http_status"], 429);
     }
 }
