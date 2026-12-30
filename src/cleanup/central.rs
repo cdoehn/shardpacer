@@ -153,10 +153,15 @@ pub(super) fn apply(
         }
     }
     let mut hashes = std::collections::BTreeSet::new();
-    if matches!(kind, Kind::Tests | Kind::Reset) {
+    if kind == Kind::Reset {
+        // The controller will retire *all* objects and delete the entire
+        // result set in this transaction. Rewriting each delivery first
+        // only serves selective test cleanup, which keeps the receipt.
+        counts.removed = items.attempts.len();
+    } else if kind == Kind::Tests {
         let blocked: std::collections::BTreeSet<_> = items.blocked.iter().collect();
         for attempt in &items.attempts {
-            if kind != Kind::Reset && (blocked.contains(attempt) || tests_protected(db, attempt)?) {
+            if blocked.contains(attempt) || tests_protected(db, attempt)? {
                 counts.protected += 1;
                 continue;
             }

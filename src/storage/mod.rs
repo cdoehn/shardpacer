@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS artifact_refs(
 CREATE TABLE IF NOT EXISTS timings(attempt_id TEXT PRIMARY KEY REFERENCES results,runtime TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pending_deliveries(attempt_id TEXT PRIMARY KEY REFERENCES attempts,delivery TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS winners(batch_id TEXT NOT NULL,test_id TEXT NOT NULL,attempt_id TEXT NOT NULL REFERENCES results,PRIMARY KEY(batch_id,test_id));
+CREATE INDEX IF NOT EXISTS winners_attempt ON winners(attempt_id);
 ";
 pub(crate) fn json<T: Serialize>(v: &T) -> Result<String> {
     Ok(serde_json::to_string(v)?)
