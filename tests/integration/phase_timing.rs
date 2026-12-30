@@ -230,3 +230,80 @@ def test_expected(): pytest.xfail()
         assert!(matching[0].get("Series sample").is_none());
     }
 }
+
+#[test]
+fn single_session_times_follow_the_last_required_receipt_on_each_runner() {
+    use std::{io::Write, net::TcpListener};
+    let f = Fixture::new(1);
+    let b = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("sessions");
+    fs::create_dir(&repo).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    fs::write(repo.join("test_session.py"),format!(
+        "import socket\ndef test_first(): assert True\ndef test_last():\n    with socket.create_connection(('127.0.0.1',{}),timeout=30) as c:\n        c.sendall(b'L')\n        assert c.recv(1)==b'G'\n",
+        listener.local_addr().unwrap().port()
+    )).unwrap();
+    let clock = shardpacer::clock::Clock::linux().unwrap();
+    let mut selection = None;
+    let mut previous = None;
+    for name in ["fixture", "second"] {
+        if name == "second" {
+            crate::learning::attach(&f, &b, name);
+            cli(&f, &["runner", "remove", "fixture"]);
+        }
+        let mut forecasts = 0;
+        for i in 0..3 {
+            let id = checked(
+                command(&f, &repo, &python(), &["batch", "submit"])
+                    .args(["--all", "--single-session"])
+                    .output()
+                    .unwrap(),
+            )
+            .trim()
+            .to_owned();
+            let mut last = crate::planning::step(&listener, b'L');
+            let before = clock.now();
+            let live = inspect(&f, &id);
+            let prediction = live["completion"]["remaining_ms"].as_u64();
+            forecasts += u32::from(prediction.is_some());
+            let current = &live["timing"]["single_sessions"][0];
+            assert_eq!(current["runner"], name);
+            assert!(current["elapsed_ns"].is_null());
+            assert!(current["confirmed"].as_u64().unwrap() < 2);
+            last.write_all(b"G").unwrap();
+            cli(&f, &["batch", "wait", &id]);
+            await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+            let finished = inspect(&f, &id);
+            let key = (&finished["resolved_snapshot"], &finished["selection"]);
+            assert_eq!(
+                *selection.get_or_insert_with(|| (key.0.clone(), key.1.clone())),
+                (key.0.clone(), key.1.clone())
+            );
+            let observation = &finished["timing"]["single_sessions"][0];
+            assert_eq!(observation["runner"], name);
+            assert_eq!(observation["confirmed"], 2);
+            assert_eq!(observation["execution"]["measured"], 2);
+            let end = &finished["completion"]["last_required_result"];
+            assert_eq!(end["domain"], before.domain);
+            let actual = end["nanos"].as_u64().unwrap() - before.nanos;
+            let wait = observation["wait_ns"].as_u64().unwrap();
+            let elapsed = observation["elapsed_ns"].as_u64().unwrap();
+            assert_eq!(
+                wait + elapsed,
+                end["nanos"].as_u64().unwrap() - finished["received"]["nanos"].as_u64().unwrap()
+            );
+            eprintln!(
+                "SESSION runner={name} run={i} prediction_ms={prediction:?} actual_ns={actual} wait_ns={wait} elapsed_ns={elapsed} measured_ns={}",
+                observation["execution"]["total_ns"]
+            );
+            previous = Some((id, finished["timing"].clone()));
+        }
+        assert!(forecasts > 0, "no usable projection on {name}");
+    }
+    let (id, timing) = previous.unwrap();
+    f.stop_controller();
+    f.start_controller();
+    assert_eq!(inspect(&f, &id)["timing"], timing);
+}

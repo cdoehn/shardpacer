@@ -155,7 +155,7 @@ impl BatchTiming {
         let mut sessions = session::Sessions::default();
         let mut stmt = db.prepare_cached(if session_received.is_some() {
             members!(",p.leader,json_extract(a.start,'$.host_id') AS runner,a.grant_sent,
-                      r.durable,w.attempt_id IS NOT NULL AS winner,r.attempt_id IS NOT NULL AS delivered",
+                      r.durable,w.attempt_id IS NOT NULL AND r.durable IS NOT NULL AS winner,r.attempt_id IS NOT NULL AS delivered",
                       "LEFT", "JOIN attempts a ON a.attempt_id=p.attempt
                        LEFT JOIN winners w ON w.batch_id=p.batch_id AND w.test_id=a.test_id
                                           AND w.attempt_id=p.attempt")
@@ -310,5 +310,124 @@ mod tests {
         assert_eq!(after.execution.unknown, 1);
         assert_eq!(after.preparation.measured, 99);
         assert_eq!(after.preparation.unknown, 1);
+    }
+
+    fn sessions_db() -> Connection {
+        let db = database();
+        db.execute_batch(r#"
+             CREATE TABLE attempts(attempt_id TEXT PRIMARY KEY, test_id TEXT, start TEXT, grant_sent TEXT);
+             CREATE TABLE winners(batch_id TEXT, test_id TEXT, attempt_id TEXT, PRIMARY KEY(batch_id,test_id));
+             ALTER TABLE results ADD COLUMN durable TEXT;
+             INSERT INTO runner_parts VALUES ('a','a','old',0),('b','a','old',0);
+             INSERT INTO attempts VALUES ('a','first','{"host_id":"east"}','{"domain":"boot","nanos":30}'),
+                                         ('b','second','{"host_id":"east"}','{"domain":"boot","nanos":30}');
+             INSERT INTO results VALUES
+                 ('a','{}','{"domain":"boot","nanos":140}'),
+                 ('b','{}','{"domain":"boot","nanos":90}');
+             INSERT INTO winners VALUES ('old','first','a'),('old','second','b');
+             INSERT INTO timing_values(attempt_id,value) VALUES ('a',0),('b',14);
+        "#).unwrap();
+        db
+    }
+
+    fn sessions(db: &Connection, domain: &str, received: u64) -> Vec<SessionTiming> {
+        let start = crate::clock::Stamp {
+            domain: domain.into(),
+            nanos: received,
+        };
+        BatchTiming::read(db, "old", Some(&start))
+            .unwrap()
+            .single_sessions
+            .unwrap()
+    }
+
+    #[test]
+    fn explicit_session_separates_wait_and_work_from_the_last_confirmation() {
+        let db = sessions_db();
+        let initial = sessions(&db, "boot", 10).pop().unwrap();
+        assert_eq!(initial.runner, "east");
+        assert_eq!((initial.wait_ns, initial.elapsed_ns), (Some(20), Some(110)));
+        assert_eq!(
+            initial.execution,
+            PhaseTotal {
+                total_ns: Some(14),
+                measured: 2,
+                unknown: 0
+            }
+        );
+        for (domain, time, wait) in [
+            ("boot", 30, Some(0)),
+            ("boot", 31, None),
+            ("old-boot", 1, None),
+        ] {
+            let item = sessions(&db, domain, time).pop().unwrap();
+            assert_eq!(item.wait_ns, wait);
+            assert_eq!(item.elapsed_ns, initial.elapsed_ns);
+        }
+        // A slower receipt need not be the last row in query order.
+        db.execute_batch(
+            r#"UPDATE results SET durable='{"domain":"boot","nanos":200}' WHERE attempt_id='b';
+                            DELETE FROM timing_values WHERE attempt_id='b';"#,
+        )
+        .unwrap();
+        let after = sessions(&db, "boot", 10).pop().unwrap();
+        assert_eq!(after.elapsed_ns, Some(170));
+        assert_eq!(
+            after.execution,
+            PhaseTotal {
+                total_ns: Some(0),
+                measured: 1,
+                unknown: 1
+            }
+        );
+    }
+
+    #[test]
+    fn explicit_session_rejects_reversals_missing_stamps_and_cross_boot_intervals() {
+        for mutation in [
+            "UPDATE results SET durable=NULL",
+            "UPDATE results SET durable='invalid'",
+            r#"UPDATE results SET durable='{"domain":"other","nanos":140}' WHERE attempt_id='b'"#,
+            r#"UPDATE results SET durable='{"domain":"boot","nanos":29}' WHERE attempt_id='b'"#,
+            "DELETE FROM winners WHERE attempt_id='a'",
+            "DELETE FROM runner_parts WHERE attempt='a'",
+        ] {
+            let db = sessions_db();
+            db.execute_batch(mutation).unwrap();
+            assert_eq!(sessions(&db, "boot", 10)[0].elapsed_ns, None, "{mutation}");
+        }
+        for mutation in [
+            "UPDATE attempts SET grant_sent=NULL WHERE attempt_id='b'",
+            r#"UPDATE attempts SET grant_sent='{"domain":"boot","nanos":31}' WHERE attempt_id='b'"#,
+            r#"UPDATE attempts SET grant_sent='{"domain":"","nanos":30}'"#,
+        ] {
+            let db = sessions_db();
+            db.execute_batch(mutation).unwrap();
+            let item = sessions(&db, "boot", 10).pop().unwrap();
+            assert_eq!((item.wait_ns, item.elapsed_ns), (None, None), "{mutation}");
+        }
+    }
+
+    #[test]
+    fn explicit_session_never_uses_an_aborted_grant_or_pending_member_to_finish_another() {
+        let db = sessions_db();
+        db.execute_batch(r#"
+            INSERT INTO runner_parts VALUES ('c','c','old',0),('d','d','old',0);
+            INSERT INTO attempts VALUES
+              ('c','first','{"host_id":"east"}','{"domain":"boot","nanos":12}'),
+              ('d','second','{"host_id":"west"}','{"domain":"boot","nanos":60}');
+            INSERT INTO results VALUES ('c','{"outcome":"aborted"}','{"domain":"boot","nanos":700}');
+        "#).unwrap();
+        let reports = sessions(&db, "boot", 10);
+        assert_eq!(reports.len(), 3);
+        assert_eq!(reports[0].elapsed_ns, Some(110));
+        assert_eq!(reports[1].runner, "east");
+        assert_eq!(reports[2].runner, "west");
+        for report in &reports[1..] {
+            assert_eq!(report.confirmed, 0);
+            assert_eq!(report.elapsed_ns, None);
+            assert_eq!(report.execution.unknown, 1);
+        }
+        assert_eq!(reports, sessions(&db, "boot", 10));
     }
 }
