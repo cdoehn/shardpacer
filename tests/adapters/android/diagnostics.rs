@@ -199,3 +199,22 @@ fn build_diagnoses_preserve_android_sdk_versions_and_unknown_requests() {
         );
     }
 }
+
+#[test]
+fn gradle_download_discovery_failure_only_reports_the_filename_and_profile() {
+    let f = Fixture::new(1);
+    let repo = project(&f);
+    let text = failed_discovery(
+        &f,
+        &repo,
+        "echo 'Downloading https://guest:pass@example.invalid/x/gradle-8.10.2-all.zip?token=hidden'; exit 1",
+    );
+    assert!(
+        text.contains("gradle-8.10.2-all.zip") && text.contains("gradle_user_home"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("example.invalid") && !text.contains("hidden") && !text.contains("guest"),
+        "{text}"
+    );
+}

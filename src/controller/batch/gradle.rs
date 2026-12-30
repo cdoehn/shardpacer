@@ -11,7 +11,7 @@ struct Affected {
 }
 
 pub(super) fn advice(db: &Connection, batch: &str) -> Result<Option<String>> {
-    let mut statement=db.prepare_cached(
+    let mut statement = db.prepare_cached(
         "SELECT a.test_id, json_extract(a.start,'$.host_id'),
              CASE WHEN w.attempt_id IS NOT NULL AND json_extract(r.delivery,'$.outcome')='failed'
                AND json_type(r.delivery,'$.reason')='text' THEN json_extract(r.delivery,'$.reason') END,
@@ -49,7 +49,10 @@ pub(super) fn advice(db: &Connection, batch: &str) -> Result<Option<String>> {
             .map_or_else(String::new, |n| format!(" (HTTP {n})"));
         let hosts = group.hosts.len();
         let unit = if hosts == 1 { "runner" } else { "runners" };
-        hints.push(format!("Maven fetch failed for {}{status} in {} tests on {hosts} {unit}. Check maven_repository on each runner.",cause.coordinate,group.tests.len()));
+        hints.push(format!(
+            "Maven fetch failed for {}{status} in {} tests on {hosts} {unit}. Check maven_repository on each runner.",
+            cause.coordinate,group.tests.len()
+        ));
     }
     hints.extend(downloads.iter().filter_map(Distribution::advice));
     Ok((!hints.is_empty()).then(|| hints.join(" ")))

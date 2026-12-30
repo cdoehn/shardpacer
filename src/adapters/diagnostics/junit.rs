@@ -42,48 +42,16 @@ pub(crate) struct Setup {
 impl Setup {
     pub(crate) fn read(message: &str, trace: &str) -> Self {
         let lines = || message.lines().chain(trace.lines()).map(str::trim);
-        let package = lines().find_map(|line| {
-            let value = line
-                .split_once("Failed to fetch maven artifact ")?
-                .1
-                .split_whitespace()
-                .next()?
-                .trim_end_matches('.');
-            (coordinate(value) && !sensitive(value)).then(|| value.to_owned())
-        });
+        let package = lines()
+            .find_map(super::download::artifact)
+            .map(str::to_owned);
         let maven = package.is_some()
             || (lines().any(|line| line.contains("MavenArtifactFetcher"))
                 && lines().any(|line| line.contains("java.io.IOException")));
         if !maven {
             return Self::default();
         }
-        let status = lines().find_map(|line| {
-            [
-                "Server returned HTTP response code: ",
-                "Received status code ",
-                "HTTP/1.1 ",
-                "HTTP/2 ",
-                "HTTP ",
-            ]
-            .into_iter()
-            .find_map(|prefix| {
-                let (context, code) = line.split_once(prefix)?;
-                if !context.is_empty()
-                    && !context.ends_with("IOException: ")
-                    && !context.ends_with("HttpResponseException: ")
-                {
-                    return None;
-                }
-                let digits = code.split([' ', ':', ',', ')']).next()?;
-                if digits.len() != 3 {
-                    return None;
-                }
-                digits
-                    .parse::<u16>()
-                    .ok()
-                    .filter(|n| (400..600).contains(n))
-            })
-        });
+        let status = lines().find_map(super::download::status);
         Self {
             maven,
             package,

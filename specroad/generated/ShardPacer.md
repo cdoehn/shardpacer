@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 0af1102400d1bd26f8b16c697df0b11c2c945ba2e5bed1045ec983ca3bdc004a
+model\_root\_sha256: af26193a9fd7a0d18091ec6b0cb15b7e62387bec7a2242b6038751cdc623d42e
 
 tool\_version: 1\.2\.1
 
@@ -6207,7 +6207,7 @@ Die Batchdiagnose fasst nachweislich gleiche fehlgeschlagene Maven\-Abrufe aus v
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d3033345a56523533504138573139384236334b47414344424138"></a>
 
@@ -6225,7 +6225,7 @@ Bei belegtem Download der Gradle\-Distribution nennt die Diagnose nur den sicher
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d3559413843514e4346353933513941454334574847444257544d"></a>
 

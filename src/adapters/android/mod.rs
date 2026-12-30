@@ -177,9 +177,18 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
                 build_tools: profile.build_tools,
                 ndk: profile.ndk,
             });
-            return Err(invalid(
-                hint.discovery(&output, format!("discovery {}", output.status)),
-            ));
+            let mut message = hint.discovery(&output, format!("discovery {}", output.status));
+            if let Some(advice) = [&output.stdout, &output.stderr]
+                .into_iter()
+                .find_map(|stream| {
+                    super::diagnostics::download::Distribution::detect(stream, request.offline)
+                })
+                .and_then(|d| d.advice())
+            {
+                message.push(' ');
+                message.push_str(&advice);
+            }
+            return Err(invalid(message));
         }
         let discovery: Discovery = serde_json::from_reader(File::open(area.join(REPORT))?)?;
         Ok(Collection {

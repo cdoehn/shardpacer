@@ -340,6 +340,10 @@ cp -R /srv/java-reference/.m2/repository/. /srv/mobile-maven/repository/
 
 The two caches are independent. Only `gradle_user_home` enables Gradle's offline mode. Test code may use its own download mechanism. The Maven option preserves the existing network policy.
 
+When several tests fail to fetch the same Maven artifact, `batch wait` and `batch show` group the confirmed failures by artifact, version and reported HTTP status. The summary counts distinct tests and runners. Use `batch results` for the individual reasons and check the matching files under `maven_repository`.
+
+A Gradle wrapper download can appear even on a successful batch. The diagnosis shows the distribution filename once, without the URL. Without `gradle_user_home`, each invocation starts in a fresh Gradle home. If you have configured it, check the exact distribution and dependencies on each runner. The diagnostic uses existing output and never downloads anything or shares your private caches.
+
 ```bash
 shardpacer test list --adapter android-jvm --repo . --snapshot HEAD --env mobile
 batch=$(shardpacer batch submit --adapter android-jvm --repo . --snapshot HEAD \

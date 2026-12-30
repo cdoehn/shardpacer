@@ -10,41 +10,71 @@ pub(crate) struct Maven {
     pub(crate) status: Option<u16>,
 }
 
+const FETCH: &str = "Failed to fetch maven artifact ";
+
+/// Only accept explicit failure evidence, never arbitrary Maven coordinates.
+pub(super) fn artifact(line: &str) -> Option<&str> {
+    let (context, detail) = line.split_once(FETCH)?;
+    if !context.is_empty() && !context.ends_with("AssertionError: ") {
+        return None;
+    }
+    let id = detail.split_whitespace().next()?.trim_end_matches('.');
+    (coordinate(id) && !sensitive(id)).then_some(id)
+}
+
+pub(super) fn status(line: &str) -> Option<u16> {
+    let line = line.trim();
+    let line = if let Some((_, tail)) = line.split_once(FETCH) {
+        tail.split_once(' ')?.1.trim_start_matches([' ', '(', '-'])
+    } else {
+        line
+    };
+    [
+        "Server returned HTTP response code: ",
+        "Received status code ",
+        "HTTP/1.1 ",
+        "HTTP/2 ",
+        "HTTP ",
+    ]
+    .into_iter()
+    .find_map(|prefix| {
+        let (context, code) = line.split_once(prefix)?;
+        if !context.is_empty()
+            && !context.ends_with("IOException: ")
+            && !context.ends_with("HttpResponseException: ")
+        {
+            return None;
+        }
+        let digits = code.split([' ', ':', ',', ')']).next()?;
+        if digits.len() != 3 {
+            return None;
+        }
+        digits
+            .parse::<u16>()
+            .ok()
+            .filter(|n| (400..600).contains(n))
+    })
+}
+
 impl Maven {
     pub(crate) fn failure(reason: &str) -> Option<Self> {
         // A truncated JUnit message cannot establish an exact version.
         if reason.chars().count() >= 2048 {
             return None;
         }
-        let line = reason.lines().next()?.trim();
-        let cause = line
-            .strip_prefix("java.lang.AssertionError: ")
-            .unwrap_or(line);
-        let id = cause
-            .strip_prefix("Failed to fetch maven artifact ")?
-            .split_whitespace()
-            .next()?
-            .trim_end_matches('.');
-        if !coordinate(id) || sensitive(id) {
-            return None;
+        let coordinate = artifact(reason.lines().next()?.trim())?;
+        let mut observed = None;
+        for code in reason.lines().filter_map(status) {
+            if observed
+                .replace(code)
+                .is_some_and(|previous| previous != code)
+            {
+                return None;
+            }
         }
-        let status = reason.lines().find_map(|line| {
-            let code = line
-                .trim()
-                .strip_prefix("HTTP ")
-                .or_else(|| {
-                    line.split_once("Server returned HTTP response code: ")
-                        .map(|v| v.1)
-                })?
-                .split_whitespace()
-                .next()?
-                .parse::<u16>()
-                .ok()?;
-            (400..600).contains(&code).then_some(code)
-        });
         Some(Self {
-            coordinate: id.to_owned(),
-            status,
+            coordinate: coordinate.to_owned(),
+            status: observed,
         })
     }
 }
@@ -154,6 +184,11 @@ mod tests {
 
     #[test]
     fn gradle_download_ignores_ambiguous_maven_messages() {
+        let message =
+            "java.lang.AssertionError: Failed to fetch maven artifact demo:ui:2.1 (HTTP 429)";
+        assert_eq!(Maven::failure(message).unwrap().status, Some(429));
+        assert_eq!(Maven::failure(&format!("{message}\nHTTP 403")), None);
+        assert!(Maven::failure("not Failed to fetch maven artifact demo:ui:1").is_none());
         let prefix = "Failed to fetch maven artifact";
         for id in [
             "org.example",
