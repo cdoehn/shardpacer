@@ -1,7 +1,31 @@
 //! A reusable parameter proof must be fully typed. JSON arrays preserve both
 //! pair order and key types, unlike JSON objects with string keys.
 use super::*;
-use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyList, PyString};
+use pyo3::exceptions::{PyEOFError, PyIndexError, PyKeyError, PyKeyboardInterrupt, PyTypeError};
+use pyo3::types::{
+    PyBool, PyBytes, PyComplex, PyFloat, PyFrozenSet, PyInt, PyList, PyRange, PySet, PySlice,
+    PyString, PyType,
+};
+
+/// Only accept the interpreter's own type objects. Reading a class name,
+/// module or repr could execute arbitrary code and admits lookalikes.
+fn builtin_type(o: &Bound<'_, PyAny>) -> Option<&'static str> {
+    macro_rules! known {
+        ($($ty:ty => $name:literal),+ $(,)?) => {
+            $(if o.is(o.py().get_type::<$ty>()) {return Some($name);})+
+        };
+    }
+    known!(
+        PyBool=>"bool", PyInt=>"int", PyFloat=>"float", PyComplex=>"complex",
+        PyString=>"str", PyBytes=>"bytes", PyList=>"list", PyTuple=>"tuple",
+        PyDict=>"dict", PySet=>"set", PyFrozenSet=>"frozenset", PyRange=>"range",
+        PySlice=>"slice", PyAny=>"object", PyType=>"type",
+        PyEOFError=>"EOFError", PyIndexError=>"IndexError", PyKeyError=>"KeyError",
+        PyKeyboardInterrupt=>"KeyboardInterrupt", PyRuntimeError=>"RuntimeError",
+        PyTypeError=>"TypeError", PyValueError=>"ValueError",
+    );
+    None
+}
 
 pub(super) fn typed(o: &Bound<'_, PyAny>) -> PyResult<Value> {
     // Limit expansion of shared subgraphs as well as recursive depth.
@@ -21,6 +45,11 @@ fn encode(
     *budget -= 1;
     let (kind, value) = if o.is_none() {
         ("none", Value::Null)
+    } else if o.is_exact_instance_of::<PyType>() {
+        let Some(name) = builtin_type(o) else {
+            return Ok(None);
+        };
+        ("builtin_type", json!(name))
     } else if o.is_exact_instance_of::<PyBool>() {
         ("bool", json!(o.extract::<bool>()?))
     } else if o.is_exact_instance_of::<PyInt>() {
@@ -70,7 +99,10 @@ fn encode(
                 values.push(Value::Array(vec![key, value]));
             }
             "dict"
-        } else if o.is_exact_instance_of::<PyTuple>() || o.is_exact_instance_of::<PyList>() {
+        } else if o.is_exact_instance_of::<PyTuple>()
+            || o.is_exact_instance_of::<PyList>()
+            || o.is_exact_instance_of::<PyFrozenSet>()
+        {
             if o.len()? > *budget {
                 return Ok(None);
             }
@@ -80,7 +112,15 @@ fn encode(
                 };
                 values.push(value);
             }
-            if o.is_exact_instance_of::<PyTuple>() {
+            if o.is_exact_instance_of::<PyFrozenSet>() {
+                // Canonicalize the typed proofs, never Python objects. Traversal
+                // order can differ between discovery and the runner process.
+                values.sort_by_cached_key(Value::to_string);
+                if values.windows(2).any(|p| p[0] == p[1]) {
+                    return Ok(None);
+                }
+                "frozenset"
+            } else if o.is_exact_instance_of::<PyTuple>() {
                 "tuple"
             } else {
                 "list"

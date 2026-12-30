@@ -321,3 +321,78 @@ fn thousand_reverse_selectors_match_direct_pytest_in_every_phase() {
         measurements[0], measurements[1]
     );
 }
+
+#[test]
+fn immutable_parameters_keep_typed_proofs_across_independent_processes() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("immutable");
+    fs::create_dir(&repo).unwrap();
+    let path = repo.join("test_values.py");
+    fs::write(
+        &path,
+        r#"import pytest
+values = [int, str, ValueError, [dict, {bytes: ((bool,),)}],
+          frozenset([b"item", "item", 1, (str, False)]),
+          frozenset([frozenset([1]),frozenset([2])]),
+          "int", 1, (1, 2)]
+@pytest.mark.parametrize('param', [pytest.param(v,id=f'case-{i}') for i,v in enumerate(values)])
+def test_params(param): assert param is not None
+"#,
+    )
+    .unwrap();
+    let run = || {
+        let id = complete(
+            &f,
+            &repo,
+            &crate::common::pytest_python(),
+            &["--single-session"],
+        );
+        rows(&f, &id)
+    };
+    let first = run();
+    let next = run();
+    assert_eq!(first.len(), 9);
+    assert_eq!(next.len(), 9);
+    let mut keys = std::collections::BTreeSet::new();
+    for (a, b) in first.iter().zip(&next) {
+        assert_eq!(a.0, b.0);
+        assert_eq!(a.1, b.1);
+        assert_eq!(a.2, b.2);
+        let value = &a.2["param"];
+        assert_ne!(value["kind"], "opaque");
+        assert!(keys.insert(value.to_string()));
+    }
+    assert_eq!(
+        first[0].2["param"],
+        serde_json::json!({"kind":"builtin_type","value":"int"})
+    );
+    assert_eq!(first[2].2["param"]["value"], "ValueError");
+    assert_eq!(first[4].2["param"]["kind"], "frozenset");
+    let samples = || {
+        database(&f)
+            .query_row(
+                "SELECT count(*),sum(samples) FROM learning_latest",
+                [],
+                |row| Ok((row.get::<_, usize>(0)?, row.get::<_, usize>(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(samples(), (9, 18));
+    // Keep node IDs but change two actual values and reverse the insertion
+    // order of a third set without changing its members.
+    let source = fs::read_to_string(&path)
+        .unwrap()
+        .replace("[int, str,", "[float, str,")
+        .replace("frozenset([2])", "frozenset([3])")
+        .replace(
+            "b\"item\", \"item\", 1, (str, False)",
+            "(str, False), 1, \"item\", b\"item\"",
+        );
+    fs::write(&path, source).unwrap();
+    let changed = run();
+    assert_ne!(first[0].2, changed[0].2);
+    assert_eq!(first[4].2, changed[4].2);
+    assert_ne!(first[5].2, changed[5].2);
+    assert_eq!(samples(), (7, 21));
+}
