@@ -46,6 +46,7 @@ pub(crate) fn check_replacement(
     let result = runners.collect_on(
         host,
         Job {
+            gradle_selection: None,
             git_revision: None,
             adapter: Default::default(),
             checkout: checkout.into(),

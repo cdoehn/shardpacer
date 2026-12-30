@@ -78,6 +78,8 @@ impl Build {
 
 #[derive(Serialize, Deserialize)]
 struct Request {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gradle_selection: Option<Box<FullSelection>>,
     profile: selection::Context,
     offline: bool,
     maven: bool,
@@ -190,14 +192,36 @@ fn by_task<'a>(
     Ok(tasks)
 }
 
-pub(super) fn check_session(build: &Build, items: &[Item]) -> Result<()> {
-    by_task(build, items.iter().map(|i| i.nodeid.as_str()))?;
+/// One commitment per discovered task, independent of order and never part
+/// of the build fingerprint. Explicit filters and automatic units have none.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FullSelection(std::collections::BTreeMap<String, String>);
+
+fn selection_digest(task: &str, names: &[&str]) -> Result<String> {
+    let mut sorted = names.to_vec();
+    sorted.sort_unstable();
+    Ok(crate::domain::digest(&serde_json::to_vec(&(task, sorted))?))
+}
+
+pub(super) fn check_session(
+    build: &Build,
+    items: &[Item],
+    all: bool,
+) -> Result<Option<Box<FullSelection>>> {
+    let tasks = by_task(build, items.iter().map(|i| i.nodeid.as_str()))?;
     if items.iter().any(|item| build.task_index(item).is_none()) {
         return Err(invalid(
             "single-session methods must belong to this verified Gradle build",
         ));
     }
-    Ok(())
+    if !all {
+        return Ok(None);
+    }
+    let mut digests = std::collections::BTreeMap::new();
+    for (task, names) in tasks {
+        digests.insert(task.to_owned(), selection_digest(task, &names)?);
+    }
+    Ok(Some(Box::new(FullSelection(digests))))
 }
 
 /// The controller checks membership separately. In explicit mode distinct

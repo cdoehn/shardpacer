@@ -74,10 +74,12 @@ pub struct Inquiry {
 pub struct Program {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_revision: Option<Box<str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradle_selection: Option<Box<crate::adapter::android::FullSelection>>,
     pub snapshot: SnapshotId,
     pub python: PathBuf,
     pub fingerprint: crate::adapter::Environment,
-    pub occurrence: String,
+    pub occurrence: Box<str>,
 }
 pub struct Prepared {
     pub(crate) discovery: Option<crate::monitor::InvocationTiming>,
@@ -1040,6 +1042,7 @@ impl Engine {
             )?;
             let python = PathBuf::from(&q.environment);
             let job = Job {
+                gradle_selection: None,
                 git_revision: git_revision.clone(),
                 adapter: q.adapter,
                 checkout: reserved.path.clone(),
@@ -1099,11 +1102,12 @@ impl Engine {
                 received: w.submitted.clone(),
             };
             let program = Program {
+                gradle_selection: selection.gradle_selection,
                 git_revision,
                 snapshot: snapshot.id.clone(),
                 python,
                 fingerprint: selection.environment,
-                occurrence: id.clone(),
+                occurrence: id.as_str().into(),
             };
             let prefix = crate::domain::IdentityPrefix::new(
                 &snapshot.manifest.source,

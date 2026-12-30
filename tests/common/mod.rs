@@ -379,6 +379,7 @@ impl Fixture {
         (
             grant,
             shardpacer::runner::Job {
+                gradle_selection: None,
                 git_revision: None,
                 adapter: Default::default(),
                 checkout: path,

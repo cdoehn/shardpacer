@@ -182,6 +182,7 @@ mod tests {
         );
         write("ndk/29.0.1/source.properties", "Pkg.Revision=29.0.1");
         let mut req = Request {
+            gradle_selection: None,
             profile: selection::Context {
                 modules: vec![selection::Target {
                     module: ":app".into(),

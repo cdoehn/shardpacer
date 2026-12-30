@@ -112,6 +112,7 @@ mod tests {
         .unwrap();
         (
             Job {
+                gradle_selection: None,
                 git_revision: Some(commit.into()),
                 adapter: Kind::Ctest,
                 checkout,

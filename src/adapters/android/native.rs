@@ -73,6 +73,14 @@ pub(super) fn run(request: Request) -> Result<()> {
     }
     for (task, names) in &tasks {
         gradle.args([*task, "--rerun"]);
+        if let Some(expected) = request
+            .gradle_selection
+            .as_ref()
+            .and_then(|full| full.0.get(*task))
+            && *expected == selection_digest(task, names)?
+        {
+            continue;
+        }
         for name in names {
             gradle.args(["--tests", *name]);
         }

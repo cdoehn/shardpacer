@@ -16,7 +16,8 @@ b=''
 dry=0
 while test "$#" -gt 0;do
     case "$1" in
-      "$alpha"|"$beta") task=$1;;
+      "$alpha") task=$1; seen_a=1;;
+      "$beta") task=$1; seen_b=1;;
       --test-dry-run) dry=1;;
       --tests)
         shift
@@ -51,10 +52,9 @@ write() {
     done
     printf '<testsuite tests="%s" failures="0" errors="0" skipped="%s">%s</testsuite>' "$n" "$skip" "$body" > "$out/TEST-local.xml"
 }
-if [ "$dry" = 1 ];then
-    a='probe.JavaTest.sameName probe.KotlinTest.sameName'
-    b="$a"
-fi
+full='probe.JavaTest.sameName probe.KotlinTest.sameName'
+if [ "${seen_a:-0}" = 1 ] && [ -z "$a" ]; then a="$full"; fi
+if [ "${seen_b:-0}" = 1 ] && [ -z "$b" ]; then b="$full"; fi
 if [ -n "$b" ];then write "$beta" $b; fi
 if [ -n "$a" ];then write "$alpha" $a; fi
 "#).unwrap();
@@ -108,6 +108,12 @@ fn android_session_binds_each_task_filter_and_reuses_the_saved_mode() {
     for id in [JAVA, BETA_JAVA, KOTLIN, BETA_KOTLIN] {
         assert_eq!(all[id].0.occupancy_id, all[JAVA].0.occupancy_id);
         assert_eq!(all[id].1.outcome, Outcome::Passed);
+        let args = &all[id].2;
+        assert!(
+            args.contains(":alpha:testDebugUnitTest --rerun :beta:testReleaseUnitTest --rerun"),
+            "{args}"
+        );
+        assert!(!args.contains("--tests"), "{args}");
     }
 }
 

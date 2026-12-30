@@ -894,6 +894,7 @@ mod tests {
         use crate::domain::digest;
         use crate::runner::prefetch::Binding;
         let program = Program {
+            gradle_selection: None,
             git_revision: None,
             snapshot: digest(b"code").try_into().unwrap(),
             python: "python".into(),

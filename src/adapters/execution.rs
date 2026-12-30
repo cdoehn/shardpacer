@@ -104,6 +104,7 @@ impl TestAdapter for AssignedUnit<'_> {
             self.estimates,
         )?;
         let job = Job {
+            gradle_selection: self.program.gradle_selection.clone(),
             git_revision: self.program.git_revision.clone(),
             adapter: self.program.fingerprint.adapter(),
             checkout: self.checkout.clone(),

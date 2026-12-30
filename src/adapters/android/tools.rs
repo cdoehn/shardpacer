@@ -213,6 +213,7 @@ pub(super) fn configure(
     }
     let file = area.join("android-request.json");
     let request = Request {
+        gradle_selection: job.gradle_selection.clone(),
         profile,
         offline: p.gradle_user_home.is_some(),
         maven: p.maven_repository.is_some(),

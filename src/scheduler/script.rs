@@ -148,11 +148,12 @@ impl Engine {
             )
             .id()?;
         let program = Program {
+            gradle_selection: None,
             git_revision: None,
             snapshot,
             python: env.to_owned(),
             fingerprint: Environment::Script(profile.clone()),
-            occurrence: id.clone(),
+            occurrence: id.as_str().into(),
         };
         let items = serde_json::to_string(&[&item])?;
         let program = serde_json::to_string(&program)?;

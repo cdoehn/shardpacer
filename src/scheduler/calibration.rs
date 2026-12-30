@@ -168,6 +168,7 @@ impl Engine {
         let col = match self.runners.collect_on(
             &c.host,
             Job {
+                gradle_selection: None,
                 git_revision: None,
                 adapter: Default::default(),
                 checkout: reserved.path.clone(),
@@ -242,11 +243,12 @@ impl Engine {
                 }),
                 discovery: Some(col.timing),
                 program: Program {
+                    gradle_selection: None,
                     git_revision: None,
                     snapshot: c.snapshot.clone(),
                     python,
                     fingerprint: col.environment,
-                    occurrence,
+                    occurrence: occurrence.into(),
                 },
                 units,
                 optional_sessions: Default::default(),

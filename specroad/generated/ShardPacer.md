@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 90592f413a05d2d5bf0f3bd677d5c74da3f195330ca213904494f1a0616959e2
+model\_root\_sha256: b46f70bcc107930ef73012e5d1ae88d5509bf0a98503e9e4e1ce3417d3a19e92
 
 tool\_version: 1\.2\.1
 
@@ -3239,7 +3239,7 @@ Nur für android\-jvm mit \-\-all und \-\-single\-session entfällt bei nachweis
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d30573858545337564454385143544b594b574754504352434e54"></a>
 

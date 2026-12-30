@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 pub(crate) struct Selection {
     pub selectors: Vec<String>,
+    pub gradle_selection: Option<Box<super::android::FullSelection>>,
     pub units: Vec<Vec<Item>>,
     pub environment: Environment,
 }
@@ -44,6 +45,7 @@ impl Collection {
         if self.items.is_empty() {
             return Err(Error::Invalid("empty or unknown test selection".into()));
         }
+        let mut gradle_selection = None;
         if single && let Environment::AndroidJvm(build) = &self.environment {
             if !groups.is_empty() || requested.is_some_and(|ids| ids.len() != self.items.len()) {
                 return Err(Error::Invalid(
@@ -51,12 +53,14 @@ impl Collection {
                         .into(),
                 ));
             }
-            super::android::check_session(build, &self.items)?;
+            gradle_selection =
+                super::android::check_session(build, &self.items, requested.is_none())?;
         }
         // Keep this order even if a group connects non-adjacent items.
         let selectors = self.items.iter().map(|i| i.nodeid.clone()).collect();
         self.required_groups.extend_from_slice(groups);
         Ok(Selection {
+            gradle_selection,
             selectors,
             units: execution_units(self.items, &self.required_groups, single)?,
             environment: self.environment,

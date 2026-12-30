@@ -33,6 +33,8 @@ pub const DEFAULT_RESERVE: u64 = 10_000_000_000;
 pub struct Job {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_revision: Option<Box<str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradle_selection: Option<Box<crate::adapter::android::FullSelection>>,
     #[serde(default, skip_serializing_if = "crate::adapter::Kind::is_pytest")]
     pub adapter: crate::adapter::Kind,
     pub checkout: PathBuf,
