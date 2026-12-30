@@ -877,6 +877,10 @@ Read the selection, priority and completion state for `BATCH`, the ID returned b
 
 The timing summary separates initial discovery from cumulative worker time. Pytest reports process preparation up to session start and selection during collection once per invocation. Each measured test contributes its own execution time. Overlapping workers can accumulate more time than the batch takes to finish. Other adapters report native discovery where available. Missing boundaries appear as `Unknown`. These measurements work with profiling switched off.
 
+The `timing.learning` summary counts each confirmed attempt once, including retries. `marked_attempts` counts those assigned for learning. `new_pairs` counts the first eligible sample for each test and runner in the same environment and performance profile. A regular attempt can supply a first sample. A requested remeasurement can be marked and still add no new pair. A repeated upload adds nothing. Later measurements can replace the planning time without changing an earlier batch's gain.
+
+For example, four confirmed attempts may yield one new pair, an opaque parameter, one skip and one expected failure. The marking count and `junit_reported_zero` overlap these categories. When evidence is incomplete after an upgrade or timing cleanup, the affected totals stay unknown (`null` in JSON). The breakdown includes an unknown count. Inspecting the summary starts no work.
+
 Use `shardpacer batch show --json BATCH` for exact values. Under `timing`, `discovery` reports `preparation_ns` and `selection_ns`. Each of `preparation`, `selection` and `execution` includes a measured subtotal in `total_ns` and counts for `measured` and `unknown`. A missing duration is `null`. A measured zero is `0`.
 
 Once the batch closes, `completion.exit_code` keeps the first durable outcome. A closed batch can still have outstanding results (`outstanding_after_completion`) and occupied slots (`occupied_after_completion`). One slot can run several tests and remain busy during cleanup after the last result. The monitor updates both counts until the last slot is free.
@@ -1118,6 +1122,10 @@ shardpacer timing --help
 #### `shardpacer timing list`
 
 Inspect measured durations, estimates and incomplete observations. A censored observation gives a lower bound on the time the test needed.
+
+Check `measured_series_sample` for eligibility. Where known, `sample_reason` describes the original decision. `first` and `repeat` refer to the order of confirmation within a comparable series. Planning still uses the most recent measurement by measurement time. Skips, expected failures, failed tests, incomplete times, estimates and opaque parameters cannot supply a full sample. A missing reason means the original evidence is unavailable.
+
+A measured JUnit zero appears as `0 s (JUnit report)` with `junit_reported_zero: true` and zero nanoseconds. It can replace an older positive measurement. A missing or invalid duration cannot supply a zero. Host factor calculations exclude a pair if the denominator is zero.
 
 **Usage** `shardpacer timing list [OPTIONS] --repo <REPO>`
 

@@ -207,7 +207,12 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
         "shardpacer test list" => {
             "List the exact selectors before submission. An empty CTest registry returns 0 with a diagnosis. Check the build definitions and configure_preset. Submitting an empty selection returns 2."
         }
-        "shardpacer batch show" => "Check batch results for individual reasons.",
+        "shardpacer batch show" => {
+            "Check batch results for individual reasons. In timing.learning, compare marked_attempts with new_pairs at confirmation. Missing evidence leaves the gain unknown. junit_reported_zero counts measured zero times from JUnit."
+        }
+        "shardpacer timing list" => {
+            "measured_series_sample shows learning eligibility. sample_reason describes the original receipt where known. A duration of 0 s from a JUnit report is measured. An unknown duration has no measured value."
+        }
         "shardpacer batch wait" | "shardpacer batch cancel" => {
             "The first durable batch outcome determines the exit code. A second client can wait again using the same batch ID. If Flutter finds no runnable VM cases in any selected file, the batch returns 2 with a diagnosis."
         }

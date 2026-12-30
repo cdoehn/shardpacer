@@ -27,12 +27,33 @@ fn count(n: Option<u64>) -> String {
     n.map(|v| v.to_string()).unwrap_or_else(|| "Unknown".into())
 }
 
-pub(super) fn entry(
-    row: &shardpacer::learning::history::Timing,
-) -> serde_json::Result<serde_json::Value> {
+use shardpacer::learning::history::{Sample, Timing};
+
+#[derive(serde::Serialize)]
+struct Entry<'a> {
+    #[serde(flatten)]
+    row: &'a Timing,
+    #[serde(rename = "Series sample")]
+    status: String,
+    #[serde(rename = "Measured duration")]
+    duration: String,
+}
+
+pub(super) fn list(entries: &[Timing]) -> serde_json::Result<String> {
+    // Keep references to the original rows. Avoid building a second copy of
+    // the entire history as a JSON tree to add two display fields.
+    #[derive(serde::Serialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum Display<'a> {
+        Timings { entries: Vec<Entry<'a>> },
+    }
+    serde_json::to_string_pretty(&Display::Timings {
+        entries: entries.iter().map(entry).collect(),
+    })
+}
+
+fn entry(row: &Timing) -> Entry<'_> {
     use shardpacer::domain::Runtime;
-    use shardpacer::learning::history::Sample;
-    let mut display = serde_json::to_value(row)?;
     let reason = match row.sample_reason {
         Some(Sample::First) => "First accepted sample for this runner series",
         Some(Sample::Repeat) => "Repeat sample for this runner series",
@@ -49,15 +70,18 @@ pub(super) fn entry(
         Some(false) => "Excluded",
         None => "Eligibility unknown",
     };
-    display["Series sample"] = format!("{status} · {reason}").into();
-    display["Measured duration"] = match row.runtime {
+    let duration = match row.runtime {
         Runtime::Measured { nanos: 0 } if row.junit_reported_zero == Some(true) => {
             "0 s (JUnit report)".into()
         }
-        Runtime::Measured { nanos } => value(Some(nanos)).into(),
-        _ => value(None).into(),
+        Runtime::Measured { nanos } => value(Some(nanos)),
+        _ => value(None),
     };
-    Ok(display)
+    Entry {
+        row,
+        status: format!("{status} · {reason}"),
+        duration,
+    }
 }
 
 pub(super) fn summary(timing: &BatchTiming) -> serde_json::Value {

@@ -145,15 +145,14 @@ impl BatchTiming {
                 report.selection.add(timing.selection_ns);
             }
             report.learning.add(Evidence::decode(row.get(3)?));
-            use rusqlite::types::ValueRef;
-            report.execution.add(match row.get_ref(2)? {
-                ValueRef::Integer(ns) => ns.try_into().ok(),
-                ValueRef::Text(raw) => match serde_json::from_slice(raw) {
+            let nanos = match row.get_ref(2)? {
+                rusqlite::types::ValueRef::Null => None,
+                value => match crate::store::timing::runtime(value) {
                     Ok(Runtime::Measured { nanos }) => Some(nanos),
                     _ => None,
                 },
-                _ => None,
-            });
+            };
+            report.execution.add(nanos);
         }
         // A permission request can prove an interpreter was started even
         // when it exited before returning its leader's timings.
@@ -186,10 +185,7 @@ mod tests {
             CREATE TABLE timings(attempt_id TEXT PRIMARY KEY,runtime TEXT NOT NULL);
             CREATE TABLE pytest_counts(batch_id TEXT PRIMARY KEY,invocations INTEGER);
             INSERT INTO prepared_batches VALUES ('old','{}');").unwrap();
-        db.execute_batch(include_str!("../storage/timing_values.sql"))
-            .unwrap();
-        db.execute_batch(include_str!("../storage/timing_evidence.sql"))
-            .unwrap();
+        crate::store::timing::install(&db).unwrap();
         db
     }
     #[test]
@@ -210,6 +206,8 @@ mod tests {
         "#).unwrap();
         let data = BatchTiming::read(&db, "old").unwrap();
         assert_eq!(data.discovery, None);
+        assert_eq!(data.learning.new_pairs, None);
+        assert_eq!(data.learning.unknown, 3);
         assert_eq!(
             data.preparation,
             PhaseTotal {
@@ -252,7 +250,7 @@ mod tests {
           INSERT INTO results SELECT attempt,
             '{"runtime":{"quality":"measured","nanos":3500001},"adapter_report":{"invocation_timing":{"preparation_ns":1000001,"selection_ns":47001}}}'
           FROM runner_parts;
-          INSERT INTO timing_values(attempt_id,value) SELECT attempt,3500001 FROM runner_parts;
+          INSERT INTO timing_values(attempt_id,value,evidence) SELECT attempt,3500001,1 FROM runner_parts;
         "#).unwrap();
         let start = std::time::Instant::now();
         let data = BatchTiming::read(&db, "cold").unwrap();
@@ -262,6 +260,7 @@ mod tests {
         );
         assert_eq!(data.execution.total_ns, Some(35_000_010_000));
         assert_eq!(data.execution.measured, 10000);
+        assert_eq!(data.learning.new_pairs, Some(10000));
         assert_eq!(data.selection.total_ns, Some(4_700_100));
         assert_eq!(data.preparation.total_ns, Some(100_000_100));
         assert_eq!(data.preparation.measured, 100);
@@ -269,6 +268,8 @@ mod tests {
             .unwrap();
         let after = BatchTiming::read(&db, "cold").unwrap();
         assert_eq!(after.execution.measured, 9999);
+        assert_eq!(after.learning.new_pairs, None);
+        assert_eq!(after.learning.unknown, 1);
         assert_eq!(after.execution.unknown, 1);
         assert_eq!(after.preparation.measured, 99);
         assert_eq!(after.preparation.unknown, 1);

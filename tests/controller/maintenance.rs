@@ -523,6 +523,8 @@ fn diagnostic_help_explains_the_result_fields_and_empty_selection() {
         ("batch attempts", ["diagnosis", "attempt logs"]),
         ("batch results", ["reason", "batch attempts"]),
         ("batch show", ["diagnosis", "batch-wide"]),
+        ("batch show", ["marked_attempts", "new_pairs"]),
+        ("timing list", ["measured_series_sample", "sample_reason"]),
         ("batch wait", ["diagnosis", "batch-wide"]),
         ("test list", ["empty CTest", "configure_preset"]),
     ] {

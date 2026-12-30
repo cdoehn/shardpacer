@@ -845,18 +845,7 @@ fn display(
                     }
                 }
             }
-            Reply::Timings { entries } => {
-                let rows = entries
-                    .iter()
-                    .map(timing::entry)
-                    .collect::<serde_json::Result<Vec<_>>>()?;
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(
-                        &serde_json::json!({"type":"timings","entries":rows})
-                    )?
-                );
-            }
+            Reply::Timings { entries } => println!("{}", timing::list(entries)?),
             Reply::Batch { batch } if batch.timing.is_some() => {
                 let mut display = serde_json::to_value(&reply)?;
                 if let Some(report) = &batch.timing {

@@ -70,12 +70,11 @@ impl Store {
     ) -> Result<Vec<Timing>> {
         let db = self.read()?;
         let mut query=db.prepare("SELECT a.batch_id,a.test_id,a.attempt_id,json_extract(a.start,'$.host_id'),json_extract(a.start,'$.worker_id'),
-                json_extract(a.start,'$.purpose'),json_extract(a.start,'$.environment'),c.environment,c.profile,t.runtime,
+                json_extract(a.start,'$.purpose'),json_extract(a.start,'$.environment'),c.environment,c.profile,t.value,
                 s.reference_host,s.reference_profile,s.reference_ns,s.factor,s.samples,s.elapsed_ns,s.reason,
                 CASE WHEN s.attempt IS NOT NULL THEN json_extract(r.delivery,'$.runtime') END,route.host,route.slot,
-                r.observed_at_ms,CAST(unixepoch('subsec')*1000 AS INTEGER)-r.observed_at_ms,json_extract(r.delivery,'$.outcome'),coalesce(c.runtime_version,0),e.evidence
-            FROM attempts a JOIN timings t USING(attempt_id) JOIN results r USING(attempt_id) JOIN batches b USING(batch_id)
-            JOIN timing_values e ON e.attempt_id=a.attempt_id
+                r.observed_at_ms,CAST(unixepoch('subsec')*1000 AS INTEGER)-r.observed_at_ms,json_extract(r.delivery,'$.outcome'),coalesce(c.runtime_version,0),t.evidence
+            FROM attempts a JOIN timing_values t USING(attempt_id) JOIN results r USING(attempt_id) JOIN batches b USING(batch_id)
             LEFT JOIN learning_context c ON c.attempt=a.attempt_id
             LEFT JOIN learning_stops s ON s.attempt=a.attempt_id AND s.confirmed=1 LEFT JOIN learning_stop_routes route ON route.attempt=s.attempt WHERE b.source=?1
               AND (?2 IS NULL OR a.test_id=?2 OR json_extract(a.start,'$.selector')=?2)
@@ -99,7 +98,7 @@ impl Store {
                 }),
                 None => None,
             };
-            let runtime: Runtime = serde_json::from_str(&r.get::<_, String>(9)?)?;
+            let runtime = crate::store::timing::runtime(r.get_ref(9)?)?;
             let performance: Option<String> = r.get(8)?;
             let fingerprint: Option<String> = r.get(7)?;
             let outcome: Option<Outcome> = r
