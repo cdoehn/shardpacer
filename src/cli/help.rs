@@ -44,7 +44,7 @@ fn example(path: &str) -> String {
         }
         "shardpacer batch" => "list",
         "shardpacer test" => "list --repo . --snapshot WORKTREE --env python3",
-        "shardpacer test list" => "--repo . --snapshot WORKTREE --env python3",
+        "shardpacer test list" => "--adapter ctest --repo . --snapshot HEAD --env native",
         "shardpacer batch submit" => {
             "--repo . --snapshot WORKTREE --env python3 --all --priority 5"
         }
@@ -204,16 +204,11 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
         "shardpacer batch attempts" => {
             "Read diagnosis for each failed attempt. The infrastructure_failures summary groups matching failures and lists the runners involved. Use attempt logs for the complete output."
         }
-        "shardpacer batch show" => {
-            "Read diagnosis for batch-wide hints after completion, including repeated Maven failures and Gradle wrapper downloads. Check batch results for individual reasons."
-        }
         "shardpacer test list" => {
             "List the exact selectors before submission. An empty CTest registry returns 0 with a diagnosis. Check the build definitions and configure_preset. Submitting an empty selection returns 2."
         }
-        "shardpacer batch wait" => {
-            "Wait for the first durable outcome. Read diagnosis for batch-wide hints, including repeated Maven failures and Gradle wrapper downloads. A second client can wait with the same batch ID. If Flutter finds no runnable VM cases in any selected file, the batch returns 2 with a diagnosis."
-        }
-        "shardpacer batch cancel" => {
+        "shardpacer batch show" => "Check batch results for individual reasons.",
+        "shardpacer batch wait" | "shardpacer batch cancel" => {
             "The first durable batch outcome determines the exit code. A second client can wait again using the same batch ID. If Flutter finds no runnable VM cases in any selected file, the batch returns 2 with a diagnosis."
         }
         "shardpacer attempt logs" => {
@@ -240,6 +235,9 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
         _ => "This command uses the selected local controller.",
     };
     page.line(contract, NOTE);
+    if matches!(path, "shardpacer batch show" | "shardpacer batch wait") {
+        page.line("Read diagnosis for batch-wide hints after completion, including repeated Maven failures and Gradle wrapper downloads.", NOTE);
+    }
     page.line("0  Success    1  Test failure    2  Invalid or rejected request    3  Infrastructure or connection failure    4  Confirmed batch cancellation",LITERAL);
     page.heading("Examples");
     page.line(&example(path), LITERAL);
@@ -278,6 +276,36 @@ pub(super) fn parse(args: Vec<std::ffi::OsString>) -> Cli {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostic_help_examples_match_the_readme_and_cli_parser() {
+        let section = include_str!("../../README.md")
+            .split_once("### Diagnose a batch or empty test list")
+            .unwrap()
+            .1;
+        let examples = section
+            .split_once("```bash\n")
+            .unwrap()
+            .1
+            .split_once("\n```")
+            .unwrap()
+            .0;
+        let commands = [
+            "batch results",
+            "batch attempts",
+            "batch show",
+            "batch wait",
+            "test list",
+        ];
+        assert_eq!(examples.lines().count(), commands.len());
+        for command in commands {
+            let line = example(&format!("shardpacer {command}"));
+            assert!(examples.lines().any(|e| e == line), "{line}");
+            Cli::command()
+                .try_get_matches_from(line.split_whitespace().map(|arg| arg.trim_matches('"')))
+                .unwrap_or_else(|e| panic!("{line}: {e}"));
+        }
+    }
 
     #[test]
     fn all_public_help_examples_parse_including_the_required_arguments() {

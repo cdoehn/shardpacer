@@ -298,9 +298,6 @@ impl BuildHint {
             }
         }
     }
-    pub(crate) fn from_logs(dir: &Path, selected: &str) -> Self {
-        Self::default().read_logs(dir, selected)
-    }
     pub(crate) fn read_logs(self, dir: &Path, selected: &str) -> Self {
         let mut hint = self;
         for name in ["stderr", "stdout"] {
@@ -399,10 +396,6 @@ impl BuildHint {
     }
 }
 
-pub(crate) fn discovery(output: &std::process::Output, prefix: String) -> String {
-    BuildHint::default().discovery(output, prefix)
-}
-
 impl BuildHint {
     pub(crate) fn discovery(self, output: &std::process::Output, prefix: String) -> String {
         let mut hint = self;
@@ -435,11 +428,18 @@ impl BuildHint {
     }
 }
 
-pub(crate) fn failed_build(dir: &Path, aborted: bool) -> Option<serde_json::Value> {
+pub(crate) fn failed_build(
+    dir: &Path,
+    aborted: bool,
+    revision: Option<&str>,
+) -> Option<serde_json::Value> {
     if aborted {
         return None;
     }
-    BuildHint::from_logs(dir, "").report()
+    BuildHint::default()
+        .with_revision(revision)
+        .read_logs(dir, "")
+        .report()
 }
 
 #[cfg(test)]

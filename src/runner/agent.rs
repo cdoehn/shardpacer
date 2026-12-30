@@ -1036,7 +1036,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             use crate::adapter::flutter;
             let file = flutter::prepare(&mut cmd, root, &dir, &job, build, &grant)?;
             let child = run_child(cmd, namespace_lease, &dir, &db, &grant, false)?;
-            let result = flutter::result(&dir, file, build, child)?;
+            let result = flutter::result(&dir, file, build, job.git_revision.as_deref(), child)?;
             return seal(&db, &grant, &dir, result);
         }
         let seal_native = |results: Vec<MemberResult>| -> Result<()> {
@@ -1067,14 +1067,21 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
                 use crate::adapter::ctest;
                 ctest::prepare(&mut cmd, root, &dir, &job, build, &grants)?;
                 let child = run_child(cmd, namespace_lease, &dir, &db, &grant, grants.len() > 1)?;
-                return seal_native(ctest::results(&dir, &grants, build, child)?);
+                return seal_native(ctest::results(
+                    &dir,
+                    &grants,
+                    build,
+                    job.git_revision.as_deref(),
+                    child,
+                )?);
             }
             _ => (),
         }
         if let Some(crate::adapter::Environment::Cargo(build)) = &expected {
             let selector = crate::cargo::prepare(&mut cmd, &dir, &job, build, &grants)?;
             let child = run_child(cmd, namespace_lease, &dir, &db, &grant, false)?;
-            let result = crate::cargo::result(&dir, selector, build, child)?;
+            let result =
+                crate::cargo::result(&dir, selector, build, job.git_revision.as_deref(), child)?;
             return seal(&db, &grant, &dir, result);
         }
         crate::pytest::mount_environment(&mut cmd, &dir, &job.python)?;

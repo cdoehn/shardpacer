@@ -1,5 +1,5 @@
-//! Extract a location and the first compiler error. Ignore source excerpts,
-//! stack frames and warnings. Keep paths relative to a single file name.
+//! Identify the first compiler error or promoted warning. Ignore source
+//! excerpts and stack frames. Keep only the file name from a source path.
 use super::{Deserialize, Serialize};
 
 fn filename(name: &str) -> bool {
@@ -60,30 +60,45 @@ impl Parser {
             self.rust = Some(message(line.split_once(": ")?.1));
             return None;
         }
-        let kotlin = line.strip_prefix("e: ");
-        let line = kotlin.unwrap_or(line);
-        let mut fields = line.strip_prefix("file://").unwrap_or(line).splitn(3, ':');
-        let file = fields.next()?;
-        let raw_number = fields.next()?.trim();
-        let number = if kotlin.is_some() && raw_number.starts_with('(') {
-            raw_number.trim_start_matches('(').split_once(',')?.0
-        } else {
-            raw_number
-        };
-        let tail = fields.next()?.trim_start();
-        let body = tail
-            .trim_start_matches(|c: char| c.is_ascii_digit())
-            .trim_start_matches(':')
-            .trim_start();
-        let reason = if kotlin.is_some() {
-            body
-        } else {
-            body.strip_prefix("error: ")
-                .or_else(|| body.strip_prefix("fatal error: "))
-                .or_else(|| body.strip_prefix("Error: "))?
-        };
-        Error::new(file, number, reason)
+        location(line, Level::Error)
     }
+}
+
+enum Level {
+    Warning,
+    Error,
+}
+
+// Java, GCC, Clang and Dart put the severity after the source position.
+// Kotlin puts it before the file name and has two formats for the column.
+fn location(line: &str, level: Level) -> Option<Error> {
+    let kotlin = line.strip_prefix(match level {
+        Level::Warning => "w: ",
+        Level::Error => "e: ",
+    });
+    let line = kotlin.unwrap_or(line);
+    let mut fields = line.strip_prefix("file://").unwrap_or(line).splitn(3, ':');
+    let file = fields.next()?;
+    let mut number = fields.next()?.trim();
+    if kotlin.is_some()
+        && let Some(place) = number.strip_prefix('(')
+    {
+        number = place.split_once(',')?.0;
+    }
+    let body = fields.next()?.trim_start();
+    let body = body
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .trim_start_matches(':')
+        .trim_start();
+    let reason = match level {
+        _ if kotlin.is_some() => body,
+        Level::Warning => body.strip_prefix("warning: ")?,
+        Level::Error => body
+            .strip_prefix("error: ")
+            .or_else(|| body.strip_prefix("fatal error: "))
+            .or_else(|| body.strip_prefix("Error: "))?,
+    };
+    Error::new(file, number, reason)
 }
 
 /// Compiler warnings are evidence only when the compiler explicitly
@@ -127,11 +142,7 @@ impl Warnings {
         }
         let line = line.trim();
         if self.first.is_none() {
-            self.first = if let Some(kotlin) = line.strip_prefix("w: ") {
-                Parser::default().line(&format!("e: {kotlin}"))
-            } else {
-                location(line, "warning: ")
-            };
+            self.first = location(line, Level::Warning);
         }
         let direct = line
             .strip_suffix(']')
@@ -145,7 +156,7 @@ impl Warnings {
                             .all(|c| c.is_ascii_alphanumeric() || b"-_+".contains(&c)))
             });
         let warning = if direct {
-            location(line, "error: ")?
+            location(line, Level::Error)?
         } else {
             let werror = matches!(
                 line,
@@ -177,18 +188,4 @@ impl Warnings {
             self.current.clone(),
         ))
     }
-}
-
-fn location(line: &str, level: &str) -> Option<Error> {
-    let line = line.strip_prefix("file://").unwrap_or(line);
-    let mut fields = line.splitn(3, ':');
-    let file = fields.next()?;
-    let number = fields.next()?.trim();
-    let mut body = fields.next()?.trim_start();
-    if let Some((col, rest)) = body.split_once(':')
-        && col.parse::<u32>().is_ok()
-    {
-        body = rest.trim_start();
-    }
-    Error::new(file, number, body.strip_prefix(level)?)
 }

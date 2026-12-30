@@ -179,6 +179,7 @@ pub(crate) fn result(
     dir: &Path,
     selector: &str,
     build: &Build,
+    revision: Option<&str>,
     child: (std::process::ExitStatus, Option<String>, u64),
 ) -> Result<MemberResult> {
     let (status, aborted, nanos) = child;
@@ -192,6 +193,7 @@ pub(crate) fn result(
             None
         } else {
             super::diagnostics::BuildHint::cargo()
+                .with_revision(revision)
                 .read_logs(dir, "")
                 .report()
         };
@@ -242,6 +244,7 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
         if !out.status.success() {
             return Err(Error::Invalid(
                 super::diagnostics::BuildHint::cargo()
+                    .with_revision(job.git_revision.as_deref())
                     .discovery(&out, format!("Cargo discovery {}", out.status)),
             ));
         }
@@ -365,6 +368,7 @@ mod tests {
                 dir.path(),
                 selector,
                 build,
+                None,
                 (ExitStatus::from_raw(0), None, elapsed),
             )
         };
@@ -394,22 +398,35 @@ mod tests {
             read("selected", &build, 7).unwrap().outcome,
             Outcome::Passed
         );
+        let revision = "a".repeat(40);
+        std::fs::write(
+            dir.path().join("stderr"),
+            format!("fatal: bad object {revision}"),
+        )
+        .unwrap();
         let aborted = result(
             dir.path(),
             "selected",
             &build,
+            Some(&revision),
             (ExitStatus::from_raw(0), Some("stopped".into()), 7),
         )
         .unwrap();
         assert_eq!(aborted.outcome, Outcome::Aborted);
+        assert!(aborted.adapter_report.is_none());
         let failed = result(
             dir.path(),
             "selected",
             &build,
+            Some(&revision),
             (ExitStatus::from_raw(1 << 8), None, 7),
         )
         .unwrap();
         assert_eq!(failed.outcome, Outcome::InfrastructureError);
+        assert_eq!(
+            failed.adapter_report.unwrap()["build_failure"]["missing_git"],
+            "commit"
+        );
         write(&Report {
             outcome: Outcome::Aborted,
             ..report

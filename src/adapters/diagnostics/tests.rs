@@ -91,7 +91,7 @@ fn build_diagnoses_bound_and_clean_multilingual_compiler_messages() {
 fn build_diagnoses_only_copy_known_task_and_coordinate_syntax() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("stdout"),b"> Execution failed for task ':app:compileDebugKotlin'.\n> Could not resolve org.sample:lib:1.0.\n> GET https://user:pw@example/?token=k").unwrap();
-    let hint = BuildHint::from_logs(root.path(), ":app:testDebugUnitTest");
+    let hint = BuildHint::default().read_logs(root.path(), ":app:testDebugUnitTest");
     assert_eq!(
         hint.render("build".into()),
         "build · task :app:compileDebugKotlin · dependency org.sample:lib:1.0"
@@ -117,14 +117,14 @@ fn build_diagnoses_use_bounded_streams_for_discovery_and_stored_results() {
         stdout: vec![],
         status: std::process::ExitStatus::from_raw(256),
     };
-    let text = discovery(&output, "discovery".into());
+    let text = BuildHint::default().discovery(&output, "discovery".into());
     assert!(
         text.contains("HTTP 429")
             && text.contains("org.sample:second:2")
             && !text.contains("first"),
         "{text}"
     );
-    let report = failed_build(root.path(), false).unwrap();
+    let report = failed_build(root.path(), false, None).unwrap();
     assert_eq!(
         text,
         summary(
@@ -134,13 +134,13 @@ fn build_diagnoses_use_bounded_streams_for_discovery_and_stored_results() {
         )
         .replace("execution · Cargo exited with status 1", "discovery")
     );
-    assert!(failed_build(root.path(), true).is_none());
+    assert!(failed_build(root.path(), true, None).is_none());
     let output = std::process::Output {
         stderr: b"https://user:pw@host/?secret=hidden\nunknown build failure\n".to_vec(),
         stdout: vec![b'y'; MAX_LINE * 2],
         ..output
     };
-    let text = discovery(&output, "failed".into());
+    let text = BuildHint::default().discovery(&output, "failed".into());
     assert!(
         text.contains("unknown build failure") && !text.contains("hidden") && text.len() < 5000
     );

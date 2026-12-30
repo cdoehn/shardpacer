@@ -70,10 +70,11 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
         tools::mount(&mut cmd, root, &area, job, None)?;
         let output = cmd.stdin(Stdio::null()).output()?;
         if !output.status.success() {
-            return Err(invalid(super::diagnostics::discovery(
-                &output,
-                format!("discovery {}", output.status),
-            )));
+            return Err(invalid(
+                super::diagnostics::BuildHint::default()
+                    .with_revision(job.git_revision.as_deref())
+                    .discovery(&output, format!("discovery {}", output.status)),
+            ));
         }
         let discovery: Discovery = serde_json::from_reader(File::open(area.join(REPORT))?)?;
         Ok(Collection {
@@ -129,11 +130,12 @@ pub(crate) fn result(
     dir: &Path,
     file: String,
     build: &Build,
+    revision: Option<&str>,
     child: (ExitStatus, Option<String>, u64),
 ) -> Result<MemberResult> {
     let (status, aborted, elapsed) = child;
     if aborted.is_some() || !status.success() {
-        let hint = super::diagnostics::failed_build(dir, aborted.is_some());
+        let hint = super::diagnostics::failed_build(dir, aborted.is_some(), revision);
         return Ok(MemberResult {
             outcome: if aborted.is_some() {
                 Outcome::Aborted

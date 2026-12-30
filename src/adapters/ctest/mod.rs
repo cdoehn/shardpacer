@@ -87,10 +87,14 @@ pub(crate) fn collect(
         let request = tools::mount(&mut cmd, root, &area, job, selectors, None)?;
         let output = cmd.stdin(Stdio::null()).output()?;
         if !output.status.success() {
-            return Err(invalid(super::diagnostics::discovery(
-                &output,
-                format!("{} discovery {}", request.configuration, output.status),
-            )));
+            return Err(invalid(
+                super::diagnostics::BuildHint::default()
+                    .with_revision(job.git_revision.as_deref())
+                    .discovery(
+                        &output,
+                        format!("{} discovery {}", request.configuration, output.status),
+                    ),
+            ));
         }
         let discovery: Discovery =
             serde_json::from_reader(File::open(area.join("ctest-result.json"))?)?;
@@ -153,6 +157,7 @@ pub(crate) fn results(
     dir: &Path,
     grants: &[Start],
     build: &Build,
+    revision: Option<&str>,
     child: (ExitStatus, Option<String>, u64),
 ) -> Result<Vec<MemberResult>> {
     let (status, aborted, elapsed) = child;
@@ -162,7 +167,7 @@ pub(crate) fn results(
         } else {
             Outcome::InfrastructureError
         };
-        let hint = super::diagnostics::failed_build(dir, aborted.is_some());
+        let hint = super::diagnostics::failed_build(dir, aborted.is_some(), revision);
         let reason = aborted.unwrap_or_else(|| format!("CTest execution {status}"));
         return Ok(grants
             .iter()

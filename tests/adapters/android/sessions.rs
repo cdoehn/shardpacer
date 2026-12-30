@@ -795,6 +795,49 @@ fi"#)).unwrap();
     for private in ["guest", "hidden", "example.invalid", "https://"] {
         assert!(!summary.contains(private), "{summary}");
     }
+    // AK-199. The human-readable show command wraps the batch, whereas
+    // --json returns it directly. The diagnostic fields must agree.
+    for json in [false, true] {
+        let read = |action: &str, code| {
+            let mut command = Command::new(binary());
+            command.arg("--server").arg(&f.socket);
+            if json {
+                command.arg("--json");
+            }
+            let output = command.args(["batch", action, id.trim()]).output().unwrap();
+            assert_eq!(output.status.code(), Some(code), "{output:?}");
+            serde_json::from_slice::<Value>(&output.stdout).unwrap()
+        };
+        let show = read("show", 0);
+        let batch = if json { &show } else { &show["batch"] };
+        assert_eq!(batch["diagnosis"], summary);
+        assert_eq!(read("wait", 1)["diagnosis"], summary);
+        let results = read("results", 0);
+        let attempts = read("attempts", 0);
+        let failed: Vec<_> = results["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["outcome"] == "failed")
+            .collect();
+        assert_eq!(failed.len(), 2, "{results}");
+        for row in failed {
+            assert_eq!(row["reason"], reason);
+            let attempt = attempts["attempts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["attempt_id"] == row["attempt_id"])
+                .unwrap();
+            assert!(
+                attempt["diagnosis"]
+                    .as_str()
+                    .unwrap()
+                    .contains(":alpha:testDebugUnitTest"),
+                "{attempt}"
+            );
+        }
+    }
     let rows = reports(&f, &id, 1);
     assert_eq!(rows[JAVA].1.reason.as_deref(), Some(reason));
     assert_eq!(rows[KOTLIN].1.reason.as_deref(), Some(reason));
