@@ -240,7 +240,7 @@ fn authorize(db: &Connection, start: &Start, now: &Stamp, free: &[super::Slot]) 
     Ok(())
 }
 
-pub(super) fn confirm(db: &Connection, finish: &Finish) -> Result<()> {
+pub(crate) fn confirm(db: &Connection, finish: &Finish) -> Result<()> {
     if finish.outcome != Outcome::Aborted || finish.reason.as_deref() != Some(TIMEOUT) {
         return Ok(());
     }
@@ -266,7 +266,9 @@ pub(super) fn confirm(db: &Connection, finish: &Finish) -> Result<()> {
         None => Runtime::Incomplete { lower_bound_nanos },
     };
     quality.validate()?;
-    db.prepare_cached("UPDATE timings SET runtime=? WHERE attempt_id=?")?
+    // Both an estimate and a bound are stored as JSON. Keep the original
+    // receipt evidence when refining the bound after a confirmed stop.
+    db.prepare_cached("UPDATE timing_values SET value=? WHERE attempt_id=?")?
         .execute(params![json(&quality)?, attempt])?;
     db.prepare_cached("UPDATE learning_stops SET confirmed=1 WHERE attempt=?")?
         .execute([attempt])?;

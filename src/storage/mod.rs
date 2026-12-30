@@ -119,6 +119,13 @@ impl Store {
         if !tx.table_exists(None, "timing_values")? {
             tx.execute_batch(include_str!("timing_values.sql"))?;
         }
+        if !tx.query_row::<bool, _, _>(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('timing_values') WHERE name='evidence')",
+            [],
+            |r| r.get(0),
+        )? {
+            tx.execute_batch(include_str!("timing_evidence.sql"))?;
+        }
         let has_observation_time: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('results') WHERE name='observed_at_ms')",
             [],

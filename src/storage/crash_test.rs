@@ -369,10 +369,10 @@ pub(crate) fn observed(db: &Connection, attempt: &str) {
         return;
     }
     let counts = [
-        "SELECT binding FROM results WHERE attempt_id=?",
-        "INSERT INTO timing_values VALUES(?,?)",
-        "INSERT INTO artifact_refs VALUES(?,?,?,?)",
-        "UPDATE results SET durable=? WHERE attempt_id=?",
+        super::delivery::FIND_BINDING,
+        super::delivery::INSERT_TIMING,
+        super::delivery::INSERT_ARTIFACT_REF,
+        super::delivery::STAMP_RESULT,
     ]
     .map(|sql| {
         db.prepare_cached(sql)

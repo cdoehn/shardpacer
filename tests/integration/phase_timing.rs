@@ -153,3 +153,54 @@ fn overlapping_workers_sum_only_worker_time_even_with_tracing_enabled() {
     f.start_controller();
     assert_eq!(inspect(&f, &id)["timing"], *timing);
 }
+
+#[test]
+fn series_sample_distinguishes_opaque_skip_and_expected_failure_in_both_views() {
+    let f = Fixture::new(1);
+    let id = run(
+        &f,
+        r#"
+import pytest
+def test_ok(): pass
+@pytest.mark.parametrize("item",[object()])
+def test_opaque(item): pass
+def test_skip(): pytest.skip()
+def test_expected(): pytest.xfail()
+"#,
+        true,
+    );
+    let learning = &inspect(&f, &id)["timing"]["learning"];
+    for field in [
+        "new_pairs",
+        "opaque_parameters",
+        "skipped",
+        "expected_failures",
+    ] {
+        assert_eq!(learning[field], 1, "{learning}");
+    }
+    assert_eq!(learning["confirmed_attempts"], 4);
+    let repo = f.root.join("application");
+    let list = ["timing", "list", "--repo", repo.to_str().unwrap()];
+    let text = cli(&f, &list);
+    for phrase in [
+        "Eligible",
+        "Excluded · Opaque parameters",
+        "Excluded · Skipped",
+        "Excluded · Expected failure",
+    ] {
+        assert!(text.contains(phrase), "{text}");
+    }
+    let raw: Value =
+        serde_json::from_str(&cli(&f, &[list.as_slice(), &["--json"]].concat())).unwrap();
+    for reason in ["first", "opaque_parameters", "skipped", "expected_failure"] {
+        let matching: Vec<_> = raw["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["sample_reason"] == reason)
+            .collect();
+        assert_eq!(matching.len(), 1, "{raw}");
+        assert_eq!(matching[0]["measured_series_sample"], reason == "first");
+        assert!(matching[0].get("Series sample").is_none());
+    }
+}

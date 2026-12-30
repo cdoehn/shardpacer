@@ -1,4 +1,5 @@
 //! Invocation timing is diagnostic. It never feeds single-test runtime learning.
+use crate::learning::evidence::{Evidence, Sample};
 use crate::{Result, domain::Runtime};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,57 @@ impl PhaseTotal {
     }
 }
 
+/// Disjoint receipt counts. Marking and a duration of zero from a JUnit
+/// report are independent properties, not additional attempts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LearningSummary {
+    pub confirmed_attempts: u64,
+    pub marked_attempts: Option<u64>,
+    pub new_pairs: Option<u64>,
+    pub repeat_samples: u64,
+    pub skipped: u64,
+    pub expected_failures: u64,
+    pub opaque_parameters: u64,
+    pub incomplete: u64,
+    pub estimated: u64,
+    pub failed: u64,
+    pub unknown: u64,
+    pub junit_reported_zero: Option<u64>,
+}
+
+impl LearningSummary {
+    fn add(&mut self, evidence: Option<Evidence>) {
+        if self.confirmed_attempts == 0 {
+            self.marked_attempts = Some(0);
+            self.new_pairs = Some(0);
+            self.junit_reported_zero = Some(0);
+        }
+        self.confirmed_attempts += 1;
+        let Some(e) = evidence else {
+            self.unknown += 1;
+            self.marked_attempts = None;
+            self.new_pairs = None;
+            self.junit_reported_zero = None;
+            return;
+        };
+        self.marked_attempts = self.marked_attempts.map(|n| n + u64::from(e.marked));
+        self.junit_reported_zero = self
+            .junit_reported_zero
+            .map(|n| n + u64::from(e.junit_zero));
+        match e.sample {
+            Sample::First => self.new_pairs = self.new_pairs.map(|n| n + 1),
+            Sample::Repeat => self.repeat_samples += 1,
+            Sample::Skipped => self.skipped += 1,
+            Sample::ExpectedFailure => self.expected_failures += 1,
+            Sample::OpaqueParameters => self.opaque_parameters += 1,
+            Sample::Incomplete => self.incomplete += 1,
+            Sample::Estimated => self.estimated += 1,
+            Sample::Failed => self.failed += 1,
+            Sample::Unknown => self.unknown += 1,
+        }
+    }
+}
+
 /// Work across processes. Overlapping calls contribute independently.
 /// No sum in this report is elapsed wall time.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +101,8 @@ pub struct BatchTiming {
     pub preparation: PhaseTotal,
     pub selection: PhaseTotal,
     pub execution: PhaseTotal,
+    #[serde(default)]
+    pub learning: LearningSummary,
 }
 
 impl BatchTiming {
@@ -74,7 +128,7 @@ impl BatchTiming {
             "SELECT p.attempt=p.leader,
                     CASE WHEN p.attempt=p.leader AND t.value IS NOT NULL
                          THEN r.delivery -> '$.adapter_report.invocation_timing' END,
-                    t.value
+                    t.value,t.evidence
              FROM runner_parts p JOIN results r ON r.attempt_id=p.attempt
              LEFT JOIN timing_values t ON t.attempt_id=p.attempt WHERE p.batch_id=?",
         )?;
@@ -90,6 +144,7 @@ impl BatchTiming {
                 report.preparation.add(timing.preparation_ns);
                 report.selection.add(timing.selection_ns);
             }
+            report.learning.add(Evidence::decode(row.get(3)?));
             use rusqlite::types::ValueRef;
             report.execution.add(match row.get_ref(2)? {
                 ValueRef::Integer(ns) => ns.try_into().ok(),
@@ -132,6 +187,8 @@ mod tests {
             CREATE TABLE pytest_counts(batch_id TEXT PRIMARY KEY,invocations INTEGER);
             INSERT INTO prepared_batches VALUES ('old','{}');").unwrap();
         db.execute_batch(include_str!("../storage/timing_values.sql"))
+            .unwrap();
+        db.execute_batch(include_str!("../storage/timing_evidence.sql"))
             .unwrap();
         db
     }
@@ -195,7 +252,7 @@ mod tests {
           INSERT INTO results SELECT attempt,
             '{"runtime":{"quality":"measured","nanos":3500001},"adapter_report":{"invocation_timing":{"preparation_ns":1000001,"selection_ns":47001}}}'
           FROM runner_parts;
-          INSERT INTO timing_values SELECT attempt,3500001 FROM runner_parts;
+          INSERT INTO timing_values(attempt_id,value) SELECT attempt,3500001 FROM runner_parts;
         "#).unwrap();
         let start = std::time::Instant::now();
         let data = BatchTiming::read(&db, "cold").unwrap();

@@ -584,6 +584,7 @@ mod tests {
             })
             .unwrap();
         let change = crate::learning::UpdatedTiming {
+            first: false,
             host: host.clone(),
             profile: "cpu".into(),
             environment: "env".into(),

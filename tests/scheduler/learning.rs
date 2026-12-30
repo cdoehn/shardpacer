@@ -123,6 +123,16 @@ fn recurring_unchanged_tests_fill_three_ssh_runner_series_without_extra_attempts
         );
         assert_eq!(detail.missing.len(), 3 - hosts.len());
         assert!(detail.unresolved.is_empty());
+        let snapshot: serde_json::Value = serde_json::from_str(&crate::planning::cli(
+            &f,
+            &["batch", "show", "--json", &batch],
+        ))
+        .unwrap();
+        let evidence = &snapshot["timing"]["learning"];
+        assert_eq!(evidence["confirmed_attempts"], 1);
+        assert_eq!(evidence["marked_attempts"], u64::from(i < 3));
+        assert_eq!(evidence["new_pairs"], u64::from(i < 3));
+        assert_eq!(evidence["repeat_samples"], u64::from(i >= 3));
         test_ids.insert(id.clone());
         eprintln!("learned batch={batch} runner={host} purpose={purpose} starts={starts}");
     }
@@ -223,6 +233,15 @@ fn recurring_unchanged_tests_fill_three_ssh_runner_series_without_extra_attempts
     assert_eq!(last["purpose"], "learning");
     assert_eq!(last["runtime"]["quality"], "measured");
     assert_eq!(last["measured_series_sample"], true);
+    // The same host now uses a different performance profile.
+    assert_eq!(last["sample_reason"], "first");
+    let snapshot: serde_json::Value = serde_json::from_str(&crate::planning::cli(
+        &f,
+        &["batch", "show", "--json", &fifth],
+    ))
+    .unwrap();
+    assert_eq!(snapshot["timing"]["learning"]["marked_attempts"], 1);
+    assert_eq!(snapshot["timing"]["learning"]["new_pairs"], 1);
     assert!(last["observed_at_unix_ms"].as_u64().unwrap() > 0);
     assert!(last["age_ms"].as_u64().is_some());
     assert_eq!(

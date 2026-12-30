@@ -888,3 +888,43 @@ echo 'Downloading https://example.invalid/path/gradle-8.10.2-bin.zip'
     f.start_controller();
     assert_eq!(download_summary(&f, &id, 0), summary);
 }
+
+#[test]
+fn junit_reported_zero_is_not_an_unknown_duration() {
+    let f = Fixture::new(1);
+    let dir = session_project(&f);
+    let script = dir.join("gradlew");
+    fs::write(
+        &script,
+        fs::read_to_string(&script).unwrap().replace("0.001", "0"),
+    )
+    .unwrap();
+    let id = invoke(
+        &f,
+        &dir,
+        "alpha",
+        &["batch", "submit"],
+        &["--single-session", "--test", JAVA],
+    );
+    assert_eq!(reports(&f, &id, 0).len(), 1);
+    let show: Value = serde_json::from_str(&crate::planning::cli(
+        &f,
+        &["batch", "show", "--json", id.trim()],
+    ))
+    .unwrap();
+    assert_eq!(show["timing"]["execution"]["total_ns"], 0, "{show}");
+    assert_eq!(
+        show["timing"]["learning"]["junit_reported_zero"], 1,
+        "{show}"
+    );
+    let list = ["timing", "list", "--repo", dir.to_str().unwrap()];
+    let text = crate::planning::cli(&f, &list);
+    assert!(text.contains("0 s (JUnit report)"), "{text}");
+    let raw: Value = serde_json::from_str(&crate::planning::cli(
+        &f,
+        &[list.as_slice(), &["--json"]].concat(),
+    ))
+    .unwrap();
+    assert_eq!(raw["entries"][0]["runtime"]["nanos"], 0);
+    assert_eq!(raw["entries"][0]["junit_reported_zero"], true);
+}

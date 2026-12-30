@@ -1,4 +1,6 @@
 //! The immutable runner report and the scheduler's comparable timing series share attempt IDs.
+use super::evidence::Evidence;
+pub use super::evidence::Sample;
 use super::profile;
 use crate::domain::{HostId, Outcome, Runtime, TestId};
 use crate::store::Store;
@@ -26,6 +28,10 @@ pub struct Timing {
     /// Eligibility as a full sample for the original host, performance class and environment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured_series_sample: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_reason: Option<Sample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub junit_reported_zero: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub learning_cutoff: Option<LearningCutoff>,
 }
@@ -67,8 +73,9 @@ impl Store {
                 json_extract(a.start,'$.purpose'),json_extract(a.start,'$.environment'),c.environment,c.profile,t.runtime,
                 s.reference_host,s.reference_profile,s.reference_ns,s.factor,s.samples,s.elapsed_ns,s.reason,
                 CASE WHEN s.attempt IS NOT NULL THEN json_extract(r.delivery,'$.runtime') END,route.host,route.slot,
-                r.observed_at_ms,CAST(unixepoch('subsec')*1000 AS INTEGER)-r.observed_at_ms,json_extract(r.delivery,'$.outcome'),coalesce(c.runtime_version,0)
+                r.observed_at_ms,CAST(unixepoch('subsec')*1000 AS INTEGER)-r.observed_at_ms,json_extract(r.delivery,'$.outcome'),coalesce(c.runtime_version,0),e.evidence
             FROM attempts a JOIN timings t USING(attempt_id) JOIN results r USING(attempt_id) JOIN batches b USING(batch_id)
+            JOIN timing_values e ON e.attempt_id=a.attempt_id
             LEFT JOIN learning_context c ON c.attempt=a.attempt_id
             LEFT JOIN learning_stops s ON s.attempt=a.attempt_id AND s.confirmed=1 LEFT JOIN learning_stop_routes route ON route.attempt=s.attempt WHERE b.source=?1
               AND (?2 IS NULL OR a.test_id=?2 OR json_extract(a.start,'$.selector')=?2)
@@ -106,7 +113,10 @@ impl Store {
                     && fingerprint.is_some()
                     && runtime.measured_sample(o).is_some()
             });
+            let evidence = Evidence::decode(r.get(24)?);
             out.push(Timing {
+                sample_reason: evidence.map(|e| e.sample),
+                junit_reported_zero: evidence.map(|e| e.junit_zero),
                 learning_cutoff,
                 batch: r.get(0)?,
                 test: r.get(1)?,

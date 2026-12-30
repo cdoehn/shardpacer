@@ -7,6 +7,13 @@ use std::time::Instant;
 
 const MAX_GROUP: usize = 32;
 
+// The crash test reads SQLite run counts for these exact cache keys.
+pub(super) const FIND_BINDING: &str = "SELECT binding FROM results WHERE attempt_id=?";
+pub(super) const INSERT_TIMING: &str =
+    "INSERT INTO timing_values(attempt_id,value,evidence) VALUES(?,?,?)";
+pub(super) const INSERT_ARTIFACT_REF: &str = "INSERT INTO artifact_refs VALUES(?,?,?,?)";
+pub(super) const STAMP_RESULT: &str = "UPDATE results SET durable=? WHERE attempt_id=?";
+
 enum Stored {
     Replay,
     New(Option<UpdatedTiming>),
@@ -58,7 +65,7 @@ impl CheckedDelivery {
         } = self;
         let a = finish.key.attempt_id.as_str();
         let prior: Option<String> = tx
-            .prepare_cached("SELECT binding FROM results WHERE attempt_id=?")?
+            .prepare_cached(FIND_BINDING)?
             .query_row([a], |r| r.get(0))
             .optional()?;
         if let Some(value) = prior {
@@ -83,8 +90,12 @@ impl CheckedDelivery {
                 .execute(params![a, name])?;
         }
         for (name, object) in &finish.artifacts {
-            tx.prepare_cached("INSERT INTO artifact_refs VALUES(?,?,?,?)")?
-                .execute(params![a, name, object.sha256, object.length])?;
+            tx.prepare_cached(INSERT_ARTIFACT_REF)?.execute(params![
+                a,
+                name,
+                object.sha256,
+                object.length
+            ])?;
         }
         let runtime = match finish.runtime {
             crate::domain::Runtime::Measured { nanos } if nanos <= i64::MAX as u64 => {
@@ -92,10 +103,13 @@ impl CheckedDelivery {
             }
             _ => rusqlite::types::Value::Text(json(&finish.runtime)?),
         };
-        tx.prepare_cached("INSERT INTO timing_values VALUES(?,?)")?
-            .execute(params![a, runtime])?;
-        crate::monitor::invocations::delivered(tx, start, finish)?;
         let changed = crate::learning::finished(tx, start, finish)?;
+        let evidence =
+            crate::learning::evidence::Evidence::record(tx, start, finish, changed.as_ref())?;
+        tx.prepare_cached(INSERT_TIMING)?
+            .execute(params![a, runtime, evidence])?;
+        crate::learning::stops::confirm(tx, finish)?;
+        crate::monitor::invocations::delivered(tx, start, finish)?;
         if finish.outcome.is_test_result() {
             let newly_completed = tx
                 .prepare_cached("INSERT INTO winners VALUES(?,?,?) ON CONFLICT DO NOTHING")?
@@ -255,8 +269,7 @@ fn commit(db: &mut Connection, group: &[Delivery]) -> Result<Vec<Result<Stored>>
     let stamp = json(&durable)?;
     let stamps = db.transaction()?;
     {
-        let mut update =
-            stamps.prepare_cached("UPDATE results SET durable=? WHERE attempt_id=?")?;
+        let mut update = stamps.prepare_cached(STAMP_RESULT)?;
         for (item, outcome) in group.iter().zip(&outcomes) {
             if matches!(outcome, Ok(Stored::New(_))) {
                 store.receipt_latency.record(item.entered.elapsed());

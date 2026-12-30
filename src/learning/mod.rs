@@ -7,6 +7,7 @@ use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeSet;
 
+pub(crate) mod evidence;
 pub(crate) mod hardware;
 pub mod history;
 pub(crate) mod identity;
@@ -284,6 +285,7 @@ pub(crate) fn started(db: &Connection, start: &Start, at: &Stamp) -> Result<bool
 }
 
 pub(crate) struct UpdatedTiming {
+    pub first: bool,
     pub series: String,
     pub host: HostId,
     pub profile: String,
@@ -325,7 +327,6 @@ pub(crate) fn finished(
     start: &Start,
     finish: &Finish,
 ) -> Result<Option<UpdatedTiming>> {
-    stops::confirm(db, finish)?;
     let attempt = start.key.attempt_id.as_str();
     if start.purpose == Purpose::Learning {
         db.prepare_cached("DELETE FROM learning_active WHERE attempt=?")?
@@ -348,10 +349,11 @@ pub(crate) fn finished(
                 grant_seq=CASE WHEN (excluded.measured_ns,excluded.grant_seq)>(measured_ns,grant_seq)
                                THEN excluded.grant_seq ELSE grant_seq END,
                 measured_ns=max(measured_ns,excluded.measured_ns)
-                RETURNING profile,environment,duration_ns,measured_ns,grant_seq,test",
+                RETURNING profile,environment,duration_ns,measured_ns,grant_seq,test,samples=1",
         )?
         .query_row(params![attempt, nanos.min(i64::MAX as u64), measured], |r| {
             Ok(UpdatedTiming {
+                first: r.get(6)?,
                 series: r.get(5)?,
                 host: start.host_id.clone(),
                 profile: r.get(0)?,

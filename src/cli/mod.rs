@@ -140,7 +140,7 @@ enum Config {
 }
 #[derive(Subcommand)]
 enum Timing {
-    /// List measured, estimated and censored attempts for the repository.
+    /// List timings with learning eligibility, exclusion reasons and reported JUnit zeros.
     List {
         #[arg(long)]
         repo: PathBuf,
@@ -844,6 +844,18 @@ fn display(
                         eprintln!("{line}");
                     }
                 }
+            }
+            Reply::Timings { entries } => {
+                let rows = entries
+                    .iter()
+                    .map(timing::entry)
+                    .collect::<serde_json::Result<Vec<_>>>()?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({"type":"timings","entries":rows})
+                    )?
+                );
             }
             Reply::Batch { batch } if batch.timing.is_some() => {
                 let mut display = serde_json::to_value(&reply)?;

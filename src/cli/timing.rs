@@ -23,9 +23,61 @@ fn total(phase: &PhaseTotal) -> String {
     )
 }
 
+fn count(n: Option<u64>) -> String {
+    n.map(|v| v.to_string()).unwrap_or_else(|| "Unknown".into())
+}
+
+pub(super) fn entry(
+    row: &shardpacer::learning::history::Timing,
+) -> serde_json::Result<serde_json::Value> {
+    use shardpacer::domain::Runtime;
+    use shardpacer::learning::history::Sample;
+    let mut display = serde_json::to_value(row)?;
+    let reason = match row.sample_reason {
+        Some(Sample::First) => "First accepted sample for this runner series",
+        Some(Sample::Repeat) => "Repeat sample for this runner series",
+        Some(Sample::Skipped) => "Skipped",
+        Some(Sample::ExpectedFailure) => "Expected failure",
+        Some(Sample::OpaqueParameters) => "Opaque parameters prevent reliable comparison",
+        Some(Sample::Incomplete) => "Incomplete measurement",
+        Some(Sample::Estimated) => "Estimated duration",
+        Some(Sample::Failed) => "Failed test",
+        Some(Sample::Unknown) | None => "Reason unknown",
+    };
+    let status = match row.measured_series_sample {
+        Some(true) => "Eligible",
+        Some(false) => "Excluded",
+        None => "Eligibility unknown",
+    };
+    display["Series sample"] = format!("{status} · {reason}").into();
+    display["Measured duration"] = match row.runtime {
+        Runtime::Measured { nanos: 0 } if row.junit_reported_zero == Some(true) => {
+            "0 s (JUnit report)".into()
+        }
+        Runtime::Measured { nanos } => value(Some(nanos)).into(),
+        _ => value(None).into(),
+    };
+    Ok(display)
+}
+
 pub(super) fn summary(timing: &BatchTiming) -> serde_json::Value {
+    let l = &timing.learning;
     serde_json::json!({
         "Discovery": timing.discovery.as_ref().map(discovery).unwrap_or_else(|| "Unknown".to_owned()),
+        "Confirmed attempts": l.confirmed_attempts,
+        "Marked learning attempts": count(l.marked_attempts),
+        "JUnit reports with zero duration": count(l.junit_reported_zero),
+        "Learning at confirmation": {
+            "New test-runner pairs": count(l.new_pairs),
+            "Repeat samples": l.repeat_samples,
+            "Skipped": l.skipped,
+            "Expected failures": l.expected_failures,
+            "Opaque parameters": l.opaque_parameters,
+            "Incomplete": l.incomplete,
+            "Estimated": l.estimated,
+            "Failed": l.failed,
+            "Unknown": l.unknown,
+        },
         "Cumulative worker time (parallel work included)": {
             "Process preparation": total(&timing.preparation),
             "Test selection": total(&timing.selection),
