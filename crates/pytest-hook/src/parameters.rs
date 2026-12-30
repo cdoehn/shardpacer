@@ -10,19 +10,39 @@ use pyo3::types::{
 /// Only accept the interpreter's own type objects. Reading a class name,
 /// module or repr could execute arbitrary code and admits lookalikes.
 fn builtin_type(o: &Bound<'_, PyAny>) -> Option<&'static str> {
+    let py = o.py();
     macro_rules! known {
         ($($ty:ty => $name:literal),+ $(,)?) => {
-            $(if o.is(o.py().get_type::<$ty>()) {return Some($name);})+
+            $(
+                if o.is(py.get_type::<$ty>()) {
+                    return Some($name);
+                }
+            )+
         };
     }
     known!(
-        PyBool=>"bool", PyInt=>"int", PyFloat=>"float", PyComplex=>"complex",
-        PyString=>"str", PyBytes=>"bytes", PyList=>"list", PyTuple=>"tuple",
-        PyDict=>"dict", PySet=>"set", PyFrozenSet=>"frozenset", PyRange=>"range",
-        PySlice=>"slice", PyAny=>"object", PyType=>"type",
-        PyEOFError=>"EOFError", PyIndexError=>"IndexError", PyKeyError=>"KeyError",
-        PyKeyboardInterrupt=>"KeyboardInterrupt", PyRuntimeError=>"RuntimeError",
-        PyTypeError=>"TypeError", PyValueError=>"ValueError",
+        PyBool => "bool",
+        PyInt => "int",
+        PyFloat => "float",
+        PyComplex => "complex",
+        PyString => "str",
+        PyBytes => "bytes",
+        PyList => "list",
+        PyTuple => "tuple",
+        PyDict => "dict",
+        PySet => "set",
+        PyFrozenSet => "frozenset",
+        PyRange => "range",
+        PySlice => "slice",
+        PyAny => "object",
+        PyType => "type",
+        PyEOFError => "EOFError",
+        PyIndexError => "IndexError",
+        PyKeyError => "KeyError",
+        PyKeyboardInterrupt => "KeyboardInterrupt",
+        PyRuntimeError => "RuntimeError",
+        PyTypeError => "TypeError",
+        PyValueError => "ValueError",
     );
     None
 }
@@ -99,10 +119,16 @@ fn encode(
                 values.push(Value::Array(vec![key, value]));
             }
             "dict"
-        } else if o.is_exact_instance_of::<PyTuple>()
-            || o.is_exact_instance_of::<PyList>()
-            || o.is_exact_instance_of::<PyFrozenSet>()
-        {
+        } else {
+            let kind = if o.is_exact_instance_of::<PyTuple>() {
+                "tuple"
+            } else if o.is_exact_instance_of::<PyList>() {
+                "list"
+            } else if o.is_exact_instance_of::<PyFrozenSet>() {
+                "frozenset"
+            } else {
+                return Ok(None);
+            };
             if o.len()? > *budget {
                 return Ok(None);
             }
@@ -112,21 +138,15 @@ fn encode(
                 };
                 values.push(value);
             }
-            if o.is_exact_instance_of::<PyFrozenSet>() {
+            if kind == "frozenset" {
                 // Canonicalize the typed proofs, never Python objects. Traversal
                 // order can differ between discovery and the runner process.
                 values.sort_by_cached_key(Value::to_string);
                 if values.windows(2).any(|p| p[0] == p[1]) {
                     return Ok(None);
                 }
-                "frozenset"
-            } else if o.is_exact_instance_of::<PyTuple>() {
-                "tuple"
-            } else {
-                "list"
             }
-        } else {
-            return Ok(None);
+            kind
         };
         parents.pop();
         (kind, Value::Array(values))

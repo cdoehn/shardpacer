@@ -489,3 +489,81 @@ def test_value(param): assert not calls
         (8, 16)
     );
 }
+
+#[test]
+fn immutable_parameters_have_distinct_builtin_tokens_in_each_supported_environment() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("builtin");
+    fs::create_dir(&repo).unwrap();
+    let names = [
+        "bool",
+        "int",
+        "float",
+        "complex",
+        "str",
+        "bytes",
+        "list",
+        "tuple",
+        "dict",
+        "set",
+        "frozenset",
+        "range",
+        "slice",
+        "object",
+        "type",
+        "EOFError",
+        "IndexError",
+        "KeyError",
+        "KeyboardInterrupt",
+        "RuntimeError",
+        "TypeError",
+        "ValueError",
+    ];
+    let declarations = names.join(", ");
+    fs::write(
+        repo.join("test_builtin.py"),
+        format!(
+            r#"import pytest
+@pytest.mark.parametrize('param', [pytest.param(v,id=v.__name__) for v in [{declarations}]])
+def test_param(param): assert type(param) is type
+"#
+        ),
+    )
+    .unwrap();
+    let mut keys = std::collections::BTreeSet::new();
+    for (label, version) in [("min", "9.0.0"), ("ref", "9.2.0")] {
+        registered_python(&f, label, version);
+        let id = complete(&f, &repo, label, &["--single-session"]);
+        let items = rows(&f, &id);
+        assert_eq!(items.len(), names.len());
+        let mut tokens = std::collections::BTreeSet::new();
+        for (selector, _, params, _) in items {
+            let value = &params["param"];
+            assert_eq!(value["kind"], "builtin_type");
+            let token = value["value"].as_str().unwrap();
+            assert!(names.contains(&token));
+            assert!(selector.ends_with(&format!("[{token}]")));
+            assert!(tokens.insert(token.to_owned()));
+        }
+        if keys.is_empty() {
+            keys = tokens;
+        } else {
+            assert_eq!(keys, tokens);
+        }
+    }
+    let counts = database(&f)
+        .query_row(
+            "SELECT count(DISTINCT environment),count(*),max(samples) FROM learning_latest",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, usize>(0)?,
+                    row.get::<_, usize>(1)?,
+                    row.get::<_, usize>(2)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(counts, (2, 2 * names.len(), 1));
+}
