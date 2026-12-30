@@ -396,3 +396,96 @@ def test_params(param): assert param is not None
     assert_ne!(first[5].2, changed[5].2);
     assert_eq!(samples(), (7, 21));
 }
+
+#[test]
+fn immutable_parameters_do_not_invoke_custom_comparison_or_trust_names() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("ambiguous");
+    fs::create_dir(&repo).unwrap();
+    fs::write(
+        repo.join("test_values.py"),
+        r#"import pytest
+calls = []
+def unsafe(*args):
+    calls.append("called")
+    raise AssertionError("custom code must not participate in the proof")
+class Trap(type):
+    __repr__ = __eq__ = __str__ = unsafe
+    __hash__ = type.__hash__
+class OtherFrozen(frozenset):
+    __iter__ = __len__ = __repr__ = __eq__ = unsafe
+class OtherInt(int):
+    __repr__ = __str__ = unsafe
+fake = Trap("int", (), {"__module__": "builtins"})
+named = type("ValueError", (), {"__module__": "builtins"})
+cycle = [int]
+cycle.append(cycle)
+deep = int
+for n in range(17):
+    deep = frozenset([deep])
+values = {
+    "opaque-lookalike": named,
+    "opaque-metaclass": fake,
+    "opaque-derived": OtherFrozen([int]),
+    "opaque-value": OtherInt(11),
+    "opaque-element": frozenset([str, object()]),
+    "opaque-nested": frozenset([(fake, int)]),
+    "opaque-nan": frozenset([float("nan")]),
+    "opaque-recursive": cycle,
+    "opaque-too-deep": deep,
+    "opaque-size": frozenset(range(65536)),
+    "opaque-shared": (frozenset([int]),) * 32768,
+    "opaque-mutable": {str, int},
+    "type": int,
+    "string": "int",
+    "bool": frozenset([True]),
+    "number": frozenset([1]),
+    "text": frozenset(["1"]),
+    "nested": frozenset([frozenset([1])]),
+    "empty": frozenset(),
+    "tuple": (),
+}
+@pytest.mark.parametrize('param', [pytest.param(v, id=n) for n,v in values.items()])
+def test_value(param): assert not calls
+"#,
+    )
+    .unwrap();
+    let run = || {
+        let id = complete(
+            &f,
+            &repo,
+            &crate::common::pytest_python(),
+            &["--single-session"],
+        );
+        rows(&f, &id)
+    };
+    let a = run();
+    let b = run();
+    assert_eq!(a.len(), 20);
+    assert_eq!(b.len(), 20);
+    let mut keys = std::collections::BTreeSet::new();
+    for (first, second) in a.iter().zip(&b) {
+        assert_eq!(first.0, second.0);
+        let param = &first.2["param"];
+        if first.0.contains("opaque-") {
+            assert_eq!(param["kind"], "opaque", "{}", first.0);
+            assert_ne!(first.1, second.1);
+        } else {
+            assert_ne!(param["kind"], "opaque");
+            assert!(keys.insert(param.to_string()));
+            assert_eq!(first.1, second.1);
+        }
+    }
+    assert_eq!(keys.len(), 8);
+    assert_eq!(
+        database(&f)
+            .query_row(
+                "SELECT count(*),sum(samples) FROM learning_latest",
+                [],
+                |row| Ok((row.get::<_, usize>(0)?, row.get::<_, usize>(1)?))
+            )
+            .unwrap(),
+        (8, 16)
+    );
+}
