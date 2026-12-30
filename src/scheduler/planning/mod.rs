@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS execution_starts(attempt TEXT PRIMARY KEY REFERENCES 
 
 pub(super) type Available = BTreeMap<HostId, BTreeSet<String>>;
 pub(super) struct Entry {
+    collection_rank: i64,
     automatic: Option<bundle::Scope>,
     cold_function: Option<String>,
     unit: i64,
@@ -261,7 +262,8 @@ impl Agenda {
         let env = learning::environment(&program.fingerprint)?;
         let mut query=db.prepare_cached("SELECT u.unit_no,u.items,t.unit_no IS NOT NULL,
             NOT c.single_session AND NOT EXISTS(SELECT 1 FROM grouped_members g
-            WHERE g.batch_id=u.batch_id AND g.selector=json_extract(u.items,'$[0].nodeid'))
+            WHERE g.batch_id=u.batch_id AND g.selector=json_extract(u.items,'$[0].nodeid')),
+            (SELECT m.collection_rank FROM batch_members m WHERE m.batch_id=u.batch_id AND m.selector=json_extract(u.items,'$[0].nodeid'))
             FROM prepared_units u JOIN batch_contexts c USING(batch_id)
             LEFT JOIN pytest_retries t USING(batch_id,unit_no) WHERE u.batch_id=? AND u.state='ready'
             AND (t.available_ms IS NULL OR t.available_ms<=unixepoch('subsec')*1000)
@@ -276,9 +278,10 @@ impl Agenda {
                 r.get::<_, String>(1)?,
                 r.get::<_, bool>(2)?,
                 r.get::<_, bool>(3)?,
+                r.get::<_, Option<i64>>(4)?,
             ))
         })? {
-            let (unit, raw, retry, independent) = row?;
+            let (unit, raw, retry, independent, rank) = row?;
             let items: Vec<Item> = serde_json::from_str(&raw)?;
             let module = items
                 .first()
@@ -295,13 +298,15 @@ impl Agenda {
             unique.extend(ids.iter().map(|id| id.as_str().to_owned()));
             let automatic = match (&program.fingerprint, items.as_slice()) {
                 (_, _) if retry || !independent || module.is_none() => None,
-                (crate::adapter::Environment::Pytest(_), [_]) => Some(bundle::Scope::Pytest),
+                (crate::adapter::Environment::Pytest(_), [_]) if rank.is_some() => {
+                    Some(bundle::Scope::Pytest)
+                }
                 (crate::adapter::Environment::AndroidJvm(build), [item]) => {
                     build.task_index(item).map(bundle::Scope::Gradle)
                 }
                 _ => None,
             };
-            members.push((unit, ids, module, retry, items, automatic));
+            members.push((unit, ids, module, retry, items, automatic, rank));
         }
         let all = serde_json::to_string(&unique)?;
         let topology = topology(hosts);
@@ -392,7 +397,7 @@ impl Agenda {
         let mut pending = BTreeMap::<TestId, Vec<usize>>::new();
         let mut entries = Vec::with_capacity(members.len());
         let mut rows = Vec::with_capacity(members.len());
-        for (unit, ids, module, retry, items, automatic) in members {
+        for (unit, ids, module, retry, items, automatic, rank) in members {
             let (costs, learning) = sparse::costs(&slots, &histories, &ids);
             let missing = retry || costs.iter().all(Option::is_none);
             if missing {
@@ -436,6 +441,7 @@ impl Agenda {
                     .any(|p| p.kind != "pytest_indices"))
             .then(|| items[0].logical_path.clone());
             entries.push(Entry {
+                collection_rank: rank.unwrap_or(unit),
                 automatic,
                 cold_function,
                 unit,
@@ -568,9 +574,11 @@ impl Agenda {
         let history = &self.histories[&(worker.0.clone(), profile.clone())];
         let assigned =
             std::iter::once(row).chain(self.schedule.assigned(slot).filter(|&i| i != row));
-        bundle::prefix(assigned, limits, |i| {
+        let mut rows = bundle::prefix(assigned, limits, |i| {
             self.entries[i].automatic_duration(history)
-        })
+        });
+        bundle::execution_order(&mut rows, &self.entries);
+        rows
     }
 
     /// The monitor walks the assigned lane once, using the same execution
@@ -593,7 +601,7 @@ impl Agenda {
 
     /// A preview never reserves work. Dispatch rechecks the plan and the
     /// transfer layer compares the exact ordered selectors before handoff.
-    pub(super) fn preview_tail(
+    pub(super) fn preview_units(
         &self,
         batch: &str,
         unit: i64,
@@ -620,7 +628,6 @@ impl Agenda {
         self.session_rows(row, slot, limits.session())
             .into_iter()
             .take(limits.max_tests as usize)
-            .skip(1)
             .map(|i| self.entries[i].unit)
             .collect()
     }
@@ -655,7 +662,6 @@ impl Agenda {
             })
         });
         if let Some((row, slot)) = selected {
-            let unit = self.entries[row].unit;
             let slot = if self.entries[row].learning {
                 self.prefer_learning_slot(row, slot, &free, u128::from(now))
             } else {
@@ -665,12 +671,14 @@ impl Agenda {
             let profile = series.as_ref().expect("comparable series");
             let history = &self.histories[&(worker.0.clone(), profile.clone())];
             let rows = self.session_rows(row, slot, limits);
+            let head = rows[0];
+            let unit = self.entries[head].unit;
             let mut ids = Vec::new();
             let mut additional = Vec::new();
             for index in rows {
                 let entry = &self.entries[index];
-                if index == row {
-                    self.schedule.take(row, slot, u128::from(now));
+                if index == head {
+                    self.schedule.take(head, slot, u128::from(now));
                 } else {
                     self.schedule
                         .append(index, slot, history[entry.ids[0].as_str()].nanos);

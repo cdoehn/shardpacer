@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS queue_focus(singleton INTEGER PRIMARY KEY CHECK(singl
 INSERT OR IGNORE INTO queue_focus VALUES(1,NULL,0);
 CREATE TABLE IF NOT EXISTS batch_identities(batch_id TEXT,selector TEXT,test_id TEXT NOT NULL,PRIMARY KEY(batch_id,selector));
 CREATE TABLE IF NOT EXISTS batch_members(batch_id TEXT NOT NULL,selector TEXT NOT NULL,
-    retry_allowed INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(batch_id,selector));
+    retry_allowed INTEGER NOT NULL DEFAULT 1,collection_rank INTEGER,PRIMARY KEY(batch_id,selector));
 CREATE TABLE IF NOT EXISTS batch_work(batch_id TEXT PRIMARY KEY,remaining INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS reservations(batch_id TEXT NOT NULL,selector TEXT NOT NULL,attempt_id TEXT UNIQUE NOT NULL,PRIMARY KEY(batch_id,selector));
 CREATE TABLE IF NOT EXISTS batch_contexts(batch_id TEXT PRIMARY KEY,environment TEXT NOT NULL,single_session INTEGER NOT NULL);
@@ -586,7 +586,7 @@ fn index_retry_policy(
 
 fn index_members(db: &Connection, id: &str, selection: &str) -> Result<()> {
     db.prepare_cached(
-        "INSERT OR IGNORE INTO batch_members(batch_id,selector) SELECT ?1,value FROM json_each(?2)",
+        "INSERT OR IGNORE INTO batch_members(batch_id,selector,collection_rank) SELECT ?1,value,key FROM json_each(?2)",
     )?
     .execute(params![id, selection])?;
     db.prepare_cached(
@@ -637,6 +637,16 @@ pub(crate) fn upgrade(db: &Connection) -> Result<i64> {
     if legacy {
         db.execute_batch(
             "ALTER TABLE batch_members ADD COLUMN retry_allowed INTEGER NOT NULL DEFAULT 1",
+        )?;
+    }
+    // An interrupted session can be split into fresh unit numbers. Preserve
+    // the adapter's original order independently of those mutable numbers.
+    if !db.column_exists(None, "batch_members", "collection_rank")? {
+        db.execute_batch(
+            "ALTER TABLE batch_members ADD COLUMN collection_rank INTEGER;
+             UPDATE batch_members AS m SET collection_rank=j.key
+             FROM batches b, json_each(b.selection) j
+             WHERE b.open AND m.batch_id=b.batch_id AND m.selector=j.value",
         )?;
     }
     let mut statement = db.prepare(

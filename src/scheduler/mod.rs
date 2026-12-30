@@ -411,25 +411,30 @@ impl Engine {
                 r.get::<_, u64>(5)?,
             ))
         })?;
-        for (host, row) in busy.into_iter().zip(rows) {
+        'offers: for (host, row) in busy.into_iter().zip(rows) {
             let (id, unit, raw, program, repo, generation) = row?;
-            let mut items: Vec<Item> = serde_json::from_str(&raw)?;
-            let tail = self
+            let units = self
                 .queue
                 .lock()
                 .unwrap()
                 .agenda
                 .as_ref()
-                .map(|agenda| agenda.preview_tail(&id, unit, &host, limits))
+                .map(|agenda| agenda.preview_units(&id, unit, &host, limits))
                 .unwrap_or_default();
-            if !tail.is_empty() {
-                let mut query=db.prepare_cached("SELECT items FROM prepared_units WHERE batch_id=? AND unit_no=? AND state='ready'")?;
-                for next in tail {
-                    let Some(json) = query
+            let head = units.first().copied().unwrap_or(unit);
+            let mut items = Vec::new();
+            for next in units
+                .first()
+                .map_or(std::slice::from_ref(&unit), |_| units.as_slice())
+            {
+                if *next == unit {
+                    items.extend(serde_json::from_str::<Vec<Item>>(&raw)?);
+                } else {
+                    let Some(json) = db.prepare_cached("SELECT items FROM prepared_units WHERE batch_id=? AND unit_no=? AND state='ready'")?
                         .query_row(params![id, next], |r| r.get::<_, String>(0))
                         .optional()?
                     else {
-                        break;
+                        continue 'offers;
                     };
                     items.extend(serde_json::from_str::<Vec<Item>>(&json)?);
                 }
@@ -437,7 +442,7 @@ impl Engine {
             let program: Program = serde_json::from_str(&program)?;
             let (binding, names) = crate::runner::transport::preview_binding(
                 &host.try_into()?,
-                (&id.try_into()?, unit),
+                (&id.try_into()?, head),
                 &program,
                 &repo,
                 generation,

@@ -64,6 +64,14 @@ pub(super) fn prefix(
     selected
 }
 
+/// Cost determines membership, discovery determines order within Pytest.
+/// Keep explicit sessions (a single row) and native task filters untouched.
+pub(super) fn execution_order(rows: &mut [usize], entries: &[super::Entry]) {
+    if rows.len() > 1 && entries[rows[0]].automatic == Some(Scope::Pytest) {
+        rows.sort_unstable_by_key(|&i| entries[i].collection_rank);
+    }
+}
+
 /// Return total queued time and the cost of the last independently
 /// startable item. A mandatory group is always one indivisible row.
 pub(super) fn forecast(
@@ -236,6 +244,35 @@ pub(in crate::scheduler) fn restore_unstarted(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pytest_reorders_only_the_selected_prefix_by_collection_rank() {
+        let limits = BundleLimits {
+            tests: 3,
+            nanos: 30,
+        };
+        let mut entries = [2, 0, 1, 3].map(|rank| super::super::Entry {
+            collection_rank: rank,
+            automatic: Some(Scope::Pytest),
+            unit: 100 - rank,
+            cold_function: None,
+            ids: vec![],
+            cold: false,
+            learning: false,
+        });
+        let mut rows = prefix([3, 0, 1, 2].into_iter(), limits, |i| {
+            Some((Scope::Pytest, [8, 7, 5, 12][i]))
+        });
+        assert_eq!(rows, [3, 0, 1]);
+        execution_order(&mut rows, &entries);
+        assert_eq!(rows, [1, 0, 3]);
+        for e in &mut entries {
+            e.automatic = Some(Scope::Gradle(0));
+        }
+        let mut native = [3, 0, 1];
+        execution_order(&mut native, &entries);
+        assert_eq!(native, [3, 0, 1]);
+    }
+
     #[test]
     fn gradle_task_boundaries_match_dispatch_and_forecast() {
         let limits = BundleLimits {

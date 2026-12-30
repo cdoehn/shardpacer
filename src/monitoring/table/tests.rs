@@ -28,7 +28,7 @@ fn db_with(n: usize) -> (tempfile::TempDir, Connection) {
     .unwrap();
     db.execute(
         "WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?1)
-        INSERT INTO batch_members SELECT 'batch',printf('test_%05d[Case-%d]',i,i%4),1 FROM seq",
+        INSERT INTO batch_members(batch_id,selector,retry_allowed) SELECT 'batch',printf('test_%05d[Case-%d]',i,i%4),1 FROM seq",
         [n],
     )
     .unwrap();
