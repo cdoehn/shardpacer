@@ -345,6 +345,25 @@ mod tests {
     }
 
     #[test]
+    fn junit_reported_zero_requires_a_valid_duration_attribute() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("TEST-example.xml");
+        for (attr, seconds) in [
+            (r#"time="0.000""#, Some(0.0)),
+            (r#"time="0.023""#, Some(0.023)),
+            ("", None),
+            (r#"time="""#, None),
+            (r#"time="inf""#, None),
+            (r#"time="-1""#, None),
+            (r#"time="NaN""#, None),
+        ] {
+            fs::write(&file,format!(r#"<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase name="a" classname="x.T" {attr}/></testsuite>"#)).unwrap();
+            let cases = selected(dir.path(), &["x.T.a"]);
+            assert_eq!(cases.ok().map(|v| v[0].seconds), seconds, "{attr}");
+        }
+    }
+
+    #[test]
     fn gradle_bundle_matches_the_whole_set_before_returning_any_case() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("TEST-example.xml");

@@ -173,6 +173,34 @@ fn full_batch_sorts_before_paging_and_follows_identity_on_fresh_failures() {
 }
 
 #[test]
+fn junit_reported_zero_sorts_as_a_measured_time_before_unknowns() {
+    let mut book = Book::default();
+    for (id, total) in [("missing", None), ("zero", Some(0)), ("positive", Some(1))] {
+        book.members.push(TestRow {
+            id: id.into(),
+            total,
+            ..Default::default()
+        });
+    }
+    for (ascending, order) in [
+        (true, ["zero", "positive", "missing"]),
+        (false, ["positive", "zero", "missing"]),
+    ] {
+        let mut q = query();
+        q.column = Column::Total;
+        q.ascending = ascending;
+        assert_eq!(
+            book.window(&q)
+                .rows
+                .into_iter()
+                .map(|r| r.id)
+                .collect::<Vec<_>>(),
+            order
+        );
+    }
+}
+
+#[test]
 fn every_column_uses_original_values_and_sorts_unknown_last_in_both_directions() {
     let mut book = Book::default();
     for (id, name, n) in [

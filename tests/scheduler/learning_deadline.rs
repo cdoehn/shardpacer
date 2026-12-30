@@ -250,6 +250,27 @@ fn the_deadline_requires_a_safe_current_replacement_and_survives_controller_rest
         .find(|r| r["batch"] == regular)
         .unwrap();
     assert_eq!(attempt["learning_cutoff"]["replacement_runner"], "fixture");
+    assert_eq!(attempt["sample_reason"], "incomplete");
+    assert_eq!(attempt["junit_reported_zero"], false);
+    let text = cli(
+        &f,
+        &[
+            "timing",
+            "list",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--runner",
+            "second",
+        ],
+    );
+    assert!(text.contains("Excluded · Incomplete measurement"), "{text}");
+    assert!(text.contains(r#""Measured duration": "Unknown""#), "{text}");
+    let show: serde_json::Value =
+        serde_json::from_str(&cli(&f, &["batch", "show", "--json", &regular])).unwrap();
+    let l = &show["timing"]["learning"];
+    assert_eq!(l["marked_attempts"], 1, "{l}");
+    assert_eq!(l["incomplete"], 1);
+    assert_eq!(l["new_pairs"], 0);
     assert_eq!(attempt["measured_series_sample"], false);
     assert_eq!(attempt["observed_at_unix_ms"].as_u64(), Some(observed));
     assert!(attempt["age_ms"].as_u64().is_some());

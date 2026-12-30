@@ -427,6 +427,11 @@ fn old_controller_preserves_receipts_but_only_new_measurements_survive_as_predic
     let previous = receipt();
     db.execute_batch(
         "BEGIN IMMEDIATE;
+        ALTER TABLE timing_values DROP COLUMN evidence;
+        DROP TRIGGER timing_insert;
+        CREATE TRIGGER timing_insert INSTEAD OF INSERT ON timings BEGIN
+          INSERT INTO timing_values VALUES(NEW.attempt_id,NEW.runtime);
+        END;
         DROP TABLE runtime_aliases;
         DROP TABLE runtime_keys;
         ALTER TABLE learning_context DROP COLUMN runtime_version;
@@ -445,6 +450,28 @@ fn old_controller_preserves_receipts_but_only_new_measurements_survive_as_predic
         )
         .unwrap()
     };
+    let show = |id: &str| {
+        let v: serde_json::Value =
+            serde_json::from_str(&crate::planning::cli(&f, &["batch", "show", "--json", id]))
+                .unwrap();
+        v["timing"]["learning"].clone()
+    };
+    let previous_summary = show(&old);
+    assert_eq!(previous_summary["unknown"], 1);
+    for key in ["new_pairs", "marked_attempts", "junit_reported_zero"] {
+        assert!(previous_summary.get(key).unwrap().is_null());
+    }
+    let listing = crate::planning::cli(&f, &["timing", "list", "--repo", repo.to_str().unwrap()]);
+    assert!(listing.contains("Reason unknown"), "{listing}");
+    let listing: serde_json::Value = serde_json::from_str(&crate::planning::cli(
+        &f,
+        &["timing", "list", "--json", "--repo", repo.to_str().unwrap()],
+    ))
+    .unwrap();
+    let row = &listing["entries"][0];
+    assert_eq!(row["measured_series_sample"], false);
+    assert!(row.get("sample_reason").is_none());
+    assert!(row.get("junit_reported_zero").is_none());
     assert_eq!(samples(), 0);
     assert_eq!(
         db.query_row("SELECT count(*) FROM learning_marks", [], |r| r
@@ -466,6 +493,15 @@ fn old_controller_preserves_receipts_but_only_new_measurements_survive_as_predic
     let second = run(1);
     assert_ne!(second, first);
     assert_eq!(samples(), 2);
+    assert_eq!(show(&old), previous_summary);
+    assert_eq!(show(&first)["new_pairs"], 1);
+    assert_eq!(show(&second)["new_pairs"], 0);
+    assert_eq!(show(&second)["repeat_samples"], 1);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM attempts", [], |r| r.get::<_, u64>(0))
+            .unwrap(),
+        3
+    );
     assert_eq!(
         db.query_row("SELECT count(*) FROM learning_latest", [], |r| r
             .get::<_, u64>(0))

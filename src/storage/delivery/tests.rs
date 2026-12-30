@@ -357,8 +357,41 @@ fn runner_measurement_order_survives_late_replay_early_failure_and_restart() {
         "SELECT count(*),sum(json_extract(delivery,'$.outcome')='failed') FROM results JOIN timings USING(attempt_id)",[],
         |r|Ok((r.get::<_,usize>(0)?,r.get::<_,usize>(1)?))).unwrap();
     assert_eq!(results, (6, 1));
+    use crate::learning::evidence::{Evidence, Sample};
+    let samples = |s: &Store| {
+        let db = s.read().unwrap();
+        let mut stmt = db
+            .prepare("SELECT attempt_id,evidence FROM timing_values ORDER BY attempt_id")
+            .unwrap();
+        stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                Evidence::decode(row.get(1)?).unwrap().sample,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<std::collections::BTreeMap<_, _>>>()
+        .unwrap()
+    };
+    let before = samples(&store);
+    assert_eq!(before["old"], Sample::First);
+    assert_eq!(before["latest"], Sample::Repeat);
+    assert_eq!(before["delayed"], Sample::Repeat);
+    assert_eq!(before["early"], Sample::Failed);
+    assert_eq!(before["bound"], Sample::Incomplete);
+    assert_eq!(before["estimated"], Sample::Estimated);
+    let zero = timed("zero", 70, 0);
+    deliver(&store, &zero);
+    assert_eq!(read(&store), (0, 4));
+    let after = samples(&store);
+    assert_eq!(after["zero"], Sample::Repeat);
+    assert_eq!(after.len(), 7);
+    for (name, kind) in &before {
+        assert_eq!(after[name], *kind);
+    }
     drop(store);
     let reopened = Store::open(temp.path()).unwrap();
     assert_eq!(receipt, deliver(&reopened, &delayed));
-    assert_eq!(read(&reopened), (4_000_000_000, 3));
+    assert_eq!(read(&reopened), (0, 4));
+    assert_eq!(samples(&reopened), after);
 }
