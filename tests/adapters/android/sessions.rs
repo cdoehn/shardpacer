@@ -800,3 +800,48 @@ fi"#)).unwrap();
     assert_eq!(rows[KOTLIN].1.reason.as_deref(), Some(reason));
     assert_eq!(rows[BETA_JAVA].1.outcome, Outcome::Passed);
 }
+
+#[test]
+fn gradle_download_summary_on_success_respects_the_configured_profile() {
+    let f = Fixture::new(1);
+    let repo = session_project(&f);
+    let profile = f.root.join("runner/environments/alpha/android-jvm.json");
+    let mut data: Value = serde_json::from_slice(&fs::read(&profile).unwrap()).unwrap();
+    data.as_object_mut().unwrap().remove("gradle_user_home");
+    let original = serde_json::to_vec(&data).unwrap();
+    fs::write(&profile, &original).unwrap();
+    let wrapper = repo.join("gradlew");
+    let script = fs::read_to_string(&wrapper).unwrap();
+    fs::write(
+        &wrapper,
+        format!(
+            r#"{script}
+case "$*" in *--offline*) exit 92;; esac
+echo 'Downloading https://example.invalid/path/gradle-8.10.2-bin.zip'
+echo 'Downloading https://example.invalid/path/gradle-8.10.2-bin.zip'
+"#
+        ),
+    )
+    .unwrap();
+    let id = invoke(&f, &repo, "alpha", &["batch", "submit"], &["--all"]);
+    let summary = download_summary(&f, &id, 0);
+    assert_eq!(
+        summary.matches("gradle-8.10.2-bin.zip").count(),
+        1,
+        "{summary}"
+    );
+    assert!(summary.contains("fresh Gradle home") && !summary.contains("example.invalid"));
+    assert_eq!(fs::read(&profile).unwrap(), original);
+    let rows = reports(&f, &id, 0);
+    assert_eq!(rows.len(), 4);
+    for (_, (_, finish, log)) in rows {
+        assert!(log.contains("Downloading https://example.invalid"));
+        assert_eq!(
+            finish.adapter_report.unwrap()["gradle_distribution"]["prepared"],
+            false
+        );
+    }
+    f.stop_controller();
+    f.start_controller();
+    assert_eq!(download_summary(&f, &id, 0), summary);
+}

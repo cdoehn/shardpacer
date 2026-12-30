@@ -123,3 +123,56 @@ impl Distribution {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn gradle_download_never_uses_an_unverified_source_name() {
+        for line in [
+            "Gradle 8.10.2",
+            "Downloading https://example.invalid/build.jar?file=/gradle-8.10.2-bin.zip",
+            "Downloading https://example.invalid/gradle-8.10-token-bin.zip",
+            "Downloading https://example.invalid/gradle-8.10.2-all.zip.tmp",
+            "Downloaded https://example.invalid/gradle-8.10.2-bin.zip",
+        ] {
+            assert_eq!(Distribution::detect(line.as_bytes(), false), None, "{line}");
+        }
+        let forged = Distribution {
+            filename: "https://example.invalid/secrets".into(),
+            prepared: false,
+        };
+        assert_eq!(forged.advice(), None);
+        let line=b"Downloading https://demo:password@example.invalid/cache/gradle-9.0.0-rc-1-all.zip?token=hidden#x";
+        let info = Distribution::detect(line, true).unwrap();
+        assert_eq!(info.filename, "gradle-9.0.0-rc-1-all.zip");
+        let text = serde_json::to_string(&info).unwrap();
+        for secret in ["password", "demo", "example.invalid", "hidden", "https://"] {
+            assert!(!text.contains(secret), "{text}");
+        }
+    }
+
+    #[test]
+    fn gradle_download_ignores_ambiguous_maven_messages() {
+        let prefix = "Failed to fetch maven artifact";
+        for id in [
+            "org.example",
+            "a::1",
+            "a:b:",
+            "a:b:1:jar",
+            "token:password:credential",
+            "https://example.invalid/file",
+            "a:b:1?token=hidden",
+        ] {
+            assert_eq!(Maven::failure(&format!("{prefix} {id}")), None);
+        }
+        assert_eq!(Maven::failure("Successful metadata lookup for a:b:1"), None);
+        assert_eq!(
+            Maven::failure(&format!("{prefix} a:b:1 {}", "x".repeat(2048))),
+            None
+        );
+        let info =
+            Maven::failure(&format!("{prefix} org.demo:runtime:2.1_rc1-2\nHTTP 200")).unwrap();
+        assert_eq!(info.status, None);
+    }
+}
