@@ -516,3 +516,26 @@ fn selective_cleanup_during_partial_upload_keeps_other_commits_and_live_delivery
         b"keep"
     );
 }
+
+#[test]
+fn diagnostic_help_explains_the_result_fields_and_empty_selection() {
+    for (path, terms) in [
+        ("batch attempts", ["diagnosis", "attempt logs"]),
+        ("batch results", ["reason", "batch attempts"]),
+        ("batch show", ["diagnosis", "batch-wide"]),
+        ("batch wait", ["diagnosis", "batch-wide"]),
+        ("test list", ["empty CTest", "configure_preset"]),
+    ] {
+        let output = Command::new(test_binary())
+            .env("NO_COLOR", "1")
+            .args(path.split_whitespace())
+            .arg("--help")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let help = String::from_utf8(output.stdout).unwrap();
+        for token in terms {
+            assert!(help.contains(token), "{token} missing on {path}");
+        }
+    }
+}

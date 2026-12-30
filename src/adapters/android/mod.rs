@@ -176,7 +176,8 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
                 platform: profile.platform.to_string(),
                 build_tools: profile.build_tools,
                 ndk: profile.ndk,
-            });
+            })
+            .with_revision(job.git_revision.as_deref());
             let mut message = hint.discovery(&output, format!("discovery {}", output.status));
             if let Some(advice) = [&output.stdout, &output.stderr]
                 .into_iter()
@@ -326,6 +327,7 @@ pub(crate) fn validate_grants(build: &Build, grants: &[Start]) -> Result<Vec<Str
 pub(crate) struct Invocation {
     names: Vec<String>,
     prepared: bool,
+    revision: Option<Box<str>>,
 }
 
 pub(crate) fn prepare(
@@ -341,6 +343,7 @@ pub(crate) fn prepare(
     Ok(Invocation {
         names,
         prepared: request.offline,
+        revision: job.git_revision.clone(),
     })
 }
 
@@ -350,7 +353,7 @@ pub(crate) fn results(
     build: &Build,
     child: (ExitStatus, Option<String>, u64),
 ) -> Result<Vec<MemberResult>> {
-    let mut results = execution_results(dir, &invocation.names, build, child)?;
+    let mut results = execution_results(dir, invocation, build, child)?;
     if let Some(first) = results.first_mut()
         && first.outcome != Outcome::Aborted
         && let Some(download) =
@@ -366,10 +369,11 @@ pub(crate) fn results(
 
 fn execution_results(
     dir: &Path,
-    names: &[String],
+    invocation: &Invocation,
     build: &Build,
     child: (ExitStatus, Option<String>, u64),
 ) -> Result<Vec<MemberResult>> {
+    let names = &invocation.names;
     let (status, aborted, elapsed) = child;
     if aborted.is_some() || !status.success() {
         let tasks = by_task(build, names.iter().map(String::as_str))?;
@@ -392,6 +396,7 @@ fn execution_results(
                     build_tools: build.build_tools.clone(),
                     ndk: build.ndk.as_ref().map(|n| n.revision.clone()),
                 })
+                .with_revision(invocation.revision.as_deref())
                 .read_logs(dir, task)
             });
             failure.report()

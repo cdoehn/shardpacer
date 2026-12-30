@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: af26193a9fd7a0d18091ec6b0cb15b7e62387bec7a2242b6038751cdc623d42e
+model\_root\_sha256: c47f97c07bf094dbef6264c8a0a00f4a86dd011512d10a9ac927675876135709
 
 tool\_version: 1\.2\.1
 
@@ -2203,7 +2203,7 @@ Die englische Hilfe erklärt reason bei batch results und verweist auf diagnosis
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 text\_direction: auto
 
@@ -3275,7 +3275,7 @@ Bei eindeutig fehlender Git\-Revision erklärt die Builddiagnose \-\-git\-revisi
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d32525a573154484e395a39384d53303858395838533243573536"></a>
 
@@ -3293,7 +3293,7 @@ Führt die Behandlung von Warnungen als Fehler zum Buildabbruch, hebt ShardPacer
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 text\_direction: auto
 

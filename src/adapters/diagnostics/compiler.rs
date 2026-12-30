@@ -85,3 +85,88 @@ impl Parser {
         Error::new(file, number, reason)
     }
 }
+
+/// Compiler warnings are evidence only when the compiler explicitly
+/// promotes them. Do not mix tasks or infer ordering across output streams.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Promotion {
+    warning: Option<Error>,
+    werror: bool,
+}
+
+impl Promotion {
+    pub(super) fn display(&self) -> String {
+        let mut text = "Warning treated as an error".to_owned();
+        if self.werror {
+            text.push_str(" (-Werror)");
+        }
+        if let Some(place) = self.warning.as_ref().and_then(Error::display) {
+            text.push_str(&format!(" · {place}"));
+        }
+        text
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Warnings {
+    current: Option<String>,
+    first: Option<Error>,
+}
+impl Warnings {
+    pub(super) fn line(&mut self, line: &str) -> Option<(Promotion, Option<String>)> {
+        if let Some(rest) = line.strip_prefix("Task ") {
+            let name = rest.split_whitespace().next().filter(|v| super::task(v));
+            if self.current.as_deref() != name || name.is_none() {
+                self.first = None;
+                self.current = name.map(str::to_owned);
+            }
+            return None;
+        }
+        let line = line.trim();
+        if self.first.is_none() {
+            self.first = location(line, "warning: ");
+        }
+        let direct =
+            line.contains("[-Werror=") || line.contains("[-Werror,") || line.contains("[-Werror]");
+        let warning = if direct {
+            location(line, "error: ")?
+        } else {
+            let werror = matches!(
+                line,
+                "error: warnings found and -Werror specified"
+                    | "e: warnings found and -Werror specified"
+            );
+            if !werror && !line.ends_with(": all warnings being treated as errors") {
+                return None;
+            }
+            return Some((
+                Promotion {
+                    warning: self.first.take(),
+                    werror,
+                },
+                self.current.clone(),
+            ));
+        };
+        Some((
+            Promotion {
+                warning: Some(warning),
+                werror: true,
+            },
+            self.current.clone(),
+        ))
+    }
+}
+
+fn location(line: &str, level: &str) -> Option<Error> {
+    let line = line.strip_prefix("file://").unwrap_or(line);
+    let mut fields = line.splitn(3, ':');
+    let file = fields.next()?;
+    let number = fields.next()?.trim();
+    let mut body = fields.next()?.trim_start();
+    if let Some((col, rest)) = body.split_once(':')
+        && col.parse::<u32>().is_ok()
+    {
+        body = rest.trim_start();
+    }
+    Error::new(file, number, body.strip_prefix(level)?)
+}

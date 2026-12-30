@@ -209,3 +209,29 @@ fn build_diagnoses_ignore_untrusted_sdk_metadata_and_ordinary_warnings() {
         "infrastructure · infrastructure error"
     );
 }
+
+#[test]
+fn build_diagnoses_distinguish_git_inputs_and_promoted_warnings() {
+    let revision = parse("> No .git directory found!");
+    assert!(
+        revision.contains("--git-revision") && !revision.contains("--git-commit-object"),
+        "{revision}"
+    );
+    let object = parse("fatal: bad object HEAD");
+    assert!(
+        object.contains("--git-revision") && object.contains("--git-commit-object"),
+        "{object}"
+    );
+    let text = parse(
+        "> Task :tools:compileJava\nOther.java:5: warning: unrelated\n> Task :lib:compileJava FAILED\n/work/Code.java:18: warning: [this-escape] first message\n/work/Code.java:37: warning: follow-up\nerror: warnings found and -Werror specified",
+    );
+    for term in [
+        "-Werror",
+        ":lib:compileJava",
+        "Code.java:18",
+        "[this-escape]",
+    ] {
+        assert!(text.contains(term), "{text}");
+    }
+    assert!(!text.contains("unrelated") && !text.contains("follow-up"));
+}

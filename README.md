@@ -142,6 +142,20 @@ shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all \
 
 A retry replaces an interrupted attempt. A parallel copy is an explicit opt-in for independent pytest tests that are safe to run concurrently. Leave copies disabled for tests that share external state. If the submission reply is lost, resend **the same request** with its original `--request-id`. Reusing the ID with a different selection or adapter causes a conflict.
 
+### Diagnose a batch or empty test list
+
+Use the batch ID from `batch submit` as `BATCH`. For a CTest repository with a registered `native` environment, the last command checks discovery before another submission.
+
+```bash
+shardpacer batch results "$BATCH"
+shardpacer batch attempts "$BATCH"
+shardpacer batch show "$BATCH"
+shardpacer batch wait "$BATCH"
+shardpacer test list --adapter ctest --repo . --snapshot HEAD --env native
+```
+
+Read `reason` on each confirmed result. For a failed attempt, inspect `diagnosis` in `batch attempts` and use `attempt logs` for the full output. Both `batch show` and `batch wait` include batch-wide hints in `diagnosis` when available. An empty CTest registry returns 0 from `test list` with a diagnostic on stderr or in the JSON reply. Check the build definitions and `configure_preset`. Submitting an empty selection returns 2.
+
 <a id="batch-profiles"></a>
 ### Reuse settings from a successful batch
 

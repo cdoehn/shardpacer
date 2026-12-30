@@ -2,6 +2,7 @@
 //! never the original command, environment or free-form tool output.
 mod compiler;
 pub(crate) mod download;
+mod git;
 pub(crate) mod junit;
 mod tools;
 use super::android::components;
@@ -121,6 +122,12 @@ pub(crate) struct BuildHint {
     task: Option<String>,
     dependency: Option<String>,
     compiler: Option<compiler::Error>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    promotion: Option<compiler::Promotion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    missing_git: Option<git::Missing>,
+    #[serde(skip)]
+    revision: Option<Box<str>>,
     throttled: bool,
     missing_xml: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -197,6 +204,10 @@ fn throttled(line: &str) -> bool {
 }
 
 impl BuildHint {
+    pub(crate) fn with_revision(mut self, revision: Option<&str>) -> Self {
+        self.revision = revision.map(Into::into);
+        self
+    }
     pub(crate) fn android(profile: components::Versions) -> Self {
         Self {
             toolchain: Toolchain::Android(profile),
@@ -214,6 +225,7 @@ impl BuildHint {
     // this reader. Truncate an oversized line, never skip the next diagnostic.
     fn scan(&mut self, mut input: impl BufRead) {
         let mut compiler = compiler::Parser::default();
+        let mut warnings = compiler::Warnings::default();
         let mut context = 0_u8;
         let mut bytes = Vec::new();
         loop {
@@ -234,6 +246,17 @@ impl BuildHint {
             let raw = String::from_utf8_lossy(&bytes);
             let plain = plain(raw.trim_end_matches(['\r', '\n']));
             let line = plain.trim_start_matches([' ', '>', '\t']);
+            if self.missing_git.is_none() {
+                self.missing_git = git::Missing::detect(line, self.revision.as_deref());
+            }
+            if self.promotion.is_none()
+                && let Some((promotion, owner)) = warnings.line(line)
+            {
+                self.promotion = Some(promotion);
+                if owner.is_some() {
+                    self.task = owner;
+                }
+            }
             match &self.toolchain {
                 Toolchain::Android(profile) if self.sdk_issue.is_none() => {
                     self.sdk_issue = profile.detect(line);
@@ -287,7 +310,7 @@ impl BuildHint {
                 hint.scan(BufReader::new(file));
             }
         }
-        if hint.task.is_none() && task(selected) {
+        if hint.task.is_none() && hint.promotion.is_none() && task(selected) {
             hint.task = Some(selected.into());
         }
         hint
@@ -303,6 +326,8 @@ impl BuildHint {
             || self.missing_xml
             || self.junit.is_some()
             || self.compiler.is_some()
+            || self.promotion.is_some()
+            || self.missing_git.is_some()
             || self.throttled
     }
 
@@ -347,6 +372,12 @@ impl BuildHint {
         }
         if let Some(formatter) = self.missing_formatter {
             text = format!("{} · {text}", formatter.advice());
+        }
+        if let Some(git) = &self.missing_git {
+            text = format!("{} · {text}", git.advice());
+        }
+        if let Some(promotion) = &self.promotion {
+            text = format!("{} · {text}", promotion.display());
         }
         // Revalidate metadata from the runner when projecting a stored result.
         if let Some(t) = self.task.as_deref().filter(|t| task(t)) {

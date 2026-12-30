@@ -198,7 +198,22 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
         "shardpacer batch submit" => {
             "The selected tests must collect successfully. With --single-session, local Android JVM methods run in one Gradle invocation on one runner, including selections across tasks. On acceptance stdout contains the batch ID. Retry a lost reply using the same --request-id and inputs."
         }
-        "shardpacer batch cancel" | "shardpacer batch wait" => {
+        "shardpacer batch results" => {
+            "Read reason for each confirmed result. Use batch attempts for the diagnosis and logs of individual attempts."
+        }
+        "shardpacer batch attempts" => {
+            "Read diagnosis for each failed attempt. The infrastructure_failures summary groups matching failures and lists the runners involved. Use attempt logs for the complete output."
+        }
+        "shardpacer batch show" => {
+            "Read diagnosis for batch-wide hints after completion, including repeated Maven failures and Gradle wrapper downloads. Check batch results for individual reasons."
+        }
+        "shardpacer test list" => {
+            "List the exact selectors before submission. An empty CTest registry returns 0 with a diagnosis. Check the build definitions and configure_preset. Submitting an empty selection returns 2."
+        }
+        "shardpacer batch wait" => {
+            "Wait for the first durable outcome. Read diagnosis for batch-wide hints, including repeated Maven failures and Gradle wrapper downloads. A second client can wait with the same batch ID. If Flutter finds no runnable VM cases in any selected file, the batch returns 2 with a diagnosis."
+        }
+        "shardpacer batch cancel" => {
             "The first durable batch outcome determines the exit code. A second client can wait again using the same batch ID. If Flutter finds no runnable VM cases in any selected file, the batch returns 2 with a diagnosis."
         }
         "shardpacer attempt logs" => {
