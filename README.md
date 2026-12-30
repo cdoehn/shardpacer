@@ -1347,6 +1347,8 @@ shardpacer clean database --all --apply --request-id maintenance-01
 
 Start a fresh generation for an idle controller and its runners. The example only previews the reset. Applying it affects the entire managed installation.
 
+For a full reset, ShardPacer waits for every registered runner to acknowledge cleanup before it clears the controller. A restart resumes the same order and preserves completed acknowledgements. Keep the order ID for `clean status`. After a successful reset the controller starts a new generation, so you may need to reconnect briefly. Personal SSH files and installed programs stay in place.
+
 **Usage** `shardpacer clean reset [OPTIONS] --all`
 
 ```sh

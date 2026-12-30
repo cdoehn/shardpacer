@@ -152,13 +152,13 @@ pub(super) fn apply(
                 [serde_json::to_string(&items.marks)?])?;
         }
     }
-    let mut hashes = std::collections::BTreeSet::new();
     if kind == Kind::Reset {
         // The controller will retire *all* objects and delete the entire
         // result set in this transaction. Rewriting each delivery first
         // only serves selective test cleanup, which keeps the receipt.
         counts.removed = items.attempts.len();
     } else if kind == Kind::Tests {
+        let mut hashes = std::collections::BTreeSet::new();
         let blocked: std::collections::BTreeSet<_> = items.blocked.iter().collect();
         for attempt in &items.attempts {
             if blocked.contains(attempt) || tests_protected(db, attempt)? {
@@ -177,9 +177,9 @@ pub(super) fn apply(
             }
             counts.removed += 1;
         }
-    }
-    for hash in hashes {
-        db.execute("INSERT OR IGNORE INTO clean_orphans VALUES(?)", [hash])?;
+        for hash in hashes {
+            db.execute("INSERT OR IGNORE INTO clean_orphans VALUES(?)", [hash])?;
+        }
     }
     for victim in &items.snapshots {
         let dir = root.join("snapshots").join(&victim.id);

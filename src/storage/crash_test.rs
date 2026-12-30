@@ -43,8 +43,14 @@ impl Drop for ChildService {
     }
 }
 fn spawn(root: &Path, stage: &str) -> ChildService {
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    // The reset test supplies a local SSH sentinel to detect even a failed
+    // capacity probe. No process in another test inherits this search path.
+    if root.join("ssh").is_file() {
+        child.env("PATH", root);
+    }
     ChildService(
-        Command::new(std::env::current_exe().unwrap())
+        child
             .args(["--exact", "storage::crash_test::serve_child", "--nocapture"])
             .env("SHARDPACER_TEST_STATE", root)
             .env("SHARDPACER_TEST_GATE", root.join("gate"))
@@ -565,6 +571,14 @@ fn reset_resumes_after_host_key_removal_without_repeating_remote_cleanup() {
     let id = "accepted-reset";
     drop(crate::store::Store::open(root).unwrap());
     std::fs::create_dir_all(root.join("host-keys")).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let ssh = root.join("ssh");
+    std::fs::write(
+        &ssh,
+        "#!/bin/sh\n: > \"$SHARDPACER_TEST_STATE/ssh-called\"\nexit 91\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
     let pin = root.join("host-keys").join(digest(b"worker"));
     std::fs::write(&pin, b"private fixture").unwrap();
     // Durable state after a runner has already acknowledged the reset.
@@ -621,6 +635,10 @@ fn reset_resumes_after_host_key_removal_without_repeating_remote_cleanup() {
         assert!(std::time::Instant::now() < until, "reset did not resume");
         std::thread::sleep(Duration::from_millis(10));
     }
+    assert!(
+        !root.join("ssh-called").exists(),
+        "contacted an acknowledged runner"
+    );
     assert_eq!(counts(&db), vec![0; 4]);
     assert_eq!(
         db.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {

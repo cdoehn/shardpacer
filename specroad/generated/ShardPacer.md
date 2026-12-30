@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: e2b0bc61662614fdae19bf85fcbda2c8623cb942fad1602d26cf7f837d1b41ec
+model\_root\_sha256: 90592f413a05d2d5bf0f3bd677d5c74da3f195330ca213904494f1a0616959e2
 
 tool\_version: 1\.2\.1
 
@@ -2167,7 +2167,7 @@ Der Controller stellt beim regulären Öffnen neuer und bestehender Datenbanken 
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d31334737565343444e3538564d424a31314d4832503850364251"></a>
 
@@ -2185,7 +2185,7 @@ Ein vollständiger Reset entfernt Gewinner und Ergebnisse mit aktiven Fremdschl�
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d345357534e523638543138393239585a54563356544157304d50"></a>
 
