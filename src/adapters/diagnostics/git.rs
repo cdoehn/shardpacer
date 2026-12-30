@@ -13,8 +13,11 @@ impl Missing {
         let line = line.trim();
         if matches!(
             line,
-            "No .git directory found!" | "No .git directory found" | "fatal: not a git repository"
-        ) || line.starts_with("fatal: not a git repository (or any ")
+            "No .git directory found!"
+                | "No .git directory found"
+                | "fatal: not a git repository"
+                | "fatal: not a git repository (or any of the parent directories): .git"
+        ) || line.starts_with("fatal: not a git repository (or any parent up to mount point /")
         {
             return Some(Self::Revision);
         }

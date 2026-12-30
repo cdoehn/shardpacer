@@ -235,3 +235,90 @@ fn build_diagnoses_distinguish_git_inputs_and_promoted_warnings() {
     }
     assert!(!text.contains("unrelated") && !text.contains("follow-up"));
 }
+
+#[test]
+fn build_diagnoses_git_object_hints_require_pinned_evidence() {
+    for size in [40, 64] {
+        let id = "3".repeat(size);
+        let other = "4".repeat(size);
+        let log = format!("> Missing unknown {id}");
+        let mut hint = BuildHint::default().with_revision(Some(&id));
+        hint.scan(log.as_bytes());
+        let report = hint.report().unwrap();
+        assert!(!report.to_string().contains(&id));
+        let stored = report["build_failure"].to_string();
+        let advice = summary(None, None, Some(&stored));
+        assert!(
+            advice.contains("--git-commit-object")
+                && advice.contains("author")
+                && advice.contains("history"),
+            "{advice}"
+        );
+        for input in [
+            log,
+            format!("fatal: bad object {id}"),
+            "No .gitignore found!".into(),
+            "git failed".into(),
+            "No .git directory found! https://user:secret@remote".into(),
+            "fatal: bad object HEAD~1".into(),
+            "fatal: not a git repository (or any secret)".into(),
+        ] {
+            let mut unrelated = BuildHint::default().with_revision(Some(&other));
+            unrelated.scan(input.as_bytes());
+            assert!(
+                !unrelated.render("error".into()).contains("--git-"),
+                "{input}"
+            );
+        }
+    }
+}
+
+#[test]
+fn build_diagnoses_avoid_speculative_warning_attribution() {
+    for input in [
+        "Command line: javac -Werror\nOld.java:8: warning: harmless",
+        "Bad.java:3: error: check your flags [-Werror=unused",
+        "See documentation: all warnings being treated as errors",
+        "Warning: errors found, -Werror not set",
+    ] {
+        assert!(
+            !parse(input).contains("Warning treated as an error"),
+            "{input}"
+        );
+    }
+    let marker = "error: warnings found and -Werror specified";
+    let text = parse(&format!(
+        "> Task :first:compileJava\nOld.java:1: warning: wrong\n> Task :next:compileJava\n{marker}"
+    ));
+    assert!(
+        text.contains(":next:compileJava") && !text.contains("Old.java"),
+        "{text}"
+    );
+    let mut separate = BuildHint::default();
+    separate.scan("> Task :other:compileJava\nOther.java:2: warning: unrelated".as_bytes());
+    separate.scan(marker.as_bytes());
+    assert_eq!(
+        separate.render("build".into()),
+        "Warning treated as an error (-Werror) · build"
+    );
+    let text = parse(&format!(
+        "w: file:///work/Example.kt:4:2 First warning\n{marker}"
+    ));
+    assert!(
+        text.contains("Example.kt:4") && text.contains("First warning"),
+        "{text}"
+    );
+    let text = parse(
+        "src/a.c:6:2: error: unused variable [-Werror=unused-variable]\ncc1: all warnings being treated as errors",
+    );
+    assert_eq!(text.matches("a.c:6").count(), 1, "{text}");
+    assert!(
+        text.starts_with("Warning treated as an error (-Werror)"),
+        "{text}"
+    );
+    let text = parse(&format!("Main.java:7: warning: password=hidden\n{marker}"));
+    assert!(
+        text.contains("Main.java:7") && !text.contains("hidden"),
+        "{text}"
+    );
+}

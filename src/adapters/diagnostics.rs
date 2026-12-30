@@ -353,7 +353,12 @@ impl BuildHint {
     pub(crate) fn render(&self, mut text: String) -> String {
         if self.missing_xml {
             text = "Gradle succeeded · missing JUnit XML report".into();
-        } else if let Some(report) = self.compiler.as_ref().and_then(compiler::Error::display) {
+        } else if let Some(report) = self
+            .compiler
+            .as_ref()
+            .filter(|e| !self.promotion.as_ref().is_some_and(|p| p.includes(e)))
+            .and_then(compiler::Error::display)
+        {
             text = format!("Compiler error · {report} · {text}");
         } else if self.throttled {
             text = format!(
@@ -376,11 +381,15 @@ impl BuildHint {
         if let Some(git) = &self.missing_git {
             text = format!("{} · {text}", git.advice());
         }
-        if let Some(promotion) = &self.promotion {
-            text = format!("{} · {text}", promotion.display());
-        }
         // Revalidate metadata from the runner when projecting a stored result.
-        if let Some(t) = self.task.as_deref().filter(|t| task(t)) {
+        let owner = self.task.as_deref().filter(|t| task(t));
+        if let Some(promotion) = &self.promotion {
+            let mut first = promotion.display();
+            if let Some(t) = owner {
+                first.push_str(&format!(" · task {t}"));
+            }
+            text = format!("{first} · {text}");
+        } else if let Some(t) = owner {
             text.push_str(&format!(" · task {t}"));
         }
         if let Some(d) = self.dependency.as_deref().filter(|d| coordinate(d)) {

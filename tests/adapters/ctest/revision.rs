@@ -402,3 +402,34 @@ fn saved_profile_reuses_ctest_tools_and_git_mode_across_commits() {
     );
     assert!(git(&repo, &["status", "--porcelain"]).is_empty());
 }
+
+// AK-197. A diagnostic must never turn an opt-in into a saved permission.
+#[test]
+fn git_build_input_advice_does_not_change_the_next_discovery() {
+    let f = Fixture::new(1);
+    let repo = object_project(&f, "sha1");
+    let id = git(&repo, &["rev-parse", "HEAD"]);
+    let list = |opts: &[&str]| {
+        cli(&f, &repo, &id, &["test", "list"])
+            .args(opts)
+            .output()
+            .unwrap()
+    };
+    let failed = |opts: &[&str], needs_object: bool| {
+        let out = list(opts);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let msg = String::from_utf8_lossy(&out.stderr);
+        assert!(msg.contains("--git-revision"), "{msg}");
+        assert_eq!(msg.contains("--git-commit-object"), needs_object, "{msg}");
+        assert!(!msg.contains("example.invalid"), "{msg}");
+    };
+    failed(&[], false);
+    failed(&["--git-revision"], true);
+    assert_eq!(
+        checked(list(&WITH_OBJECT)).trim(),
+        format!("seen-{id}-pinned-main")
+    );
+    failed(&[], false);
+    assert_eq!(git(&repo, &["config", "test.secret"]), "private");
+    assert!(git(&repo, &["status", "--porcelain"]).is_empty());
+}

@@ -218,3 +218,37 @@ fn gradle_download_discovery_failure_only_reports_the_filename_and_profile() {
         "{text}"
     );
 }
+
+#[test]
+fn build_diagnoses_report_the_promoted_warning_before_sdk_advice() {
+    let f = Fixture::new(1);
+    let repo = project(&f);
+    let diagnosis = failed_discovery(
+        &f,
+        &repo,
+        r#"
+cat >&2 <<'LOG'
+Failed to find Build Tools revision 36.0.0
+> Task :other:compileJava
+Other.java:8: warning: unrelated
+> Task :alpha:compileDebugJavaWithJavac FAILED
+/work/Source.java:42: warning: [this-escape] first
+/work/Source.java:56: warning: another
+error: warnings found and -Werror specified
+Execution failed for task ':alpha:compileDebugJavaWithJavac'.
+LOG
+exit 1"#,
+    );
+    let first = diagnosis.split_once("SDK version mismatch").unwrap().0;
+    for fact in [
+        "-Werror",
+        ":alpha:compileDebugJavaWithJavac",
+        "Source.java:42",
+        "[this-escape]",
+    ] {
+        assert!(first.contains(fact), "{diagnosis}");
+    }
+    for unrelated in ["Other.java", "another", "Source.java:56"] {
+        assert!(!diagnosis.contains(unrelated), "{diagnosis}");
+    }
+}

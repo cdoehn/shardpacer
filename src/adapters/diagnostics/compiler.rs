@@ -10,7 +10,7 @@ fn filename(name: &str) -> bool {
             .all(|c| c.is_alphanumeric() || "_.-+ ".contains(c))
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Error {
     file: String,
     line: u32,
@@ -95,6 +95,9 @@ pub(super) struct Promotion {
 }
 
 impl Promotion {
+    pub(super) fn includes(&self, error: &Error) -> bool {
+        self.warning.as_ref() == Some(error)
+    }
     pub(super) fn display(&self) -> String {
         let mut text = "Warning treated as an error".to_owned();
         if self.werror {
@@ -124,10 +127,23 @@ impl Warnings {
         }
         let line = line.trim();
         if self.first.is_none() {
-            self.first = location(line, "warning: ");
+            self.first = if let Some(kotlin) = line.strip_prefix("w: ") {
+                Parser::default().line(&format!("e: {kotlin}"))
+            } else {
+                location(line, "warning: ")
+            };
         }
-        let direct =
-            line.contains("[-Werror=") || line.contains("[-Werror,") || line.contains("[-Werror]");
+        let direct = line
+            .strip_suffix(']')
+            .and_then(|s| s.rsplit_once(" [-Werror"))
+            .is_some_and(|(_, flag)| {
+                flag.is_empty()
+                    || (flag.starts_with(['=', ','])
+                        && flag.len() > 1
+                        && flag[1..]
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"-_+".contains(&c)))
+            });
         let warning = if direct {
             location(line, "error: ")?
         } else {
@@ -136,7 +152,13 @@ impl Warnings {
                 "error: warnings found and -Werror specified"
                     | "e: warnings found and -Werror specified"
             );
-            if !werror && !line.ends_with(": all warnings being treated as errors") {
+            if !werror
+                && !matches!(
+                    line,
+                    "cc1: all warnings being treated as errors"
+                        | "cc1plus: all warnings being treated as errors"
+                )
+            {
                 return None;
             }
             return Some((
