@@ -85,6 +85,90 @@ def test_other(i): assert i < 2
 }
 
 #[test]
+fn automatic_pytest_bundle_observes_collection_order_across_modules() {
+    let f = Fixture::new(2);
+    f.add();
+    let repo = f.root.join("stateful");
+    fs::create_dir(&repo).unwrap();
+    fs::write(
+        repo.join("test_a.py"),
+        r#"import builtins
+def test_z_read():
+    assert not hasattr(builtins, 'changed_by_test')
+def test_a_write():
+    builtins.changed_by_test = True
+"#,
+    )
+    .unwrap();
+    fs::write(
+        repo.join("test_b.py"),
+        r#"import builtins
+def test_next_module():
+    assert getattr(builtins, 'changed_by_test', False)
+def test_independent(): pass
+"#,
+    )
+    .unwrap();
+    let direct = |names: &[&str]| {
+        Command::new(crate::common::pytest_python())
+            .current_dir(&repo)
+            .args(["-B", "-m", "pytest", "-p", "no:cacheprovider", "-q"])
+            .args(names)
+            .output()
+            .unwrap()
+    };
+    checked(direct(&[]));
+    assert_eq!(
+        direct(&["test_a.py::test_a_write", "test_a.py::test_z_read"])
+            .status
+            .code(),
+        Some(1)
+    );
+    assert_eq!(run(&f, &repo, &["--single-session"]), [4]);
+    // One long job occupies the first lane. The other lane ranks the
+    // modifying test before the read and before the next module.
+    let db = database(&f);
+    assert_eq!(
+        db.execute(
+            "UPDATE learning_latest SET duration_ns=1000000000 *
+        (SELECT CASE i.selector
+          WHEN 'test_b.py::test_independent' THEN 24
+          WHEN 'test_a.py::test_a_write' THEN 8
+          WHEN 'test_b.py::test_next_module' THEN 4
+          WHEN 'test_a.py::test_z_read' THEN 2 END
+         FROM runtime_aliases r JOIN batch_identities i USING(test_id)
+         WHERE r.runtime_key=learning_latest.test)",
+            []
+        )
+        .unwrap(),
+        4
+    );
+    let mut sizes = run(&f, &repo, &[]);
+    sizes.sort_unstable();
+    assert_eq!(sizes, [1, 3]);
+    let mut query = db
+        .prepare(
+            "SELECT i.selector FROM attempts a JOIN batch_identities i USING(batch_id,test_id)
+       WHERE a.batch_id=(SELECT batch_id FROM batches ORDER BY seq DESC LIMIT 1)
+         AND i.selector!='test_b.py::test_independent' ORDER BY a.rowid",
+        )
+        .unwrap();
+    let selected = query
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        selected,
+        [
+            "test_a.py::test_z_read",
+            "test_a.py::test_a_write",
+            "test_b.py::test_next_module"
+        ]
+    );
+}
+
+#[test]
 fn independent_measured_items_share_one_real_process_until_disabled() {
     let f = Fixture::new(1);
     f.add();

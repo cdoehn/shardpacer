@@ -266,3 +266,29 @@ fn android_session_reservation_requires_an_intact_selection_for_cross_task_start
         Ok(())
     })
 }
+
+#[test]
+fn collection_rank_survives_legacy_upgrade_and_reopening() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let store = Store::open(root.path())?;
+    let names = vec!["z".to_owned(), "a".to_owned(), "middle".to_owned()];
+    let batch = submit(&store, names.clone(), Default::default())?;
+    store.write(|db| {
+        db.execute_batch("ALTER TABLE batch_members DROP COLUMN collection_rank")?;
+        Ok(())
+    })?;
+    drop(store);
+    for _ in 0..2 {
+        let store = Store::open(root.path())?;
+        let mut db = store.read()?;
+        forbid_full_reads(&mut db)?;
+        let mut q=db.prepare("SELECT selector,collection_rank FROM batch_members WHERE batch_id=? ORDER BY collection_rank")?;
+        let actual = q
+            .query_map([batch.as_str()], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, usize>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(actual, names.iter().cloned().zip(0..).collect::<Vec<_>>());
+    }
+    Ok(())
+}
