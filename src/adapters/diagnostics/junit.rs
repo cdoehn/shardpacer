@@ -67,11 +67,14 @@ impl Setup {
             ]
             .into_iter()
             .find_map(|prefix| {
-                let digits = line
-                    .split_once(prefix)?
-                    .1
-                    .split([' ', ':', ',', ')'])
-                    .next()?;
+                let (context, code) = line.split_once(prefix)?;
+                if !context.is_empty()
+                    && !context.ends_with("IOException: ")
+                    && !context.ends_with("HttpResponseException: ")
+                {
+                    return None;
+                }
+                let digits = code.split([' ', ':', ',', ')']).next()?;
                 if digits.len() != 3 {
                     return None;
                 }
@@ -96,20 +99,9 @@ impl Difference {
         reported: usize,
         duplicates: &BTreeSet<String>,
         setup: &BTreeMap<String, Setup>,
-    ) -> Option<Self> {
+    ) -> Self {
         let expected = names.iter().copied().collect::<BTreeSet<_>>();
-        let mut missing = expected
-            .iter()
-            .copied()
-            .filter(|n| !cases.contains_key(*n))
-            .peekable();
-        if duplicates.is_empty()
-            && names.len() == reported
-            && expected.len() == reported
-            && missing.peek().is_none()
-        {
-            return None;
-        }
+        let missing = expected.iter().copied().filter(|n| !cases.contains_key(*n));
         let classes = missing
             .clone()
             .filter_map(|s| s.rsplit_once('.').map(|(class, _)| class))
@@ -149,7 +141,28 @@ impl Difference {
         if statuses.len() == 1 {
             diff.http_status = statuses.pop_first();
         }
-        Some(diff)
+        diff
+    }
+
+    /// The status file lives in the test sandbox. Reapply both length and
+    /// disclosure limits to it before the runner persists the failure.
+    pub(crate) fn bounded(mut self) -> Self {
+        for sample in [&mut self.missing, &mut self.extra, &mut self.duplicates] {
+            *sample = examples(sample.iter().map(String::as_str));
+        }
+        self.dependency = self.dependency.filter(|d| coordinate(d) && !sensitive(d));
+        self.http_status = self.http_status.filter(|c| (400..600).contains(c));
+        if self.failed_classes > self.expected.min(self.reported) {
+            self.failed_classes = 0;
+        }
+        if self.failed_classes == 0 {
+            self.maven_fetch = false;
+        }
+        if !self.maven_fetch {
+            self.dependency = None;
+            self.http_status = None;
+        }
+        self
     }
 
     pub(crate) fn render(&self, mut text: String) -> String {
@@ -167,12 +180,17 @@ impl Difference {
         ] {
             let sample = examples(entries.iter().map(String::as_str));
             if !sample.is_empty() {
-                text.push_str(&format!(" · {label}: {}", sample.join(", ")));
+                text.push_str(&format!(" · {label} {}", sample.join(", ")));
             }
         }
         if self.failed_classes > 0 {
+            let unit = if self.failed_classes == 1 {
+                "class"
+            } else {
+                "classes"
+            };
             text.push_str(&format!(
-                " · class setup failed in {} distinct classes",
+                " · class setup failed in {} {unit}",
                 self.failed_classes
             ));
             if self.maven_fetch {

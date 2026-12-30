@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 0b759dec06c940d785a2f396cdcf607d946b549077f1d5efc8ac8dd4a6ae648b
+model\_root\_sha256: 8875579c1d6ba1a5f7477845c8ed46a01fd945a896d34651fe970b113c18f257
 
 tool\_version: 1\.2\.1
 
@@ -3257,7 +3257,7 @@ Unvollständige, zusätzliche oder doppelte Einträge bleiben auch bei Gradle\-E
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d344a32434a4b5336533139515241523944575630373936355930"></a>
 
@@ -6189,7 +6189,7 @@ Bei abweichender JVM\-Auswahl weist die Diagnose belegte Fehler beim Einrichten 
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d34484745353736395337384d57424d5037444a43545656315259"></a>
 

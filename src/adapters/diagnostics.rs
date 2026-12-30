@@ -312,7 +312,7 @@ impl BuildHint {
     pub(crate) fn junit(name: &str, difference: junit::Difference, missing_xml: bool) -> Self {
         Self {
             task: task(name).then(|| name.to_owned()),
-            junit: Some(Box::new(difference)),
+            junit: Some(Box::new(difference.bounded())),
             missing_xml,
             ..Default::default()
         }

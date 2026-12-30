@@ -617,3 +617,115 @@ XML"#,
     assert_eq!(tasks.into_values().collect::<Vec<_>>(), [2, 2]);
     remains_closed(&f, &id, 3, 0);
 }
+
+#[test]
+fn junit_mismatch_limits_examples_and_omits_sensitive_text_in_both_cli_views() {
+    let f = Fixture::new(1);
+    let (id, ledger) = mismatched_session(
+        &f,
+        r#"
+cat > "/work/generated/$alpha/TEST-local.xml" <<'XML'
+<testsuite tests="7" failures="1" errors="0" skipped="0">
+  <testcase classname="probe.JavaTest" name="classMethod" time="0">
+    <failure message="Failed to fetch maven artifact user:password:fake">
+      java.io.IOException at MavenArtifactFetcher.java:129 https://example.invalid/path?token=hidden
+    </failure>
+  </testcase>
+  <testcase classname="probe.Suite" name="https://invalid.example/path" time="0"/>
+  <testcase classname="probe.Suite" name="password=hidden" time="0"/>
+  <testcase classname="probe.Suite" name="new1" time="0"/>
+  <testcase classname="probe.Suite" name="new2" time="0"/>
+  <testcase classname="probe.Suite" name="new3" time="0"/>
+  <testcase classname="probe.Suite" name="new4" time="0"/>
+</testsuite>
+XML"#,
+    );
+    let plain = Command::new(binary())
+        .arg("--server")
+        .arg(&f.socket)
+        .args(["batch", "attempts", id.trim()])
+        .output()
+        .unwrap();
+    assert!(plain.status.success(), "{plain:?}");
+    let normal = String::from_utf8(plain.stdout).unwrap();
+    let diagnoses = &ledger["infrastructure_failures"];
+    assert_eq!(diagnoses.as_array().unwrap().len(), 1);
+    let diagnosis = diagnoses[0]["diagnosis"].as_str().unwrap();
+    assert!(normal.contains(diagnosis), "{normal}");
+    assert!(
+        diagnosis.contains("expected 2, reported 7") && diagnosis.contains("probe.Suite.new2"),
+        "{diagnosis}"
+    );
+    let attempt = ledger["attempts"][0]["attempt_id"].as_str().unwrap();
+    let details = Command::new(binary())
+        .arg("--server")
+        .arg(&f.socket)
+        .args(["--json", "attempt", "show", attempt])
+        .output()
+        .unwrap();
+    assert!(details.status.success(), "{details:?}");
+    let record: Value = serde_json::from_slice(&details.stdout).unwrap();
+    let hint = &record["record"]["result"]["adapter_report"]["build_failure"]["junit"];
+    assert_eq!(hint["extra"].as_array().unwrap().len(), 3);
+    for secret in [
+        "probe.Suite.new3",
+        "example.invalid",
+        "invalid.example",
+        "hidden",
+        "password",
+        "HTTP 429",
+    ] {
+        assert!(
+            !normal.contains(secret)
+                && !ledger.to_string().contains(secret)
+                && !hint.to_string().contains(secret),
+            "{secret} in {diagnosis}"
+        );
+    }
+}
+
+#[test]
+fn junit_mismatch_distinguishes_a_missing_method_from_a_same_size_substitution() {
+    let f = Fixture::new(1);
+    let (_id, ledger) = mismatched_session(
+        &f,
+        r#"
+cat > "/work/generated/$alpha/TEST-local.xml" <<'XML'
+<testsuite tests="1" failures="0" errors="0" skipped="0">
+  <testcase classname="probe.JavaTest" name="sameName" time="0"/>
+</testsuite>
+XML
+cat > "/work/generated/$beta/TEST-local.xml" <<'XML'
+<testsuite tests="2" failures="0" errors="0" skipped="0">
+  <testcase classname="probe.KotlinTest" name="sameName" time="0"/>
+  <testcase classname="probe.JavaTest" name="replaced" time="0"/>
+</testsuite>
+XML"#,
+    );
+    let groups = ledger["infrastructure_failures"].as_array().unwrap();
+    assert_eq!(groups.len(), 2, "{ledger}");
+    for group in groups {
+        assert_eq!(group["count"], 2);
+        let text = group["diagnosis"].as_str().unwrap();
+        if text.contains(":alpha:testDebugUnitTest") {
+            assert!(
+                text.contains("expected 2, reported 1")
+                    && text.contains("missing probe.KotlinTest.sameName"),
+                "{text}"
+            );
+        } else {
+            for part in [
+                ":beta:testReleaseUnitTest",
+                "expected 2, reported 2",
+                "missing probe.JavaTest.sameName",
+                "extra probe.JavaTest.replaced",
+            ] {
+                assert!(text.contains(part), "{text}");
+            }
+        }
+        assert!(
+            !text.contains("Maven") && !text.contains("class setup"),
+            "{text}"
+        );
+    }
+}

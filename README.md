@@ -369,6 +369,10 @@ Each method retains its own result, acknowledgment and JUnit time. The native `g
 
 ShardPacer asks each Gradle test task for its effective JUnit XML directory just before execution. Both discovery and execution honor relocated build directories and task-specific `reports.junitXml.outputLocation` settings. Keep XML reporting enabled and choose a distinct directory inside the project workspace for each selected task. The runner clears stale test XML in its private workspace and rejects linked or ambiguous reports. This requires no changes to the checkout. The adapter checks the task and tool fingerprints again before execution. An extra, missing or different case cannot count as a pass. A JUnit failure still fails the test when Gradle returns zero with `ignoreFailures` enabled. The adapter report preserves the wrapper exit code. Inspect `record.result.adapter_report.android_jvm` in `shardpacer --json attempt show ATTEMPT_ID` for the native name, duration, skip flag and failure message. The `stdout` and `stderr` artifacts retain the Gradle diagnostics.
 
+If a JUnit report is incomplete, contains extra cases or repeats a case, the shared invocation fails with exit code 3 even when Gradle returned zero. Run `shardpacer batch attempts BATCH_ID` to see the affected task, the expected and reported counts and up to three examples per difference. Inspect `record.result.adapter_report.build_failure.junit` with `shardpacer --json attempt show ATTEMPT_ID` for the structured details.
+
+When class setup fails, the diagnosis counts distinct affected classes. A confirmed Maven fetch failure points to `maven_repository` for test artifacts and `gradle_user_home` for Gradle dependencies. Check the exact artifact. A successful metadata request alone cannot confirm a successful JAR download. ShardPacer omits repository URLs and credentials from these summaries.
+
 <a id="script-jobs"></a>
 ### External script jobs
 

@@ -187,13 +187,19 @@ pub(super) fn selection(dir: Result<&Path>, names: &[&str], success: bool) -> Re
         Err(Error::Missing(_)) if success => (Report::default(), true),
         Err(e) => return Err(e),
     };
-    if let Some(diff) = Difference::compare(
-        names,
-        &report.cases,
-        report.reported,
-        &report.duplicates,
-        &report.setup,
-    ) {
+    // Avoid allocating sets for a valid result, including large sessions.
+    // The final remove below still rejects a repeated expected member.
+    if report.reported != names.len()
+        || !report.duplicates.is_empty()
+        || names.iter().any(|name| !report.cases.contains_key(*name))
+    {
+        let diff = Difference::compare(
+            names,
+            &report.cases,
+            report.reported,
+            &report.duplicates,
+            &report.setup,
+        );
         return Ok(Selection::Mismatch(diff, missing_xml));
     }
     report.check_totals()?;
