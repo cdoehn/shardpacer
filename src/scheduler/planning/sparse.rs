@@ -445,6 +445,79 @@ mod tests {
     }
 
     #[test]
+    fn preview_and_pick_share_the_collected_leader_after_renumbering() {
+        use super::super::{Entry, bundle::Scope, greedy, preview};
+        let home = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(home.path()).unwrap();
+        let limits = store.transfers.block_limits();
+        let host = class("a").0;
+        let mut plan = Agenda {
+            batch: "batch".to_owned().try_into().unwrap(),
+            generation: 1,
+            topology: vec![],
+            previews: preview::Prices::new(0),
+            slots: vec![((host.clone(), "worker-1".into()), Some("cpu".into()))],
+            entries: [(1, 1, "write"), (9, 0, "read")]
+                .map(|(unit, rank, id)| Entry {
+                    collection_rank: rank,
+                    automatic: Some(Scope::Pytest),
+                    cold_function: None,
+                    unit,
+                    ids: vec![id.to_owned().try_into().unwrap()],
+                    cold: false,
+                    learning: false,
+                })
+                .into(),
+            remaining: [(1, 0), (9, 1)].into(),
+            cold: Default::default(),
+            environment: "env".into(),
+            histories: [(
+                class("a"),
+                [
+                    ("read".into(), prior(10, 1)),
+                    ("write".into(), prior(100, 1)),
+                ]
+                .into(),
+            )]
+            .into(),
+            dirty: Default::default(),
+            rows_by_test: Default::default(),
+            lanes_by_series: Default::default(),
+            lane_index: Default::default(),
+            schedule: greedy::Plan::build(
+                [100, 10]
+                    .map(|n| greedy::Row {
+                        cost: vec![Some(n)],
+                        module: None,
+                    })
+                    .into(),
+                &[greedy::Lane {
+                    host: 0,
+                    free_at: 0,
+                    warm: false,
+                }],
+            ),
+        };
+        for unit in [1, 9] {
+            assert_eq!(plan.preview_units("batch", unit, "a", limits), [9, 1]);
+        }
+        assert!(plan.preview_units("batch", 9, "b", limits).is_empty());
+        let pick = plan
+            .pick(&[(host, Default::default())].into(), 0, limits.session())
+            .unwrap();
+        assert_eq!((pick.unit, pick.additional), (9, vec![1]));
+        assert_eq!(
+            pick.ids.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+            ["read", "write"]
+        );
+        assert_eq!(
+            pick.estimates.unwrap(),
+            [("read".into(), 10), ("write".into(), 100)].into()
+        );
+        assert!(plan.preview_units("batch", 1, "a", limits).is_empty());
+    }
+
+    #[test]
     fn first_measurement_from_another_batch_activates_only_the_waiting_unit() {
         use super::super::{Entry, greedy, preview};
         let home = tempfile::tempdir().unwrap();

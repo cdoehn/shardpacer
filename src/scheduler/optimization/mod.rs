@@ -214,6 +214,14 @@ impl Plan {
             .map(|(_, _, row, slot)| (row, slot))
     }
 
+    pub fn assigned_slot(&self, row: usize) -> Option<usize> {
+        let slot = self.owner[row];
+        self.lanes
+            .get(slot)?
+            .contains(&(self.rank[row], row))
+            .then_some(slot)
+    }
+
     pub fn assigned(&self, slot: usize) -> impl Iterator<Item = usize> + '_ {
         self.lanes[slot].iter().map(|&(_, row)| row)
     }

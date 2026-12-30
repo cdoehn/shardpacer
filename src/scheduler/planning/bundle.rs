@@ -96,6 +96,21 @@ pub(super) fn forecast(
 }
 
 impl super::Agenda {
+    /// One source of truth for the persisted leader, the remaining units
+    /// and the ordered learning claims, including after requeueing.
+    pub(super) fn session_pick(&self, rows: &[usize]) -> Pick {
+        Pick {
+            unit: self.entries[rows[0]].unit,
+            additional: rows[1..].iter().map(|&i| self.entries[i].unit).collect(),
+            ids: rows
+                .iter()
+                .flat_map(|&i| self.entries[i].ids.iter().cloned())
+                .collect(),
+            known: None,
+            estimates: None,
+        }
+    }
+
     // A cold parameter has no estimated duration. Keep the existing grant,
     // boundary and ACK protocol, including the actual time limit.
     pub(super) fn first_run(&mut self, limits: BundleLimits, free: usize) -> Option<Pick> {
@@ -108,10 +123,9 @@ impl super::Agenda {
         let i = self.remaining.remove(&unit)?;
         let head = &self.entries[i];
         debug_assert!(head.cold);
-        let mut ids = head.ids.clone();
-        let mut additional = Vec::new();
+        let mut rows = vec![i];
         if let Some(function) = &head.cold_function {
-            while ids.len() < cap {
+            while rows.len() < cap {
                 let Some(&next) = self.cold.first() else {
                     break;
                 };
@@ -120,18 +134,11 @@ impl super::Agenda {
                     break;
                 }
                 self.cold.pop_first();
-                self.remaining.remove(&next);
-                ids.extend_from_slice(&entry.ids);
-                additional.push(next);
+                rows.push(self.remaining.remove(&next).expect("pending cold row"));
             }
         }
-        Some(Pick {
-            unit,
-            ids,
-            additional,
-            known: None,
-            estimates: None,
-        })
+        execution_order(&mut rows, &self.entries);
+        Some(self.session_pick(&rows))
     }
 }
 

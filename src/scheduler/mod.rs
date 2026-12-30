@@ -413,7 +413,7 @@ impl Engine {
         })?;
         'offers: for (host, row) in busy.into_iter().zip(rows) {
             let (id, unit, raw, program, repo, generation) = row?;
-            let units = self
+            let mut units = self
                 .queue
                 .lock()
                 .unwrap()
@@ -421,13 +421,13 @@ impl Engine {
                 .as_ref()
                 .map(|agenda| agenda.preview_units(&id, unit, &host, limits))
                 .unwrap_or_default();
-            let head = units.first().copied().unwrap_or(unit);
+            if units.is_empty() {
+                units.push(unit);
+            }
+            let head = units[0];
             let mut items = Vec::new();
-            for next in units
-                .first()
-                .map_or(std::slice::from_ref(&unit), |_| units.as_slice())
-            {
-                if *next == unit {
+            for next in units {
+                if next == unit {
                     items.extend(serde_json::from_str::<Vec<Item>>(&raw)?);
                 } else {
                     let Some(json) = db.prepare_cached("SELECT items FROM prepared_units WHERE batch_id=? AND unit_no=? AND state='ready'")?

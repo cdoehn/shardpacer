@@ -614,19 +614,21 @@ impl Agenda {
         let Some(&row) = self.remaining.get(&unit) else {
             return vec![];
         };
-        let Some(slot) = self
-            .slots
-            .iter()
-            .enumerate()
-            .find_map(|(lane, ((h, _), _))| {
-                (h.as_str() == host && self.schedule.assigned(lane).next() == Some(row))
-                    .then_some(lane)
-            })
-        else {
+        let Some(slot) = self.schedule.assigned_slot(row) else {
             return vec![];
         };
-        self.session_rows(row, slot, limits.session())
-            .into_iter()
+        let ((runner, _), _) = &self.slots[slot];
+        if runner.as_str() != host {
+            return vec![];
+        }
+        let first = self.schedule.assigned(slot).next().expect("assigned row");
+        // The SQL hint can be the first planned unit or the first collected
+        // one. Neither determines the order of the transfer.
+        let rows = self.session_rows(first, slot, limits.session());
+        if row != first && row != rows[0] {
+            return vec![];
+        }
+        rows.into_iter()
             .take(limits.max_tests as usize)
             .map(|i| self.entries[i].unit)
             .collect()
@@ -671,43 +673,33 @@ impl Agenda {
             let profile = series.as_ref().expect("comparable series");
             let history = &self.histories[&(worker.0.clone(), profile.clone())];
             let rows = self.session_rows(row, slot, limits);
-            let head = rows[0];
-            let unit = self.entries[head].unit;
-            let mut ids = Vec::new();
-            let mut additional = Vec::new();
-            for index in rows {
+            let mut pick = self.session_pick(&rows);
+            self.schedule.take(rows[0], slot, u128::from(now));
+            self.remaining.remove(&pick.unit);
+            for &index in &rows[1..] {
                 let entry = &self.entries[index];
-                if index == head {
-                    self.schedule.take(head, slot, u128::from(now));
-                } else {
-                    self.schedule
-                        .append(index, slot, history[entry.ids[0].as_str()].nanos);
-                    additional.push(entry.unit);
-                }
+                self.schedule
+                    .append(index, slot, history[entry.ids[0].as_str()].nanos);
                 self.remaining.remove(&entry.unit);
-                ids.extend(entry.ids.iter().cloned());
             }
-            let learners = ids
+            let learners = pick
+                .ids
                 .iter()
                 .filter(|id| history[id.as_str()].learn)
                 .cloned()
                 .collect();
-            let estimates = (ids.len() > 1).then(|| {
-                ids.iter()
+            pick.estimates = (pick.ids.len() > 1).then(|| {
+                pick.ids
+                    .iter()
                     .map(|id| (id.as_str().to_owned(), history[id.as_str()].nanos))
                     .collect()
             });
-            return Some(Pick {
-                unit,
-                additional,
-                ids,
-                known: Some(learning::Choice::planned(
-                    worker.clone(),
-                    profile.clone(),
-                    learners,
-                )),
-                estimates,
-            });
+            pick.known = Some(learning::Choice::planned(
+                worker.clone(),
+                profile.clone(),
+                learners,
+            ));
+            return Some(pick);
         }
         self.first_run(limits, free.len())
     }
