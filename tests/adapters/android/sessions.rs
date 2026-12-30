@@ -117,6 +117,43 @@ fn android_session_binds_each_task_filter_and_reuses_the_saved_mode() {
     }
 }
 
+#[test]
+fn android_session_explicit_full_set_is_still_filtered() {
+    let f = Fixture::new(1);
+    let dir = session_project(&f);
+    let batch = invoke(
+        &f,
+        &dir,
+        "alpha",
+        &["batch", "submit"],
+        &[
+            "--single-session",
+            "--test",
+            JAVA,
+            "--test",
+            BETA_JAVA,
+            "--test",
+            KOTLIN,
+            "--test",
+            BETA_KOTLIN,
+        ],
+    );
+    let all = reports(&f, &batch, 0);
+    assert_eq!(all.len(), 4);
+    for (_, _, args) in all.values() {
+        assert_eq!(
+            args.matches("--tests probe.JavaTest.sameName").count(),
+            2,
+            "{args}"
+        );
+        assert_eq!(
+            args.matches("--tests probe.KotlinTest.sameName").count(),
+            2,
+            "{args}"
+        );
+    }
+}
+
 fn session_exit(f: &Fixture, verb: &str, batch: &str, expected: i32) {
     let output = Command::new(binary())
         .arg("--server")
@@ -350,6 +387,17 @@ fn android_session_real_compare_full_and_filtered_two_task_gradle_runs() {
         ),
     )
     .unwrap();
+    // A class-level @Ignore creates a synthetic JUnit case. Supplying
+    // individual --tests arguments can drop that case from a complete run.
+    fs::write(
+        repo.join("beta/src/test/java/probe/IgnoredBaseTest.java"),
+        r#"package probe;
+        @org.junit.Ignore
+        public class IgnoredBaseTest {
+            @org.junit.Test public void unused() { throw new AssertionError(); }
+        }"#,
+    )
+    .unwrap();
     let java = repo.join("beta/src/test/java/probe/JavaTest.java");
     let source = fs::read_to_string(&java).unwrap();
     fs::write(
@@ -389,7 +437,12 @@ fn android_session_real_compare_full_and_filtered_two_task_gradle_runs() {
     assert_eq!(subset.len(), 2);
     assert_eq!(subset[JAVA], "SUCCESS");
     assert_eq!(subset[BETA_KOTLIN], "SUCCESS");
-    assert_eq!(full.len(), 6);
+    assert_eq!(full.len(), 7, "{full:?}");
+    assert!(
+        full.iter()
+            .any(|(id, result)| id.contains("IgnoredBaseTest") && result == "SKIPPED"),
+        "{full:?}"
+    );
     assert_eq!(full[BETA_JAVA], "SKIPPED");
     assert_eq!(full[BROKEN], "FAILURE");
     assert_eq!(

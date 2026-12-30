@@ -17,6 +17,24 @@ fn checked_report<T>(task: &str, success: bool, result: Result<T>) -> Result<T> 
     result
 }
 
+fn select_task(
+    gradle: &mut Command,
+    task: &str,
+    names: &[&str],
+    proof: Option<&FullSelection>,
+) -> Result<()> {
+    gradle.args([task, "--rerun"]);
+    if let Some(expected) = proof.and_then(|full| full.0.get(task))
+        && *expected == selection_digest(task, names)?
+    {
+        return Ok(());
+    }
+    for name in names {
+        gradle.args(["--tests", *name]);
+    }
+    Ok(())
+}
+
 pub(super) fn run(request: Request) -> Result<()> {
     let build = binding::verify(
         &request,
@@ -72,18 +90,12 @@ pub(super) fn run(request: Request) -> Result<()> {
         gradle.arg("--continue");
     }
     for (task, names) in &tasks {
-        gradle.args([*task, "--rerun"]);
-        if let Some(expected) = request
-            .gradle_selection
-            .as_ref()
-            .and_then(|full| full.0.get(*task))
-            && *expected == selection_digest(task, names)?
-        {
-            continue;
-        }
-        for name in names {
-            gradle.args(["--tests", *name]);
-        }
+        select_task(
+            &mut gradle,
+            task,
+            names,
+            request.gradle_selection.as_deref(),
+        )?;
     }
     let mut events = File::create(EVENTS)?;
     let mut journal = |kind: &str| -> Result<()> {
@@ -134,4 +146,40 @@ pub(super) fn run(request: Request) -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
     serde_json::to_writer(File::create(RESULT)?, &receipts)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn filter_exemption_checks_task_and_exact_membership_independently() {
+        let task = ":lib:testDebugUnitTest";
+        let other = ":app:testDebugUnitTest";
+        let original = ["probe.Test.a", "probe.Test.b"];
+        let hash = selection_digest(task, &original).unwrap();
+        let proof = FullSelection([(task.into(), hash.clone()), (other.into(), hash)].into());
+        let args = |id: &str, names: &[&str], proof: Option<&FullSelection>| {
+            let mut cmd = Command::new("./gradlew");
+            select_task(&mut cmd, id, names, proof).unwrap();
+            cmd.get_args()
+                .map(|arg| arg.to_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            args(task, &["probe.Test.b", "probe.Test.a"], Some(&proof)),
+            [task, "--rerun"]
+        );
+        for (id, names, evidence) in [
+            (task, &original[..], None),
+            (task, &original[..1], Some(&proof)),
+            (task, &["probe.Test.a", "probe.Test.c"], Some(&proof)),
+            (other, &original[..], Some(&proof)),
+        ] {
+            let mut expected = vec![id, "--rerun"];
+            for name in names {
+                expected.extend(["--tests", *name]);
+            }
+            assert_eq!(args(id, names, evidence), expected);
+        }
+    }
 }
