@@ -555,3 +555,78 @@ fn process_loss_mid_upload_cannot_publish_or_ack_partial_bytes() {
         Reply::Stopped
     ));
 }
+
+#[test]
+fn reset_resumes_after_host_key_removal_without_repeating_remote_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let socket = root.join("socket");
+    let gate = UnixListener::bind(root.join("gate")).unwrap();
+    let id = "accepted-reset";
+    drop(crate::store::Store::open(root).unwrap());
+    std::fs::create_dir_all(root.join("host-keys")).unwrap();
+    let pin = root.join("host-keys").join(digest(b"worker"));
+    std::fs::write(&pin, b"private fixture").unwrap();
+    // Durable state after a runner has already acknowledged the reset.
+    // It is deliberately unreachable. The controller must need no new channel.
+    let db = Connection::open(root.join("shardpacer.sqlite3")).unwrap();
+    db.execute_batch(r#"PRAGMA foreign_keys=ON;
+        INSERT INTO runner_hosts VALUES('worker','{"host":"worker","slots":1,"ssh":"ssh://127.0.0.1:1","min_free_bytes":10000000000,"known_hosts":"unused","binary":"shardpacer"}','unused','ready',NULL);
+        INSERT INTO test_proofs VALUES('test','{}');
+        INSERT INTO attempts VALUES('trial','old','test','{}','{}','{}',NULL);
+        INSERT INTO results(attempt_id,delivery,binding) VALUES('trial','{}','proof');
+        INSERT INTO winners VALUES('old','test','trial');
+        INSERT INTO clean_jobs(id,request,scope,cut)
+            VALUES('accepted-reset','token','{"kind":"reset","all":true}',1);
+        INSERT INTO clean_sites(job,location,items,discovered,matched,state,removed)
+            VALUES('accepted-reset','runner:worker','{}',1,5,'done',5);
+        CREATE TRIGGER reject_second_cleanup BEFORE UPDATE OF state ON clean_sites
+          WHEN old.location = 'runner:worker' BEGIN SELECT RAISE(ABORT,'runner already confirmed'); END;"#).unwrap();
+    let mut items = crate::clean::Items::default();
+    items.attempts.push("trial".into());
+    db.execute(
+        "INSERT INTO clean_sites(job,location,items,discovered,matched,state)
+        VALUES(?,'controller',?,1,1,'pending')",
+        (id, serde_json::to_string(&items).unwrap()),
+    )
+    .unwrap();
+    {
+        let first = spawn(root, "reset_keys_removed");
+        signal(&gate, "ready");
+        let _hold = signal(&gate, "reset_keys_removed");
+        assert!(!pin.exists());
+        drop(first);
+    }
+    assert_eq!(counts(&db), [1, 0, 0, 1]);
+    let _next = spawn(root, "resume");
+    signal(&gate, "ready");
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(Reply::Cleanup(report)) =
+            request(&socket, &Request::CleanStatus { id: id.into() })
+        {
+            assert_ne!(report.state, "failed", "{report:?}");
+            if report.state == "completed" {
+                assert_eq!(report.id.as_deref(), Some(id));
+                let site = report
+                    .sites
+                    .iter()
+                    .find(|s| s.location == "runner:worker")
+                    .unwrap();
+                assert_eq!(site.removed, 5);
+                assert_eq!(site.state, "done");
+                break;
+            }
+        }
+        assert!(std::time::Instant::now() < until, "reset did not resume");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(counts(&db), vec![0; 4]);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get::<_, usize>(0)
+        })
+        .unwrap(),
+        0
+    );
+}

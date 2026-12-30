@@ -515,23 +515,27 @@ fn serve_generation(
     let clients = Mutex::new(BTreeMap::<u64, UnixStream>::new());
     let run = std::thread::scope(|scope| -> Result<()> {
         ready()?;
-        // Refresh persisted discoveries independently, including registrations from older controllers.
-        for host in service
-            .runners
-            .list()?
-            .into_iter()
-            .filter(|h| matches!(h.status.as_str(), "ready" | "disk_reserve"))
-        {
-            let engine = engine.clone();
-            scope.spawn(move || {
-                if let Err(e) = engine.runners.refresh_capacity(&host.host, None) {
-                    eprintln!("SSH capacity check: {e}");
-                }
-                if let Err(e) = engine.runners.observe_performance(&host.host) {
-                    eprintln!("runner performance check: {e}");
-                }
-                engine.notify();
-            });
+        // A reset may already have removed the controller's local pin files.
+        // Leave any remaining remote work to the durable cleanup order.
+        if !service.clean.resetting.load(Ordering::Acquire) {
+            // Refresh persisted discoveries independently, including registrations from older controllers.
+            for host in service
+                .runners
+                .list()?
+                .into_iter()
+                .filter(|h| matches!(h.status.as_str(), "ready" | "disk_reserve"))
+            {
+                let engine = engine.clone();
+                scope.spawn(move || {
+                    if let Err(e) = engine.runners.refresh_capacity(&host.host, None) {
+                        eprintln!("SSH capacity check: {e}");
+                    }
+                    if let Err(e) = engine.runners.observe_performance(&host.host) {
+                        eprintln!("runner performance check: {e}");
+                    }
+                    engine.notify();
+                });
+            }
         }
         // A named dispatcher lets the Linux acceptance probe observe its idle wait separately.
         std::thread::Builder::new()

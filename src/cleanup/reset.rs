@@ -21,6 +21,8 @@ pub(super) fn controller(db: &Connection, root: &Path, id: &str) -> Result<()> {
     for host in text_rows(db, "SELECT host FROM runner_hosts", [])? {
         super::central::remove_file(&root.join("host-keys").join(digest(host.as_bytes())))?;
     }
+    #[cfg(test)]
+    crate::storage::crash_test::checkpoint("reset_keys_removed");
     for partial in crate::artifacts::parts::staging::inventory(&root.join("objects"))? {
         partial.remove()?;
     }
@@ -92,6 +94,45 @@ mod tests {
         for _ in 0..2 {
             let store = Store::open(home.path())?;
             store.write(|db| assert_winner_lookup(db))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn opening_populated_storage_adds_one_index_without_changing_results() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let initial = Store::open(home.path())?;
+        initial.write(|db| {
+            db.execute_batch(
+                "DROP INDEX winners_attempt;
+                INSERT INTO test_proofs VALUES('test','{}');
+                INSERT INTO attempts VALUES('trial','batch','test','{}','{}','{}',NULL);
+                INSERT INTO results(attempt_id,delivery,binding) VALUES('trial','{}','preserve');
+                INSERT INTO winners VALUES('batch','test','trial');",
+            )?;
+            Ok(())
+        })?;
+        drop(initial);
+        for _ in 0..2 {
+            let store = Store::open(home.path())?;
+            store.write(|db| {
+                assert_winner_lookup(db)?;
+                let rows = db.query_row(
+                    "SELECT count(*) FROM pragma_index_list('winners') i
+                    WHERE (SELECT group_concat(name) FROM pragma_index_info(i.name))='attempt_id'",
+                    [],
+                    |r| r.get::<_, usize>(0),
+                )?;
+                assert_eq!(rows, 1);
+                let binding: String = db.query_row(
+                    "SELECT binding FROM results JOIN winners USING(attempt_id)
+                    WHERE attempt_id='trial' AND batch_id='batch' AND test_id='test'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                assert_eq!(binding, "preserve");
+                Ok(())
+            })?;
         }
         Ok(())
     }

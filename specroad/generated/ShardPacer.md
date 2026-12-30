@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 47cc10820a86cce9e556d15259509d6e06c3ef789fd5358abec638c5e340bab6
+model\_root\_sha256: e2b0bc61662614fdae19bf85fcbda2c8623cb942fad1602d26cf7f837d1b41ec
 
 tool\_version: 1\.2\.1
 
@@ -2181,11 +2181,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Ein vollständiger Reset entfernt Gewinner und Ergebnisse mit aktiven Fremdschlüsseln innerhalb der geschützten Controller\-Transaktion\. Nach Unterbrechung hinter den Runner\-Bestätigungen setzt der Dienst denselben Auftrag ohne erneute Fernlöschung fort, auch wenn lokale Hostschlüsseldateien der Instanz bereits fehlen\. Laufende Arbeit bleibt geschützt\.
+Ein vollständiger Reset entfernt Gewinner und Ergebnisse mit aktiven Fremdschlüsseln innerhalb der geschützten Controller\-Transaktion\. Nach Unterbrechung hinter den Runner\-Bestätigungen setzt der Dienst denselben Auftrag ohne erneute Fernlöschung fort, auch wenn lokale Hostschlüsseldateien der Instanz bereits fehlen\. Laufende Arbeit bleibt geschützt\. Solange der Reset offen ist, unterbleibt beim Dienststart die allgemeine SSH\-Kapazitätsprüfung\. Ausstehende Standortbestätigungen verarbeitet der Bereinigungsauftrag selbst\.
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d345357534e523638543138393239585a54563356544157304d50"></a>
 
@@ -6538,7 +6538,7 @@ text\_direction: auto
 188. **Android\-Auswahl auf Wunsch gemeinsam ausführen\.** Vergleiche Vollauswahl und Teilmenge über zwei kompatible Tasks mit direktem Gradle\. Prüfe genau einen Ausführungsaufruf und die exakten Methoden einschließlich Skip und Fehler\. Vergleiche Zeit und Startanzahl\. Prüfe inkompatible Profile, Abbruch und unvollständiges XML ohne falschen Erfolg\. Prüfe auch einen ausdrücklich gewählten Aufruf bei bundle\_max\_tests 1, die Anzeige im Auftragskopf und die Übernahme der gewählten Sitzungsart aus einem erfolgreichen Profil nach einem Neustart\. Prüfe mit Cargo als Gegenprobe die Ablehnung von \-\-single\-session vor der Batch\-Annahme mit Exitcode 2 und einem Hinweis auf Pytest und Android JVM\. Die Option \-\-group bleibt auf Pytest beschränkt\. Prüfe für die gemeinsame Ausführung den Prozessabbruch, einen Batch\-Abbruch vor verspäteten Einzelresultaten und das Fehlen eines Task\-Berichts trotz Prozesscode 0\. Kontrolliere nach dem Neustart den ursprünglichen Exitcode, die vollständige Freigabe und das Ausbleiben einer Ersatzsitzung\. Weise doppelte oder verkürzte Freigaben vor der Reservierung zurück\.
 189. **Reihenfolge im automatischen Pytest\-Aufruf\.** Plane den später ermittelten Fall wegen seiner Dauer zuerst ein\. Vergleiche einen lesenden und einen schreibenden Fall aus zwei Modulen in einer gemeinsamen Sitzung mit direktem Pytest\. Prüfe abweichende Namenssortierung, Bündelgrenze, Unterbrechung, Fortsetzung, Zuordnung der Zeiten und einen echten Fehlschlag ohne verdeckte Wiederholung\.
 190. **Ergebnisverweise beim Löschen indizieren\.** Öffne eine neue und eine befüllte ältere Datenbank ohne Index je zweimal\. Prüfe genau einen passenden Index, unveränderte Ergebnisse und intakte Fremdschlüssel\. EXPLAIN QUERY PLAN für das Löschen aus results muss winners per Index suchen\. Miss Schreibkosten und zusätzlichen Speicher\.
-191. **Große Rücksetzungen sicher fortsetzen\.** Vergleiche bei rund 240\.000 Ergebnissen die Löschreihenfolgen mit Index auf gleichartigen Kopien\. Miss Runner, Dateibereinigung und Controller getrennt\. Prüfe clean reset \-\-all \-\-apply, Abbruch nach den Quittungen, Wiederanlauf, completed, leere Tabellen, foreign\_key\_check und die Sperre bei aktiver Arbeit\.
+191. **Große Rücksetzungen sicher fortsetzen\.** Vergleiche bei rund 240\.000 Ergebnissen die Löschreihenfolgen mit Index auf gleichartigen Kopien\. Miss Runner, Dateibereinigung und Controller getrennt\. Prüfe clean reset \-\-all \-\-apply, Abbruch nach den Quittungen, Wiederanlauf, completed, leere Tabellen, foreign\_key\_check und die Sperre bei aktiver Arbeit\. Unterbrich dazu den Controller nach dem Entfernen der Hostschlüsseldatei vor dem Commit\. Prüfe, dass die bestätigte Runner\-Quittung unverändert bleibt und keine neue Kapazitätsprüfung für den abgemeldeten Runner startet\.
 192. **Vollständig ermittelte Gradle\-Aufgabe ungefiltert starten\.** Vergleiche eine ignorierte JUnit\-Basisklasse, eine normale Klasse und eine ignorierte Methode mit direktem Gradle\. Prüfe mehrere Tasks mit gleichen Namen, gleich große abweichende Mengen, verkleinerte Auswahl, explizite Vollmenge, Profilauswahl und automatisches Bündel anhand der tatsächlichen Aufrufe und Einzelergebnisse\.
 193. **Abweichungen im JUnit\-Bericht erklären\.** Erzeuge gültige Berichte und jeweils fehlende, zusätzliche, ausgetauschte oder doppelte Einträge bei erfolgreichem Gradle\-Prozess\. Prüfe Aufgabenbezug, Mengen, begrenzte Namen, englische CLI und maschinenlesbare Diagnose sowie ausbleibende Teilbestätigungen\.
 194. **Gemeinsame Fehler beim Klassenstart erkennen\.** Simuliere mehrere Methoden, Wiederholungen derselben Klasse und mehrere Klassen mit fehlgeschlagenem Start\. Unterscheide einen Abruffehler mit HTTP 429 von einer allgemeinen IOException und einem erfolgreichen Metadatenabruf\. Erfinde weder Status noch Paketursache\.
