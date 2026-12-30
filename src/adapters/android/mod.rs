@@ -314,6 +314,11 @@ pub(crate) fn validate_grants(build: &Build, grants: &[Start]) -> Result<Vec<Str
     Ok(names)
 }
 
+pub(crate) struct Invocation {
+    names: Vec<String>,
+    prepared: bool,
+}
+
 pub(crate) fn prepare(
     cmd: &mut Command,
     root: &Path,
@@ -321,13 +326,36 @@ pub(crate) fn prepare(
     job: &Job,
     build: &Build,
     grants: &[Start],
-) -> Result<Vec<String>> {
+) -> Result<Invocation> {
     let names = validate_grants(build, grants)?;
-    tools::mount(cmd, root, dir, job, Some((names.clone(), build.clone())))?;
-    Ok(names)
+    let request = tools::configure(cmd, root, dir, job, Some((names.clone(), build.clone())))?;
+    Ok(Invocation {
+        names,
+        prepared: request.offline,
+    })
 }
 
 pub(crate) fn results(
+    dir: &Path,
+    invocation: &Invocation,
+    build: &Build,
+    child: (ExitStatus, Option<String>, u64),
+) -> Result<Vec<MemberResult>> {
+    let mut results = execution_results(dir, &invocation.names, build, child)?;
+    if let Some(first) = results.first_mut()
+        && first.outcome != Outcome::Aborted
+        && let Some(download) =
+            super::diagnostics::download::Distribution::from_logs(dir, invocation.prepared)
+    {
+        let report = first
+            .adapter_report
+            .get_or_insert_with(|| serde_json::json!({}));
+        report["gradle_distribution"] = serde_json::to_value(download)?;
+    }
+    Ok(results)
+}
+
+fn execution_results(
     dir: &Path,
     names: &[String],
     build: &Build,

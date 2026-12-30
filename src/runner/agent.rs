@@ -1059,9 +1059,9 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
         match &expected {
             Some(crate::adapter::Environment::AndroidJvm(build)) => {
                 use crate::adapter::android;
-                let selectors = android::prepare(&mut cmd, root, &dir, &job, build, &grants)?;
+                let invocation = android::prepare(&mut cmd, root, &dir, &job, build, &grants)?;
                 let child = run_child(cmd, namespace_lease, &dir, &db, &grant, grants.len() > 1)?;
-                return seal_native(android::results(&dir, &selectors, build, child)?);
+                return seal_native(android::results(&dir, &invocation, build, child)?);
             }
             Some(crate::adapter::Environment::Ctest(build)) => {
                 use crate::adapter::ctest;

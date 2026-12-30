@@ -33,6 +33,11 @@ fn batch_finished(store: &Store, batch_id: crate::domain::BatchId, exit_code: i3
     let diagnosis = match exit_code {
         2 => Some("No runnable Flutter VM tests in the selection".into()),
         // The exit code is already durable. A diagnostic read must not change it.
+        0 => store.read().ok().and_then(|db| {
+            batch::session::for_exit(&db, batch_id.as_str(), Some(exit_code))
+                .ok()
+                .flatten()
+        }),
         1 | 3 | 4 => store.read().ok().and_then(|db| {
             let id = batch_id.as_str();
             let cleanup = crate::progress::live_usage(&db, id)

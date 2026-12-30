@@ -729,3 +729,74 @@ XML"#,
         );
     }
 }
+
+fn download_summary(f: &Fixture, id: &str, exit: i32) -> String {
+    let read = |verb: &str, code| {
+        let output = Command::new(binary())
+            .arg("--server")
+            .arg(&f.socket)
+            .args(["--json", "batch", verb, id.trim()])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        let record: Value = serde_json::from_slice(&output.stdout).unwrap();
+        record["diagnosis"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{record}"))
+            .to_owned()
+    };
+    let initial = read("wait", exit);
+    // The first wait may also mention slots that still need to close.
+    crate::collection::await_value(f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+    let summary = read("show", 0);
+    assert!(
+        !summary.is_empty() && initial.ends_with(&summary),
+        "{initial} / {summary}"
+    );
+    assert_eq!(read("wait", exit), summary);
+    summary
+}
+
+#[test]
+fn gradle_download_summary_counts_maven_failures_and_preserves_each_reason() {
+    let f = Fixture::new(1);
+    let repo = session_project(&f);
+    let wrapper = repo.join("gradlew");
+    let script = fs::read_to_string(&wrapper).unwrap();
+    let reason = "java.lang.AssertionError: Failed to fetch maven artifact org.demo:runtime:1.2.3";
+    fs::write(wrapper,format!(r#"{script}
+if [ "$dry" = 0 ];then
+  echo 'Downloading https://guest:pass@example.invalid/private/gradle-8.10.2-bin.zip?token=hidden'
+  cat > "/work/generated/$alpha/TEST-local.xml" <<'XML'
+<testsuite tests="2" failures="2" errors="0" skipped="0">
+  <testcase classname="probe.JavaTest" name="sameName" time="0"><failure message="{reason}"/></testcase>
+  <testcase classname="probe.KotlinTest" name="sameName" time="0"><failure message="{reason}"/></testcase>
+</testsuite>
+XML
+fi"#)).unwrap();
+    let id = invoke(
+        &f,
+        &repo,
+        "alpha",
+        &["batch", "submit"],
+        &["--all", "--single-session"],
+    );
+    let summary = download_summary(&f, &id, 1);
+    for expected in [
+        "org.demo:runtime:1.2.3",
+        "2 tests on 1 runner",
+        "maven_repository",
+        "gradle-8.10.2-bin.zip",
+        "gradle_user_home",
+        "matching distribution",
+    ] {
+        assert!(summary.contains(expected), "{summary}");
+    }
+    for private in ["guest", "hidden", "example.invalid", "https://"] {
+        assert!(!summary.contains(private), "{summary}");
+    }
+    let rows = reports(&f, &id, 1);
+    assert_eq!(rows[JAVA].1.reason.as_deref(), Some(reason));
+    assert_eq!(rows[KOTLIN].1.reason.as_deref(), Some(reason));
+    assert_eq!(rows[BETA_JAVA].1.outcome, Outcome::Passed);
+}

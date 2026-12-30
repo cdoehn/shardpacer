@@ -1,6 +1,7 @@
 //! Summaries cross the CLI boundary. Only reproduce known structured facts,
 //! never the original command, environment or free-form tool output.
 mod compiler;
+pub(crate) mod download;
 pub(crate) mod junit;
 mod tools;
 use super::android::components;
