@@ -1,5 +1,6 @@
 //! Summaries cross the CLI boundary. Only reproduce known structured facts,
 //! never the original command, environment or free-form tool output.
+pub(crate) mod cause;
 mod compiler;
 pub(crate) mod download;
 mod git;
@@ -43,6 +44,7 @@ pub(crate) fn failed_test(
     outcome: Option<&str>,
     task_name: Option<&str>,
     hint: Option<&str>,
+    reason: Option<&str>,
 ) -> String {
     let label = match outcome {
         Some("setup_error") => "pytest setup failed",
@@ -59,6 +61,9 @@ pub(crate) fn failed_test(
         .and_then(|h| h.missing_formatter)
     {
         return format!("{label} · {}", tool.advice());
+    }
+    if let Some(cause) = reason.and_then(cause::classify) {
+        return format!("{label} · {}", cause.advice());
     }
     label.into()
 }
@@ -101,8 +106,8 @@ fn basic(phase: Option<&str>, reason: Option<&str>) -> String {
             return format!("{phase} · {tool} exited with status {code}");
         }
     }
-    if reason.contains("No space left on device") || reason.contains("ENOSPC") {
-        return format!("{phase} · no space left on device");
+    if let Some(cause) = cause::classify(reason) {
+        return format!("{phase} · {}", cause.advice());
     }
     format!("{phase} · infrastructure error")
 }

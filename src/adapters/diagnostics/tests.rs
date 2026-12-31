@@ -145,11 +145,11 @@ fn build_diagnoses_use_bounded_streams_for_discovery_and_stored_results() {
         text.contains("unknown build failure") && !text.contains("hidden") && text.len() < 5000
     );
     assert_eq!(
-        failed_test(Some("setup_error"), None, None),
+        failed_test(Some("setup_error"), None, None, None),
         "pytest setup failed"
     );
     assert_eq!(
-        failed_test(None, Some(":app:test"), None),
+        failed_test(None, Some(":app:test"), None, None),
         "Test failed · task :app:test"
     );
 }

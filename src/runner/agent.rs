@@ -638,6 +638,12 @@ fn record_error(db: &Connection, grant: &Start, phase: &str, error: &Error) -> R
         return Ok(());
     }
     let reason = match error {
+        Error::Io(io)
+            if io.kind() == std::io::ErrorKind::StorageFull
+                && matches!(phase, "prepare" | "prepare_snapshot") =>
+        {
+            crate::adapter::diagnostics::cause::WRITE_FULL.into()
+        }
         Error::Io(io) if io.kind() == std::io::ErrorKind::StorageFull => format!("ENOSPC: {io}"),
         _ => error.to_string(),
     };

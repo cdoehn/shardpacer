@@ -64,6 +64,9 @@ pub(super) fn advice(db: &Connection, batch: &str) -> Result<Option<String>> {
         {
             continue;
         }
+        if let Some(cause) = crate::adapter::diagnostics::cause::classify(&reason) {
+            return Ok(Some(cause.advice()));
+        }
         match seen.entry((file.to_owned(), phase, reason)) {
             Entry::Vacant(slot) => {
                 slot.insert(invocation);

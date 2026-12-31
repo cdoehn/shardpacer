@@ -210,7 +210,8 @@ pub(crate) fn attempts(
                 CASE json_extract(r.delivery,'$.outcome')
                   WHEN 'infrastructure_error' THEN json_extract(r.delivery,'$.reason')
                   WHEN 'failed' THEN CAST(json_extract(r.delivery,'$.adapter_report.build.task') AS TEXT) END,
-                CASE WHEN json_type(r.delivery,'$.adapter_report.build_failure')='object' THEN json_extract(r.delivery,'$.adapter_report.build_failure') END
+                CASE WHEN json_type(r.delivery,'$.adapter_report.build_failure')='object' THEN json_extract(r.delivery,'$.adapter_report.build_failure') END,
+                CASE WHEN json_extract(r.delivery,'$.outcome')='failed' THEN json_extract(r.delivery,'$.reason') END
             FROM ledger l LEFT JOIN winners w ON w.batch_id=?1 AND w.test_id=l.test_id
             LEFT JOIN results r ON r.attempt_id=l.attempt_id LEFT JOIN pending_deliveries pending ON pending.attempt_id=l.attempt_id
             LEFT JOIN timings t ON t.attempt_id=l.attempt_id LEFT JOIN execution_starts e ON e.attempt=l.attempt_id
@@ -231,6 +232,7 @@ pub(crate) fn attempts(
                 row.get::<_, Option<String>>(20)?.as_deref(),
                 row.get::<_, Option<String>>(21)?.as_deref(),
                 row.get::<_, Option<String>>(22)?.as_deref(),
+                row.get::<_, Option<String>>(23)?.as_deref(),
             )),
             _ => None,
         };

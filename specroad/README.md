@@ -10,6 +10,12 @@ Für den Wechsel auf SpecRoad 1.2.0 bleibt das unterstützte Projektschema 0.3.0
 
 Der aktive Entwurf verwendet das Projektkürzel `SP`. Die Kurznummer führt im Fließtext zur einzelnen Anforderung mit ihrem Wortlaut, den zugehörigen Abnahmefällen und dem verantwortlichen Implementierungsschritt. In der Leseansicht lassen sich zum Beispiel der [aktive Testaufruf](generated/ShardPacer.html#sp-01), die [SQLite-3-Datenbank](generated/ShardPacer.html#sp-02-01), die [SSH-Hostschlüsselprüfung](generated/ShardPacer.html#sp-02-03) und die [Kopiengrenze je Host](generated/ShardPacer.html#sp-12) direkt öffnen.
 
+## Entwicklung von v1.5.0
+
+[SP-V-1.5.0](generated/ShardPacer.html#sp-v-1-5-0) umfasst 287 Anforderungen und 217 Paketabnahmen. Die [neuen Fälle ab AK-208](generated/ShardPacer.html#ak-208) betreffen Diagnosen, Runner-Prüfungen und gezieltes erneutes Einreichen. Die Isolation bleibt unverändert.
+
+Der [Plan SP-1.5.0](generated/ShardPacer-Implementierungsplan-v1.5.0.html) umfasst fünf Schritte mit 15 WRC-Teilen. Die [native Planquelle](spec/implementation-plans/SP-IPLAN-5SPGK0XRVR8ZFB4EB3RYT557EF.md) bindet die Anforderungen und Abnahmen. Die Freigabe erfordert alle sechs Pläne und den Vergleich mit v1.4.0.
+
 ## Entwicklung von v1.4.0
 
 [SP-V-1.4.0](generated/ShardPacer.html#sp-v-1-4-0) umfasst 277 Anforderungen und 207 Paketabnahmen. Die [neuen Fälle ab AK-189](generated/ShardPacer.html#ak-189) prüfen Pytest-Reihenfolge, Gradle-Auswahl, Bereinigung, Builddiagnosen und Lernfortschritt. Änderungen an Planung und Vorbereitung erfordern Vergleichsläufe bei gleicher Arbeit.
@@ -69,9 +75,9 @@ ShardPacer wird standardmäßig mit Optimierungsstufe 3, ThinLTO und 16 Codegen-
 
 Ein Batch ist ein einzelner Test- oder ab V3 auch Rechenauftrag mit eigener, live änderbarer Priorität. Seine Codequelle wird bei der Einreichung angegeben. In der Endphase starten freie Runner bereits Tests des nächsten Auftrags. Laufzeiten werden über wiederkehrende Batches erlernt. Jede Codeänderung erzeugt eine eigene Ausführungsidentität. Für die Planung gilt ab v1.0.7 der [stabile Laufzeitschlüssel](generated/ShardPacer.html#sp-17-10) über Commits hinweg. Die neue Historie beginnt einmalig leer. Je Runner und Vergleichsprofil zählt danach ausschließlich die jüngste gültige Laufzeit. [Priorität je Batch](generated/ShardPacer.html#sp-01-02)
 
-277 Anforderungen sind sechs fachlichen Bereichen zugeordnet. Die Kurznummern SP-01 bis SP-15 sowie SP-17 bis SP-19 bezeichnen jeweils eine Kernregel ihres Themas. Weitere eigenständig prüfbare Regeln tragen Nummern wie SP-02.01. Die sechs Bereiche sind native SpecRoad-Fähigkeiten und Dokumentabschnitte. Jede Anforderung verweist über `refines` auf ihren Bereich. Bei einer fachlichen Verfeinerung verweist sie zusätzlich auf die übergeordnete Anforderung.
+287 Anforderungen sind sechs fachlichen Bereichen zugeordnet. Die Kurznummern SP-01 bis SP-15 sowie SP-17 bis SP-19 bezeichnen jeweils eine Kernregel ihres Themas. Weitere eigenständig prüfbare Regeln tragen Nummern wie SP-02.01. Die sechs Bereiche sind native SpecRoad-Fähigkeiten und Dokumentabschnitte. Jede Anforderung verweist über `refines` auf ihren Bereich. Bei einer fachlichen Verfeinerung verweist sie zusätzlich auf die übergeordnete Anforderung.
 
-Das Dokument enthält 59 Abschnitte. Der erzählende Text, Beispiele, Tabellen und Pseudocode bleiben neben den verbindlichen Regeln lesbar. Die 207 geplanten Abnahmefälle sind über 533 Beziehungen vom Typ `verified_by` zugeordnet. Ein Abnahmefall kann mehrere Regeln prüfen. AK-80 prüft den vorgezogenen Start des nächsten Batches. AK-81 prüft die Identität über Batches und bei Codeänderungen. [AK-82](generated/ShardPacer.html#ak-82) prüft, dass ein über die CLI neu aufgenommener Runner einen wartenden Test des laufenden Batches übernimmt. [AK-83 bis AK-86](generated/ShardPacer.html#ak-83) prüfen unveränderte Pytest-Repositories, Standardverteilung, gemeinsame Aufrufe und die optionale Gruppeneingabe. AK-75 bis AK-79 prüfen SSH, SQLite, Disk, Laufzeitdaten und die Planungswerte im Speicher.
+Das Dokument enthält 59 Abschnitte. Der erzählende Text, Beispiele, Tabellen und Pseudocode bleiben neben den verbindlichen Regeln lesbar. Die 217 geplanten Abnahmefälle sind über 543 Beziehungen vom Typ `verified_by` zugeordnet. Ein Abnahmefall kann mehrere Regeln prüfen. AK-80 prüft den vorgezogenen Start des nächsten Batches. AK-81 prüft die Identität über Batches und bei Codeänderungen. [AK-82](generated/ShardPacer.html#ak-82) prüft, dass ein über die CLI neu aufgenommener Runner einen wartenden Test des laufenden Batches übernimmt. [AK-83 bis AK-86](generated/ShardPacer.html#ak-83) prüfen unveränderte Pytest-Repositories, Standardverteilung, gemeinsame Aufrufe und die optionale Gruppeneingabe. AK-75 bis AK-79 prüfen SSH, SQLite, Disk, Laufzeitdaten und die Planungswerte im Speicher.
 
 [AK-87](generated/ShardPacer.html#ak-87) prüft den JSON-Lines-Austausch mit dem Pytest-Adapter nach einer unterbrochenen Nachricht oder einem verlorenen ACK. [AK-88](generated/ShardPacer.html#ak-88) prüft eine Pytest-Sitzung über mehrere Transportblöcke. [AK-89](generated/ShardPacer.html#ak-89) prüft die Nachforderung bei einer Verlangsamung und die nächste Startfreigabe nach einem Prioritätswechsel. [Messbericht zur Batchlaufzeit](../phase0/results/20261208-batchlaufzeit/Auswertung.html)
 
@@ -138,6 +144,7 @@ specroad render --project . --plan SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS --output-
 specroad render --project . --plan SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK --output-format json --output-root "$sr_export" --output plan120.json
 specroad render --project . --plan SP-IPLAN-6DKAQAWWV597HAT50TYADZG717 --output-format json --output-root "$sr_export" --output plan130.json
 specroad render --project . --plan SP-IPLAN-5P7YEGPPT18B0AEHZ62T3RGM8Q --output-format json --output-root "$sr_export" --output plan140.json
+specroad render --project . --plan SP-IPLAN-5SPGK0XRVR8ZFB4EB3RYT557EF --output-format json --output-root "$sr_export" --output plan150.json
 specroad render --project . SP-DOC-7Y83HF8RKFKTQ5B7GM467H5GNF --output-format markdown --format json > "$sr_export/dokument-md.json"
 python3 - "$sr_export" <<'PYEXPORT'
 import json
@@ -154,7 +161,7 @@ for receipt, target in [
         raise SystemExit(result["diagnostics"])
     target.write_bytes(result["result"]["rendered"]["utf8"].encode())
 PYEXPORT
-python3 lesefassung.py "$sr_export/dokument.html" "$sr_export/plan.json" "$sr_export/plan107.json" "$sr_export/plan120.json" "$sr_export/plan130.json" "$sr_export/plan140.json"
+python3 lesefassung.py "$sr_export/dokument.html" "$sr_export/plan.json" "$sr_export/plan107.json" "$sr_export/plan120.json" "$sr_export/plan130.json" "$sr_export/plan140.json" "$sr_export/plan150.json"
 ```
 
 ## Historisches Archiv der Fachreviews und der Freigabe des V1-Ausgangsstands

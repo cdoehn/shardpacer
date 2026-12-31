@@ -127,3 +127,31 @@ fn pytest_session_advice_rejects_missing_or_truncated_evidence_and_unrelated_bat
     }
     Ok(())
 }
+
+#[test]
+fn diagnostics_prioritize_runner_conditions_over_session_boundaries() -> Result<()> {
+    for reason in [
+        "bwrap: creating namespace failed: ENOSPC",
+        "program or its sandbox reported an error",
+        "Check the program and bubblewrap support.",
+        "Permission denied",
+        "ENOSPC",
+    ] {
+        let root = tempfile::tempdir()?;
+        let store = Store::open(root.path())?;
+        let batch = submit(
+            &store,
+            vec!["x.py::a".into(), "x.py::b".into()],
+            Default::default(),
+        )?;
+        for (selector, attempt) in [("x.py::a", "first"), ("x.py::b", "second")] {
+            record(&store, &batch, selector, attempt, "failed", reason)?;
+        }
+        let hint = session::for_exit(&store.read()?, batch.as_str(), Some(1))?.unwrap();
+        assert!(
+            !hint.contains("--single-session") && !hint.contains("no space left on device"),
+            "{hint}"
+        );
+    }
+    Ok(())
+}
