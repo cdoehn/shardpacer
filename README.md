@@ -648,6 +648,8 @@ With a preflight option the command checks the runner in an empty, isolated work
 
 Supply up to 64 program and library names in total, without paths. These are presence checks. They do not execute requested programs, load libraries, import Python packages, verify versions or install anything. Version, ABI and import errors can still surface during discovery. Exit 1 means a required item is missing or could not be verified. Invalid input and communication errors are reported separately.
 
+The optional sandbox probe has an eight-second limit. The controller allows 15 seconds for the diagnostic SSH exchange and only interrupts its own session on timeout. An older runner that does not advertise preflight support returns an explicit upgrade message. Use plain `runner check HOST` for the regular connection and capacity check.
+
 [Global options](#global-options) apply here.
 
 <a id="cmd-runner-list"></a>

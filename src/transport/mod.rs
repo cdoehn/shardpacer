@@ -173,7 +173,6 @@ struct Channel {
     block_delivery: bool,
     reusable_block_sessions: bool,
     tool_profiles: bool,
-    preflight: bool,
     child: Child,
     mux: Arc<tempfile::TempDir>,
     input: ChildStdin,
@@ -316,7 +315,6 @@ impl Channel {
             block_delivery: false,
             reusable_block_sessions: false,
             tool_profiles: false,
-            preflight: false,
             mux,
             input: child.stdin.take().unwrap(),
             output: BufReader::new(child.stdout.take().unwrap()),
@@ -371,7 +369,6 @@ impl Channel {
             block_delivery,
             reusable_block_sessions,
             tool_profiles,
-            preflight,
             live_profile,
             start_observation,
             member_observation,
@@ -385,7 +382,6 @@ impl Channel {
             self.block_delivery = *block_delivery;
             self.reusable_block_sessions = *reusable_block_sessions;
             self.tool_profiles = *tool_profiles;
-            self.preflight = *preflight;
         }
         Ok(reply)
     }
@@ -594,7 +590,6 @@ impl Runners {
         )?;
         channel.block_delivery = master.block_delivery;
         channel.tool_profiles = master.tool_profiles;
-        channel.preflight = master.preflight;
         channel.live_profile = master.live_profile;
         channel.start_observation = master.start_observation;
         channel.member_observation = master.member_observation;
@@ -606,23 +601,49 @@ impl Runners {
         query: crate::runner::preflight::Query,
     ) -> Result<crate::runner::preflight::Report> {
         query.validate()?;
-        let (_, mode, _) = self.config(host)?;
+        let (reg, mode, _) = self.config(host)?;
         if matches!(mode.as_str(), "removed" | "draining") {
             return Err(Error::Conflict("runner is removed or draining".into()));
         }
-        let (_, mut channel) = self.channel(host, false, None)?;
-        if !channel.preflight {
-            return Err(Error::Conflict(
-                "runner does not support diagnostic preflight. Upgrade the runner.".into(),
-            ));
-        }
-        match channel.exchange(&Operation::Preflight { query })? {
-            AgentReply::Preflight { report } => Ok(report),
-            AgentReply::Failure { message } => Err(Error::Conflict(message)),
-            _ => Err(Error::Conflict(
-                "unexpected runner preflight response".into(),
-            )),
-        }
+        // Reuse the SSH master if idle. Keep a stalled diagnostic off the
+        // scheduling channel and negotiate with the actual runner process.
+        let mux = self
+            .link(host)
+            .try_lock()
+            .ok()
+            .and_then(|link| link.channel.as_ref().map(|c| c.mux.clone()));
+        let mut channel = Channel::open(&reg, &self.key_path(host), mux, &self.store.ssh, None)?;
+        let deadline = crate::runner::preflight::Deadline::for_child(&mut channel.child)?;
+        deadline.run(Duration::from_secs(15), || {
+            match channel.exchange(&Operation::Check)? {
+                AgentReply::Capacity {
+                    preflight: false, ..
+                } => {
+                    return Err(Error::Conflict(
+                        "runner does not support diagnostic preflight. Upgrade the runner.".into(),
+                    ));
+                }
+                AgentReply::Capacity {
+                    isolation: false, ..
+                } => {
+                    return Err(Error::Conflict(
+                        "standard runner isolation unavailable".into(),
+                    ));
+                }
+                AgentReply::Capacity { .. } => (),
+                AgentReply::Failure { message } => return Err(Error::Conflict(message)),
+                _ => return Err(Error::Conflict("unexpected runner handshake".into())),
+            }
+            match channel.exchange(&Operation::Preflight {
+                query: query.clone(),
+            })? {
+                AgentReply::Preflight { report } if report.matches(&query) => Ok(report),
+                AgentReply::Failure { message } => Err(Error::Conflict(message)),
+                _ => Err(Error::Conflict(
+                    "unexpected runner preflight response".into(),
+                )),
+            }
+        })
     }
     pub(crate) fn check_tools(
         &self,

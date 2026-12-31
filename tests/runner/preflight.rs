@@ -113,3 +113,53 @@ fn preflight_reports_each_dependency_without_creating_tests_or_running_programs(
         0
     );
 }
+
+#[test]
+fn preflight_rejects_bad_names_and_handles_legacy_or_unreachable_peers() {
+    let f = Fixture::ssh_fixture(
+        1,
+        binary(),
+        10,
+        Some(
+            r#"#!/bin/sh
+root=$(dirname "$0")
+case "$SSH_ORIGINAL_COMMAND" in
+  *runner-agent*)
+    if test -e "$root/legacy"; then
+        read -r line || exit 1
+        echo '{"version":1,"type":"capacity","occupied":0,"free_bytes":30000000000,"isolation":true,"reason":null}'
+        if read -r line; then touch "$root/unexpected-operation"; fi
+        exit 0
+    fi
+    if test -e "$root/unreachable"; then exit 1; fi ;;
+esac
+exec sh -c "$SSH_ORIGINAL_COMMAND"
+"#,
+        ),
+    );
+    f.add();
+    for args in [
+        ["--program", "../git"],
+        ["--library", "x\ny"],
+        ["--python", "dev/../bad"],
+    ] {
+        assert_eq!(inspect(&f, &args).status.code(), Some(2));
+    }
+    let old = f.root.join("legacy");
+    std::fs::write(&old, b"").unwrap();
+    let out = inspect(&f, &["--isolation"]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Upgrade the runner"),
+        "{out:?}"
+    );
+    assert!(!f.root.join("unexpected-operation").exists());
+    std::fs::remove_file(old).unwrap();
+    let down = f.root.join("unreachable");
+    std::fs::write(&down, b"").unwrap();
+    let out = inspect(&f, &["--program", "true"]);
+    assert!(!out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("available"));
+    std::fs::remove_file(down).unwrap();
+    assert!(inspect(&f, &["--program", "true"]).status.success());
+}

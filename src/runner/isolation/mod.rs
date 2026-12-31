@@ -340,10 +340,17 @@ fn probe_paths(
     if let Some(inspection) = inspection {
         cmd.arg("--inspect").arg(inspection);
     }
-    let out = cmd
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| Error::Conflict(format!("isolation_unavailable: bubblewrap probe: {e}")))?;
+    cmd.stdin(Stdio::null());
+    let out = if query.is_some() {
+        let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        super::preflight::Deadline::for_child(&mut child)?
+            .run(std::time::Duration::from_secs(8), || {
+                Ok(child.wait_with_output()?)
+            })?
+    } else {
+        cmd.output()
+            .map_err(|e| Error::Conflict(format!("isolation_unavailable: bubblewrap probe: {e}")))?
+    };
     if !out.status.success() || fs::read(&canary)? != b"untouched" {
         return Err(Error::Conflict(format!(
             "isolation_unavailable: {}",

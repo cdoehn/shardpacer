@@ -1,6 +1,8 @@
 //! Optional capability probes have no snapshot, attempt, slot or scheduler side effects.
+mod deadline;
 use super::sandbox;
 use crate::{Error, Result};
+pub(crate) use deadline::Deadline;
 use rustix::fs::{Access, access};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
@@ -98,6 +100,12 @@ pub struct Report {
 }
 
 impl Report {
+    pub(crate) fn matches(&self, q: &Query) -> bool {
+        self.programs.iter().map(|e| &e.name).eq(&q.programs)
+            && self.libraries.iter().map(|e| &e.name).eq(&q.libraries)
+            && self.python.is_some() == q.python.is_some()
+            && self.nested_user_namespace.is_some() == q.isolation
+    }
     pub fn ready(&self) -> bool {
         self.isolation == Finding::Available
             && self
@@ -115,9 +123,13 @@ impl Report {
                 state.text()
             ));
             match state {
-                Finding::Unavailable => lines.push("Check whether the tests require nested isolation. Ordinary tests remain eligible.".into()),
-                Finding::Unknown => lines.push("Could not verify the optional capability. Check the runner's unshare utility.".into()),
-                _=>()
+                Finding::Unavailable => lines.push(
+                    "Check whether the tests require nested isolation. Ordinary tests remain eligible.".into()
+                ),
+                Finding::Unknown => lines.push(
+                    "Could not verify the optional capability. Check the runner's unshare utility.".into()
+                ),
+                Finding::Available => ()
             }
         }
         for (kind, items) in [("Program", &self.programs), ("Library", &self.libraries)] {
@@ -143,16 +155,21 @@ pub(super) fn run(root: &Path, query: &Query) -> Result<Report> {
 
 // Only the internal probe sees the resolved interpreter path.
 #[derive(Serialize, Deserialize)]
-pub(super) struct Inspection {
+struct Inspection {
     query: Query,
     python: Option<PathBuf>,
 }
 
 pub(super) fn configure(cmd: &mut Command, root: &Path, query: &Query) -> Result<String> {
-    let python = query
+    let python = match query
         .python
         .as_ref()
-        .and_then(|env| super::session::resolve_python(root, env).ok());
+        .map(|env| super::session::resolve_python(root, env))
+    {
+        Some(Ok(path)) => Some(path),
+        Some(Err(Error::Invalid(_))) | None => None,
+        Some(Err(other)) => return Err(other),
+    };
     if let Some(path) = &python {
         sandbox::bind_interpreter(cmd, path)?;
     }
@@ -250,5 +267,44 @@ fn nested() -> Finding {
         Ok(v) if v.status.success() => Finding::Available,
         Ok(v) if v.stderr.starts_with(b"unshare: unshare failed:") => Finding::Unavailable,
         _ => Finding::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preflight_rejects_partial_and_mislabelled_responses() {
+        let mut query = Query {
+            programs: vec!["git".to_owned(); 64],
+            ..Default::default()
+        };
+        query.validate().unwrap();
+        query.libraries.push("libc.so.6".into());
+        assert!(query.validate().is_err());
+        let mut report = Report {
+            isolation: Finding::Available,
+            nested_user_namespace: Some(Finding::Unknown),
+            programs: vec![],
+            libraries: vec![],
+            python: None,
+        };
+        let mut query = Query {
+            isolation: true,
+            ..Default::default()
+        };
+        assert!(report.matches(&query) && report.ready());
+        assert!(report.lines().iter().any(|line| line.contains("unknown")));
+        query.programs.push("git".into());
+        assert!(!report.matches(&query));
+        report.programs.push(Item {
+            name: "gcc".into(),
+            status: Finding::Available,
+        });
+        assert!(!report.matches(&query));
+        report.programs[0].name = "git".into();
+        assert!(report.matches(&query));
+        report.programs[0].status = Finding::Unknown;
+        assert!(!report.ready());
     }
 }
