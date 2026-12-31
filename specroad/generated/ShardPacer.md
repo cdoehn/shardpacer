@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 15c67aab0f74b8ddc0e555338f5bb9d4b9cab5f0e07dda1abe41dd8c597fc0fa
+model\_root\_sha256: 5cd10a581a7bebca093c9fec214f46b8de0c793ebcbc52cd4d30b56ac84035ad
 
 tool\_version: 1\.2\.1
 
@@ -1575,7 +1575,7 @@ text\_direction: auto
 | \[text\_direction=auto\] Gespeicherte Einstellungen verwenden | \[text\_direction=auto\] test list \-\-repo REPO \-\-snapshot STAND \-\-profile NAME, batch submit \-\-repo REPO \-\-snapshot STAND \-\-profile NAME \[\-\-priority WERT\] AUSWAHL \[GRUPPEN\] | \[text\_direction=auto\] Das benannte Profil ersetzt \-\-env, \-\-adapter und die Git\-Optionen\. Die Werkzeugprüfung gilt für den aktuellen Stand\. Testauswahl, Priorität und Freigaben für Parallelkopien gelten pro Auftrag\. \(SP\-15\.28\) Die gemeinsame Sitzung bleibt bei Pytest und Android JVM im Profil erhalten\. \(SP\-10\.16\) |
 | \[text\_direction=auto\] Warteschlange und Batches bedienen | \[text\_direction=auto\] status, batch list \[\-\-repo REPO\], batch show BATCH, batch tests BATCH, batch wait BATCH, batch cancel BATCH | \[text\_direction=auto\] Priorität je Batch, Fokus, Wartegründe, Fortschritt, ETA und Einzelteststatus abfragen\. Auf Abschluss warten oder einen ausgewählten Batch ausdrücklich abbrechen\. \(SP\-15\.09 · SP\-15\.11\) |
 | \[text\_direction=auto\] Live\-Monitor öffnen | \[text\_direction=auto\] monitor | \[text\_direction=auto\] Öffnet die interaktive TUI\. Skripte lesen Fokus, Wartegründe und Belegung mit shardpacer \-\-json status\. \(SP\-15\.12\) |
-| \[text\_direction=auto\] Ergebnisse, Versuche und Artefakte abrufen | \[text\_direction=auto\] batch results BATCH \[\-\-test TEST\], batch attempts BATCH \[\-\-test TEST\], attempt show VERSUCH, attempt logs VERSUCH, attempt artifacts VERSUCH, artifact get ARTEFAKT \-\-output DATEI | \[text\_direction=auto\] Logisches Testergebnis und einzelne Versuche mit Host, Zweck, Phasenzeiten und Bestätigungsstand anzeigen\. Artefakte anhand der aufgelisteten Kennung herunterladen\. \(SP\-15\.14\) |
+| \[text\_direction=auto\] Ergebnisse, Versuche und Artefakte abrufen | \[text\_direction=auto\] batch results BATCH \[\-\-test TEST\], batch attempts BATCH \[\-\-test TEST\], batch diagnose BATCH, attempt show VERSUCH, attempt logs VERSUCH, attempt artifacts VERSUCH, artifact get ARTEFAKT \-\-output DATEI | \[text\_direction=auto\] Logisches Testergebnis und einzelne Versuche mit Host, Zweck, Phasenzeiten und Bestätigungsstand anzeigen\. Artefakte anhand der aufgelisteten Kennung herunterladen\. \(SP\-15\.14\) Die Diagnose ordnet bestätigte Fehlschläge und Infrastrukturereignisse nach Fehlerbild und Runner zu\. Sie zeigt den Stand, betroffene Versuche und die nächste Prüfung\. \(SP\-15\.33\) |
 | \[text\_direction=auto\] Laufzeiten abfragen | \[text\_direction=auto\] timing list \-\-repo REPO \[\-\-test TEST\] \[\-\-runner HOST\], timing remeasure \-\-repo REPO \-\-test\-id TEST\-ID \-\-runner HOST \-\-env UMGEBUNG \[\-\-worker WORKER\] | \[text\_direction=auto\] Laufzeithistorie und Lernabdeckung anzeigen\. Die Nachmessung öffnet einmalig den Lernvorrang für einen später eingereichten Erstlauf\. Mit \-\-worker wird die Nachmessung auf den angegebenen Worker begrenzt\. Messungen, Schätzungen und Teilmessungen tragen ihren jeweiligen Qualitätszustand\. \(SP\-15\.14 · SP\-09\.08\) |
 | \[text\_direction=auto\] Workerzahl kalibrieren | \[text\_direction=auto\] calibration run HOST \-\-repo REPO \-\-snapshot STAND \-\-env UMGEBUNG \-\-tests\-from DATEI \-\-workers LISTE, calibration list, calibration show ID, calibration cancel ID | \[text\_direction=auto\] Kalibrierung für denselben Testsatz mit den angegebenen Workerzahlen, etwa 4,6,8, starten\. Unter der zurückgegebenen Kalibrier\-ID lässt sich die Reihe geordnet abbrechen\. Unter derselben ID sind die Dauern je Kandidat und der gespeicherte Grenzwert abrufbar\. \(SP\-15\.16 · SP\-14\.05\) |
 | \[text\_direction=auto\] Einstellungen verwalten | \[text\_direction=auto\] config list, config get SCHLÜSSEL, config set SCHLÜSSEL WERT | \[text\_direction=auto\] Gültige Einstellungen und wirksame Werte ausgeben\. Dienstweite Werte gelten am angegebenen Server\. Runnerspezifische Werte werden mit \-\-runner HOST adressiert\. Die Priorität eines Auftrags wird über seine Batch\-ID geändert\. Der Server prüft Wert und Geltungsbereich und bestätigt die Änderung\. \(SP\-15\.15\) |
@@ -2260,7 +2260,7 @@ batch diagnose zeigt für die Batchkennung eine englische Zusammenfassung der vo
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d344a303331515331334638444e4253475739545a315234313145"></a>
 
@@ -6444,7 +6444,7 @@ Die Batchdiagnose gruppiert bestätigte Fehlschläge mit übereinstimmendem Ausg
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d365052454b355843415839483452335a42415743573237344841"></a>
 
@@ -6462,7 +6462,7 @@ Für jede Fehlergruppe zeigt die Diagnose die betroffenen Runner und deren Anzah
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d31334e355a355132445a38385056564a45374235323656524e46"></a>
 
@@ -6480,7 +6480,7 @@ Der Monitor macht Diagnose, betroffene Runner und nächste Prüfung für einen a
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 text\_direction: auto
 

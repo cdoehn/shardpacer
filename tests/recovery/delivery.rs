@@ -1239,3 +1239,37 @@ def test_four(): raise RuntimeError("program or its sandbox reported an error")
         2
     );
 }
+
+#[test]
+fn batch_diagnosis_is_a_read_only_cli_query_in_both_formats() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("test_example.py"),"def test_a(): raise PermissionError('Permission denied')\n\ndef test_b(): raise PermissionError('Permission denied')\n").unwrap();
+    let python = pytest_python();
+    let mut submit = command(&f, &repo, &python, &["batch", "submit"]);
+    let id = checked(submit.arg("--all").output().unwrap())
+        .trim()
+        .to_owned();
+    assert_eq!(cli(&f, &["batch", "wait", &id]).status.code(), Some(1));
+    let text = checked(cli(&f, &["batch", "diagnose", &id]));
+    assert!(
+        text.contains("Access denied") && text.contains("2 tests"),
+        "{text}"
+    );
+    let json: Value =
+        serde_json::from_str(&checked(cli(&f, &["--json", "batch", "diagnose", &id]))).unwrap();
+    let documented: Value =
+        serde_json::from_str(&checked(cli(&f, &["batch", "diagnose", "--json", &id]))).unwrap();
+    assert_eq!(documented, json);
+    let snapshot = &json["report"];
+    assert_eq!(snapshot["exit_code"], 1);
+    assert_eq!(snapshot["groups"][0]["tests"], 2);
+    assert_eq!(snapshot["groups"][0]["runners"][0]["tests"], 2);
+    assert_eq!(
+        snapshot["groups"][0]["attempts"].as_array().unwrap().len(),
+        2
+    );
+    assert!(!cli(&f, &["batch", "diagnose", "no-batch"]).status.success());
+}

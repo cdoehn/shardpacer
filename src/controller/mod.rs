@@ -95,6 +95,7 @@ impl Service {
                     | Request::Config { value: None, .. }
                     | Request::RunnerConfig { value: None, .. }
                     | Request::QueueFocus
+                    | Request::BatchDiagnose { .. }
                     | Request::BatchAttempts { .. }
                     | Request::BatchResults { .. }
                     | Request::BatchTests { .. }
@@ -394,6 +395,9 @@ impl Service {
                 }
                 Ok(Reply::Settings { values })
             }
+            Request::BatchDiagnose { batch_id } => Ok(Reply::Diagnosis {
+                report: Box::new(self.store.diagnose(&batch_id)?),
+            }),
             Request::BatchAttempts { batch_id, test } => {
                 let attempts = self.store.batch_attempts(&batch_id, test.as_deref())?;
                 Ok(Reply::Attempts {

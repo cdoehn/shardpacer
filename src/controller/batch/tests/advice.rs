@@ -188,3 +188,33 @@ fn diagnostics_keep_failed_tests_distinct_from_runner_write_errors() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn batch_diagnosis_counts_winners_once_and_preserves_attempt_ids() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let id = submit(
+        &store,
+        vec!["x.py::a".into(), "x.py::b".into(), "x.py::c".into()],
+        Default::default(),
+    )?;
+    assert!(store.diagnose(&id)?.groups.is_empty());
+    for (selector, attempt, cause) in [
+        ("x.py::a", "first", "Permission denied: private/test"),
+        ("x.py::b", "second", "Permission denied: private/test"),
+        ("x.py::c", "third", "some other error"),
+    ] {
+        record(&store, &id, selector, attempt, "failed", cause)?;
+    }
+    let report = store.diagnose(&id)?;
+    assert_eq!(report.groups.len(), 2);
+    assert_eq!(report.confirmed_tests, 3);
+    let g = report.groups.iter().find(|g| g.tests == 2).unwrap();
+    assert_eq!(g.runners.len(), 1);
+    assert_eq!(g.runners[0].tests, 2);
+    let json = serde_json::to_string(&report)?;
+    assert!(!json.contains("private/test"));
+    assert!(json.contains("first") && json.contains("second"));
+    assert!(g.diagnosis.contains("Access denied"));
+    Ok(())
+}

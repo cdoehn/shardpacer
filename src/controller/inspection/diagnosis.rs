@@ -1,0 +1,260 @@
+//! A requested point-in-time view. Never read artifact contents or update a batch.
+use crate::adapter::diagnostics::{self, cause};
+use crate::domain::BatchId;
+use crate::store::Store;
+use crate::{Error, Result};
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Report {
+    pub batch_id: BatchId,
+    pub exit_code: Option<i32>,
+    pub selected_tests: usize,
+    pub confirmed_tests: usize,
+    pub cleaned_attempts: usize,
+    pub groups: Vec<Group>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Group {
+    pub outcome: String,
+    pub phase: String,
+    pub evidence: String,
+    pub diagnosis: String,
+    pub tests: usize,
+    pub runners: Vec<Runner>,
+    pub attempts: Vec<Member>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Runner {
+    pub host_id: Option<String>,
+    pub tests: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Member {
+    pub test_id: String,
+    pub attempt_id: String,
+    pub host_id: Option<String>,
+}
+
+impl Report {
+    pub fn heading(&self) -> String {
+        let state = match self.exit_code {
+            Some(code) => format!("finished (exit {code})"),
+            None => "in progress · partial results".into(),
+        };
+        format!(
+            "Batch {} · {state} · {}/{} confirmed · {} cleaned attempts",
+            self.batch_id.as_str(),
+            self.confirmed_tests,
+            self.selected_tests,
+            self.cleaned_attempts
+        )
+    }
+
+    pub fn summary(&self) -> Vec<String> {
+        let mut lines = vec![self.heading()];
+        if self.groups.is_empty() {
+            lines.push("No confirmed failures available.".into());
+        } else {
+            lines.push(
+                "Runner counts show affected tests. They do not prove a runner fault.".into(),
+            );
+        }
+        for (i, group) in self.groups.iter().enumerate() {
+            let runners = group
+                .runners
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{} ({})",
+                        r.host_id.as_deref().unwrap_or("unknown"),
+                        r.tests
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            lines.push(format!(
+                "{}. {} · {} · {} tests · {} attempts · {}",
+                i + 1,
+                group.outcome,
+                group.phase,
+                group.tests,
+                group.attempts.len(),
+                group.evidence
+            ));
+            lines.push(group.diagnosis.clone());
+            lines.push(format!("Runners · {runners}"));
+        }
+        lines
+    }
+}
+
+// Keep the original text solely in the transient grouping key. It must not
+// enter either rendering or the serialized response.
+#[derive(Ord, PartialOrd, PartialEq, Eq)]
+struct Key {
+    outcome: String,
+    phase: String,
+    diagnosis: String,
+    evidence: &'static str,
+    matching_reason: Option<String>,
+    separate_attempt: Option<String>,
+}
+
+impl Key {
+    fn group(self, attempts: Vec<Member>) -> Group {
+        let mut by_host = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut tests = BTreeSet::new();
+        for m in &attempts {
+            by_host
+                .entry(m.host_id.clone())
+                .or_default()
+                .insert(&m.test_id);
+            tests.insert(&m.test_id);
+        }
+        let runners = by_host
+            .into_iter()
+            .map(|(host_id, ids)| Runner {
+                host_id,
+                tests: ids.len(),
+            })
+            .collect();
+        Group {
+            outcome: self.outcome,
+            phase: self.phase,
+            diagnosis: self.diagnosis,
+            evidence: self.evidence.to_owned(),
+            tests: tests.len(),
+            runners,
+            attempts,
+        }
+    }
+}
+
+fn phase(value: Option<&str>) -> &'static str {
+    match value {
+        Some("failed") => "call",
+        Some("setup_error") => "setup",
+        Some("teardown_error") => "teardown",
+        Some("xpass_strict") => "strict xpass",
+        Some("prepare" | "prepare_snapshot" | "preparation") => "preparation",
+        Some("execution" | "runner_execution") => "execution",
+        Some("runner_start") => "runner start",
+        Some("runner_recovery") => "runner recovery",
+        Some("build") => "build",
+        Some("collection") => "collection",
+        Some("transfer") => "transfer",
+        _ => "unknown",
+    }
+}
+
+impl Store {
+    pub fn diagnose(&self, batch: &BatchId) -> Result<Report> {
+        let mut db = self.read()?;
+        let tx = db.transaction()?;
+        let id = batch.as_str();
+        let (exit_code,selected_tests,confirmed_tests,cleaned_attempts)=tx.query_row(
+            "SELECT t.exit_code,
+                (SELECT count(*) FROM batch_members WHERE batch_id=?1),
+                (SELECT count(*) FROM winners WHERE batch_id=?1),
+                (SELECT count(*) FROM attempts a JOIN cleaned_attempts z ON z.attempt=a.attempt_id WHERE a.batch_id=?1)
+             FROM batches b LEFT JOIN batch_terminal t USING(batch_id) WHERE b.batch_id=?1",
+            [id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).optional()?.ok_or_else(|| Error::Missing("batch".into()))?
+            ;
+        let mut statement = tx.prepare(
+            "SELECT a.test_id,a.attempt_id,json_extract(a.start,'$.host_id'),
+             json_extract(r.delivery,'$.outcome'),json_extract(r.delivery,'$.reason'),
+             json_extract(r.delivery,'$.phase'),json_extract(r.delivery,'$.adapter_report.outcome'),
+             json_extract(r.delivery,'$.adapter_report.build.task'),
+             json_extract(r.delivery,'$.adapter_report.build_failure'),
+             json_extract(a.start,'$.identity.adapter')
+             FROM attempts a JOIN results r USING(attempt_id)
+             LEFT JOIN winners w USING(attempt_id,batch_id,test_id)
+             WHERE a.batch_id=?1 AND r.durable IS NOT NULL
+             AND NOT EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=a.attempt_id)
+             AND (json_extract(r.delivery,'$.outcome')='infrastructure_error'
+               OR (w.attempt_id IS NOT NULL AND (json_extract(r.delivery,'$.outcome')='failed'
+                  OR json_type(r.delivery,'$.adapter_report.invocation_failed')='true')))
+             ORDER BY a.test_id,a.attempt_id",
+        )?;
+        let mut groups = BTreeMap::<Key, Vec<Member>>::new();
+        let mut rows = statement.query([id])?;
+        while let Some(row) = rows.next()? {
+            let member = Member {
+                test_id: row.get(0)?,
+                attempt_id: row.get(1)?,
+                host_id: row.get::<_, Option<String>>(2)?.filter(|s| !s.is_empty()),
+            };
+            let outcome: String = row.get(3)?;
+            let reason: Option<String> = row.get(4)?;
+            let raw_phase: Option<String> = row.get(5)?;
+            let native: Option<String> = row.get(6)?;
+            let task: Option<String> = row.get(7)?;
+            let hint: Option<String> = row.get(8)?;
+            let adapter: Option<String> = row.get(9)?;
+            let text = reason.as_deref().unwrap_or_default();
+            let (outcome, stage, mut diagnosis, observed) = match outcome.as_str() {
+                "infrastructure_error" => (
+                    "infrastructure_error",
+                    phase(raw_phase.as_deref()),
+                    diagnostics::summary(raw_phase.as_deref(), reason.as_deref(), hint.as_deref()),
+                    cause::infrastructure(raw_phase.as_deref(), text),
+                ),
+                "failed" => {
+                    let pytest = adapter.as_deref() == Some(crate::adapter::Kind::Pytest.id());
+                    let native = native.as_deref().filter(|_| pytest);
+                    let stage = if pytest { phase(native) } else { "execution" };
+                    (
+                        "failed",
+                        stage,
+                        diagnostics::failed_test(
+                            native,
+                            task.as_deref(),
+                            hint.as_deref(),
+                            reason.as_deref(),
+                        ),
+                        cause::classify(text),
+                    )
+                }
+                _ => (
+                    "invocation_failed",
+                    "invocation",
+                    "Invocation failed".into(),
+                    None,
+                ),
+            };
+            let complete = cause::complete(text) && stage != "unknown";
+            let evidence = match observed {
+                Some(cause::Cause::Sandbox) => "possible cause",
+                Some(_) => "reported condition",
+                None if complete => "matching message",
+                None => "insufficient detail",
+            };
+            if observed.is_none() {
+                diagnosis.push_str(" · inspect the attempt logs for the failing operation.");
+            }
+            let key = Key {
+                outcome: outcome.to_owned(),
+                phase: stage.to_owned(),
+                diagnosis,
+                evidence,
+                matching_reason: reason.filter(|_| complete),
+                separate_attempt: (!complete).then(|| member.attempt_id.clone()),
+            };
+            groups.entry(key).or_default().push(member);
+        }
+        Ok(Report {
+            batch_id: batch.clone(),
+            exit_code,
+            selected_tests,
+            confirmed_tests,
+            cleaned_attempts,
+            groups: groups.into_iter().map(|(key, m)| key.group(m)).collect(),
+        })
+    }
+}

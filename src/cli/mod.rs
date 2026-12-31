@@ -255,6 +255,8 @@ enum BatchCommand {
         #[arg(long)]
         test: Option<String>,
     },
+    /// Group confirmed failures and infrastructure incidents by symptom and runner.
+    Diagnose { batch: String },
     /// List actual or prepared attempts, the winning result and copy decisions.
     Attempts {
         batch: String,
@@ -661,6 +663,14 @@ fn run(cli: Cli) -> Result<i32> {
             },
         )?,
         Action::Batch {
+            command: BatchCommand::Diagnose { batch },
+        } => service::request(
+            &socket,
+            &Request::BatchDiagnose {
+                batch_id: batch.try_into()?,
+            },
+        )?,
+        Action::Batch {
             command: BatchCommand::Attempts { batch, test },
         } => service::request(
             &socket,
@@ -777,6 +787,22 @@ fn display(
             );
         }
         match &reply {
+            Reply::Diagnosis { report } => {
+                for line in report.summary() {
+                    println!("{line}");
+                }
+                for (idx, group) in report.groups.iter().enumerate() {
+                    for a in &group.attempts {
+                        println!(
+                            "{}. {} · {} · attempt {}",
+                            idx + 1,
+                            a.test_id,
+                            a.host_id.as_deref().unwrap_or("unknown"),
+                            a.attempt_id
+                        );
+                    }
+                }
+            }
             Reply::CleanedDetails { key } => println!("{}: cleaned", key.attempt_id.as_str()),
             Reply::Logs { logs, .. } => {
                 for (name, artifact) in logs {

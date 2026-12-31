@@ -108,6 +108,9 @@ pub enum Request {
         origin: String,
         diagnosis: String,
     },
+    BatchDiagnose {
+        batch_id: BatchId,
+    },
     BatchAttempts {
         batch_id: BatchId,
         test: Option<String>,
@@ -222,6 +225,9 @@ pub enum Reply {
         batch: Box<crate::batch::Batch>,
     },
     Focus(crate::batch::Focus),
+    Diagnosis {
+        report: Box<crate::inspection::diagnosis::Report>,
+    },
     Attempts {
         batch_id: BatchId,
         attempts: Vec<crate::history::AttemptSummary>,

@@ -149,6 +149,7 @@ Use the batch ID from `batch submit` as `BATCH`. For a CTest repository with a r
 ```bash
 shardpacer batch results "$BATCH"
 shardpacer batch attempts "$BATCH"
+shardpacer batch diagnose "$BATCH"
 shardpacer batch show "$BATCH"
 shardpacer batch wait "$BATCH"
 shardpacer test list --adapter ctest --repo . --snapshot HEAD --env native
@@ -494,7 +495,7 @@ Every command below includes an example. Use the exact IDs returned by your cont
 | [`server`](#cmd-server) | [`server start`](#cmd-server-start) · [`server status`](#cmd-server-status) · [`server stop`](#cmd-server-stop) |
 | [`runner`](#cmd-runner) | [`runner add`](#cmd-runner-add) · [`runner check`](#cmd-runner-check) · [`runner list`](#cmd-runner-list) · [`runner remove`](#cmd-runner-remove) · [`runner set-performance`](#cmd-runner-set-performance) · [`runner set-slots`](#cmd-runner-set-slots) · [`runner show`](#cmd-runner-show) |
 | [`test`](#cmd-test) | [`test list`](#cmd-test-list) |
-| [`batch`](#cmd-batch) | [`batch attempts`](#cmd-batch-attempts) · [`batch cancel`](#cmd-batch-cancel) · [`batch list`](#cmd-batch-list) · [`batch results`](#cmd-batch-results) · [`batch set-priority`](#cmd-batch-set-priority) · [`batch show`](#cmd-batch-show) · [`batch submit`](#cmd-batch-submit) · [`batch tests`](#cmd-batch-tests) · [`batch wait`](#cmd-batch-wait) |
+| [`batch`](#cmd-batch) | [`batch attempts`](#cmd-batch-attempts) · [`batch cancel`](#cmd-batch-cancel) · [`batch diagnose`](#cmd-batch-diagnose) · [`batch list`](#cmd-batch-list) · [`batch results`](#cmd-batch-results) · [`batch set-priority`](#cmd-batch-set-priority) · [`batch show`](#cmd-batch-show) · [`batch submit`](#cmd-batch-submit) · [`batch tests`](#cmd-batch-tests) · [`batch wait`](#cmd-batch-wait) |
 | [`status`](#cmd-status) | Read a snapshot of focus, running batches, estimated completion and occupied slots. |
 | [`monitor`](#cmd-monitor) | Open the live terminal. |
 | [`attempt`](#cmd-attempt) | [`attempt artifacts`](#cmd-attempt-artifacts) · [`attempt logs`](#cmd-attempt-logs) · [`attempt show`](#cmd-attempt-show) |
@@ -755,7 +756,7 @@ Submit work, change its priority, track its tests and retrieve the final outcome
 
 **Usage** `shardpacer batch [OPTIONS] <COMMAND>`
 
-**Commands** · [`batch attempts`](#cmd-batch-attempts) · [`batch cancel`](#cmd-batch-cancel) · [`batch list`](#cmd-batch-list) · [`batch profile`](#cmd-batch-profile) · [`batch results`](#cmd-batch-results) · [`batch save-profile`](#cmd-batch-save-profile) · [`batch set-priority`](#cmd-batch-set-priority) · [`batch show`](#cmd-batch-show) · [`batch submit`](#cmd-batch-submit) · [`batch tests`](#cmd-batch-tests) · [`batch wait`](#cmd-batch-wait)
+**Commands** · [`batch attempts`](#cmd-batch-attempts) · [`batch cancel`](#cmd-batch-cancel) · [`batch diagnose`](#cmd-batch-diagnose) · [`batch list`](#cmd-batch-list) · [`batch profile`](#cmd-batch-profile) · [`batch results`](#cmd-batch-results) · [`batch save-profile`](#cmd-batch-save-profile) · [`batch set-priority`](#cmd-batch-set-priority) · [`batch show`](#cmd-batch-show) · [`batch submit`](#cmd-batch-submit) · [`batch tests`](#cmd-batch-tests) · [`batch wait`](#cmd-batch-wait)
 
 ```sh
 shardpacer batch --help
@@ -794,6 +795,22 @@ shardpacer batch cancel "$batch"
 ```
 
 [Global options](#global-options) apply here.
+
+<a id="cmd-batch-diagnose"></a>
+#### `shardpacer batch diagnose`
+
+Read a snapshot of confirmed failures in `BATCH`. A successful query returns 0 even if the tests failed. Read `report.exit_code` in JSON for the batch outcome. It stays null while the batch is in progress. A cleaned attempt counts toward `cleaned_attempts` and no longer supplies details.
+
+**Usage** `shardpacer batch diagnose [OPTIONS] <BATCH>`
+
+```sh
+shardpacer batch diagnose "$batch"
+shardpacer batch diagnose --json "$batch"
+```
+
+[Global options](#global-options) apply here.
+
+Each group shows the outcome, phase, evidence, next check, affected tests and attempts per runner. Each runner counts distinct tests. A test retried elsewhere can appear on both runners. The report includes earlier infrastructure incidents even if a retry succeeded. A matching message or a concentration on one runner does not prove a common cause. Use the attempt IDs with `attempt logs` to investigate. The query reads no log files and starts no tests.
 
 <a id="cmd-batch-list"></a>
 #### `shardpacer batch list`

@@ -1,4 +1,5 @@
 //! Public, batch-scoped queries use a single read snapshot and never change scheduling.
+pub mod diagnosis;
 use crate::domain::{Artifact, BatchId};
 use crate::store::Store;
 use crate::{Error, Result};

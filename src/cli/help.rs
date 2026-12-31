@@ -201,6 +201,9 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
         "shardpacer batch results" => {
             "Read reason for each confirmed result. Use batch attempts for the diagnosis and logs of individual attempts."
         }
+        "shardpacer batch diagnose" => {
+            "Read confirmed failures, including earlier infrastructure incidents. Running batches are partial. Cleaned details are unavailable. Runner counts do not prove a runner fault. Use --json for IDs and attempt logs for evidence."
+        }
         "shardpacer batch attempts" => {
             "Read diagnosis for each failed attempt. The infrastructure_failures summary groups matching failures and lists the runners involved. An ENOSPC code alone cannot identify a full disk. Use attempt logs for the complete output."
         }
@@ -302,6 +305,7 @@ mod tests {
         let commands = [
             "batch results",
             "batch attempts",
+            "batch diagnose",
             "batch show",
             "batch wait",
             "test list",
