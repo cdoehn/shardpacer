@@ -366,9 +366,13 @@ class AcceptanceRegister(unittest.TestCase):
         ):
             execution.registration(self.cases)
 
-    def test_all_new_cases_require_an_installed_runner_check(self):
-        for case in sorted(check.PREVIOUS_CASES | check.CASES_130 | check.CURRENT_CASES):
-            missing = {**self.plan, case: {"controller": ["control_only"]}}
+    def test_all_adapter_cases_require_an_installed_runner_check(self):
+        for number in (*range(100, 108), *range(157, 208)):
+            case = f"AK-{number}"
+            # Keep independent transfer checks intact for AK-103 and AK-104.
+            reduced = dict(self.plan[case], controller=["control_only"])
+            del reduced["runners"]
+            missing = {**self.plan, case: reduced}
             with (
                 self.subTest(case=case),
                 patch.object(check, "read", return_value=missing),

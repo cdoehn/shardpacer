@@ -13,26 +13,26 @@ RELEASE = "SP-REL-3SAWFK0QWX8S890E5KCJ2Q0BKN"
 CONFIG = "SP-CFG-0S8PDFD5HR8QVTDPEPWAWKA7SQ"
 BASE_PLAN = "SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2"
 PLAN = "SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS"
-PREVIOUS_PLAN = "SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK"
+PLAN_120 = "SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK"
 PLAN_130 = "SP-IPLAN-6DKAQAWWV597HAT50TYADZG717"
 CURRENT_PLAN = "SP-IPLAN-5P7YEGPPT18B0AEHZ62T3RGM8Q"
 FINAL_STEP = "140-13.C"
 FINAL_ENTRY = "SP-PENTRY-0D24C7PNF688T8G92P2V1CT84T"
 BASE_STEPS = {f"{i:02}.{s}" for i in range(1, 22) for s in "WRC"}
 PATCH_STEPS = {f"107-{i:02}.{s}" for i in range(1, 17) for s in "WRC"}
-PREVIOUS_STEPS = {f"120-{i:02}.{s}" for i in range(1, 14) for s in "WRC"}
+STEPS_120 = {f"120-{i:02}.{s}" for i in range(1, 14) for s in "WRC"}
 STEPS_130 = {f"130-{i:02}.{s}" for i in range(1, 14) for s in "WRC"}
 CURRENT_STEPS = {f"140-{i:02}.{s}" for i in range(1, 14) for s in "WRC"}
 BASE_CASES = {f"AK-{i:02}" for i in range(1, 125)}
 PATCH_CASES = {f"AK-{i}" for i in range(125, 157)}
-PREVIOUS_CASES = {f"AK-{i}" for i in range(157, 174)}
+CASES_120 = {f"AK-{i}" for i in range(157, 174)}
 CASES_130 = {f"AK-{i}" for i in range(174, 189)}
 CURRENT_CASES = {f"AK-{i}" for i in range(189, 208)}
 # Oldest first. A later plan may repeat a case, but cannot take ownership.
 PLANS = (
     (BASE_PLAN, BASE_STEPS, BASE_CASES),
     (PLAN, PATCH_STEPS, PATCH_CASES),
-    (PREVIOUS_PLAN, PREVIOUS_STEPS, PREVIOUS_CASES),
+    (PLAN_120, STEPS_120, CASES_120),
     (PLAN_130, STEPS_130, CASES_130),
     (CURRENT_PLAN, CURRENT_STEPS, CURRENT_CASES),
 )

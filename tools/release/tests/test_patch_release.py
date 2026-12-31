@@ -32,8 +32,8 @@ class PatchRelease(unittest.TestCase):
         self.assertEqual(len(check.PATCH_CASES), 32)
         self.assertEqual(len(check.PATCH_STEPS), 48)
         self.assertEqual(len(check.BASE_STEPS), 63)
-        self.assertEqual(len(check.PREVIOUS_CASES), 17)
-        self.assertEqual(len(check.PREVIOUS_STEPS), 39)
+        self.assertEqual(len(check.CASES_120), 17)
+        self.assertEqual(len(check.STEPS_120), 39)
         self.assertEqual(len(check.CASES_130), 15)
         self.assertEqual(len(check.STEPS_130), 39)
         self.assertEqual(len(check.CURRENT_CASES), 19)
@@ -356,7 +356,7 @@ class PatchRelease(unittest.TestCase):
         for labels, steps in (
             (range(1, 125), check.BASE_STEPS),
             (range(125, 157), check.PATCH_STEPS),
-            (range(157, 174), check.PREVIOUS_STEPS),
+            (range(157, 174), check.STEPS_120),
             (range(174, 189), check.STEPS_130),
             (range(189, 208), check.CURRENT_STEPS),
         ):
