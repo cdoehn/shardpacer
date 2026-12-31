@@ -54,11 +54,17 @@ pub(super) fn compile(
     expected: Option<&Build>,
     phase: &mut PhaseTotal,
 ) -> Result<(Build, BTreeMap<Target, Harness>)> {
-    let build = tools(expected)?;
-    phase.time(|| build_workspace(build))
+    let mut build = tools(expected)?;
+    let targets = phase.time(|| build_workspace(&build))?;
+    build.lock_sha256 = match fs::read("Cargo.lock") {
+        Ok(lock) => Some(digest(&lock)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    Ok((build, targets))
 }
 
-fn build_workspace(mut build: Build) -> Result<(Build, BTreeMap<Target, Harness>)> {
+fn build_workspace(build: &Build) -> Result<BTreeMap<Target, Harness>> {
     let mut child = Command::new(CARGO)
         .args([
             "test",
@@ -127,12 +133,7 @@ fn build_workspace(mut build: Build) -> Result<(Build, BTreeMap<Target, Harness>
             "Cargo could not build the submitted test programs".into(),
         ));
     }
-    build.lock_sha256 = match fs::read("Cargo.lock") {
-        Ok(lock) => Some(digest(&lock)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.into()),
-    };
-    Ok((build, targets))
+    Ok(targets)
 }
 
 impl Harness {

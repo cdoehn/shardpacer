@@ -205,7 +205,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
             "Read diagnosis for each failed attempt. The infrastructure_failures summary groups matching failures and lists the runners involved. Use attempt logs for the complete output."
         }
         "shardpacer test list" => {
-            "List the exact selectors before submission. An empty CTest registry returns 0 with a diagnosis. Check the build definitions and configure_preset. Submitting an empty selection returns 2."
+            "List the exact selectors before submission. For Cargo and CTest, --json includes timing.native for discovery and build costs. An empty CTest registry returns 0 with a diagnosis. Check the build definitions and configure_preset. Submitting an empty selection returns 2."
         }
         "shardpacer batch show" => {
             "Check batch results for individual reasons. In timing.learning, compare marked_attempts with new_pairs at confirmation. Missing evidence leaves the gain unknown. junit_reported_zero counts measured zero times from JUnit."
@@ -241,7 +241,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
     };
     page.line(contract, NOTE);
     if path == "shardpacer batch show" {
-        page.line("For CTest, timing.native_runners includes discovery, configure, build and execution calls per runner. Check missing_reports. Compare last_result_ns with the cumulative work. Parallel calls overlap and each shared command counts once.",NOTE);
+        page.line("For CTest and Cargo, timing.native_runners includes discovery, configure, build and execution calls per runner. Cargo build counts workspace --no-run invocations. Check missing_reports. Compare last_result_ns with cumulative work. Parallel calls overlap and each shared command counts once.",NOTE);
         page.line("For --single-session, timing.single_sessions lists each runner and grant. Compare execution.total_ns with elapsed_ns from grant to last required result. wait_ns is time before the grant. Missing or incompatible timestamps leave the affected interval unknown.", NOTE);
     }
     if matches!(path, "shardpacer batch show" | "shardpacer batch wait") {
