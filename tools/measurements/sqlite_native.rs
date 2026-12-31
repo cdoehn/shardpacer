@@ -25,6 +25,11 @@ impl Argument for Value {
         ValueRef::from(self)
     }
 }
+impl Argument for u8 {
+    fn value(&self) -> ValueRef<'_> {
+        ValueRef::Integer(i64::from(*self))
+    }
+}
 impl Argument for u64 {
     fn value(&self) -> ValueRef<'_> {
         ValueRef::Integer((*self).try_into().unwrap())

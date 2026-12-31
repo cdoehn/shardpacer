@@ -34,9 +34,11 @@ class PatchRelease(unittest.TestCase):
         self.assertEqual(len(check.BASE_STEPS), 63)
         self.assertEqual(len(check.PREVIOUS_CASES), 17)
         self.assertEqual(len(check.PREVIOUS_STEPS), 39)
-        self.assertEqual(len(check.CURRENT_CASES), 15)
+        self.assertEqual(len(check.CASES_130), 15)
+        self.assertEqual(len(check.STEPS_130), 39)
+        self.assertEqual(len(check.CURRENT_CASES), 19)
         self.assertEqual(len(check.CURRENT_STEPS), 39)
-        self.assertEqual(len(self.ids), 453)
+        self.assertEqual(len(self.ids), 491)
         rows = deepcopy(self.entries)
         for row in rows:
             row["implemented"] = True
@@ -323,7 +325,7 @@ class PatchRelease(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Wrong case owner"):
             check.assignment(self.records, rows, finished=False)
 
-    def test_current_case_requires_its_own_r_step_and_all_four_plans(self):
+    def test_current_case_requires_its_own_r_step_and_all_five_plans(self):
         rows = deepcopy(self.entries)
         current = next(s for s in rows if s["display_id"] == self.cases["AK-188"]["step"])
         previous = next(s for s in rows if s["display_id"] == "120-13.R")
@@ -351,7 +353,8 @@ class PatchRelease(unittest.TestCase):
             (range(1, 125), check.BASE_STEPS),
             (range(125, 157), check.PATCH_STEPS),
             (range(157, 174), check.PREVIOUS_STEPS),
-            (range(174, 189), check.CURRENT_STEPS),
+            (range(174, 189), check.STEPS_130),
+            (range(189, 208), check.CURRENT_STEPS),
         ):
             for number in labels:
                 case = self.cases[f"AK-{number:02}"]

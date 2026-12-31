@@ -695,15 +695,18 @@ tools/development, .github/workflows, tests, specroad, README.md
 **Anforderungen**
 [SP-18.07](../requirements/SP-REQ-3AV1GBNH6A8878CBVN438N4V5B.json)
 
-- [ ] [140-13.W] Let it Work · Übergabe von v1.4.0
+- [x] [140-13.W] Let it Work · Übergabe von v1.4.0
   ```specroad-entry-v1
-  {"acceptance_criteria":["Die gezielte Prüfung belegt den regulären Ablauf für AK-156."],"artifact_type":"plan_entry","created_at":"2026-12-30T07:47:32Z","created_by":{"actor_id":"codex","actor_type":"ai"},"entry_kind":"commit","extensions":{},"id":"SP-PENTRY-7ZZSWTV85V8V6RYJ73H334BYMC","id_scheme":"random128-v1","language":"de-DE","maturity":"draft","parent_relation_id":"REL-1SAR30BBKA9V7BTMGY95KJMGQN","phase":"W","prerequisites":[{"entry_id":"SP-PENTRY-407CFP2MBW80PSV77EK4QSG7FH","plan_id":"SP-IPLAN-5P7YEGPPT18B0AEHZ62T3RGM8Q","relation_id":"REL-3XJV0WVH6X9ZF9QSN3YJN0GSYY"}],"relations":[],"required":true,"requirement_bindings":[{"contribution":"partial","rationale":"W · Releaseumfang auf dem geprüften Paket nachweisen.","relation_id":"REL-4K5WGRTZ618A691C036VPD0EE5","requirement_context_sha256":"225343e271dd1ae48c02dbbafea263801e3e5d61eb5b1f0b6031e1203c1cf095","requirement_id":"SP-REQ-3AV1GBNH6A8878CBVN438N4V5B","requirement_revision":19}],"revision":1,"schema_version":"0.3.0","updated_at":"2026-12-30T07:47:32Z","updated_by":{"actor_id":"codex","actor_type":"ai"},"work_kind":"implementation"}
+  {"acceptance_criteria":["Die gezielte Prüfung belegt den regulären Ablauf für AK-156."],"artifact_type":"plan_entry","created_at":"2026-12-30T07:47:32Z","created_by":{"actor_id":"codex","actor_type":"ai"},"entry_kind":"commit","extensions":{},"id":"SP-PENTRY-7ZZSWTV85V8V6RYJ73H334BYMC","id_scheme":"random128-v1","language":"de-DE","maturity":"draft","parent_relation_id":"REL-1SAR30BBKA9V7BTMGY95KJMGQN","phase":"W","prerequisites":[{"entry_id":"SP-PENTRY-407CFP2MBW80PSV77EK4QSG7FH","plan_id":"SP-IPLAN-5P7YEGPPT18B0AEHZ62T3RGM8Q","relation_id":"REL-3XJV0WVH6X9ZF9QSN3YJN0GSYY"}],"relations":[],"required":true,"requirement_bindings":[{"contribution":"partial","rationale":"W · Releaseumfang auf dem geprüften Paket nachweisen.","relation_id":"REL-4K5WGRTZ618A691C036VPD0EE5","requirement_context_sha256":"225343e271dd1ae48c02dbbafea263801e3e5d61eb5b1f0b6031e1203c1cf095","requirement_id":"SP-REQ-3AV1GBNH6A8878CBVN438N4V5B","requirement_revision":19}],"revision":2,"schema_version":"0.3.0","updated_at":"2026-12-31T02:30:16Z","updated_by":{"actor_id":"codex","actor_type":"ai"},"work_kind":"implementation"}
   ```
 
   Binde Version, Paket, CI, Lizenzprüfung und alle 207 Abnahmefälle an den aktuellen Stand. Vergleiche mit v1.3.0.
 
   **Abnahme**
   Die gezielte Prüfung belegt den regulären Ablauf für AK-156.
+
+  **Ergebnis der gezielten Prüfung**
+  SP-18.07 und AK-156 geprüft. Fünf Pläne mit 228 Teilschritten ordnen 207 Abnahmen 277 Anforderungen und sechs Fachbereichen zu. Alle 489 ausgewählten Rust-Testfunktionen sind ausführbar. Die lokale Paketprobe prüfte 84 Komponenten und 90 Lizenzdokumente. Je acht Gegenproben zu Pytest-Bündeln und Parametern bestanden unter 9.0.0 und 9.2.0. Der SQLite-Vergleich für AK-110 verwendet nun dieselben SQL-Konstanten und schreibt den neuen Lernwert mit. Je zwei Durchläufe mit 30 Tests lieferten mit beiden SQLite-Varianten dieselben Ergebnisse und vollständige Lernwerte. Der Vorvergleich mit v1.3.0 ergab für 36 identische Tests bei leerer und gelernter Historie gleiche Ergebnisse. Die 76 verteilten Werkzeugtests, 24 Automatiktests, sieben gezielten Rust-Tests, Clippy und der Hilfeabgleich bestanden. Die formale Paketabnahme am GitHub-Build steht noch aus.
 
 - [ ] [140-13.R] Do it Right · Übergabe von v1.4.0
   ```specroad-entry-v1

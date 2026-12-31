@@ -2190,5 +2190,262 @@
     "controller": [
       "maintenance::cancel_and_last_receipt_keep_the_first_persisted_exit_on_both_clients"
     ]
+  },
+  "AK-189": {
+    "runners": [
+      "runner::bundles::automatic_pytest_bundle_observes_collection_order_across_modules",
+      "runner::bundles::urgent_discovery_preempts_only_the_unstarted_suffix_of_a_warm_bundle",
+      "runner::bundles::actual_runtime_returns_only_unstarted_members_after_eighteen_and_fourteen_seconds"
+    ],
+    "lib": [
+      "scheduler::planning::bundle::tests::pytest_reorders_only_the_selected_prefix_by_collection_rank",
+      "scheduler::planning::sparse::tests::preview_and_pick_share_the_collected_leader_after_renumbering",
+      "controller::batch::tests::collection_rank_survives_legacy_upgrade_and_reopening",
+      "scheduler::planning::bundle::tests::stale_member_rolls_back_and_unstarted_bundle_splits_after_recovery"
+    ]
+  },
+  "AK-190": {
+    "runners": [
+      "integration::public_cli::reset_clears_the_registered_runner_and_keeps_its_personal_files"
+    ],
+    "lib": [
+      "cleanup::reset::tests::opening_populated_storage_adds_one_index_without_changing_results",
+      "cleanup::reset::tests::winner_lookup_is_indexed_on_create_and_reopen"
+    ]
+  },
+  "AK-191": {
+    "runners": [
+      "integration::public_cli::reset_clears_the_registered_runner_and_keeps_its_personal_files",
+      "integration::public_cli::offline_cleanup_resumes_on_the_pinned_runner_without_touching_a_later_batch"
+    ],
+    "controller": [
+      "maintenance::reset_refuses_active_batches_then_retains_only_its_receipt_and_fences_old_deliveries"
+    ],
+    "lib": [
+      "storage::crash_test::reset_resumes_after_host_key_removal_without_repeating_remote_cleanup"
+    ]
+  },
+  "AK-192": {
+    "runners": [
+      "adapters::android::sessions::android_session_real_compare_full_and_filtered_two_task_gradle_runs",
+      "adapters::android::sessions::android_session_explicit_full_set_is_still_filtered",
+      "adapters::android::sessions::android_session_binds_each_task_filter_and_reuses_the_saved_mode",
+      "adapters::android::bundles::gradle_bundle_shares_one_start_after_learning_and_keeps_each_junit_time"
+    ],
+    "lib": [
+      "adapters::android::native::tests::filter_exemption_checks_task_and_exact_membership_independently",
+      "adapters::android::native::tests::old_runner_jobs_retain_method_filters",
+      "controller::batch::tests::android_session_reservation_requires_an_intact_selection_for_cross_task_starts"
+    ]
+  },
+  "AK-193": {
+    "runners": [
+      "adapters::android::sessions::junit_mismatch_distinguishes_a_missing_method_from_a_same_size_substitution",
+      "adapters::android::sessions::junit_mismatch_limits_examples_and_omits_sensitive_text_in_both_cli_views",
+      "adapters::android::sessions::junit_mismatch_separates_duplicate_missing_and_extra_cases_by_task",
+      "adapters::android::sessions::android_session_missing_one_task_report_never_confirms_a_partial_selection"
+    ],
+    "lib": [
+      "adapters::android::report::tests::a_checked_in_report_or_an_extra_case_cannot_satisfy_a_selection",
+      "adapters::android::report::tests::gradle_bundle_matches_the_whole_set_before_returning_any_case"
+    ]
+  },
+  "AK-194": {
+    "runners": [
+      "adapters::android::sessions::junit_mismatch_identifies_a_class_setup_failure_and_rejects_all_receipts",
+      "adapters::android::sessions::gradle_download_summary_counts_maven_failures_and_preserves_each_reason"
+    ],
+    "lib": [
+      "adapters::android::report::tests::junit_mismatch_separates_setup_from_network_errors_and_normal_tests",
+      "adapters::diagnostics::download::tests::gradle_download_ignores_ambiguous_maven_messages"
+    ]
+  },
+  "AK-195": {
+    "runners": [
+      "adapters::android::sessions::gradle_download_summary_counts_maven_failures_and_preserves_each_reason"
+    ],
+    "lib": [
+      "controller::batch::gradle::tests::gradle_download_summary_counts_distinct_winners_by_version_and_status",
+      "adapters::diagnostics::download::tests::gradle_download_ignores_ambiguous_maven_messages",
+      "adapters::diagnostics::tests::build_diagnoses_require_a_real_status_during_resolution"
+    ]
+  },
+  "AK-196": {
+    "runners": [
+      "adapters::android::diagnostics::gradle_download_discovery_failure_only_reports_the_filename_and_profile",
+      "adapters::android::sessions::gradle_download_summary_on_success_respects_the_configured_profile"
+    ],
+    "lib": [
+      "adapters::diagnostics::download::tests::gradle_download_never_uses_an_unverified_source_name"
+    ]
+  },
+  "AK-197": {
+    "runners": [
+      "adapters::ctest::revision::git_build_input_advice_does_not_change_the_next_discovery",
+      "adapters::ctest::revision::git_object_view_requires_explicit_pinned_opt_in_for_both_calls",
+      "adapters::ctest::revision::isolated_build_sees_only_the_pinned_head_when_requested"
+    ],
+    "lib": [
+      "adapters::diagnostics::tests::build_diagnoses_distinguish_git_inputs_and_promoted_warnings",
+      "adapters::diagnostics::tests::build_diagnoses_git_object_hints_require_pinned_evidence"
+    ]
+  },
+  "AK-198": {
+    "runners": [
+      "adapters::android::diagnostics::build_diagnoses_report_the_promoted_warning_before_sdk_advice",
+      "adapters::android::diagnostics::build_diagnoses_prioritize_the_cause_over_gradle_summary_and_missing_xml"
+    ],
+    "lib": [
+      "adapters::diagnostics::tests::build_diagnoses_avoid_speculative_warning_attribution",
+      "adapters::diagnostics::tests::build_diagnoses_bound_and_clean_multilingual_compiler_messages",
+      "adapters::diagnostics::tests::build_diagnoses_distinguish_git_inputs_and_promoted_warnings",
+      "adapters::diagnostics::tests::build_diagnoses_ignore_untrusted_sdk_metadata_and_ordinary_warnings"
+    ]
+  },
+  "AK-199": {
+    "runners": [
+      "adapters::ctest::reference::empty_ctest_registry_explains_profile_options_without_inventing_selectors",
+      "adapters::android::sessions::junit_mismatch_limits_examples_and_omits_sensitive_text_in_both_cli_views",
+      "adapters::android::sessions::gradle_download_summary_counts_maven_failures_and_preserves_each_reason"
+    ],
+    "controller": [
+      "maintenance::diagnostic_help_explains_the_result_fields_and_empty_selection",
+      "maintenance::help_is_offline_and_uses_the_same_content_for_tty_pipe_and_no_color"
+    ],
+    "cli": [
+      "cli::help::tests::diagnostic_help_examples_match_the_readme_and_cli_parser",
+      "cli::help::tests::all_public_help_examples_parse_including_the_required_arguments"
+    ]
+  },
+  "AK-200": {
+    "runners": [
+      "integration::phase_timing::series_sample_distinguishes_opaque_skip_and_expected_failure_in_both_views",
+      "scheduler::learning::old_controller_preserves_receipts_but_only_new_measurements_survive_as_predictions",
+      "scheduler::learning_deadline::the_deadline_requires_a_safe_current_replacement_and_survives_controller_restart",
+      "integration::phase_timing::discovery_interrupted_before_collection_finishes_keeps_only_proven_phases"
+    ],
+    "lib": [
+      "monitoring::timing::tests::old_deliveries_partial_results_and_missing_leaders_remain_unknown"
+    ]
+  },
+  "AK-201": {
+    "runners": [
+      "scheduler::learning::recurring_unchanged_tests_fill_three_ssh_runner_series_without_extra_attempts",
+      "scheduler::learning::old_controller_preserves_receipts_but_only_new_measurements_survive_as_predictions",
+      "integration::phase_timing::series_sample_distinguishes_opaque_skip_and_expected_failure_in_both_views",
+      "runner::bundles::cold_parameters_replay_only_the_missing_ack_and_protect_a_new_occupancy",
+      "runner::bundles::lost_individual_ack_during_an_automatic_bundle_replays_once_and_preserves_a_new_occupancy"
+    ],
+    "lib": [
+      "storage::delivery::tests::runner_measurement_order_survives_late_replay_early_failure_and_restart",
+      "storage::crash_test::booked_start_crosses_held_result_transaction_and_writer_reuses_statements"
+    ]
+  },
+  "AK-202": {
+    "runners": [
+      "adapters::android::sessions::junit_reported_zero_is_not_an_unknown_duration"
+    ],
+    "lib": [
+      "adapters::android::report::tests::junit_reported_zero_requires_a_valid_duration_attribute",
+      "monitoring::table::tests::junit_reported_zero_sorts_as_a_measured_time_before_unknowns",
+      "learning::tests::host_factor_weights_each_other_paired_test_once_and_accepts_a_zero_numerator"
+    ],
+    "cli": [
+      "cli::timing::tests::exact_json_stays_unrounded_when_human_units_change"
+    ]
+  },
+  "AK-203": {
+    "runners": [
+      "runner::profiles::selection::immutable_parameters_keep_typed_proofs_across_independent_processes",
+      "runner::profiles::selection::nested_and_ambiguous_values_run_but_only_exact_builtin_proofs_can_learn",
+      "runner::profiles::selection::bound_session_collects_one_file_and_retains_each_members_typed_parameters",
+      "runner::profiles::selection::immutable_parameters_do_not_invoke_custom_comparison_or_trust_names",
+      "runner::profiles::selection::immutable_parameters_have_distinct_builtin_tokens_in_each_supported_environment"
+    ],
+    "lib": [
+      "learning::tests::parameter_reordering_reuses_the_proven_series_across_hosts_and_active_claims",
+      "learning::tests::typed_parameter_conflicts_and_contradictory_digest_proofs_fail_closed"
+    ]
+  },
+  "AK-204": {
+    "lib": [
+      "scheduler::planning::exchange::tests::exchange_requires_both_destinations_and_never_uses_the_single_move_tolerance",
+      "scheduler::planning::exchange::tests::reciprocal_prices_can_fill_two_gaps_without_a_longer_plan",
+      "scheduler::planning::exchange::tests::unavailable_or_uncertain_pairs_never_replace_a_plan",
+      "scheduler::planning::sparse::tests::learning_waits_for_a_free_lane_without_forgetting_the_gap_or_duplicating_work",
+      "scheduler::optimization::tests::learning_counts_queued_work_without_charging_the_moved_row_twice",
+      "scheduler::optimization::tests::learning_tolerance_uses_the_remaining_time_at_dispatch"
+    ],
+    "runners": [
+      "scheduler::exchange::two_idle_runners_keep_one_grant_per_test_and_report_new_pairs",
+      "scheduler::planning::a_free_runner_finishes_the_slowed_batch_earlier_than_the_fixed_assignment"
+    ]
+  },
+  "AK-205": {
+    "lib": [
+      "monitoring::timing::tests::explicit_session_never_uses_an_aborted_grant_or_pending_member_to_finish_another",
+      "monitoring::timing::tests::explicit_session_rejects_reversals_missing_stamps_and_cross_boot_intervals",
+      "monitoring::timing::tests::explicit_session_separates_wait_and_work_from_the_last_confirmation"
+    ],
+    "runners": [
+      "integration::phase_timing::single_session_times_follow_the_last_required_receipt_on_each_runner",
+      "integration::phase_timing::one_process_charges_preparation_and_selection_once_and_retains_each_test_time",
+      "recovery::teardown::single_session_keeps_pytests_teardown_attribution_to_the_last_item_in_module",
+      "adapters::collection::cli_collects_parameters_subtests_and_preserves_a_shared_fixture"
+    ],
+    "controller": [
+      "clock_domains_and_measurement_qualities_survive_reopen",
+      "maintenance::diagnostic_help_explains_the_result_fields_and_empty_selection"
+    ],
+    "cli": [
+      "cli::timing::tests::exact_json_stays_unrounded_when_human_units_change"
+    ]
+  },
+  "AK-206": {
+    "lib": [
+      "adapters::native_timing::tests::native_calls_reject_truncation_overflow_and_inconsistent_counts",
+      "monitoring::timing::tests::ten_thousand_cases_keep_integer_precision_and_respect_timing_cleanup",
+      "adapters::ctest::tools::tests::changed_profile_cannot_start_a_previously_collected_test"
+    ],
+    "cli": [
+      "cli::timing::tests::native_calls_keep_absence_separate_from_a_measured_zero"
+    ],
+    "controller": [
+      "maintenance::diagnostic_help_explains_the_result_fields_and_empty_selection"
+    ],
+    "runners": [
+      "adapters::ctest::native_calls_measure_implicit_discovery_and_each_isolated_ctest_command",
+      "adapters::ctest::isolated_ctest_builds_prevent_state_leaks_between_independent_registrations",
+      "adapters::ctest::concurrent_ctest_calls_distinguish_a_killed_process_from_a_late_complete_result",
+      "adapters::ctest::fixture_helpers_stay_native_and_depends_does_not_expand_a_subset",
+      "adapters::ctest::reference::matches_parallel_ctest_for_real_starts_locks_order_failures_and_fixture_expansion",
+      "adapters::ctest::reference::broken_build_reports_the_snapshot_configuration_and_compiler_diagnostic",
+      "adapters::ctest::reference::profile_definitions_and_presets_match_native_list_and_subset",
+      "adapters::ctest::profiles::changing_the_compiler_after_discovery_rejects_an_incompatible_profile",
+      "adapters::ctest::reference::failed_fixture_cleanup_fails_the_batch_without_changing_passed_results"
+    ]
+  },
+  "AK-207": {
+    "lib": [
+      "adapters::native_timing::tests::native_calls_reject_truncation_overflow_and_inconsistent_counts",
+      "monitoring::timing::tests::ten_thousand_cases_keep_integer_precision_and_respect_timing_cleanup",
+      "adapters::cargo::tests::only_a_matching_complete_harness_result_can_confirm_a_grant"
+    ],
+    "cli": [
+      "cli::timing::tests::native_calls_keep_absence_separate_from_a_measured_zero"
+    ],
+    "controller": [
+      "maintenance::diagnostic_help_explains_the_result_fields_and_empty_selection"
+    ],
+    "runners": [
+      "adapters::cargo::timing::cargo_native_calls_keep_workspace_compilation_out_of_measured_test_time",
+      "adapters::cargo::timing::parallel_cargo_builds_keep_private_inputs_that_a_reused_executable_would_lose",
+      "adapters::cargo::workspace_separates_packages_with_the_same_target_and_harness_name",
+      "adapters::cargo::mixed_repository_matches_cargo_and_default_pytest_and_rebinds_changed_sources",
+      "adapters::cargo::cargo_lists_targets_and_runs_only_the_selected_rust_test_over_ssh",
+      "adapters::cargo::broken_build_reports_the_snapshot_before_admission",
+      "adapters::cargo::exit_zero_without_a_harness_result_stops_the_batch_without_a_winner",
+      "adapters::cargo::cargo_build_script_and_test_see_the_same_pinned_git_revision"
+    ]
   }
 }

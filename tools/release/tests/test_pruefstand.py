@@ -353,7 +353,7 @@ class AcceptanceRegister(unittest.TestCase):
                 execution.verify_cargo(data, names)
 
     def test_register_needs_a_product_path_and_all_release_checks(self):
-        self.assertEqual(len(self.plan), 188)
+        self.assertEqual(len(self.plan), 207)
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             execution.registration({k: v for k, v in self.cases.items() if k != "AK-116"})
         with (
@@ -436,8 +436,8 @@ class AcceptanceRegister(unittest.TestCase):
 
     def test_registration_is_repeatable_and_bound_to_each_original(self):
         rows = self.record()
-        self.assertEqual(len(rows), 188)
-        self.assertEqual(len({r["run_id"] for r in rows.values()}), 188)
+        self.assertEqual(len(rows), 207)
+        self.assertEqual(len({r["run_id"] for r in rows.values()}), 207)
         self.assertEqual(rows, self.validate())
         self.extra["protocol"][0].write_text("different bytes")
         with self.assertRaisesRegex(ValueError, "Changed raw log"):
@@ -526,6 +526,10 @@ class NativeComparison(unittest.TestCase):
         native = self.delivery.read_text()
         sql = r'"(?:SELECT|INSERT|DELETE|UPDATE) [^"]+"'
         self.assertEqual(re.findall(sql, original), re.findall(sql, native))
+        self.assertIn("native::binding(tx, FIND_BINDING, a)", native)
+        self.assertIn("native::execute(tx, INSERT_ARTIFACT_REF,", native)
+        self.assertIn("native::execute(tx, INSERT_TIMING, params![a, runtime, evidence])", native)
+        self.assertIn("let update = STAMP_RESULT;", native)
         self.assertEqual(native.count("native::binding("), 1)
         self.assertEqual(native.count("native::execute("), 8)
         self.assertNotIn(".prepare_cached", native)

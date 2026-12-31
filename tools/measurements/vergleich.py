@@ -22,13 +22,12 @@ def native_build(src):
     writer = writer.replace(anchor, "let _scope = native::Scope;\n                " + anchor)
 
     # insert() receives a borrowed connection for both transactions and savepoints.
-    query = "SELECT binding FROM results WHERE attempt_id=?"
-    binding = f'''tx
-            .prepare_cached("{query}")?
+    binding = '''tx
+            .prepare_cached(FIND_BINDING)?
             .query_row([a], |r| r.get(0))
             .optional()?'''
     require(original.count(binding) == 1, "binding changed")
-    native = original.replace(binding, f'native::binding(tx, "{query}", a)')
+    native = original.replace(binding, "native::binding(tx, FIND_BINDING, a)")
     native = native.replace(
         "use rusqlite::{Connection, OptionalExtension, params};",
         "use rusqlite::Connection;\nuse super::native::params;",
@@ -39,17 +38,16 @@ def native_build(src):
         return f"native::execute(tx, {sql}, {args or 'params![a]'})"
 
     pattern = (
-        r'\btx\s*\.prepare_cached\(\s*("[^"]+"),?\s*\)\?\s*'
+        r'\btx\s*\.prepare_cached\(\s*("[^"]+"|INSERT_ARTIFACT_REF|INSERT_TIMING),?\s*\)\?\s*'
         r"\.execute\((?:(params!\[[^\]]+\])|\[a\])\)\?"
     )
     native, count = re.subn(pattern, replace, native)
     require(count == 7, "delivery SQL changed")
 
     # Retain the single timestamp transaction and the per-member eligibility check.
-    stamp = "UPDATE results SET durable=? WHERE attempt_id=?"
     native, prepared = re.subn(
-        r'let mut update\s*=\s*stamps\.prepare_cached\("' + re.escape(stamp) + r'"\)\?;',
-        f'let update = "{stamp}";',
+        r"let mut update\s*=\s*stamps\.prepare_cached\(STAMP_RESULT\)\?;",
+        "let update = STAMP_RESULT;",
         native,
     )
     native, executed = re.subn(
