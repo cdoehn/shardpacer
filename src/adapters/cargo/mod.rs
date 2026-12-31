@@ -418,6 +418,26 @@ mod tests {
             )
             .is_err()
         );
+        for incompatible in [
+            Build {
+                cargo: "other".into(),
+                ..build.clone()
+            },
+            Build {
+                rustc: "changed".into(),
+                ..build.clone()
+            },
+            Build {
+                target: "aarch64-unknown-linux-gnu".into(),
+                ..build.clone()
+            },
+            Build {
+                lock_sha256: Some("d".repeat(64)),
+                ..build.clone()
+            },
+        ] {
+            assert!(read("selected", &incompatible, 7).is_err());
+        }
         assert!(read("selected", &build, 4).is_err());
         assert_eq!(
             read("selected", &build, 7).unwrap().outcome,
