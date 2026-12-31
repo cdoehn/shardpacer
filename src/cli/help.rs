@@ -202,7 +202,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
             "Read reason for each confirmed result. Use batch attempts for the diagnosis and logs of individual attempts."
         }
         "shardpacer batch attempts" => {
-            "Read diagnosis for each failed attempt. The infrastructure_failures summary groups matching failures and lists the runners involved. Use attempt logs for the complete output."
+            "Read diagnosis for each failed attempt. The infrastructure_failures summary groups matching failures and lists the runners involved. An ENOSPC code alone cannot identify a full disk. Use attempt logs for the complete output."
         }
         "shardpacer test list" => {
             "List the exact selectors before submission. For Cargo and CTest, --json includes timing.native for discovery and build costs. An empty CTest registry returns 0 with a diagnosis. Check the build definitions and configure_preset. Submitting an empty selection returns 2."
@@ -245,7 +245,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
         page.line("For --single-session, timing.single_sessions lists each runner and grant. Compare execution.total_ns with elapsed_ns from grant to last required result. wait_ns is time before the grant. Missing or incompatible timestamps leave the affected interval unknown.", NOTE);
     }
     if matches!(path, "shardpacer batch show" | "shardpacer batch wait") {
-        page.line("Read diagnosis for batch-wide hints after completion, including repeated Maven failures and Gradle wrapper downloads.", NOTE);
+        page.line("Read diagnosis for batch-wide hints after completion, including repeated Maven failures and Gradle wrapper downloads. Check environment errors before changing pytest session boundaries.", NOTE);
     }
     page.line("0  Success    1  Test failure    2  Invalid or rejected request    3  Infrastructure or connection failure    4  Confirmed batch cancellation",LITERAL);
     page.heading("Examples");

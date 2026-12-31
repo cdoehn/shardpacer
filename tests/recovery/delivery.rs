@@ -1191,3 +1191,51 @@ def test_two(): pass
         }
     }
 }
+
+// AK-210. This is a message from a test, not a change to the host sandbox.
+#[test]
+fn diagnostics_keep_environment_hints_ahead_of_session_advice_in_the_cli() {
+    let python = pytest_python();
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    fs::write(
+        repo.join("test_example.py"),
+        r#"def test_one(): raise RuntimeError("shared precondition missing")
+def test_two(): raise RuntimeError("shared precondition missing")
+def test_three(): raise RuntimeError("program or its sandbox reported an error")
+def test_four(): raise RuntimeError("program or its sandbox reported an error")
+"#,
+    )
+    .unwrap();
+    let mut submit = command(&f, &repo, &python, &["batch", "submit"]);
+    let id = checked(submit.arg("--all").output().unwrap())
+        .trim()
+        .to_owned();
+    let wait = cli(&f, &["--json", "batch", "wait", &id]);
+    assert_eq!(wait.status.code(), Some(1), "{wait:?}");
+    let result: Value = serde_json::from_slice(&wait.stdout).unwrap();
+    let hint = result["diagnosis"].as_str().unwrap();
+    assert!(hint.contains("Possible sandbox restriction"), "{hint}");
+    let show = checked(cli(&f, &["batch", "show", &id]));
+    assert!(
+        show.contains("Possible sandbox restriction") && !show.contains("--single-session"),
+        "{show}"
+    );
+    let data: Value =
+        serde_json::from_str(&checked(cli(&f, &["--json", "batch", "attempts", &id]))).unwrap();
+    let attempts = data["attempts"].as_array().unwrap();
+    assert_eq!(attempts.len(), 4);
+    assert!(attempts.iter().all(|a| a["outcome"] == "failed"));
+    assert_eq!(
+        attempts
+            .iter()
+            .filter(|a| a["diagnosis"]
+                .as_str()
+                .unwrap()
+                .contains("Possible sandbox"))
+            .count(),
+        2
+    );
+}
