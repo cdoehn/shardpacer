@@ -496,3 +496,75 @@ fn batch_diagnosis_opens_on_d_and_closes_without_changing_selection() {
     assert!(s.diagnosis.is_none());
     assert_eq!(s.batch(), Some("batch-01"));
 }
+
+#[test]
+fn batch_diagnosis_is_requested_once_and_never_used_for_another_batch() {
+    use shardpacer::{inspection::diagnosis::Report, protocol};
+    use std::{
+        io::BufReader,
+        os::unix::net::UnixListener,
+        time::{Duration, Instant},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let socket = temp.path().join("control");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let mut v = fixture();
+    let mut s = Screen::default();
+    let diagnose = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
+    render(&mut s, &v, 38, 12);
+    s.key(diagnose, &v, &socket).unwrap();
+    let (mut client, _) = listener.accept().unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let Some(Request::BatchDiagnose { batch_id }) =
+        protocol::read(&mut BufReader::new(&client)).unwrap()
+    else {
+        panic!("expected a diagnosis query")
+    };
+    assert_eq!(batch_id.as_str(), "batch-00");
+    // A redraw and a second key during a pending read must not issue another query.
+    s.key(diagnose, &v, &socket).unwrap();
+    render(&mut s, &v, 28, 12);
+    assert!(s.detail_lines(&v).join(" ").contains("Loading diagnosis"));
+    let report = Report {
+        batch_id,
+        exit_code: None,
+        selected_tests: 60,
+        confirmed_tests: 56,
+        cleaned_attempts: 0,
+        groups: vec![],
+    };
+    protocol::write(
+        &mut client,
+        &Reply::Diagnosis {
+            report: Box::new(report),
+        },
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while s.diagnosis.as_ref().unwrap().loading() {
+        assert!(Instant::now() < deadline);
+        render(&mut s, &v, 32, 12);
+        std::thread::yield_now();
+    }
+    let lines = s.detail_lines(&v).join(" ");
+    assert!(lines.contains("partial results") && lines.contains("No confirmed failures"));
+    v.batches[0].remaining_tests = 1;
+    render(&mut s, &v, 25, 12);
+    assert!(s.detail_lines(&v)[0].contains("Outdated"));
+    v.instance = "replacement".into();
+    render(&mut s, &v, 25, 12);
+    assert!(!s.detail_lines(&v).join(" ").contains("batch-00"));
+    key(&mut s, &v, KeyCode::Esc);
+    key(&mut s, &v, KeyCode::Down);
+    key(&mut s, &v, KeyCode::Enter);
+    render(&mut s, &v, 40, 12);
+    assert!(s.detail_lines(&v)[0].contains("batch-01"));
+    assert!(s.diagnosis.is_none());
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}

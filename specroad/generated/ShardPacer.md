@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: cd99d3b5129e0d1885f9f10fa3ab8f8f0bd80279862b610fb50727a0f2fcddfe
+model\_root\_sha256: a24ea6914ac3df2a170e87cde6b48da087ce93a6d45b3420aeffb8de1bec8a26
 
 tool\_version: 1\.2\.1
 
@@ -2260,7 +2260,7 @@ batch diagnose zeigt für die Batchkennung eine englische Zusammenfassung der vo
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d344a303331515331334638444e4253475739545a315234313145"></a>
 
@@ -6444,7 +6444,7 @@ Die Batchdiagnose gruppiert bestätigte Fehlschläge mit übereinstimmendem Ausg
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d365052454b355843415839483452335a42415743573237344841"></a>
 
@@ -6462,7 +6462,7 @@ Für jede Fehlergruppe zeigt die Diagnose die betroffenen Runner und deren Anzah
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d31334e355a355132445a38385056564a45374235323656524e46"></a>
 
@@ -6480,7 +6480,7 @@ Der Monitor macht Diagnose, betroffene Runner und nächste Prüfung für einen a
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 

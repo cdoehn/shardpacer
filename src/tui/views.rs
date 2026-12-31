@@ -279,6 +279,9 @@ impl Screen {
             };
             let mut line = Line::default();
             for &(k, name) in keys {
+                if k == "d" && self.tab != Tab::Batches {
+                    continue;
+                }
                 line.push_span(Span::styled(
                     format!(" {k} "),
                     t.style(Key).add_modifier(Modifier::BOLD),
