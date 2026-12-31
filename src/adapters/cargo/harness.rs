@@ -50,8 +50,15 @@ pub(super) fn tools(expected: Option<&Build>) -> Result<Build> {
     Ok(build)
 }
 
-pub(super) fn compile(expected: Option<&Build>) -> Result<(Build, BTreeMap<Target, Harness>)> {
-    let mut build = tools(expected)?;
+pub(super) fn compile(
+    expected: Option<&Build>,
+    phase: &mut PhaseTotal,
+) -> Result<(Build, BTreeMap<Target, Harness>)> {
+    let build = tools(expected)?;
+    phase.time(|| build_workspace(build))
+}
+
+fn build_workspace(mut build: Build) -> Result<(Build, BTreeMap<Target, Harness>)> {
     let mut child = Command::new(CARGO)
         .args([
             "test",
@@ -138,13 +145,13 @@ impl Harness {
         }
         cmd
     }
-    fn list(&self, ignored: bool) -> Result<BTreeSet<String>> {
+    fn list(&self, ignored: bool, phase: &mut PhaseTotal) -> Result<BTreeSet<String>> {
         let mut cmd = self.command();
         cmd.arg("--list");
         if ignored {
             cmd.arg("--ignored");
         }
-        let out = cmd.stderr(Stdio::inherit()).output()?;
+        let out = phase.time(|| cmd.stderr(Stdio::inherit()).output())?;
         if !out.status.success() {
             return Err(Error::Invalid(format!(
                 "listing {} failed",
@@ -161,18 +168,23 @@ impl Harness {
         }
         Ok(tests)
     }
-    pub(super) fn tests(&self) -> Result<BTreeSet<String>> {
-        let mut tests = self.list(false)?;
+    pub(super) fn tests(&self, phase: &mut PhaseTotal) -> Result<BTreeSet<String>> {
+        let mut tests = self.list(false, phase)?;
         if !tests.is_empty() {
-            for name in self.list(true)? {
+            for name in self.list(true, phase)? {
                 tests.remove(&name);
             }
         }
         Ok(tests)
     }
-    pub(super) fn run(&self, name: &str, selector: &str) -> Result<(Outcome, u64)> {
+    pub(super) fn run(
+        &self,
+        name: &str,
+        selector: &str,
+        calls: &mut NativeCalls,
+    ) -> Result<(Outcome, u64)> {
         // Never turn a zero-match exit code into a passing test.
-        if !self.tests()?.contains(name) {
+        if !self.tests(&mut calls.discovery)?.contains(name) {
             return Err(Error::Conflict("exact Cargo test unavailable".into()));
         }
         let mut events = File::create(EVENTS)?;
@@ -203,6 +215,7 @@ impl Harness {
         }
         let status = child.wait()?;
         let nanos = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        calls.execution.add(Some(nanos));
         event(&mut events, "member_closed")?;
         Ok((outcome(status.code(), summary.as_deref())?, nanos))
     }

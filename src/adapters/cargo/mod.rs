@@ -1,6 +1,8 @@
 //! Cargo and each libtest harness run inside the same disposable runner namespace.
 //! Never trust an executable path reported by the build on the host side.
 mod harness;
+use super::native_timing;
+use crate::monitor::{InvocationTiming, NativeCalls, PhaseTotal};
 
 use crate::adapter::{
     Collected, Collection, CollectionError, Environment, Item, Kind, MemberResult,
@@ -156,7 +158,11 @@ pub(crate) fn mount(
     ] {
         cmd.args(["--setenv", name, key]);
     }
-    for (file, mount) in [("cargo.json", RESULT), ("pytest-events.jsonl", EVENTS)] {
+    for (file, mount) in [
+        ("cargo.json", RESULT),
+        ("pytest-events.jsonl", EVENTS),
+        native_timing::MOUNT,
+    ] {
         let path = area.join(file);
         File::create(&path)?;
         cmd.arg("--bind").arg(path).arg(mount);
@@ -176,6 +182,19 @@ pub(crate) fn mount(
 }
 
 pub(crate) fn result(
+    dir: &Path,
+    selector: &str,
+    build: &Build,
+    revision: Option<&str>,
+    child: (std::process::ExitStatus, Option<String>, u64),
+) -> Result<MemberResult> {
+    let elapsed = child.2;
+    let mut result = bind(dir, selector, build, revision, child)?;
+    native_timing::attach(dir, elapsed, &mut result)?;
+    Ok(result)
+}
+
+fn bind(
     dir: &Path,
     selector: &str,
     build: &Build,
@@ -236,11 +255,13 @@ pub(crate) fn result(
 
 pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -> Collected {
     let start = std::time::Instant::now();
+    let mut timing = InvocationTiming::default();
     let result = sandbox::with_collection(root, |area| {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         job.mount_revision(&mut cmd, root, &area, snapshot)?;
         mount(&mut cmd, &area, job, None)?;
         let out = cmd.stdin(Stdio::null()).output()?;
+        timing = native_timing::discovery(&area, start);
         if !out.status.success() {
             return Err(Error::Invalid(
                 super::diagnostics::BuildHint::cargo()
@@ -251,7 +272,7 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
         let (build, selectors): (Build, Vec<String>) =
             serde_json::from_reader(File::open(area.join("cargo.json"))?)?;
         Ok(Collection {
-            timing: crate::monitor::InvocationTiming::selection(start),
+            timing: std::mem::take(&mut timing),
             required_groups: Vec::new(),
             environment: Environment::Cargo(build),
             items: selectors
@@ -268,7 +289,7 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
     match result {
         Ok(c) => Collected::Ready(c),
         Err(e) => Collected::Failed(CollectionError {
-            timing: Default::default(),
+            timing,
             collection_id: id.into(),
             snapshot_id: snapshot.clone(),
             origin: "cargo".into(),
@@ -290,7 +311,11 @@ pub fn inside(build: Option<String>, selector: Option<String>) -> Result<()> {
         harness::tools(expected.as_ref())?;
         return Ok(());
     }
-    let (build, targets) = harness::compile(expected.as_ref())?;
+    native_timing::capture(|calls| run(expected, selector, calls))
+}
+
+fn run(expected: Option<Build>, selector: Option<String>, calls: &mut NativeCalls) -> Result<()> {
+    let (build, targets) = harness::compile(expected.as_ref(), &mut calls.build)?;
     if let Some(selector) = selector {
         if expected.as_ref() != Some(&build) {
             return Err(Error::Conflict("Cargo build fingerprint changed".into()));
@@ -299,7 +324,7 @@ pub fn inside(build: Option<String>, selector: Option<String>) -> Result<()> {
         let executable = targets
             .get(&selected.target)
             .ok_or_else(|| Error::Conflict("Cargo test target disappeared".into()))?;
-        let (outcome, nanos) = executable.run(&selected.test, &selector)?;
+        let (outcome, nanos) = executable.run(&selected.test, &selector, calls)?;
         serde_json::to_writer(
             File::create(RESULT)?,
             &Report {
@@ -312,7 +337,7 @@ pub fn inside(build: Option<String>, selector: Option<String>) -> Result<()> {
     } else {
         let mut names = Vec::new();
         for (target, exe) in targets {
-            for test in exe.tests()? {
+            for test in exe.tests(&mut calls.discovery)? {
                 names.push(serde_json::to_string(&Selector {
                     target: target.clone(),
                     test,

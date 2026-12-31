@@ -35,7 +35,7 @@ pub struct PhaseTotal {
 }
 
 impl PhaseTotal {
-    fn add(&mut self, value: Option<u64>) {
+    pub(crate) fn add(&mut self, value: Option<u64>) {
         if let Some(nanos) = value {
             self.total_ns = if self.measured == 0 {
                 Some(nanos)

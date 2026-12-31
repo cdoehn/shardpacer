@@ -727,3 +727,70 @@ fn cargo_formatter_error_in_a_real_build_script_reports_the_selected_toolchain()
         "{reply}"
     );
 }
+
+fn cargo_batch_timing(f: &Fixture, id: &str) -> Value {
+    let v: Value = serde_json::from_str(&crate::planning::cli(
+        f,
+        &["--json", "batch", "show", id.trim()],
+    ))
+    .unwrap();
+    v["timing"].clone()
+}
+
+#[test]
+fn cargo_native_calls_keep_workspace_compilation_out_of_measured_test_time() {
+    let f = Fixture::new(1);
+    f.add();
+    projects(
+        &f,
+        &[
+            ("Cargo.toml", MANIFEST),
+            (
+                "src/lib.rs",
+                r#"
+#[test] fn alpha(){assert_eq!(3+4,7);}
+#[test] fn beta(){assert!(std::path::Path::new("Cargo.toml").exists());}
+#[test] #[ignore] fn ignored(){panic!("not selected");}
+"#,
+            ),
+        ],
+    );
+    let id = checked(
+        command(
+            &f,
+            &f.root.join("repo"),
+            env!("CARGO"),
+            &["batch", "submit"],
+        )
+        .args(["--adapter", "cargo", "--all"])
+        .output()
+        .unwrap(),
+    );
+    wait_for_receipt(&f, id.trim(), 0);
+    let timing = cargo_batch_timing(&f, &id);
+    let discovery = &timing["discovery"]["native"];
+    assert_eq!(discovery["runner"], "fixture", "{timing}");
+    assert_eq!(discovery["calls"]["build"]["measured"], 1);
+    assert_eq!(discovery["calls"]["discovery"]["measured"], 2);
+    let runner = &timing["native_runners"]["fixture"];
+    assert_eq!(runner["confirmed"], 2);
+    assert_eq!(runner["missing_reports"], 0);
+    assert_eq!(runner["calls"]["configure"]["measured"], 0);
+    // One workspace build, full list and ignored list per invocation.
+    for (phase, count) in [("build", 3), ("discovery", 6), ("execution", 2)] {
+        let total = &runner["calls"][phase];
+        assert_eq!(total["measured"], count, "{timing}");
+        assert_eq!(total["unknown"], 0);
+        assert!(total["total_ns"].as_u64().unwrap() > 0);
+    }
+    assert!(runner["last_result_ns"].as_u64().unwrap() > 0);
+    assert_eq!(runner["calls"]["execution"], timing["execution"]);
+    let matched:u64=database(&f).query_row(
+       "SELECT count(*) FROM learning_latest s JOIN learning_context c ON c.rowid=s.grant_seq
+        JOIN results r ON r.attempt_id=c.attempt JOIN timing_values t USING(attempt_id)
+        WHERE s.duration_ns=t.value AND t.value=json_extract(r.delivery,'$.adapter_report.nanos')
+          AND t.value=json_extract(r.delivery,'$.adapter_report.invocation_timing.native.calls.execution.total_ns')",
+       [],|r|r.get(0)).unwrap();
+    assert_eq!(matched, 2, "{timing}");
+    eprintln!("CARGO calls={runner}");
+}
