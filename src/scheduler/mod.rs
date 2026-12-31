@@ -260,7 +260,7 @@ impl Engine {
     ) -> Result<Reply> {
         let mut plan = self.store.rerun_plan(&batch_id)?;
         if plan.preview.blocked.is_none() {
-            let s = &plan.batch.submission;
+            let s = &plan.submission;
             if snapshot::source(&repo)? != s.source {
                 plan.preview.blocked = Some("The repository is not the original source.".into());
             } else if request_id.is_none() {
@@ -1068,8 +1068,7 @@ impl Engine {
             let captured =
                 snapshot::capture_build(&self.root, &q.repo, &q.revision, q.git_commit_object)?;
             if let Some(plan) = &w.rerun
-                && (captured.id != plan.preview.snapshot
-                    || b.source != plan.batch.submission.source)
+                && (captured.id != plan.preview.snapshot || b.source != plan.submission.source)
             {
                 return Err(Error::Conflict("rerun source snapshot has changed".into()));
             }

@@ -23,9 +23,40 @@ pub struct Preview {
 
 pub(crate) struct Rerun {
     pub preview: Preview,
-    pub batch: Batch,
+    pub submission: super::Submission,
+    priority: i64,
     program: Option<Program>,
     failed_ids: HashMap<String, String>,
+}
+
+impl Preview {
+    pub fn lines(&self) -> Vec<String> {
+        let mut output = vec![format!(
+            "Preview · {} · {} failed test(s) · snapshot {}",
+            self.batch_id.as_str(),
+            self.selection.len(),
+            self.snapshot.as_str()
+        )];
+        if self.single_session {
+            output.push("Single session · all original tests must be included.".into());
+        } else if !self.groups.is_empty() {
+            output.push(format!("Required groups · {}", self.groups.len()));
+        }
+        for selector in &self.selection {
+            // Terminal controls in repository-provided test names must stay inert.
+            output.push(if selector.chars().any(char::is_control) {
+                selector.escape_debug().to_string()
+            } else {
+                selector.clone()
+            });
+        }
+        output.push(match &self.blocked {
+            Some(reason) => format!("Blocked · {reason}"),
+            None => "No tests started. Use --submit with a new --request-id to run this selection."
+                .into(),
+        });
+        output
+    }
 }
 
 impl Store {
@@ -72,7 +103,12 @@ impl Rerun {
     pub(super) fn read(db: &Connection, id: &BatchId) -> Result<Self> {
         let batch = Store::batch_from(db, id)?;
         let key = id.as_str();
-        let finished:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM batches b JOIN batch_terminal t USING(batch_id) WHERE b.batch_id=? AND b.open=0)",[key],|r|r.get(0))?;
+        let finished: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM batches b JOIN batch_terminal t USING(batch_id)
+             WHERE b.batch_id=? AND b.open=0)",
+            [key],
+            |r| r.get(0),
+        )?;
         let program = db
             .query_row(
                 "SELECT program FROM prepared_batches WHERE batch_id=?",
@@ -149,7 +185,8 @@ impl Rerun {
         Ok(Self {
             preview,
             failed_ids,
-            batch,
+            priority: batch.priority,
+            submission: batch.submission,
             program,
         })
     }
@@ -158,7 +195,7 @@ impl Rerun {
         if self.preview.blocked.is_some() || self.preview.selection.is_empty() {
             return Err(Error::Conflict("no safe rerun selection".into()));
         }
-        let mut h = self.batch.submission.clone();
+        let mut h = self.submission.clone();
         let members: HashSet<_> = self.preview.selection.iter().collect();
         h.pytest_retry
             .excluded
@@ -177,7 +214,7 @@ impl Rerun {
             adapter: h.adapter,
             selection: Some(self.preview.selection.clone()),
             script: None,
-            priority: Some(self.batch.priority),
+            priority: Some(self.priority),
             groups: h.groups,
             single_session: h.single_session,
             request_id: Some(key),
@@ -222,14 +259,17 @@ impl Rerun {
             .program
             .as_ref()
             .ok_or_else(|| Error::Conflict("missing original discovery".into()))?;
-        let mut current = program.fingerprint.clone();
+        // Avoid cloning native build manifests for the comparison.
+        let mut current = std::borrow::Cow::Borrowed(&program.fingerprint);
         // The random Python hash seed is scoped to one admission.
         if let (
             crate::adapter::Environment::Pytest(old),
             crate::adapter::Environment::Pytest(new),
-        ) = (&prior.fingerprint, &mut current)
+        ) = (&prior.fingerprint, &program.fingerprint)
         {
-            new.hash_seed = old.hash_seed;
+            let mut effective = new.clone();
+            effective.hash_seed = old.hash_seed;
+            current = std::borrow::Cow::Owned(crate::adapter::Environment::Pytest(effective));
         }
         if self.preview.blocked.is_some()
             || selectors != self.preview.selection
@@ -237,12 +277,34 @@ impl Rerun {
             || program.snapshot != prior.snapshot
             || prior.python != program.python
             || prior.git_revision != program.git_revision
-            || current != prior.fingerprint
+            || *current != prior.fingerprint
         {
             return Err(Error::Conflict(
                 "rerun selection, snapshot or environment changed".into(),
             ));
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rerun_failed_keeps_raw_selectors_out_of_terminal_controls() -> Result<()> {
+        let preview = Preview {
+            batch_id: "b-source".to_owned().try_into()?,
+            snapshot: "original".to_owned().try_into()?,
+            selection: vec!["test.py::one[\u{1b}[2J]".into()],
+            groups: vec![],
+            single_session: true,
+            blocked: None,
+        };
+        let text = preview.lines().join("\n");
+        assert!(!text.contains('\u{1b}'));
+        assert!(text.contains("Single session") && text.contains("--submit"));
+        let decoded: Preview = serde_json::from_slice(&serde_json::to_vec(&preview)?)?;
+        assert_eq!(decoded.selection, preview.selection);
         Ok(())
     }
 }

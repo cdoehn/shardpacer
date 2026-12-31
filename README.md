@@ -877,9 +877,11 @@ shardpacer batch rerun-failed "$batch" --repo . --submit --request-id fix-check-
 | `--submit` | Request a separate batch with a fresh discovery using the original settings. |
 | `--request-id <REQUEST_ID>` | Required with `--submit`. Repeat the same key to recover the accepted batch ID. |
 
-A required group can run again only if every member failed. With `--single-session` this applies to the whole original selection. Automatic scheduler bundles can be split. Preview lists the affected groups in JSON. The new batch keeps the original priority, adapter, environment reference, mandatory groups and the applicable retry and copy permissions.
+A required group can run again only if every member failed. With `--single-session` this applies to the whole original selection. Automatic scheduler bundles can be split. Use `--json` to read `preview.selection`, `preview.groups`, `preview.single_session` and the nullable `preview.blocked` reason. The text view escapes control characters in test names. The new batch keeps the original priority, adapter, environment reference, mandatory groups and the applicable retry and copy permissions.
 
-The controller checks the source again before discovery. It compares test identities, execution environment and group membership at admission. A new pytest session receives its own hash seed. Missing or cleaned evidence, a changed source or an empty selection blocks submission. Script jobs require explicit submission with their inputs. Use `batch diagnose` to investigate infrastructure failures.
+The controller checks the source again before discovery. It compares test identities, execution environment and group membership at admission. A new pytest session receives its own hash seed. Missing or cleaned evidence, a changed source or an empty selection blocks submission. Identity comparisons can also rule out a rerun of tests with opaque parameters. Script jobs require explicit submission with their inputs. Use `batch diagnose` to investigate infrastructure failures.
+
+The submitted command prints the new batch ID. A successful submission confirms acceptance only. Check the outcome with `batch wait`. A request ID is bound to the source batch and selection. Reusing the same key for another source batch produces a conflict.
 
 <a id="cmd-batch-results"></a>
 #### `shardpacer batch results`

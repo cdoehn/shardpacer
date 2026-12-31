@@ -1457,3 +1457,60 @@ fn rerun_failed_keeps_whole_groups_and_rejects_split_cleaned_and_changed_sources
     await_value(&f, "SELECT count(*) FROM cleaned_attempts", 3);
     blocked(&whole, "cleaned");
 }
+
+#[test]
+fn rerun_failed_refuses_empty_active_and_unconfirmed_requests() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("test_ok.py"), "def test_ok(): pass\n").unwrap();
+    let passed = checked(
+        command(&f, &repo, &pytest_python(), &["batch", "submit"])
+            .arg("--all")
+            .output()
+            .unwrap(),
+    )
+    .trim()
+    .to_owned();
+    assert!(cli(&f, &["batch", "wait", &passed]).status.success());
+    let (active, _) = f.grant("def test_case(): pass\n", "pending", "1");
+    let run = |id: &str, extra: &[&str]| {
+        let mut args = vec![
+            "batch",
+            "rerun-failed",
+            id,
+            "--repo",
+            repo.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        cli(&f, &args)
+    };
+    for (id, why) in [
+        (passed.as_str(), "No confirmed failed tests."),
+        (active.key.batch_id.as_str(), "still running"),
+    ] {
+        let out = run(id, &[]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let preview = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            preview.contains("Blocked") && preview.contains(why),
+            "{preview}"
+        );
+        assert!(
+            !run(id, &["--submit", "--request-id", "empty"])
+                .status
+                .success()
+        );
+    }
+    for args in [&["--submit"][..], &["--request-id", "missing-submit"][..]] {
+        assert_eq!(run(&passed, args).status.code(), Some(2));
+    }
+    assert_eq!(
+        database(&f)
+            .query_row("SELECT count(*) FROM batches", [], |row| row
+                .get::<_, usize>(0))
+            .unwrap(),
+        2
+    );
+}

@@ -863,21 +863,8 @@ fn display(
                 }
             }
             Reply::RerunPreview { preview } => {
-                println!(
-                    "Preview · {} · {} failed test(s) · snapshot {}",
-                    preview.batch_id.as_str(),
-                    preview.selection.len(),
-                    preview.snapshot.as_str()
-                );
-                for selector in &preview.selection {
-                    println!("{selector}");
-                }
-                if let Some(reason) = &preview.blocked {
-                    println!("Blocked · {reason}");
-                } else {
-                    println!(
-                        "No tests started. Use --submit with a new --request-id to run this selection."
-                    );
+                for line in preview.lines() {
+                    println!("{line}");
                 }
             }
             Reply::Diagnosis { report } => {
