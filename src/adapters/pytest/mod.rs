@@ -207,6 +207,7 @@ impl Session {
         let collect = at("collect");
         let valid_order = !matches!((ready,collect),(Some(a),Some(b)) if a>b);
         crate::monitor::InvocationTiming {
+            native: None,
             preparation_ns: elapsed(
                 process_start.or_else(|| at("workspace_materialized")),
                 ready,

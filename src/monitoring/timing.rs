@@ -1,22 +1,27 @@
 //! Invocation timing is diagnostic. It never feeds single-test runtime learning.
+mod native;
 mod session;
 use crate::learning::evidence::{Evidence, Sample};
 use crate::{Result, domain::Runtime};
+pub use native::{NativeCalls, NativeObservation, NativeRunner};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 pub use session::SessionTiming;
 
 /// Shared costs of one process, kept apart from the individual member times.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InvocationTiming {
     pub preparation_ns: Option<u64>,
     pub selection_ns: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<Box<NativeObservation>>,
 }
 
 impl InvocationTiming {
     pub(crate) fn selection(start: std::time::Instant) -> Self {
         Self {
             preparation_ns: None,
+            native: None,
             selection_ns: start.elapsed().as_nanos().try_into().ok(),
         }
     }
@@ -107,6 +112,8 @@ pub struct BatchTiming {
     pub learning: LearningSummary,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub single_sessions: Option<Vec<SessionTiming>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_runners: Option<std::collections::BTreeMap<String, NativeRunner>>,
 }
 
 impl BatchTiming {
@@ -115,7 +122,7 @@ impl BatchTiming {
     pub(crate) fn read(
         db: &Connection,
         batch: &str,
-        session_received: Option<&crate::clock::Stamp>,
+        context: Option<(&crate::clock::Stamp, bool)>,
     ) -> Result<Self> {
         let discovery: Option<String> = db
             .query_row(
@@ -152,8 +159,12 @@ impl BatchTiming {
                 )
             };
         }
+        let session_received = context
+            .filter(|(_, session)| *session)
+            .map(|(stamp, _)| stamp);
+        report.native_runners = report.discovery.as_ref().and_then(native::initial);
         let mut sessions = session::Sessions::default();
-        let mut stmt = db.prepare_cached(if session_received.is_some() {
+        let mut stmt = db.prepare_cached(if session_received.is_some() || report.native_runners.is_some() {
             members!(",p.leader,json_extract(a.start,'$.host_id') AS runner,a.grant_sent,
                       r.durable,w.attempt_id IS NOT NULL AND r.durable IS NOT NULL AS winner,r.attempt_id IS NOT NULL AS delivered",
                       "LEFT", "JOIN attempts a ON a.attempt_id=p.attempt
@@ -173,10 +184,13 @@ impl BatchTiming {
             };
             if session_received.is_some() {
                 sessions.observe(row, nanos)?;
-                if !row.get::<_, bool>("delivered")? {
-                    continue;
-                }
             }
+            if (session_received.is_some() || report.native_runners.is_some())
+                && !row.get::<_, bool>("delivered")?
+            {
+                continue;
+            }
+            let mut leader = None;
             if row.get::<_, bool>(0)? {
                 let timing: InvocationTiming = row
                     .get_ref(1)?
@@ -186,6 +200,10 @@ impl BatchTiming {
                     .unwrap_or_default();
                 report.preparation.add(timing.preparation_ns);
                 report.selection.add(timing.selection_ns);
+                leader = Some(timing);
+            }
+            if let (Some(runners), Some((received, _))) = (&mut report.native_runners, context) {
+                native::observe(runners, row, leader.as_ref(), received)?;
             }
             report.learning.add(Evidence::decode(row.get(3)?));
             report.execution.add(nanos);
@@ -335,7 +353,7 @@ mod tests {
             domain: domain.into(),
             nanos: received,
         };
-        BatchTiming::read(db, "old", Some(&start))
+        BatchTiming::read(db, "old", Some((&start, true)))
             .unwrap()
             .single_sessions
             .unwrap()

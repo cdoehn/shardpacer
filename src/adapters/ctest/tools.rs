@@ -135,6 +135,7 @@ pub(super) fn mount(
     cmd.arg("--ro-bind").arg(file).arg(REQUEST);
     for (name, target) in [
         ("ctest-result.json", RESULT),
+        native_timing::MOUNT,
         ("pytest-events.jsonl", EVENTS),
     ] {
         let path = area.join(name);

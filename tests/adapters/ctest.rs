@@ -190,3 +190,67 @@ mod reference;
 
 mod profiles;
 mod revision;
+
+fn timing(f: &Fixture, id: &str) -> Value {
+    let json: Value = serde_json::from_str(&crate::planning::cli(
+        f,
+        &["--json", "batch", "show", id.trim()],
+    ))
+    .unwrap();
+    json["timing"].clone()
+}
+
+#[test]
+fn native_calls_measure_implicit_discovery_and_each_isolated_ctest_command() {
+    let f = Fixture::new(1);
+    let repo = project(
+        &f,
+        r#"
+cmake_minimum_required(VERSION 3.21)
+project(independent LANGUAGES NONE)
+enable_testing()
+foreach(name a b c)
+ add_test(NAME ${name} COMMAND "${CMAKE_COMMAND}" -E true)
+endforeach()
+"#,
+    );
+    let id = invoke(&f, &repo, &["batch", "submit"], &["--all"]);
+    let reports = reports(&f, &id, 0);
+    assert_eq!(reports.len(), 3);
+    let t = timing(&f, &id);
+    let d = &t["discovery"]["native"];
+    assert_eq!(d["runner"], "fixture", "{t}");
+    assert_eq!(d["calls"]["discovery"]["measured"], 1);
+    assert_eq!(d["calls"]["execution"]["measured"], 0);
+    let runner = &t["native_runners"]["fixture"];
+    assert_eq!(runner["confirmed"], 3);
+    assert_eq!(runner["missing_reports"], 0);
+    assert!(runner["last_result_ns"].as_u64().unwrap() > 0);
+    // Once to list everything and then both full and filtered registrations per grant.
+    for (phase, count) in [
+        ("configure", 4),
+        ("build", 4),
+        ("discovery", 7),
+        ("execution", 3),
+    ] {
+        let part = &runner["calls"][phase];
+        assert_eq!(part["measured"], count, "{t}");
+        assert_eq!(part["unknown"], 0);
+        assert!(part["total_ns"].as_u64().unwrap() > 0);
+    }
+    assert_eq!(t["execution"]["measured"], 3);
+    assert_eq!(
+        t["execution"]["total_ns"],
+        reports
+            .values()
+            .map(
+                |(_, finish)| finish.adapter_report.as_ref().unwrap()["ctest"]["nanos"]
+                    .as_u64()
+                    .unwrap()
+            )
+            .sum::<u64>()
+    );
+    let text = crate::planning::cli(&f, &["batch", "show", id.trim()]);
+    assert!(text.contains("Native calls per runner") && text.contains("Test commands"));
+    eprintln!("CTEST calls={runner}");
+}

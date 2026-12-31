@@ -61,6 +61,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub(crate) mod diagnostics;
 pub(crate) mod execution;
+mod native_timing;
 mod selection;
 pub(crate) use selection::execution_units;
 

@@ -23,7 +23,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-pub use timing::{BatchTiming, InvocationTiming, LearningSummary, PhaseTotal, SessionTiming};
+pub use timing::{
+    BatchTiming, InvocationTiming, LearningSummary, NativeCalls, NativeObservation, NativeRunner,
+    PhaseTotal, SessionTiming,
+};
 
 pub(crate) const SCHEMA: &str = include_str!("schema.sql");
 pub const INTERVAL: Duration = Duration::from_millis(500);

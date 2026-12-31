@@ -29,11 +29,12 @@ pub(super) fn version(program: &str) -> Result<String> {
         .ok_or_else(|| invalid("missing tool version"))
 }
 
-pub(super) fn configure(request: &Request) -> Result<Build> {
+pub(super) fn configure(request: &Request, phase: &mut PhaseTotal) -> Result<Build> {
     let query = Path::new(BUILD).join(".cmake/api/v1/query");
     fs::create_dir_all(&query)?;
     File::create(query.join("toolchains-v1"))?;
-    let status = request.configure_command()?.status()?;
+    let mut cmd = request.configure_command()?;
+    let status = phase.time(|| cmd.status())?;
     if !status.success() {
         return Err(invalid(format!(
             "configure {}: {status}",
@@ -123,10 +124,10 @@ fn command(build: &Build, subset: bool) -> Command {
     cmd
 }
 
-fn registrations(build: &Build, subset: bool) -> Result<Vec<Test>> {
+fn registrations(build: &Build, subset: bool, phase: &mut PhaseTotal) -> Result<Vec<Test>> {
     let mut cmd = command(build, subset);
     cmd.arg("--show-only=json-v1");
-    parse_registrations(&output(cmd)?)
+    parse_registrations(&phase.time(|| output(cmd))?)
 }
 
 fn parse_registrations(bytes: &[u8]) -> Result<Vec<Test>> {
@@ -192,7 +193,12 @@ fn groups(tests: &[Test], selected: &BTreeSet<&str>) -> Result<Vec<Vec<String>>>
     Ok(groups)
 }
 
-fn subset(build: &Build, all: &[Test], selected: &BTreeSet<&str>) -> Result<Vec<Test>> {
+fn subset(
+    build: &Build,
+    all: &[Test],
+    selected: &BTreeSet<&str>,
+    phase: &mut PhaseTotal,
+) -> Result<Vec<Test>> {
     // The leading empty range prevents CTest's default "all" selection.
     // Index numbers come exclusively from the fresh complete registration list.
     let mut file = BufWriter::new(File::create(SELECTION)?);
@@ -209,7 +215,7 @@ fn subset(build: &Build, all: &[Test], selected: &BTreeSet<&str>) -> Result<Vec<
     }
     writeln!(file)?;
     file.flush()?;
-    let active = registrations(build, true)?;
+    let active = registrations(build, true, phase)?;
     let names = active
         .iter()
         .map(|t| t.name.as_str())
@@ -220,8 +226,8 @@ fn subset(build: &Build, all: &[Test], selected: &BTreeSet<&str>) -> Result<Vec<
     Ok(active)
 }
 
-pub(super) fn run(request: Request) -> Result<()> {
-    let mut build = configure(&request)?;
+pub(super) fn run(request: Request, calls: &mut NativeCalls) -> Result<()> {
+    let mut build = configure(&request, &mut calls.configure)?;
     if let Some(bound) = &request.expected
         && (bound.ctest != build.ctest
             || bound.cmake != build.cmake
@@ -232,20 +238,22 @@ pub(super) fn run(request: Request) -> Result<()> {
             "toolchain or configuration changed since discovery",
         ));
     }
-    let status = Command::new("cmake")
-        .args([
-            "--build",
-            BUILD,
-            "--config",
-            &build.configuration,
-            "--parallel",
-            "1",
-        ])
-        .status()?;
+    let status = calls.build.time(|| {
+        Command::new("cmake")
+            .args([
+                "--build",
+                BUILD,
+                "--config",
+                &build.configuration,
+                "--parallel",
+                "1",
+            ])
+            .status()
+    })?;
     if !status.success() {
         return Err(invalid(format!("build {}: {status}", build.configuration)));
     }
-    let all = registrations(&build, false)?;
+    let all = registrations(&build, false, &mut calls.discovery)?;
     build.registry_sha256 = digest(&serde_json::to_vec(&all)?);
     let executing = request.expected.is_some();
     if request
@@ -262,7 +270,7 @@ pub(super) fn run(request: Request) -> Result<()> {
         .collect::<BTreeSet<_>>();
     let filtered = !selected.is_empty();
     let active = if filtered {
-        subset(&build, &all, &selected)?
+        subset(&build, &all, &selected, &mut calls.discovery)?
     } else {
         if executing {
             return Err(invalid("empty grant"));
@@ -296,11 +304,13 @@ pub(super) fn run(request: Request) -> Result<()> {
     // A nonempty selection can consist entirely of disabled tests. CTest's
     // --no-tests=error would turn that valid result into an infrastructure
     // failure. Require the exact nonempty set in the JUnit report instead.
-    let mut child = command(&build, true)
-        .args(["--output-on-failure", "--output-junit", JUNIT, "-j", "1"])
-        .spawn()?;
-    journal("started")?;
-    let status = child.wait()?;
+    let status = calls.execution.time(|| -> Result<ExitStatus> {
+        let mut child = command(&build, true)
+            .args(["--output-on-failure", "--output-junit", JUNIT, "-j", "1"])
+            .spawn()?;
+        journal("started")?;
+        Ok(child.wait()?)
+    })?;
     journal("member_closed")?;
     let names = active.into_iter().map(|t| t.name).collect();
     let report = report::read(build, names, status.code(), &fs::read_to_string(JUNIT)?)?;

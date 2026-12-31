@@ -7,6 +7,16 @@ fn value(nanos: Option<u64>) -> String {
 }
 
 pub(super) fn discovery(timing: &InvocationTiming) -> String {
+    if let Some(t) = &timing.native {
+        return format!(
+            "{} · Configure {} · Build {} · Discovery {} · Overall {}",
+            t.runner.as_deref().unwrap_or("Runner"),
+            total(&t.calls.configure),
+            total(&t.calls.build),
+            total(&t.calls.discovery),
+            value(timing.selection_ns)
+        );
+    }
     format!(
         "Preparation {} · Selection {}",
         value(timing.preparation_ns),
@@ -108,6 +118,14 @@ pub(super) fn summary(timing: &BatchTiming) -> serde_json::Value {
             "Test execution": total(&timing.execution),
         }
     });
+    if let Some(runners) = &timing.native_runners {
+        report["Native calls per runner (including discovery)"]=serde_json::Value::Array(runners.iter().map(|(name,r)|serde_json::json!({
+            "Runner":name, "Configure":total(&r.calls.configure),
+            "Build":total(&r.calls.build), "Discovery":total(&r.calls.discovery),
+            "Test commands":total(&r.calls.execution), "Missing reports":r.missing_reports,
+            "Confirmed results":r.confirmed, "Batch receipt to last confirmed result":value(r.last_result_ns),
+        })).collect());
+    }
     if let Some(sessions) = &timing.single_sessions {
         report["Single sessions"] = serde_json::Value::Array(
             sessions
@@ -138,6 +156,7 @@ mod tests {
             discovery: Some(InvocationTiming {
                 preparation_ns: Some(0),
                 selection_ns: None,
+                native: None,
             }),
             execution: PhaseTotal {
                 total_ns: Some(3_312_345_678),

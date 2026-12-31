@@ -1058,7 +1058,7 @@ impl Engine {
             )?;
             let collected = self.clock.now();
             drop(reserved);
-            let col = match result {
+            let mut col = match result {
                 Collected::Failed(e) => {
                     return Ok(Reply::CollectionFailed {
                         code: 2,
@@ -1073,6 +1073,9 @@ impl Engine {
             };
             if col.environment.adapter() != q.adapter {
                 return Err(Error::Conflict("runner returned another adapter".into()));
+            }
+            if let Some(native) = &mut col.timing.native {
+                native.runner = Some(slot.0.as_str().to_owned());
             }
             let empty = col.empty_diagnosis();
             let Some(_) = q.priority else {
@@ -1092,7 +1095,7 @@ impl Engine {
                     diagnosis: diagnosis.into(),
                 });
             }
-            let discovery = Some(col.timing);
+            let discovery = Some(std::mem::take(&mut col.timing));
             let selection = col.bind(q.selection.as_deref(), &q.groups, q.single_session)?;
             let upload = Upload {
                 sequence: seq,

@@ -6,6 +6,8 @@ mod preset;
 mod probe;
 mod report;
 mod tools;
+use super::native_timing;
+use crate::monitor::{InvocationTiming, NativeCalls, PhaseTotal};
 use options::Options;
 
 use super::{Collected, Collection, CollectionError, Environment, Item, Kind, MemberResult};
@@ -81,11 +83,14 @@ pub(crate) fn collect(
     selectors: Vec<String>,
 ) -> Collected {
     let start = std::time::Instant::now();
+    let mut timing = InvocationTiming::default();
     let result = sandbox::with_collection(root, |area| {
         let mut cmd = sandbox::command(&area, &job.checkout)?;
         job.mount_revision(&mut cmd, root, &area, snapshot)?;
         let request = tools::mount(&mut cmd, root, &area, job, selectors, None)?;
         let output = cmd.stdin(Stdio::null()).output()?;
+        timing = InvocationTiming::selection(start);
+        timing.native = native_timing::read(&area, timing.selection_ns.unwrap_or_default());
         if !output.status.success() {
             return Err(invalid(
                 super::diagnostics::BuildHint::default()
@@ -102,7 +107,7 @@ pub(crate) fn collect(
             return Err(invalid("unexpected configuration in discovery"));
         }
         Ok(Collection {
-            timing: crate::monitor::InvocationTiming::selection(start),
+            timing: std::mem::take(&mut timing),
             environment: Environment::Ctest(Box::new(discovery.build)),
             required_groups: discovery.groups,
             items: discovery
@@ -120,7 +125,7 @@ pub(crate) fn collect(
     match result {
         Ok(collection) => Collected::Ready(collection),
         Err(e) => Collected::Failed(CollectionError {
-            timing: Default::default(),
+            timing,
             collection_id: id.into(),
             snapshot_id: snapshot.clone(),
             origin: "ctest".into(),
@@ -169,7 +174,7 @@ pub(crate) fn results(
         };
         let hint = super::diagnostics::failed_build(dir, aborted.is_some(), revision);
         let reason = aborted.unwrap_or_else(|| format!("CTest execution {status}"));
-        return Ok(grants
+        let mut results: Vec<_> = grants
             .iter()
             .map(|_| MemberResult {
                 outcome,
@@ -180,10 +185,18 @@ pub(crate) fn results(
                 phases: Vec::new(),
                 adapter_report: hint.clone(),
             })
-            .collect());
+            .collect();
+        if let Some(first) = results.first_mut() {
+            native_timing::attach(dir, elapsed, first)?;
+        }
+        return Ok(results);
     }
     let report: report::Run = serde_json::from_reader(File::open(dir.join("ctest-result.json"))?)?;
-    report.bind(grants, build, elapsed)
+    let mut results = report.bind(grants, build, elapsed)?;
+    if let Some(first) = results.first_mut() {
+        native_timing::attach(dir, elapsed, first)?;
+    }
+    Ok(results)
 }
 
 /// Internal entry point for the sandbox. Never execute project commands during
@@ -196,5 +209,5 @@ pub fn inside() -> Result<()> {
     if crate::runner::tools::probing() {
         return probe::check(request);
     }
-    native::run(request)
+    native_timing::capture(|calls| native::run(request, calls))
 }

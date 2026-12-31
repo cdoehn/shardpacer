@@ -40,7 +40,7 @@ pub(super) fn check(mut request: Request) -> Result<()> {
     // Presets and definitions belong to the actual project only.
     request.options.configure_preset = None;
     request.options.definitions.clear();
-    let observed = native::configure(&request)?;
+    let observed = native::configure(&request, &mut PhaseTotal::default())?;
     if !list.is_empty() {
         let status = Command::new("cmake")
             .args(["--build", BUILD, "--parallel", "1"])
