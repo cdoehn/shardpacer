@@ -31,18 +31,27 @@ impl Cause<'_> {
     }
 }
 
+pub(crate) fn infrastructure<'a>(phase: Option<&str>, reason: &'a str) -> Option<Cause<'a>> {
+    // Only the runner's storage preparation can attest to the failed operation.
+    if reason == WRITE_FULL && matches!(phase, Some("prepare" | "prepare_snapshot")) {
+        return Some(Cause::Storage);
+    }
+    classify(reason)
+}
+
+pub(crate) fn complete(reason: &str) -> bool {
+    !reason.trim().is_empty()
+        && reason.chars().take(crate::pytest::REASON_LIMIT).count() < crate::pytest::REASON_LIMIT
+        && !reason.ends_with("...")
+        && !reason.ends_with('…')
+}
+
 pub(crate) fn classify(reason: &str) -> Option<Cause<'_>> {
-    if reason.is_empty()
-        || reason.chars().take(crate::pytest::REASON_LIMIT).count() >= crate::pytest::REASON_LIMIT
-    {
+    if !complete(reason) {
         return None;
     }
     let lower = reason.to_ascii_lowercase();
     let mentions = |words: &[&str]| words.iter().any(|w| lower.contains(w));
-    let namespace = mentions(&["namespace", "unshare("]);
-    if reason == WRITE_FULL {
-        return Some(Cause::Storage);
-    }
     if mentions(&[
         "permission denied",
         "operation not permitted",
@@ -52,6 +61,15 @@ pub(crate) fn classify(reason: &str) -> Option<Cause<'_>> {
         return Some(Cause::Denied);
     }
     if mentions(&["enospc", "no space left on device"]) {
+        let namespace = mentions(&[
+            "new namespace",
+            "create namespace",
+            "creating namespace",
+            "namespace creation",
+            "unshare(",
+            "max_user_namespaces",
+            "unshare failed",
+        ]);
         return Some(if namespace {
             Cause::Namespace
         } else {
@@ -69,29 +87,53 @@ pub(crate) fn classify(reason: &str) -> Option<Cause<'_>> {
     if sensitive(reason) || reason.chars().any(char::is_control) {
         return None;
     }
+    component(reason)
+}
+
+fn component(reason: &str) -> Option<Cause<'_>> {
+    let safe = |name: &str| {
+        identifier(name)
+            && name.as_bytes()[0].is_ascii_alphanumeric()
+            && name.as_bytes()[name.len() - 1].is_ascii_alphanumeric()
+            && !name.contains("..")
+    };
     if let Some(name) = reason
         .strip_prefix("ModuleNotFoundError: No module named '")
         .and_then(|s| s.strip_suffix('\''))
-        .filter(|n| identifier(n))
+        && safe(name)
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.'))
     {
         return Some(Cause::Module(name));
     }
     if let Some((_, tail)) = reason.split_once("error while loading shared libraries: ")
         && let Some(name) =
             tail.strip_suffix(": cannot open shared object file: No such file or directory")
-        && identifier(name)
-        && name.contains(".so")
+        && safe(name)
+        && let Some((base, suffix)) = name.split_once(".so")
+        && !base.is_empty()
+        && (suffix.is_empty()
+            || suffix
+                .strip_prefix('.')
+                .is_some_and(|s| s.split('.').all(|v| v.parse::<u32>().is_ok())))
     {
         return Some(Cause::Library(name));
     }
-    if let Some(name) = reason
-        .strip_suffix(": command not found")
-        .and_then(|s| s.rsplit(": ").next())
-        .filter(|n| identifier(n))
-    {
-        return Some(Cause::Program(name));
-    }
-    None
+    // A shell's 'not found' differs from an arbitrary missing file.
+    let command = if let Some(prefix) = reason.strip_suffix(": command not found") {
+        prefix.rsplit(": ").next()?
+    } else {
+        let line = reason.strip_suffix(": not found")?;
+        let (shell, rest) = line.split_once(": ")?;
+        if !matches!(shell, "sh" | "/bin/sh" | "dash" | "/bin/dash") {
+            return None;
+        }
+        let (line_number, name) = rest.split_once(": ")?;
+        line_number.parse::<usize>().ok()?;
+        name
+    };
+    safe(command).then_some(Cause::Program(command))
 }
 
 #[cfg(test)]
@@ -100,7 +142,7 @@ mod tests {
     #[test]
     fn enospc_needs_context() {
         for (text, expected) in [
-            (WRITE_FULL, Cause::Storage),
+            (WRITE_FULL, Cause::Capacity),
             (
                 "bwrap: Creating new namespace failed: ENOSPC",
                 Cause::Namespace,
@@ -143,5 +185,48 @@ mod tests {
             classify("FileNotFoundError: [Errno 2] No such file or directory: 'input.txt'"),
             None
         );
+    }
+
+    #[test]
+    fn only_a_runner_storage_failure_confirms_the_operation() {
+        assert_eq!(
+            infrastructure(Some("prepare"), WRITE_FULL),
+            Some(Cause::Storage)
+        );
+        assert_eq!(
+            infrastructure(Some("runner_execution"), WRITE_FULL),
+            Some(Cause::Capacity)
+        );
+        assert_eq!(
+            infrastructure(Some("prepare"), "ENOSPC"),
+            Some(Cause::Capacity)
+        );
+    }
+
+    #[test]
+    fn do_not_expose_secrets_paths_or_incomplete_names() {
+        assert_eq!(
+            classify("/bin/sh: 1: git: not found"),
+            Some(Cause::Program("git"))
+        );
+        for reason in [
+            "config.txt: not found",
+            "bash: ../local: command not found",
+            "bash: --config: command not found",
+            "ModuleNotFoundError: No module named 'api_key'",
+            "ModuleNotFoundError: No module named 'unfinished",
+            "ModuleNotFoundError: No module named 'foo..bar'",
+            "ModuleNotFoundError: No module named 'foo...' ",
+            "ModuleNotFoundError: No module named 'x\x1b[31m'",
+            "secret=abc\nsh: 1: show: not found",
+            "user:password@host: mytask: command not found",
+            "a: error while loading shared libraries: name.source: cannot open shared object file: No such file or directory",
+            &format!(
+                "{}: hidden: command not found",
+                "a".repeat(crate::pytest::REASON_LIMIT)
+            ),
+        ] {
+            assert_eq!(classify(reason), None, "{reason:?}");
+        }
     }
 }

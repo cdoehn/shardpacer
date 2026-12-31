@@ -83,6 +83,8 @@ fn basic(phase: Option<&str>, reason: Option<&str>) -> String {
                 "execution"
                     | "runner_execution"
                     | "runner_recovery"
+                    | "prepare"
+                    | "prepare_snapshot"
                     | "preparation"
                     | "build"
                     | "transfer"
@@ -106,7 +108,7 @@ fn basic(phase: Option<&str>, reason: Option<&str>) -> String {
             return format!("{phase} · {tool} exited with status {code}");
         }
     }
-    if let Some(cause) = cause::classify(reason) {
+    if let Some(cause) = cause::infrastructure(Some(phase), reason) {
         return format!("{phase} · {}", cause.advice());
     }
     format!("{phase} · infrastructure error")

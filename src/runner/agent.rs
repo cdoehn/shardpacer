@@ -1664,7 +1664,13 @@ mod tests {
         let result = result.unwrap();
         assert_eq!(phase, "finished");
         assert_eq!(result.outcome, Outcome::InfrastructureError);
-        assert!(result.reason.unwrap().contains("ENOSPC"));
+        assert!(result.reason.as_deref().unwrap().contains("ENOSPC"));
+        let summary = crate::adapter::diagnostics::summary(
+            result.phase.as_deref(),
+            result.reason.as_deref(),
+            None,
+        );
+        assert!(summary.contains("no space left on device"), "{summary}");
         assert_eq!(result.phase.as_deref(), Some("prepare_snapshot"));
         assert_eq!(result.key, key);
         assert_eq!(fs::read(protected.join("pending")).unwrap(), b"data");

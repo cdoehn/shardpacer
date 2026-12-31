@@ -155,3 +155,36 @@ fn diagnostics_prioritize_runner_conditions_over_session_boundaries() -> Result<
     }
     Ok(())
 }
+
+#[test]
+fn diagnostics_keep_failed_tests_distinct_from_runner_write_errors() -> Result<()> {
+    for (reason, fact) in [
+        ("runner storage write: ENOSPC", "Resource limit reported"),
+        (
+            "ModuleNotFoundError: No module named 'alpha.beta'",
+            "Missing Python module alpha.beta",
+        ),
+        ("/bin/sh: 1: render: not found", "Missing executable render"),
+        (
+            "tool: error while loading shared libraries: libimage.so.2: cannot open shared object file: No such file or directory",
+            "Missing shared library libimage.so.2",
+        ),
+        ("ModuleNotFoundError: No module named 'private_token'", ""),
+    ] {
+        let root = tempfile::tempdir()?;
+        let store = Store::open(root.path())?;
+        let batch = submit(&store, vec!["x.py::a".into()], Default::default())?;
+        record(&store, &batch, "x.py::a", "first", "failed", reason)?;
+        let attempts = store.batch_attempts(&batch, None)?;
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].outcome.as_deref(), Some("failed"));
+        let diagnosis = attempts[0].diagnosis.as_deref().unwrap();
+        assert!(diagnosis.starts_with("pytest test failed"));
+        if fact.is_empty() {
+            assert_eq!(diagnosis, "pytest test failed");
+        } else {
+            assert!(diagnosis.contains(fact), "{diagnosis}");
+        }
+    }
+    Ok(())
+}
