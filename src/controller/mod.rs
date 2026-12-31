@@ -351,6 +351,10 @@ impl Service {
             }
             Request::RunnerAdd(reg) => Ok(Reply::Runner(self.runners.add(reg)?)),
             Request::RunnerShow { host } => Ok(Reply::Runner(self.runners.show(&host)?)),
+            Request::RunnerPreflight { host, query } => Ok(Reply::Preflight {
+                report: self.runners.preflight(&host, query)?,
+                host,
+            }),
             Request::RunnerCheck { host } => Ok(Reply::Runner(self.runners.check(&host)?)),
             Request::RunnerList => Ok(Reply::Runners {
                 hosts: self.runners.list()?,

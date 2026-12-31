@@ -125,6 +125,9 @@ pub(super) fn dispatch_db(
     out: &mut impl Write,
 ) -> Result<()> {
     let response = match operation {
+        Operation::Preflight { query } => AgentReply::Preflight {
+            report: super::preflight::run(root, &query)?,
+        },
         Operation::ToolProfile {
             adapter,
             environment,
@@ -291,6 +294,7 @@ pub(super) fn dispatch_db(
                 block_delivery: true,
                 reusable_block_sessions: true,
                 tool_profiles: true,
+                preflight: true,
                 occupied,
                 free_bytes: sandbox::free_bytes(root).unwrap_or(0),
                 isolation: isolation.is_ok(),
@@ -313,6 +317,7 @@ pub(super) fn dispatch_db(
                 block_delivery: true,
                 reusable_block_sessions: true,
                 tool_profiles: true,
+                preflight: true,
                 occupied,
                 free_bytes: sandbox::free_bytes(root)?,
                 isolation: true,

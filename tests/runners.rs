@@ -37,6 +37,7 @@ mod runner {
     pub(crate) mod capacity;
     mod database;
     mod prefetch;
+    mod preflight;
     mod profiles;
 }
 mod scheduler {

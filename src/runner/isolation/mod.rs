@@ -306,13 +306,16 @@ pub(crate) fn with_collection<T>(root: &Path, run: impl FnOnce(PathBuf) -> Resul
 }
 
 pub fn probe(root: &Path) -> Result<()> {
+    probe_with(root, None).map(|_| ())
+}
+pub(super) fn probe_with(root: &Path, query: Option<&super::preflight::Query>) -> Result<Vec<u8>> {
     free_bytes(root)?;
     let temp = tempfile::Builder::new().prefix("probe-").tempdir_in(root)?;
-    let observed = probe_paths(temp.path());
+    let observed = probe_paths(temp.path(), query);
     remove_tree(temp.path())?;
     observed
 }
-fn probe_paths(path: &Path) -> Result<()> {
+fn probe_paths(path: &Path, query: Option<&super::preflight::Query>) -> Result<Vec<u8>> {
     let area = path.join("attempt");
     let base = path.join("source");
     create_private(&base)?;
@@ -320,14 +323,17 @@ fn probe_paths(path: &Path) -> Result<()> {
     let canary = path.join("outside");
     fs::write(&canary, b"untouched")?;
     let mut cmd = command(&area, &base)?;
-    let out = cmd
-        .arg("--ro-bind")
+    cmd.arg("--ro-bind")
         .arg(&canary)
         .arg("/control")
         .arg("--ro-bind")
         .arg(std::env::current_exe()?)
         .arg("/probe")
-        .args(["--remount-ro", "/", "--", "/probe", "runner-probe"])
+        .args(["--remount-ro", "/", "--", "/probe", "runner-probe"]);
+    if let Some(q) = query {
+        cmd.arg("--inspect").arg(serde_json::to_string(q)?);
+    }
+    let out = cmd
         .stdin(Stdio::null())
         .output()
         .map_err(|e| Error::Conflict(format!("isolation_unavailable: bubblewrap probe: {e}")))?;
@@ -344,7 +350,7 @@ fn probe_paths(path: &Path) -> Result<()> {
             ));
         }
     }
-    Ok(())
+    Ok(out.stdout)
 }
 
 // Executed as the child of the namespace supervisor, with no inherited host descriptors.

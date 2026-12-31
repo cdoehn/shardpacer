@@ -173,6 +173,7 @@ struct Channel {
     block_delivery: bool,
     reusable_block_sessions: bool,
     tool_profiles: bool,
+    preflight: bool,
     child: Child,
     mux: Arc<tempfile::TempDir>,
     input: ChildStdin,
@@ -315,6 +316,7 @@ impl Channel {
             block_delivery: false,
             reusable_block_sessions: false,
             tool_profiles: false,
+            preflight: false,
             mux,
             input: child.stdin.take().unwrap(),
             output: BufReader::new(child.stdout.take().unwrap()),
@@ -369,6 +371,7 @@ impl Channel {
             block_delivery,
             reusable_block_sessions,
             tool_profiles,
+            preflight,
             live_profile,
             start_observation,
             member_observation,
@@ -382,6 +385,7 @@ impl Channel {
             self.block_delivery = *block_delivery;
             self.reusable_block_sessions = *reusable_block_sessions;
             self.tool_profiles = *tool_profiles;
+            self.preflight = *preflight;
         }
         Ok(reply)
     }
@@ -590,10 +594,35 @@ impl Runners {
         )?;
         channel.block_delivery = master.block_delivery;
         channel.tool_profiles = master.tool_profiles;
+        channel.preflight = master.preflight;
         channel.live_profile = master.live_profile;
         channel.start_observation = master.start_observation;
         channel.member_observation = master.member_observation;
         Ok((reg, channel))
+    }
+    pub(crate) fn preflight(
+        &self,
+        host: &HostId,
+        query: crate::runner::preflight::Query,
+    ) -> Result<crate::runner::preflight::Report> {
+        query.validate()?;
+        let (_, mode, _) = self.config(host)?;
+        if matches!(mode.as_str(), "removed" | "draining") {
+            return Err(Error::Conflict("runner is removed or draining".into()));
+        }
+        let (_, mut channel) = self.channel(host, false, None)?;
+        if !channel.preflight {
+            return Err(Error::Conflict(
+                "runner does not support diagnostic preflight. Upgrade the runner.".into(),
+            ));
+        }
+        match channel.exchange(&Operation::Preflight { query })? {
+            AgentReply::Preflight { report } => Ok(report),
+            AgentReply::Failure { message } => Err(Error::Conflict(message)),
+            _ => Err(Error::Conflict(
+                "unexpected runner preflight response".into(),
+            )),
+        }
     }
     pub(crate) fn check_tools(
         &self,

@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: a24ea6914ac3df2a170e87cde6b48da087ce93a6d45b3420aeffb8de1bec8a26
+model\_root\_sha256: 41a15ce49d7a0ab033141d7dff39f631b2a96fbb8776d36e8788f28e132dd15e
 
 tool\_version: 1\.2\.1
 
@@ -1541,7 +1541,7 @@ Eine ausdrücklich angeforderte Runner\-Prüfung führt eine harmlose Funktionsp
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 text\_direction: auto
 
@@ -1569,7 +1569,7 @@ text\_direction: auto
 | --- | --- | --- |
 | \[text\_direction=auto\] Steuerungsdienst betreiben | \[text\_direction=auto\] server start, server status, server stop | \[text\_direction=auto\] Dienst starten, Erreichbarkeit prüfen und geordnet beenden\. Angenommene Aufrufe und bestätigte Ergebnisse bleiben beim Wiederanlauf zugeordnet\. \(SP\-15\.01\) |
 | \[text\_direction=auto\] Batch\-Priorität ändern | \[text\_direction=auto\] batch set\-priority BATCH WERT | \[text\_direction=auto\] Den ganzzahligen Wert eines offenen Batches live ändern\. Der Server bestätigt die Speicherung und bewertet den Fokus sofort neu\. \(SP\-01\.04 · SP\-15\.02\) |
-| \[text\_direction=auto\] Runner verwalten | \[text\_direction=auto\] runner add HOST \-\-ssh ZIEL \-\-slots N, runner list, runner show HOST, runner check HOST, runner set\-slots HOST N, runner set\-performance HOST \[\-\-worker WORKER\] \[\-\-profile KLASSE\], runner remove HOST | \[text\_direction=auto\] SSH\-Ziel und Slots registrieren, Verbindung und Hostschlüssel vom Steuerungshost aus prüfen, Belegung und Sperrgründe anzeigen\. Ein neu aufgenommener, geprüfter Runner kann bereits Tests des laufenden Batches übernehmen\. Bestätigte Slotänderungen wirken live\. Bei reservierter Kalibrierung zeigt die CLI den Konflikt\. Die Abmeldung bestätigt draining und sperrt auch Folgefreigaben in offenen Sessions\. Laufende Versuche, ausstehende Bestätigungen und Bereinigung werden geordnet abgeschlossen\. Eine Leistungsklasse kann für den Host oder einen einzelnen Worker gesetzt und durch Weglassen von \-\-profile zurückgesetzt werden\. \(SP\-17\.04 · SP\-02\.06 · SP\-02\.09 · SP\-02\.10 · SP\-15\.03\) |
+| \[text\_direction=auto\] Runner verwalten | \[text\_direction=auto\] runner add HOST \-\-ssh ZIEL \-\-slots N, runner list, runner show HOST, runner check HOST \[\-\-isolation\], runner set\-slots HOST N, runner set\-performance HOST \[\-\-worker WORKER\] \[\-\-profile KLASSE\], runner remove HOST | \[text\_direction=auto\] SSH\-Ziel und Slots registrieren, Verbindung und Hostschlüssel vom Steuerungshost aus prüfen, Belegung und Sperrgründe anzeigen\. Ein neu aufgenommener, geprüfter Runner kann bereits Tests des laufenden Batches übernehmen\. Bestätigte Slotänderungen wirken live\. Bei reservierter Kalibrierung zeigt die CLI den Konflikt\. Die Abmeldung bestätigt draining und sperrt auch Folgefreigaben in offenen Sessions\. Laufende Versuche, ausstehende Bestätigungen und Bereinigung werden geordnet abgeschlossen\. Eine Leistungsklasse kann für den Host oder einen einzelnen Worker gesetzt und durch Weglassen von \-\-profile zurückgesetzt werden\. \(SP\-17\.04 · SP\-02\.06 · SP\-02\.09 · SP\-02\.10 · SP\-15\.03\) Die gesonderte Prüfung im leeren Testarbeitsbereich trennt die normale Isolation von der optionalen Möglichkeit eines weiteren Benutzernamensraums\. Die Eignung des Runners bleibt unverändert\. \(SP\-02\.26\) |
 | \[text\_direction=auto\] Tests auswählen und einreichen | \[text\_direction=auto\] test list \-\-repo REPO \-\-snapshot STAND \-\-env UMGEBUNG, batch submit \-\-repo REPO \-\-snapshot STAND \-\-env UMGEBUNG \[\-\-priority WERT\] AUSWAHL \[GRUPPEN\] \[\-\-single\-session\] | \[text\_direction=auto\] Der gewählte Adapter ermittelt die Testkennungen des angegebenen Stands\. Bei Pytest sind das die Node\-IDs\. Bei der Annahme bindet der Server den Batch an Codequelle, aufgelösten Snapshot, Umgebung, Auswahl und optionale Testgruppen\. Mit \-\-priority setzt der Aufrufer die Anfangspriorität \(Standard 0\)\. \(SP\-01\.02 · SP\-03\.04 · SP\-15\.04 · SP\-15\.17 · SP\-15\.18\) Mit \-\-single\-session läuft eine Pytest\-Auswahl in einem Pytest\-Prozess oder die lokale Android\-JVM\-Auswahl eines Builds in einem Gradle\-Aufruf\. \(SP\-10\.16\) |
 | \[text\_direction=auto\] Erfolgreiche Einstellungen speichern und anzeigen | \[text\_direction=auto\] batch save\-profile BATCH NAME, batch profile NAME | \[text\_direction=auto\] Der Controller speichert Einstellungen eines abgeschlossenen Batches mit Exitcode 0 unter einem freien Namen\. Die Anzeige nennt unter anderem den Adapter, den Umgebungsverweis und die Git\-Optionen\. \(SP\-15\.28\) |
 | \[text\_direction=auto\] Gespeicherte Einstellungen verwenden | \[text\_direction=auto\] test list \-\-repo REPO \-\-snapshot STAND \-\-profile NAME, batch submit \-\-repo REPO \-\-snapshot STAND \-\-profile NAME \[\-\-priority WERT\] AUSWAHL \[GRUPPEN\] | \[text\_direction=auto\] Das benannte Profil ersetzt \-\-env, \-\-adapter und die Git\-Optionen\. Die Werkzeugprüfung gilt für den aktuellen Stand\. Testauswahl, Priorität und Freigaben für Parallelkopien gelten pro Auftrag\. \(SP\-15\.28\) Die gemeinsame Sitzung bleibt bei Pytest und Android JVM im Profil erhalten\. \(SP\-10\.16\) |
@@ -2242,7 +2242,7 @@ Die CLI prüft auf Wunsch auf dem gewählten Runner in isolierter Umgebung angeg
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d303258564848474e515939385252514d32394a57435a574e5654"></a>
 

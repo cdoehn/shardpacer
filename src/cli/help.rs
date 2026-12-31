@@ -175,7 +175,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
             "Read a snapshot with one local finish estimate per batch. Disk space uses decimal units and memory uses binary units. Use --json for exact values."
         }
         "shardpacer runner check" => {
-            "Check the registered runner and shared SSH capacity. Runtime and probe rejections are counted separately. Warnings leave SSH settings and worker limits unchanged."
+            "Check the registered runner and shared SSH capacity. Runtime and probe rejections are counted separately. Warnings leave SSH settings and worker limits unchanged. With --isolation, run a separate preflight in the standard sandbox. A nested user namespace is optional. No tests run and runner eligibility stays unchanged."
         }
         "shardpacer clean status" => {
             "Read the accepted order ID and each location's durable progress. An unreachable runner can resume later."

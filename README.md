@@ -633,7 +633,14 @@ Runtime and probe rejections have separate counts and UTC timestamps. A successf
 
 ```sh
 shardpacer runner check worker-a
+shardpacer runner check worker-a --isolation
 ```
+
+With a preflight option the command checks the runner in an empty, isolated workspace instead of measuring SSH capacity. No tests start. It leaves the worker limit, isolation policy and runner eligibility unchanged. Use `--json` for structured findings. An unavailable or unverified nested user namespace has no bearing on ordinary tests.
+
+| Option | Purpose |
+| --- | --- |
+| `--isolation` | Verify private storage and read-only controls, then try to create a nested user namespace with a harmless child. |
 
 [Global options](#global-options) apply here.
 

@@ -78,7 +78,10 @@ enum Action {
     #[command(hide = true)]
     RunnerSupervise { state: PathBuf, attempt: String },
     #[command(hide = true)]
-    RunnerProbe,
+    RunnerProbe {
+        #[arg(long)]
+        inspect: Option<String>,
+    },
     #[command(hide = true)]
     RunnerScript {
         #[arg(required=true,num_args=1..)]
@@ -223,7 +226,12 @@ enum Runner {
     /// Inspect one runner, its available slots and calibration.
     Show { host: String },
     /// Check the pinned SSH connection and runner capabilities.
-    Check { host: String },
+    Check {
+        host: String,
+        /// Run a separate sandbox preflight and test nested user namespaces.
+        #[arg(long)]
+        isolation: bool,
+    },
     /// Set the number of concurrent workers on one runner.
     SetSlots { host: String, slots: u32 },
     /// Drain a runner and release it after its outstanding work finishes.
@@ -492,8 +500,11 @@ fn run(cli: Cli) -> Result<i32> {
             shardpacer::cargo::inside(build, selector)?;
             return Ok(0);
         }
-        Action::RunnerProbe => {
+        Action::RunnerProbe { inspect } => {
             shardpacer::runner::sandbox::inside_probe()?;
+            if let Some(query) = inspect {
+                shardpacer::runner::preflight::inside(&query)?;
+            }
             return Ok(0);
         }
         Action::Timing { command } => {
@@ -574,9 +585,17 @@ fn run(cli: Cli) -> Result<i32> {
                 Runner::Show { host } => Request::RunnerShow {
                     host: host.try_into()?,
                 },
-                Runner::Check { host } => Request::RunnerCheck {
-                    host: host.try_into()?,
-                },
+                Runner::Check { host, isolation } => {
+                    let host = host.try_into()?;
+                    if isolation {
+                        Request::RunnerPreflight {
+                            host,
+                            query: shardpacer::runner::preflight::Query { isolation },
+                        }
+                    } else {
+                        Request::RunnerCheck { host }
+                    }
+                }
                 Runner::List => Request::RunnerList,
                 Runner::Remove { host } => Request::RunnerRemove {
                     host: host.try_into()?,
@@ -787,6 +806,12 @@ fn display(
             );
         }
         match &reply {
+            Reply::Preflight { host, report } => {
+                println!("Runner {} · preflight", host.as_str());
+                for line in report.lines() {
+                    println!("{line}");
+                }
+            }
             Reply::Diagnosis { report } => {
                 for line in report.summary() {
                     println!("{line}");
@@ -895,7 +920,10 @@ fn worker_entry(args: &[std::ffi::OsString]) -> Option<Action> {
                 state: Some(path.into()),
             })
         }
-        [op] if op == "runner-probe" => Some(Action::RunnerProbe),
+        [op] if op == "runner-probe" => Some(Action::RunnerProbe { inspect: None }),
+        [op, flag, q] if op == "runner-probe" && flag == "--inspect" => Some(Action::RunnerProbe {
+            inspect: Some(q.to_str()?.into()),
+        }),
         [op, state, flag, id] if op == "runner-supervise" && flag == "--" => {
             Some(Action::RunnerSupervise {
                 state: state.into(),

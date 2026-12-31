@@ -9,6 +9,7 @@ mod clean;
 mod control;
 mod discovery;
 pub mod prefetch;
+pub mod preflight;
 mod profiling;
 pub use crate::profile::Policy as TracePolicy;
 pub use profiling::BufferSample;
@@ -72,6 +73,9 @@ pub enum Operation {
         blocked: Vec<String>,
     },
     Check,
+    Preflight {
+        query: preflight::Query,
+    },
     ToolProfile {
         adapter: crate::adapter::Kind,
         environment: PathBuf,
@@ -229,6 +233,9 @@ pub enum AgentReply {
     },
     Resources(Box<resources::Resources>),
     ProfilePolicySet,
+    Preflight {
+        report: preflight::Report,
+    },
     ToolProfile {
         reason: Option<String>,
     },
@@ -322,6 +329,8 @@ pub enum AgentReply {
         reusable_block_sessions: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tool_profiles: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        preflight: bool,
         occupied: u32,
         free_bytes: u64,
         isolation: bool,

@@ -51,6 +51,10 @@ pub enum Request {
     RunnerRemove {
         host: HostId,
     },
+    RunnerPreflight {
+        host: HostId,
+        query: crate::runner::preflight::Query,
+    },
     RunnerCheck {
         host: HostId,
     },
@@ -200,6 +204,10 @@ pub enum Reply {
         selectors: Vec<String>,
     },
     Runner(crate::runner::HostStatus),
+    Preflight {
+        host: HostId,
+        report: crate::runner::preflight::Report,
+    },
     Timings {
         entries: Vec<crate::learning::history::Timing>,
     },
