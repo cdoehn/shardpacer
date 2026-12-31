@@ -311,11 +311,15 @@ pub fn probe(root: &Path) -> Result<()> {
 pub(super) fn probe_with(root: &Path, query: Option<&super::preflight::Query>) -> Result<Vec<u8>> {
     free_bytes(root)?;
     let temp = tempfile::Builder::new().prefix("probe-").tempdir_in(root)?;
-    let observed = probe_paths(temp.path(), query);
+    let observed = probe_paths(root, temp.path(), query);
     remove_tree(temp.path())?;
     observed
 }
-fn probe_paths(path: &Path, query: Option<&super::preflight::Query>) -> Result<Vec<u8>> {
+fn probe_paths(
+    root: &Path,
+    path: &Path,
+    query: Option<&super::preflight::Query>,
+) -> Result<Vec<u8>> {
     let area = path.join("attempt");
     let base = path.join("source");
     create_private(&base)?;
@@ -323,6 +327,9 @@ fn probe_paths(path: &Path, query: Option<&super::preflight::Query>) -> Result<V
     let canary = path.join("outside");
     fs::write(&canary, b"untouched")?;
     let mut cmd = command(&area, &base)?;
+    let inspection = query
+        .map(|q| super::preflight::configure(&mut cmd, root, q))
+        .transpose()?;
     cmd.arg("--ro-bind")
         .arg(&canary)
         .arg("/control")
@@ -330,8 +337,8 @@ fn probe_paths(path: &Path, query: Option<&super::preflight::Query>) -> Result<V
         .arg(std::env::current_exe()?)
         .arg("/probe")
         .args(["--remount-ro", "/", "--", "/probe", "runner-probe"]);
-    if let Some(q) = query {
-        cmd.arg("--inspect").arg(serde_json::to_string(q)?);
+    if let Some(inspection) = inspection {
+        cmd.arg("--inspect").arg(inspection);
     }
     let out = cmd
         .stdin(Stdio::null())

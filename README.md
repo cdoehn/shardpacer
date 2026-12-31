@@ -634,6 +634,7 @@ Runtime and probe rejections have separate counts and UTC timestamps. A successf
 ```sh
 shardpacer runner check worker-a
 shardpacer runner check worker-a --isolation
+shardpacer runner check worker-a --program git --program cmake --library libc.so.6 --python /usr/bin/python3
 ```
 
 With a preflight option the command checks the runner in an empty, isolated workspace instead of measuring SSH capacity. No tests start. It leaves the worker limit, isolation policy and runner eligibility unchanged. Use `--json` for structured findings. An unavailable or unverified nested user namespace has no bearing on ordinary tests.
@@ -641,6 +642,11 @@ With a preflight option the command checks the runner in an empty, isolated work
 | Option | Purpose |
 | --- | --- |
 | `--isolation` | Verify private storage and read-only controls, then try to create a nested user namespace with a harmless child. |
+| `--program <NAME>` | Check an executable name on the sandbox PATH. Repeat for multiple programs. |
+| `--library <SONAME>` | Look up an exact name in the sandbox loader cache and check file visibility. Repeat for multiple libraries. |
+| `--python <ENV>` | Resolve a registered environment, virtual environment directory or absolute interpreter path and check that its launcher is executable in the sandbox. |
+
+Supply up to 64 program and library names in total, without paths. These are presence checks. They do not execute requested programs, load libraries, import Python packages, verify versions or install anything. Version, ABI and import errors can still surface during discovery. Exit 1 means a required item is missing or could not be verified. Invalid input and communication errors are reported separately.
 
 [Global options](#global-options) apply here.
 

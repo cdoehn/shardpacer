@@ -231,6 +231,15 @@ enum Runner {
         /// Run a separate sandbox preflight and test nested user namespaces.
         #[arg(long)]
         isolation: bool,
+        /// Find an executable on the sandbox PATH. Repeat for more names.
+        #[arg(long = "program", value_name = "NAME")]
+        programs: Vec<String>,
+        /// Look up a shared library in the sandbox loader cache. Repeatable.
+        #[arg(long = "library", value_name = "SONAME")]
+        libraries: Vec<String>,
+        /// Check a registered Python environment or an absolute interpreter path.
+        #[arg(long, value_name = "ENV")]
+        python: Option<PathBuf>,
     },
     /// Set the number of concurrent workers on one runner.
     SetSlots { host: String, slots: u32 },
@@ -585,13 +594,23 @@ fn run(cli: Cli) -> Result<i32> {
                 Runner::Show { host } => Request::RunnerShow {
                     host: host.try_into()?,
                 },
-                Runner::Check { host, isolation } => {
+                Runner::Check {
+                    host,
+                    isolation,
+                    programs,
+                    libraries,
+                    python,
+                } => {
                     let host = host.try_into()?;
-                    if isolation {
-                        Request::RunnerPreflight {
-                            host,
-                            query: shardpacer::runner::preflight::Query { isolation },
-                        }
+                    let query = shardpacer::runner::preflight::Query {
+                        isolation,
+                        programs,
+                        libraries,
+                        python,
+                    };
+                    if query != Default::default() {
+                        query.validate()?;
+                        Request::RunnerPreflight { host, query }
                     } else {
                         Request::RunnerCheck { host }
                     }
@@ -764,6 +783,7 @@ fn display(
     profile: Option<&shardpacer::batch::SavedProfile>,
 ) -> Result<i32> {
     let code = match &reply {
+        Reply::Preflight { report, .. } if !report.ready() => 1,
         Reply::BatchFinished { exit_code, .. } => *exit_code,
         Reply::Error { code, .. } | Reply::CollectionFailed { code, .. } => *code,
         _ => 0,
