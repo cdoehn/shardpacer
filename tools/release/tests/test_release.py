@@ -114,6 +114,7 @@ class ReleaseTest(unittest.TestCase):
                 ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_REF", "refs/tags/v1.0.8"),
                 ("GITHUB_REF", "refs/tags/v1.2.0"),
                 ("GITHUB_REF", "refs/tags/v1.2.1"),
+                ("GITHUB_REF", "refs/tags/v1.3.0"),
                 ("GITHUB_SHA", "a" * 40),
             ):
                 with self.subTest(key=key), patch.dict(gh.os.environ, {key: value}), patch.object(gh, "api") as api:
@@ -151,7 +152,9 @@ class ReleaseTest(unittest.TestCase):
         prior = {"tag_name": "v1.2.0", "prerelease": False, "draft": True, "body": "old candidate"}
         current = {"tag_name": pkg.TAG, "prerelease": False, "draft": True, "body": remote.marker}
         published = {"tag_name": "v1.2.1", "prerelease": False, "draft": False, "body": "old release"}
-        pages = [[prior, published], [prior, published, current], [current, published, prior]]
+        previous = {"tag_name": "v1.3.0", "prerelease": False, "draft": True, "body": "earlier draft"}
+        old = [prior, published, previous]
+        pages = [old, [*old, current], [current, *reversed(old)]]
         with patch.object(gh, "api", side_effect=pages) as api:
             self.assertIsNone(remote.find())
             self.assertIs(remote.find(), current)
@@ -159,6 +162,16 @@ class ReleaseTest(unittest.TestCase):
             for call in api.call_args_list:
                 self.assertEqual(call.args, (gh.BASE + "/releases?per_page=100",))
                 self.assertEqual(call.kwargs, {"pages": True})
+
+    def test_resume_rejects_relabelled_draft_and_duplicate_target(self):
+        remote = gh.GitHub(COMMIT)
+        current = {"tag_name": pkg.TAG, "prerelease": False, "draft": True, "body": remote.marker}
+        previous = dict(current, body=remote.marker.replace(pkg.TAG, "v1.3.0"))
+        for values, reason in (([previous], "Unexpected release"), ([current, current], "Duplicate releases")):
+            with self.subTest(reason=reason), patch.object(gh, "api", return_value=values) as api:
+                with self.assertRaisesRegex(ValueError, reason):
+                    remote.find()
+                api.assert_called_once_with(gh.BASE + "/releases?per_page=100", pages=True)
 
     def test_resume_requires_exact_release_notes(self):
         remote = gh.GitHub(COMMIT)

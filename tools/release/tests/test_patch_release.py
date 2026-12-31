@@ -73,7 +73,7 @@ class PatchRelease(unittest.TestCase):
 
     def test_neither_previous_draft_nor_previous_release_can_use_current_exception(self):
         records = {k: dict(self.records[k], maturity="draft") for k in self.ids}
-        for tag in ("v1.2.0", "v1.2.1"):
+        for tag in ("v1.2.0", "v1.2.1", "v1.3.0"):
             with self.subTest(tag=tag):
                 records[check.RELEASE]["name"] = tag
                 self.assertFalse(gate.authorized(records, self.cases, self.ids))
@@ -300,6 +300,8 @@ class PatchRelease(unittest.TestCase):
 
             with self.assertRaises(ConnectionError):
                 verify()
+            with self.assertRaisesRegex(ValueError, "Different Ubuntu test request"):
+                uebergabe.ubuntu_tests(folder, "d" * 40, lambda: None, lambda *args: None)
             jobs[1]["conclusion"] = "skipped"
             with self.assertRaisesRegex(ValueError, "both successful"):
                 verify()
@@ -326,14 +328,16 @@ class PatchRelease(unittest.TestCase):
             check.assignment(self.records, rows, finished=False)
 
     def test_current_case_requires_its_own_r_step_and_all_five_plans(self):
-        rows = deepcopy(self.entries)
-        current = next(s for s in rows if s["display_id"] == self.cases["AK-188"]["step"])
-        previous = next(s for s in rows if s["display_id"] == "120-13.R")
-        edge = next(r for r in current["relations"] if r["target"] == self.cases["AK-188"]["test"])
-        current["relations"].remove(edge)
-        previous["relations"].append(edge)
-        with self.assertRaisesRegex(ValueError, "Wrong case owner"):
-            check.assignment(self.records, rows, finished=False)
+        rows = {step["display_id"]: step for step in self.entries}
+        for label, earlier in (("AK-188", "120-13.R"), ("AK-189", "130-13.R"), ("AK-207", "130-13.R")):
+            case = self.cases[label]
+            current, previous = deepcopy(rows[case["step"]]), deepcopy(rows[earlier])
+            edge = next(r for r in current["relations"] if r["target"] == case["test"])
+            current["relations"].remove(edge)
+            previous["relations"].append(edge)
+            changed = {**rows, case["step"]: current, earlier: previous}
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, "Wrong case owner"):
+                check.assignment(self.records, changed.values(), finished=False)
         for missing in check.PLAN_STEPS:
             records = dict(self.records)
             release = deepcopy(self.records[check.RELEASE])

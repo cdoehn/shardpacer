@@ -93,10 +93,15 @@ class LoopTest(unittest.TestCase):
         (folder / "serie.json").write_text(json.dumps({"outcome": outcome, "steps": [{"step": "15.W"}]}))
         return folder
 
-    def test_release_required_only_at_series_end_after_120_13c(self):
+    def test_release_required_only_at_series_end_after_140_13c(self):
         folder = self.folder("produkt", "gruen")
         token = self.loop.claim(folder)
         self.assertFalse(self.loop.release_v1(folder, token))
+        for old in ("120-13.C", "130-13.C"):
+            dev.save(folder / "serie.json", {"steps": [{"step": old, "strict_reasons": ["release"]}]})
+            with self.subTest(step=old), mock.patch.object(dev.subprocess, "run") as run:
+                self.assertFalse(self.loop.release_v1(folder, token))
+                run.assert_not_called()
         step = {"step": "140-13.C", "strict_reasons": ["release"]}
         for steps in [[{"step": "140-13.C"}], [step, {"step": "16.W"}]]:
             dev.save(folder / "serie.json", {"steps": steps})
@@ -130,8 +135,9 @@ class LoopTest(unittest.TestCase):
               mock.patch.object(self.loop, "resume") as resume, mock.patch.object(dev.time, "sleep") as sleep):
             for wrong in (
                 {"tag": "v1.0.6"}, {"tag": "v1.2.0"}, {"tag": "v1.2.1"},
-                {"commit": "b" * 40}, {"acceptance_passed": 172},
+                {"tag": "v1.3.0"}, {"commit": "b" * 40}, {"acceptance_passed": 172},
                 {"acceptance_passed": 173}, {"acceptance_passed": 187},
+                {"acceptance_passed": 188}, {"acceptance_passed": 206},
             ):
                 dev.save(path, {**valid, **wrong})
                 with self.assertRaisesRegex(RuntimeError, "geprüften Commit"):

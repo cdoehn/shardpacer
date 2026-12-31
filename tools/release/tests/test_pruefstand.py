@@ -367,7 +367,7 @@ class AcceptanceRegister(unittest.TestCase):
             execution.registration(self.cases)
 
     def test_all_new_cases_require_an_installed_runner_check(self):
-        for case in sorted(check.CURRENT_CASES):
+        for case in sorted(check.PREVIOUS_CASES | check.CASES_130 | check.CURRENT_CASES):
             missing = {**self.plan, case: {"controller": ["control_only"]}}
             with (
                 self.subTest(case=case),
@@ -420,6 +420,25 @@ class AcceptanceRegister(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing mandatory"):
             self.record()
         self.assertFalse((self.root / "laeufe").exists())
+
+    def test_minimum_pytest_evidence_is_required_for_bundle_order_and_parameters(self):
+        rows = self.record()
+        for case in ("AK-189", "AK-203"):
+            with self.subTest(case=case):
+                path = self.root / "laeufe" / (case + ".log")
+                original = path.read_bytes()
+                proof = check.read(path)
+                self.assertEqual(proof["selection"]["runners"], self.plan[case]["runners"])
+                del proof["checks"]["minimum"]
+                path.write_bytes(pkg.encode(proof))
+                path.with_suffix(".json").write_bytes(
+                    pkg.encode(dict(rows[case], sha256=pkg.digest(path.read_bytes())))
+                )
+                with self.assertRaisesRegex(ValueError, "Wrong tests for " + case):
+                    self.validate()
+                path.write_bytes(original)
+                path.with_suffix(".json").write_bytes(pkg.encode(rows[case]))
+        self.assertEqual(rows, self.validate())
 
     def test_resume_rejects_rehashed_report_with_missing_raw_sample(self):
         rows = self.record()
@@ -539,6 +558,16 @@ class NativeComparison(unittest.TestCase):
         self.assertEqual(re.findall(boundaries, original), re.findall(boundaries, native))
         self.assertEqual(self.store.read_text().count("native::Scope"), 1)
         self.assertTrue(self.delivery.with_name("native.rs").is_file())
+
+    def test_unknown_timing_statement_cannot_silently_leave_a_mixed_sql_control(self):
+        original = self.store.read_bytes()
+        modified = self.delivery.read_text().replace("prepare_cached(INSERT_TIMING)", "prepare_cached(OTHER)")
+        self.delivery.write_text(modified)
+        with self.assertRaisesRegex(ValueError, "delivery SQL changed"):
+            vergleich.native_build(self.root)
+        self.assertEqual(self.store.read_bytes(), original)
+        self.assertEqual(self.delivery.read_text(), modified)
+        self.assertFalse(self.delivery.with_name("native.rs").exists())
 
     def test_unrecognized_delivery_prevents_a_partial_control(self):
         original = self.store.read_bytes()
