@@ -879,6 +879,8 @@ shardpacer batch rerun-failed "$batch" --repo . --submit --request-id fix-check-
 
 A required group can run again only if every member failed. With `--single-session` this applies to the whole original selection. Automatic scheduler bundles can be split. Use `--json` to read `preview.selection`, `preview.groups`, `preview.single_session` and the nullable `preview.blocked` reason. The text view escapes control characters in test names. The new batch keeps the original priority, adapter, environment reference, mandatory groups and the applicable retry and copy permissions.
 
+Preview uses stored results. ShardPacer checks the runner environment only when you submit. A change to Python, pytest or a plugin such as the ShardPacer adapter can block a rerun even when the source is unchanged. If you see `rerun environment changed`, restore the original environment or use `batch submit` to run a fresh selection in the new environment.
+
 The controller checks the source again before discovery. It compares test identities, execution environment and group membership at admission. A new pytest session receives its own hash seed. Missing or cleaned evidence, a changed source or an empty selection blocks submission. Identity comparisons can also rule out a rerun of tests with opaque parameters. Script jobs require explicit submission with their inputs. Use `batch diagnose` to investigate infrastructure failures.
 
 The submitted command prints the new batch ID. A successful submission confirms acceptance only. Check the outcome with `batch wait`. A request ID is bound to the source batch and selection. Reusing the same key for another source batch produces a conflict.

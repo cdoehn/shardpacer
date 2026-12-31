@@ -33,7 +33,7 @@ SPECIAL = {
     "script_resume",
 }
 SPECIAL.update({"manifest", "artifacts", "english", "live", "history"})
-MATRIX = {"AK-20", "AK-46", "AK-47", "AK-83", "AK-98", "AK-189", "AK-203"}
+MATRIX = {"AK-20", "AK-46", "AK-47", "AK-83", "AK-98", "AK-189", "AK-203"} | {f"AK-{i}" for i in range(208, 218)}
 MEASUREMENTS = pkg.ROOT / "tools/measurements"
 
 
@@ -595,7 +595,7 @@ def reports(run):
         "history": [
             run / "history.log",
             run / "history/summary.json",
-            *[run / f"history/{v}-{stage}.json" for v in ("1.3.0", pkg.VERSION) for stage in ("cold", "warm")],
+            *[run / f"history/{v}-{stage}.json" for v in ("1.4.0", pkg.VERSION) for stage in ("cold", "warm")],
         ],
         "live": [
             run / "live.log",

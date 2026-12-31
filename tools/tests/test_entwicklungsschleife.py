@@ -97,13 +97,13 @@ class LoopTest(unittest.TestCase):
         folder = self.folder("produkt", "gruen")
         token = self.loop.claim(folder)
         self.assertFalse(self.loop.release_v1(folder, token))
-        for old in ("120-13.C", "130-13.C"):
+        for old in ("120-13.C", "130-13.C", "140-13.C"):
             dev.save(folder / "serie.json", {"steps": [{"step": old, "strict_reasons": ["release"]}]})
             with self.subTest(step=old), mock.patch.object(dev.subprocess, "run") as run:
                 self.assertFalse(self.loop.release_v1(folder, token))
                 run.assert_not_called()
-        step = {"step": "140-13.C", "strict_reasons": ["release"]}
-        for steps in [[{"step": "140-13.C"}], [step, {"step": "16.W"}]]:
+        step = {"step": "150-05.C", "strict_reasons": ["release"]}
+        for steps in [[{"step": "150-05.C"}], [step, {"step": "16.W"}]]:
             dev.save(folder / "serie.json", {"steps": steps})
             with self.assertRaises(RuntimeError):
                 self.loop.release_v1(folder, token)
@@ -114,7 +114,7 @@ class LoopTest(unittest.TestCase):
                 self.loop.release_v1(folder, token)
             (folder / "release").mkdir()
             dev.save(folder / "serienabschluss.json", {"commit": "a" * 40})
-            dev.save(folder / "release/veroeffentlicht.json", {"tag": "v1.4.0", "commit": "a" * 40, "acceptance_passed": 207})
+            dev.save(folder / "release/veroeffentlicht.json", {"tag": "v1.5.0", "commit": "a" * 40, "acceptance_passed": 217})
             self.assertTrue(self.loop.release_v1(folder, token))
             self.assertEqual(run.call_args.args[0][-2:], [str(folder), token])
             self.loop.stop("manuell")
@@ -124,20 +124,21 @@ class LoopTest(unittest.TestCase):
     def test_only_a_matching_receipt_resumes_post_release_work(self):
         folder = self.folder("abschluss", "gruen")
         token = self.loop.claim(folder)
-        dev.save(folder / "serie.json", {"steps": [{"step": "140-13.C", "strict_reasons":["release"]}]})
+        dev.save(folder / "serie.json", {"steps": [{"step": "150-05.C", "strict_reasons":["release"]}]})
         dev.save(folder / "pruefausgang.json", {"lauf": token, "ausgang": "gruen"})
         dev.save(folder / "serienabschluss.json", {"commit": "a" * 40})
         (folder / "release").mkdir()
         path = folder / "release/veroeffentlicht.json"
-        valid = {"tag": "v1.4.0", "commit": "a" * 40, "acceptance_passed": 207}
+        valid = {"tag": "v1.5.0", "commit": "a" * 40, "acceptance_passed": 217}
         with (mock.patch.object(dev.shutil, "which", return_value=sys.executable),
               mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0)),
               mock.patch.object(self.loop, "resume") as resume, mock.patch.object(dev.time, "sleep") as sleep):
             for wrong in (
                 {"tag": "v1.0.6"}, {"tag": "v1.2.0"}, {"tag": "v1.2.1"},
-                {"tag": "v1.3.0"}, {"commit": "b" * 40}, {"acceptance_passed": 172},
+                {"tag": "v1.3.0"}, {"tag": "v1.4.0"}, {"commit": "b" * 40}, {"acceptance_passed": 172},
                 {"acceptance_passed": 173}, {"acceptance_passed": 187},
                 {"acceptance_passed": 188}, {"acceptance_passed": 206},
+                {"acceptance_passed": 207}, {"acceptance_passed": 216},
             ):
                 dev.save(path, {**valid, **wrong})
                 with self.assertRaisesRegex(RuntimeError, "geprüften Commit"):

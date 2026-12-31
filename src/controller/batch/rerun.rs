@@ -52,7 +52,7 @@ impl Preview {
         }
         output.push(match &self.blocked {
             Some(reason) => format!("Blocked · {reason}"),
-            None => "No tests started. Use --submit with a new --request-id to run this selection."
+            None => "No tests started. The runner environment is checked at submission. Use --submit with a new --request-id to run this selection."
                 .into(),
         });
         output
@@ -259,6 +259,20 @@ impl Rerun {
             .program
             .as_ref()
             .ok_or_else(|| Error::Conflict("missing original discovery".into()))?;
+        if let Some(reason) = &self.preview.blocked {
+            return Err(Error::Conflict(reason.clone()));
+        }
+        if selectors != self.preview.selection {
+            return Err(Error::Conflict(
+                "rerun selection changed during discovery".into(),
+            ));
+        }
+        if program.snapshot != self.preview.snapshot
+            || program.snapshot != prior.snapshot
+            || prior.git_revision != program.git_revision
+        {
+            return Err(Error::Conflict("rerun source snapshot has changed".into()));
+        }
         // Avoid cloning native build manifests for the comparison.
         let mut current = std::borrow::Cow::Borrowed(&program.fingerprint);
         // The random Python hash seed is scoped to one admission.
@@ -271,17 +285,16 @@ impl Rerun {
             effective.hash_seed = old.hash_seed;
             current = std::borrow::Cow::Owned(crate::adapter::Environment::Pytest(effective));
         }
-        if self.preview.blocked.is_some()
-            || selectors != self.preview.selection
-            || program.snapshot != self.preview.snapshot
-            || program.snapshot != prior.snapshot
-            || prior.python != program.python
-            || prior.git_revision != program.git_revision
-            || *current != prior.fingerprint
-        {
-            return Err(Error::Conflict(
-                "rerun selection, snapshot or environment changed".into(),
-            ));
+        if prior.python != program.python || *current != prior.fingerprint {
+            let hint = match &prior.fingerprint {
+                crate::adapter::Environment::Pytest(_) => {
+                    "Check Python, pytest and plugins including the ShardPacer adapter"
+                }
+                _ => "Check the original runtime and build settings",
+            };
+            return Err(Error::Conflict(format!(
+                "rerun environment changed. {hint}, or use batch submit for a new batch."
+            )));
         }
         Ok(())
     }

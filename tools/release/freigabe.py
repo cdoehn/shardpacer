@@ -162,15 +162,15 @@ def approvals(records, cases):
 
 
 # Previous owner decisions apply only to their original tags.
-OWNER_DECISION_DATE = "2026-12-30"
+OWNER_DECISION_DATE = "2026-12-31"
 
 
 def authorized(records, cases, pending):
     """Allow only an explicit decision for this exact release and its drafts."""
     return (
         OWNER_DECISION_DATE is not None
-        and pkg.TAG == "v1.4.0"
-        and check.RELEASE == "SP-REL-3SAWFK0QWX8S890E5KCJ2Q0BKN"
+        and pkg.TAG == "v1.5.0"
+        and check.RELEASE == "SP-REL-5T5BSJ85X98N582P4QFVVERQKN"
         and records[check.RELEASE].get("name") == pkg.TAG
         and cases.keys() == check.CASES
         and all(records[i]["maturity"] == "draft" for i in pending)
@@ -218,7 +218,7 @@ def exception_scope(project, cases):
         )
     pending = sorted(i for i in scope - evidence if docs[i]["maturity"] != "approved")
     require(authorized(docs, cases, pending), "Missing release authorization")
-    require(len(pending) <= 815 and len(links) <= 5668, "Additional items outside owner decision")
+    require(len(pending) <= 844 and len(links) <= 6057, "Additional items outside owner decision")
     return {"scope": sorted(scope), "pending": pending, "relations": links}
 
 
@@ -338,7 +338,7 @@ def validate_report(code, report, cases, configuration_hash, evaluation_hash, *,
     if pending:
         diagnostics = report["diagnostics"]
         require(
-            pkg.TAG == "v1.4.0"
+            pkg.TAG == "v1.5.0"
             and code == 3
             and report["status"] == "failed"
             and len(diagnostics) == 1

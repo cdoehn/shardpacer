@@ -1341,3 +1341,76 @@ def test_last(): pass
 
 mod compatibility;
 mod selection;
+
+#[test]
+fn rerun_failed_identifies_a_changed_pytest_profile_without_creating_a_batch() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    fs::write(repo.join("test_one.py"), "def test_fail(): assert False\n").unwrap();
+    let original = registered_python(&f, "ref", "9.2.0");
+    let other = registered_python(&f, "min", "9.0.0");
+    let id = checked(
+        command(&f, &repo, "ref", &["batch", "submit"])
+            .arg("--all")
+            .output()
+            .unwrap(),
+    )
+    .trim()
+    .to_owned();
+    let cli = |args: &[&str]| {
+        Command::new(binary())
+            .arg("--server")
+            .arg(&f.socket)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(cli(&["batch", "wait", &id]).status.code(), Some(1));
+    let before = checked(cli(&["--json", "batch", "results", &id]));
+    let link = f
+        .registration
+        .state
+        .as_ref()
+        .unwrap()
+        .join("environments/ref");
+    let point_to = |interpreter: &Path| {
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(interpreter, &link).unwrap();
+    };
+    point_to(&other);
+    let options = [
+        "--json",
+        "batch",
+        "rerun-failed",
+        &id,
+        "--repo",
+        repo.to_str().unwrap(),
+        "--submit",
+        "--request-id",
+        "profile-change",
+    ];
+    let refused = cli(&options);
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let reply: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    let reason = reply["message"].as_str().unwrap();
+    assert!(reason.contains("rerun environment changed"), "{reason}");
+    assert!(reason.contains("batch submit"), "{reason}");
+    assert!(!reason.contains("snapshot") && !reason.contains(repo.to_str().unwrap()));
+    assert_eq!(checked(cli(&["--json", "batch", "results", &id])), before);
+    let count = || {
+        database(&f)
+            .query_row("SELECT count(*) FROM batches", [], |row| {
+                row.get::<_, usize>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(count(), 1);
+    point_to(&original);
+    let accepted: Value = serde_json::from_str(&checked(cli(&options))).unwrap();
+    let next = accepted["batch_id"].as_str().unwrap();
+    assert_ne!(id, next);
+    assert_eq!(cli(&["batch", "wait", next]).status.code(), Some(1));
+    assert_eq!(count(), 2);
+}

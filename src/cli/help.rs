@@ -203,7 +203,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
             "Read reason for each confirmed result. Use batch attempts for the diagnosis and logs of individual attempts."
         }
         "shardpacer batch rerun-failed" => {
-            "Preview confirmed failed tests in collection order. A changed snapshot, incomplete results or an inseparable selection blocks submission. Use --submit and a fresh --request-id for a new batch. Use the same key to recover a lost reply. No automatic retries."
+            "Preview confirmed failed tests in collection order. A changed snapshot, incomplete results or an inseparable selection blocks submission. The runner environment is checked at submission. Upgrading the pytest adapter can change it. Use --submit and a fresh --request-id for a new batch. Use the same key to recover a lost reply. No automatic retries."
         }
         "shardpacer batch diagnose" => {
             "Read confirmed failures, including earlier infrastructure incidents. Running batches are partial. Cleaned details are unavailable. Runner counts do not prove a runner fault. Use --json for IDs and attempt logs for evidence."

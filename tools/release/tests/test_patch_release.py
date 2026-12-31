@@ -36,9 +36,11 @@ class PatchRelease(unittest.TestCase):
         self.assertEqual(len(check.STEPS_120), 39)
         self.assertEqual(len(check.CASES_130), 15)
         self.assertEqual(len(check.STEPS_130), 39)
-        self.assertEqual(len(check.CURRENT_CASES), 19)
-        self.assertEqual(len(check.CURRENT_STEPS), 39)
-        self.assertEqual(len(self.ids), 491)
+        self.assertEqual(len(check.CASES_140), 19)
+        self.assertEqual(len(check.STEPS_140), 39)
+        self.assertEqual(len(check.CURRENT_CASES), 10)
+        self.assertEqual(len(check.CURRENT_STEPS), 15)
+        self.assertEqual(len(self.ids), 511)
         rows = deepcopy(self.entries)
         for row in rows:
             row["implemented"] = True
@@ -73,7 +75,7 @@ class PatchRelease(unittest.TestCase):
 
     def test_neither_previous_draft_nor_previous_release_can_use_current_exception(self):
         records = {k: dict(self.records[k], maturity="draft") for k in self.ids}
-        for tag in ("v1.2.0", "v1.2.1", "v1.3.0"):
+        for tag in ("v1.2.0", "v1.2.1", "v1.3.0", "v1.4.0"):
             with self.subTest(tag=tag):
                 records[check.RELEASE]["name"] = tag
                 self.assertFalse(gate.authorized(records, self.cases, self.ids))
@@ -327,9 +329,12 @@ class PatchRelease(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Wrong case owner"):
             check.assignment(self.records, rows, finished=False)
 
-    def test_current_case_requires_its_own_r_step_and_all_five_plans(self):
+    def test_current_case_requires_its_own_r_step_and_all_six_plans(self):
         rows = {step["display_id"]: step for step in self.entries}
-        for label, earlier in (("AK-188", "120-13.R"), ("AK-189", "130-13.R"), ("AK-207", "130-13.R")):
+        for label, earlier in (
+            ("AK-188", "120-13.R"), ("AK-189", "130-13.R"), ("AK-207", "130-13.R"),
+            ("AK-208", "140-13.R"), ("AK-217", "140-13.R"),
+        ):
             case = self.cases[label]
             current, previous = deepcopy(rows[case["step"]]), deepcopy(rows[earlier])
             edge = next(r for r in current["relations"] if r["target"] == case["test"])
@@ -358,7 +363,8 @@ class PatchRelease(unittest.TestCase):
             (range(125, 157), check.PATCH_STEPS),
             (range(157, 174), check.STEPS_120),
             (range(174, 189), check.STEPS_130),
-            (range(189, 208), check.CURRENT_STEPS),
+            (range(189, 208), check.STEPS_140),
+            (range(208, 218), check.CURRENT_STEPS),
         ):
             for number in labels:
                 case = self.cases[f"AK-{number:02}"]

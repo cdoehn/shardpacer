@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 8912c5fa8c2a88ec08fb5cbd2acf3bac9662afdb5b44fc8791eedfd8de560ba3
+model\_root\_sha256: 17d7114ce7aad331213b4394e8558463842a22edebb9bf445417cca3eac953a7
 
 tool\_version: 1\.2\.1
 
@@ -2274,11 +2274,11 @@ text\_direction: auto
 
 normative\_force: Muss
 
-Ein ausdrücklicher CLI\-Aufruf kann die bestätigten fehlgeschlagenen Tests eines beendeten Batches als neuen Auftrag mit eigener Kennung einreichen\. Eine Vorschau zeigt die genaue Auswahl und Einschränkungen\. Snapshot, Umgebung und notwendige Sitzungsgrenzen bleiben gewahrt\. Bei unsicherer Teilbarkeit, fehlenden Nachweisen oder leerer Auswahl erfolgt kein Start\. Automatische Wiederholungen durch Diagnose sind ausgeschlossen\.
+Ein ausdrücklicher CLI\-Aufruf kann die bestätigten fehlgeschlagenen Tests eines beendeten Batches als neuen Auftrag mit eigener Kennung einreichen\. Eine Vorschau zeigt die genaue Auswahl und Einschränkungen\. Snapshot, Umgebung und notwendige Sitzungsgrenzen bleiben gewahrt\. Bei unsicherer Teilbarkeit, fehlenden Nachweisen oder leerer Auswahl erfolgt kein Start\. Automatische Wiederholungen durch Diagnose sind ausgeschlossen\. Die Vorschau wertet gespeicherte Ergebnisse aus\. Erst beim Einreichen wird die Runner\-Umgebung verglichen\. Eine geänderte Umgebung wird gesondert gemeldet, mit einem Hinweis auf die ursprüngliche Umgebung oder einen neuen, regulären Auftrag\.
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 text\_direction: auto
 
@@ -6747,7 +6747,7 @@ text\_direction: auto
 214. **Wirksame Isolation auf Wunsch prüfen\.** Prüfe eine funktionierende äußere Isolation, eine nicht verfügbare optionale Verschachtelung und einen fehlenden oder unklaren Nachweis\. Die Probe ändert weder Sicherheitsregeln noch Sitzungsrechte und bleibt außerhalb der regulären Teststarts\.
 215. **Testumgebung vor dem Auftrag prüfen\.** Prüfe verfügbare und fehlende Programme, Bibliotheken, eine fehlende Python\-Umgebung, ungültige Eingaben und eine nicht erreichbare Gegenstelle\. Es entstehen keine Aufträge oder Laufzeitproben\. Angegebene Programme und Bibliotheken werden nicht als Nutzcode ausgeführt\.
 216. **Batchdiagnose über CLI und JSON\.** Vergleiche Text und JSON mit den vorhandenen Ergebnissen eines erfolgreichen, laufenden, fehlgeschlagenen und unbekannten Auftrags\. Prüfe eine nachträgliche Bereinigung\. Es wird kein neuer Versuch gestartet und keine fehlende Information erfunden\.
-217. **Fehlgeschlagene Fälle gezielt erneut einreichen\.** Prüfe erfolgreiche, übersprungene und fehlgeschlagene Tests zusammen\. Vergleiche Vorschau und neuen Auftrag\. Verifiziere die ursprünglichen Ergebnisse, Wiederanlauf und identische Anfragekennung\. Prüfe laufende, bereinigte, leere und unteilbare Aufträge sowie unpassende Quellstände\. Niemals still auf alle Tests erweitern\.
+217. **Fehlgeschlagene Fälle gezielt erneut einreichen\.** Prüfe erfolgreiche, übersprungene und fehlgeschlagene Tests zusammen\. Vergleiche Vorschau und neuen Auftrag\. Verifiziere die ursprünglichen Ergebnisse, Wiederanlauf und identische Anfragekennung\. Prüfe laufende, bereinigte, leere und unteilbare Aufträge sowie unpassende Quellstände\. Niemals still auf alle Tests erweitern\. Wechsle bei identischem Quellstand das Pytest\-Profil\. Die Vorschau bleibt verfügbar\. Die Einreichung meldet die abweichende Umgebung und verweist auf batch submit\. Prüfe, dass kein Batch entsteht, die alten Ergebnisse unverändert bleiben und derselbe Schlüssel mit dem ursprünglichen Profil wieder funktioniert\.
 
 text\_direction: auto
 

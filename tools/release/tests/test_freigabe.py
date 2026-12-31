@@ -127,7 +127,7 @@ class GateTest(unittest.TestCase):
         rows = deepcopy(self.rows)
         for row in rows:
             row["implemented"] = row["display_id"] in a.STEPS
-        self.assertEqual(len(a.assignment(self.records, rows, finished=True)), 207)
+        self.assertEqual(len(a.assignment(self.records, rows, finished=True)), 217)
         next(s for s in rows if s["display_id"] == "107-16.C")["implemented"] = False
         with self.assertRaisesRegex(ValueError, "Unfinished"):
             a.assignment(self.records, rows, finished=True)
@@ -159,13 +159,13 @@ class GateTest(unittest.TestCase):
         runs = a.receipts(self.root, self.manifest, self.cases)
         selection = f.evaluation(self.root, self.manifest, self.cases, runs, self.cfg, self.date)
         self.assertEqual(selection.data["configuration_hash"], self.cfg.sha256)
-        self.assertEqual(len(selection.data["required_runs"]), 723)
+        self.assertEqual(len(selection.data["required_runs"]), 733)
         project = self.root / "isolated"
         for kind in ("tests", "evidence", "releases"):
             (project / "spec" / kind).mkdir(parents=True)
         f.project_runs(project, self.records, self.cases, runs, selection, self.date)
         evidence = list((project / "spec/evidence").glob("*.json"))
-        self.assertEqual(len(evidence), 207)
+        self.assertEqual(len(evidence), 217)
         for path in (project / "spec").glob("*/*.json"):
             data = a.read(path)
             kind = data["artifact_type"]

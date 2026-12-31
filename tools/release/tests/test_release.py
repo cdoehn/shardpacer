@@ -115,6 +115,7 @@ class ReleaseTest(unittest.TestCase):
                 ("GITHUB_REF", "refs/tags/v1.2.0"),
                 ("GITHUB_REF", "refs/tags/v1.2.1"),
                 ("GITHUB_REF", "refs/tags/v1.3.0"),
+                ("GITHUB_REF", "refs/tags/v1.4.0"),
                 ("GITHUB_SHA", "a" * 40),
             ):
                 with self.subTest(key=key), patch.dict(gh.os.environ, {key: value}), patch.object(gh, "api") as api:
@@ -153,7 +154,8 @@ class ReleaseTest(unittest.TestCase):
         current = {"tag_name": pkg.TAG, "prerelease": False, "draft": True, "body": remote.marker}
         published = {"tag_name": "v1.2.1", "prerelease": False, "draft": False, "body": "old release"}
         previous = {"tag_name": "v1.3.0", "prerelease": False, "draft": True, "body": "earlier draft"}
-        old = [prior, published, previous]
+        last = {"tag_name": "v1.4.0", "prerelease": False, "draft": False, "body": "last release"}
+        old = [prior, published, previous, last]
         pages = [old, [*old, current], [current, *reversed(old)]]
         with patch.object(gh, "api", side_effect=pages) as api:
             self.assertIsNone(remote.find())
@@ -166,7 +168,7 @@ class ReleaseTest(unittest.TestCase):
     def test_resume_rejects_relabelled_draft_and_duplicate_target(self):
         remote = gh.GitHub(COMMIT)
         current = {"tag_name": pkg.TAG, "prerelease": False, "draft": True, "body": remote.marker}
-        previous = dict(current, body=remote.marker.replace(pkg.TAG, "v1.3.0"))
+        previous = dict(current, body=remote.marker.replace(pkg.TAG, "v1.4.0"))
         for values, reason in (([previous], "Unexpected release"), ([current, current], "Duplicate releases")):
             with self.subTest(reason=reason), patch.object(gh, "api", return_value=values) as api:
                 with self.assertRaisesRegex(ValueError, reason):

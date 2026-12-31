@@ -9,31 +9,35 @@ import paket as pkg
 from paket import require
 
 PROJECT = pkg.ROOT / "specroad"
-RELEASE = "SP-REL-3SAWFK0QWX8S890E5KCJ2Q0BKN"
+RELEASE = "SP-REL-5T5BSJ85X98N582P4QFVVERQKN"
 CONFIG = "SP-CFG-0S8PDFD5HR8QVTDPEPWAWKA7SQ"
 BASE_PLAN = "SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2"
 PLAN = "SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS"
 PLAN_120 = "SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK"
 PLAN_130 = "SP-IPLAN-6DKAQAWWV597HAT50TYADZG717"
-CURRENT_PLAN = "SP-IPLAN-5P7YEGPPT18B0AEHZ62T3RGM8Q"
-FINAL_STEP = "140-13.C"
-FINAL_ENTRY = "SP-PENTRY-0D24C7PNF688T8G92P2V1CT84T"
+PLAN_140 = "SP-IPLAN-5P7YEGPPT18B0AEHZ62T3RGM8Q"
+CURRENT_PLAN = "SP-IPLAN-5SPGK0XRVR8ZFB4EB3RYT557EF"
+FINAL_STEP = "150-05.C"
+FINAL_ENTRY = "SP-PENTRY-3680EWQ9G39T8SE6JZB06NW7C5"
 BASE_STEPS = {f"{i:02}.{s}" for i in range(1, 22) for s in "WRC"}
 PATCH_STEPS = {f"107-{i:02}.{s}" for i in range(1, 17) for s in "WRC"}
 STEPS_120 = {f"120-{i:02}.{s}" for i in range(1, 14) for s in "WRC"}
 STEPS_130 = {f"130-{i:02}.{s}" for i in range(1, 14) for s in "WRC"}
-CURRENT_STEPS = {f"140-{i:02}.{s}" for i in range(1, 14) for s in "WRC"}
+STEPS_140 = {f"140-{i:02}.{s}" for i in range(1, 14) for s in "WRC"}
+CURRENT_STEPS = {f"150-{i:02}.{s}" for i in range(1, 6) for s in "WRC"}
 BASE_CASES = {f"AK-{i:02}" for i in range(1, 125)}
 PATCH_CASES = {f"AK-{i}" for i in range(125, 157)}
 CASES_120 = {f"AK-{i}" for i in range(157, 174)}
 CASES_130 = {f"AK-{i}" for i in range(174, 189)}
-CURRENT_CASES = {f"AK-{i}" for i in range(189, 208)}
+CASES_140 = {f"AK-{i}" for i in range(189, 208)}
+CURRENT_CASES = {f"AK-{i}" for i in range(208, 218)}
 # Oldest first. A later plan may repeat a case, but cannot take ownership.
 PLANS = (
     (BASE_PLAN, BASE_STEPS, BASE_CASES),
     (PLAN, PATCH_STEPS, PATCH_CASES),
     (PLAN_120, STEPS_120, CASES_120),
     (PLAN_130, STEPS_130, CASES_130),
+    (PLAN_140, STEPS_140, CASES_140),
     (CURRENT_PLAN, CURRENT_STEPS, CURRENT_CASES),
 )
 PLAN_STEPS = {plan: steps for plan, steps, _ in PLANS}
@@ -134,7 +138,7 @@ def assignment(records, rows, *, finished):
         and any(e["type"] == "scheduled_for" and e["target"] == RELEASE for e in r["relations"])
     }
     caps = {i for i, r in records.items() if r["artifact_type"] == "capability"}
-    require(len(reqs) == 277 and len(caps) == 6, "Release requirements and capabilities")
+    require(len(reqs) == 287 and len(caps) == 6, "Release requirements and capabilities")
     owners = defaultdict(set)
     for subject in sorted(reqs | caps):
         tests = {e["target"] for e in records[subject]["relations"] if e["type"] == "verified_by"}
@@ -146,7 +150,7 @@ def assignment(records, rows, *, finished):
         "Plan and verification disagree",
     )
     require(
-        sum(len(r & reqs) for r in owners.values()) == 533
+        sum(len(r & reqs) for r in owners.values()) == 543
         and sum(len(r & caps) for r in owners.values()) == 190,
         "Changed Release verification graph",
     )

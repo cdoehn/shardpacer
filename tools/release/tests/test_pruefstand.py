@@ -353,7 +353,7 @@ class AcceptanceRegister(unittest.TestCase):
                 execution.verify_cargo(data, names)
 
     def test_register_needs_a_product_path_and_all_release_checks(self):
-        self.assertEqual(len(self.plan), 207)
+        self.assertEqual(len(self.plan), 217)
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             execution.registration({k: v for k, v in self.cases.items() if k != "AK-116"})
         with (
@@ -367,7 +367,7 @@ class AcceptanceRegister(unittest.TestCase):
             execution.registration(self.cases)
 
     def test_all_adapter_cases_require_an_installed_runner_check(self):
-        for number in (*range(100, 108), *range(157, 208)):
+        for number in (*range(100, 108), *range(157, 218)):
             case = f"AK-{number}"
             # Keep independent transfer checks intact for AK-103 and AK-104.
             reduced = dict(self.plan[case], controller=["control_only"])
@@ -425,9 +425,9 @@ class AcceptanceRegister(unittest.TestCase):
             self.record()
         self.assertFalse((self.root / "laeufe").exists())
 
-    def test_minimum_pytest_evidence_is_required_for_bundle_order_and_parameters(self):
+    def test_minimum_pytest_evidence_is_required_for_order_parameters_and_diagnostics(self):
         rows = self.record()
-        for case in ("AK-189", "AK-203"):
+        for case in ("AK-189", "AK-203", *(f"AK-{n}" for n in range(208, 218))):
             with self.subTest(case=case):
                 path = self.root / "laeufe" / (case + ".log")
                 original = path.read_bytes()
@@ -459,8 +459,8 @@ class AcceptanceRegister(unittest.TestCase):
 
     def test_registration_is_repeatable_and_bound_to_each_original(self):
         rows = self.record()
-        self.assertEqual(len(rows), 207)
-        self.assertEqual(len({r["run_id"] for r in rows.values()}), 207)
+        self.assertEqual(len(rows), 217)
+        self.assertEqual(len({r["run_id"] for r in rows.values()}), 217)
         self.assertEqual(rows, self.validate())
         self.extra["protocol"][0].write_text("different bytes")
         with self.assertRaisesRegex(ValueError, "Changed raw log"):
