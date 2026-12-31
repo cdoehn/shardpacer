@@ -1,5 +1,5 @@
-//! Keep diagnostic measurements outside the signed-off build identity and
-//! the test report. A killed sandbox can leave no timing record at all.
+//! Native measurements are diagnostic. They never enter a build fingerprint
+//! or replace a test result. A killed sandbox may leave no timing record.
 use super::MemberResult;
 use crate::Result;
 use crate::monitor::{InvocationTiming, NativeCalls, NativeObservation};
@@ -19,7 +19,7 @@ pub(super) fn capture(run: impl FnOnce(&mut NativeCalls) -> Result<()>) -> Resul
     result
 }
 
-pub(super) fn read(dir: &Path, elapsed: u64) -> Option<Box<NativeObservation>> {
+fn read(dir: &Path, elapsed: u64) -> Option<NativeCalls> {
     let file = File::open(dir.join(MOUNT.0)).ok()?;
     let mut data = Vec::new();
     file.take(2049).read_to_end(&mut data).ok()?;
@@ -41,16 +41,28 @@ pub(super) fn read(dir: &Path, elapsed: u64) -> Option<Box<NativeObservation>> {
         }
         remaining = remaining.checked_sub(phase.total_ns.unwrap_or_default())?;
     }
-    Some(Box::new(NativeObservation {
-        runner: None,
-        calls,
-    }))
+    Some(calls)
 }
 
+pub(super) fn discovery(dir: &Path, start: std::time::Instant) -> InvocationTiming {
+    let mut observation = InvocationTiming::selection(start);
+    let elapsed = observation.selection_ns.unwrap_or_default();
+    observation.native = Some(Box::new(NativeObservation {
+        runner: None,
+        calls: read(dir, elapsed),
+    }));
+    observation
+}
+
+/// Only the leading result carries the shared command totals. The controller
+/// attributes the invocation to the host recorded with the start grant.
 pub(super) fn attach(dir: &Path, elapsed: u64, result: &mut MemberResult) -> Result<()> {
-    if let Some(native) = read(dir, elapsed) {
+    if let Some(calls) = read(dir, elapsed) {
         let timing = InvocationTiming {
-            native: Some(native),
+            native: Some(Box::new(NativeObservation {
+                runner: None,
+                calls: Some(calls),
+            })),
             ..Default::default()
         };
         let report = result
@@ -85,7 +97,7 @@ mod tests {
             fs::write(&path, serde_json::to_vec(calls).unwrap()).unwrap();
             read(dir.path(), elapsed)
         };
-        assert_eq!(check(&calls, 5).unwrap().calls, calls);
+        assert_eq!(check(&calls, 5).unwrap(), calls);
         assert!(check(&calls, 4).is_none());
         calls.build = sample(u64::MAX);
         assert!(check(&calls, u64::MAX).is_none());

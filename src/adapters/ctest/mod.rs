@@ -89,8 +89,7 @@ pub(crate) fn collect(
         job.mount_revision(&mut cmd, root, &area, snapshot)?;
         let request = tools::mount(&mut cmd, root, &area, job, selectors, None)?;
         let output = cmd.stdin(Stdio::null()).output()?;
-        timing = InvocationTiming::selection(start);
-        timing.native = native_timing::read(&area, timing.selection_ns.unwrap_or_default());
+        timing = native_timing::discovery(&area, start);
         if !output.status.success() {
             return Err(invalid(
                 super::diagnostics::BuildHint::default()
@@ -166,7 +165,7 @@ pub(crate) fn results(
     child: (ExitStatus, Option<String>, u64),
 ) -> Result<Vec<MemberResult>> {
     let (status, aborted, elapsed) = child;
-    if aborted.is_some() || !status.success() {
+    let mut results: Vec<_> = if aborted.is_some() || !status.success() {
         let outcome = if aborted.is_some() {
             Outcome::Aborted
         } else {
@@ -174,7 +173,7 @@ pub(crate) fn results(
         };
         let hint = super::diagnostics::failed_build(dir, aborted.is_some(), revision);
         let reason = aborted.unwrap_or_else(|| format!("CTest execution {status}"));
-        let mut results: Vec<_> = grants
+        grants
             .iter()
             .map(|_| MemberResult {
                 outcome,
@@ -185,14 +184,12 @@ pub(crate) fn results(
                 phases: Vec::new(),
                 adapter_report: hint.clone(),
             })
-            .collect();
-        if let Some(first) = results.first_mut() {
-            native_timing::attach(dir, elapsed, first)?;
-        }
-        return Ok(results);
-    }
-    let report: report::Run = serde_json::from_reader(File::open(dir.join("ctest-result.json"))?)?;
-    let mut results = report.bind(grants, build, elapsed)?;
+            .collect()
+    } else {
+        let report: report::Run =
+            serde_json::from_reader(File::open(dir.join("ctest-result.json"))?)?;
+        report.bind(grants, build, elapsed)?
+    };
     if let Some(first) = results.first_mut() {
         native_timing::attach(dir, elapsed, first)?;
     }

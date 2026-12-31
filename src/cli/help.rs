@@ -241,6 +241,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
     };
     page.line(contract, NOTE);
     if path == "shardpacer batch show" {
+        page.line("For CTest, timing.native_runners includes discovery, configure, build and execution calls per runner. Check missing_reports. Compare last_result_ns with the cumulative work. Parallel calls overlap and each shared command counts once.",NOTE);
         page.line("For --single-session, timing.single_sessions lists each runner and grant. Compare execution.total_ns with elapsed_ns from grant to last required result. wait_ns is time before the grant. Missing or incompatible timestamps leave the affected interval unknown.", NOTE);
     }
     if matches!(path, "shardpacer batch show" | "shardpacer batch wait") {

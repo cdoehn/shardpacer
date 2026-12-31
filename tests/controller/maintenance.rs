@@ -529,6 +529,8 @@ fn diagnostic_help_explains_the_result_fields_and_empty_selection() {
             ["timing.single_sessions", "execution.total_ns"],
         ),
         ("batch show", ["elapsed_ns", "wait_ns"]),
+        ("batch show", ["timing.native_runners", "missing_reports"]),
+        ("batch show", ["last_result_ns", "configure"]),
         ("timing list", ["measured_series_sample", "sample_reason"]),
         ("batch wait", ["diagnosis", "batch-wide"]),
         ("test list", ["empty CTest", "configure_preset"]),

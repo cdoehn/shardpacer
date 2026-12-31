@@ -877,6 +877,19 @@ Read the selection, priority and completion state for `BATCH`, the ID returned b
 
 The timing summary separates initial discovery from cumulative worker time. Pytest reports process preparation up to session start and selection during collection once per invocation. Each measured test contributes its own execution time. Overlapping workers can accumulate more time than the batch takes to finish. Other adapters report native discovery where available. Missing boundaries appear as `Unknown`. These measurements work with profiling switched off.
 
+For CTest, `batch show --json` groups completed tool calls under `timing.native_runners` by runner. Compare the number of calls (`measured`) and their cumulative `total_ns`.
+
+| Field under `calls` | Native operation |
+|---|---|
+| `configure` | CMake configuration |
+| `build` | CMake build |
+| `discovery` | Full and filtered CTest registration queries |
+| `execution` | Native CTest invocations including fixture helpers |
+
+The totals include the initial discovery once, even when it ran on a different runner. The discovery detail in `timing.discovery.native` is part of these totals. Its enclosing `selection_ns` already includes the build and sandbox setup. A killed process or cleared report can leave gaps. Check `missing_reports` before comparing totals. Use `last_result_ns` for the interval from batch receipt to the latest confirmed winning result on that runner. It stays unknown until a valid receipt and can grow as more results arrive. Parallel calls overlap. Adding their times would overstate elapsed time.
+
+A common build can save work and also expose files written by one test to another. Independent invocations keep private builds. Required CTest groups still run together. One native invocation can produce several individual results. Only the matching JUnit case times feed runtime learning.
+
 For a batch submitted with `--single-session`, `batch show --json` includes `timing.single_sessions`. Each entry identifies the runner and the leading attempt of one invocation. A retry has a separate entry, even on the same runner.
 
 | Field | What it measures |

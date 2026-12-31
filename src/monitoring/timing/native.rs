@@ -17,7 +17,7 @@ pub struct NativeCalls {
 pub struct NativeObservation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<String>,
-    pub calls: NativeCalls,
+    pub calls: Option<NativeCalls>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,7 +73,8 @@ pub(super) fn initial(discovery: &InvocationTiming) -> Option<BTreeMap<String, N
     Some(BTreeMap::from([(
         observation.runner.clone()?,
         NativeRunner {
-            calls: observation.calls.clone(),
+            missing_reports: u64::from(observation.calls.is_none()),
+            calls: observation.calls.clone().unwrap_or_default(),
             ..Default::default()
         },
     )]))
@@ -87,8 +88,8 @@ pub(super) fn observe(
 ) -> rusqlite::Result<()> {
     let runner = runners.entry(row.get("runner")?).or_default();
     if let Some(timing) = leader {
-        if let Some(observation) = &timing.native {
-            runner.calls.merge(&observation.calls);
+        if let Some(calls) = timing.native.as_ref().and_then(|obs| obs.calls.as_ref()) {
+            runner.calls.merge(calls);
         } else {
             runner.missing_reports += 1;
         }
