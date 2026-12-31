@@ -8,7 +8,7 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -16,13 +16,16 @@ pub struct Preview {
     pub batch_id: BatchId,
     pub snapshot: SnapshotId,
     pub selection: Vec<String>,
+    pub groups: Vec<Vec<String>>,
+    pub single_session: bool,
     pub blocked: Option<String>,
 }
 
 pub(crate) struct Rerun {
     pub preview: Preview,
     pub batch: Batch,
-    pub program: Option<Program>,
+    program: Option<Program>,
+    failed_ids: HashMap<String, String>,
 }
 
 impl Store {
@@ -31,6 +34,38 @@ impl Store {
         let tx = db.transaction()?;
         Rerun::read(&tx, id)
     }
+}
+
+// Group membership must come from the original invocation rules. Automatic
+// scheduler bundles may be split. Adapter-required groups may not.
+fn required_groups(db: &Connection, b: &Batch) -> Result<Vec<Vec<String>>> {
+    if b.submission.single_session {
+        return Ok(vec![b.selection.clone()]);
+    }
+    if b.submission.adapter.is_pytest() {
+        return super::normalized_groups(&b.submission.groups);
+    }
+    let mut groups = Vec::new();
+    let mut stmt = db.prepare(
+        "SELECT u.items FROM prepared_units u
+         LEFT JOIN optional_sessions o USING(batch_id,unit_no)
+         WHERE u.batch_id=? AND o.batch_id IS NULL AND json_array_length(u.items)>1
+         ORDER BY u.unit_no",
+    )?;
+    let mut rows = stmt.query([b.batch_id.as_str()])?;
+    while let Some(row) = rows.next()? {
+        let items: Vec<crate::adapter::Item> = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        groups.push(items.into_iter().map(|item| item.nodeid).collect());
+    }
+    super::normalized_groups(&groups)
+}
+
+fn check_groups(groups: &[Vec<String>], selection: &[String]) -> bool {
+    let selected: HashSet<_> = selection.iter().collect();
+    groups.iter().all(|group| {
+        let n = group.iter().filter(|name| selected.contains(*name)).count();
+        n == 0 || n == group.len()
+    })
 }
 
 impl Rerun {
@@ -48,7 +83,7 @@ impl Rerun {
             .map(|s| serde_json::from_str::<Program>(&s))
             .transpose()?;
         let mut stmt = db.prepare(
-            "SELECT m.selector,json_extract(r.delivery,'$.outcome')
+            "SELECT m.selector,json_extract(r.delivery,'$.outcome'),i.test_id,m.collection_rank
              FROM batch_members m JOIN batch_identities i USING(batch_id,selector)
              JOIN winners w USING(batch_id,test_id)
              JOIN results r USING(attempt_id)
@@ -59,46 +94,61 @@ impl Rerun {
         )?;
         let mut results = stmt.query([key])?;
         let mut selection = Vec::new();
+        let mut failed_ids = HashMap::new();
+        let mut complete = true;
         let mut count = 0;
         while let Some(row) = results.next()? {
             let selector: String = row.get(0)?;
-            if batch.selection.get(count) != Some(&selector) {
-                break;
-            }
+            let rank = row.get::<_, Option<usize>>(3)?;
+            complete &= rank == Some(count) && batch.selection.get(count) == Some(&selector);
             count += 1;
-            if row.get::<_, String>(1)? == "failed" {
-                selection.push(selector);
+            match row.get::<_, String>(1)?.as_str() {
+                "failed" => {
+                    failed_ids.insert(selector.clone(), row.get(2)?);
+                    selection.push(selector);
+                }
+                "passed" | "skipped" => (),
+                _ => complete = false,
             }
+        }
+        let groups = required_groups(db, &batch)?;
+        if !batch.submission.single_session {
+            let recorded: HashSet<_> = db
+                .prepare("SELECT selector FROM grouped_members WHERE batch_id=?")?
+                .query_map([key], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            complete &=
+                recorded.iter().collect::<HashSet<_>>() == groups.iter().flatten().collect();
         }
         let blocked = if !finished {
             Some("The original batch is still running.")
         } else if batch.submission.adapter == crate::adapter::Kind::Script {
             Some("Script jobs need a separate explicit submission with their original inputs.")
-        } else if count != batch.selection.len() || program.is_none() {
+        } else if !complete || count != batch.selection.len() || program.is_none() {
             Some("The original selection or its confirmed results are incomplete or cleaned.")
         } else if selection.is_empty() {
             Some("No confirmed failed tests.")
         } else if batch.submission.single_session && selection.len() != batch.selection.len() {
             Some("The failed tests would split the original single session.")
-        } else if !batch.submission.groups.is_empty()
-            || db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM grouped_members WHERE batch_id=?)",
-                [key],
-                |r| r.get::<_, bool>(0),
-            )?
-        {
-            Some("The original invocation groups need an indivisible selection.")
+        } else if !check_groups(&groups, &selection) {
+            Some("The failed tests would split a required invocation group.")
         } else {
             None
         };
         let preview = Preview {
             batch_id: id.clone(),
             snapshot: batch.resolved_snapshot.clone(),
+            groups: groups
+                .into_iter()
+                .filter(|g| g.iter().any(|name| failed_ids.contains_key(name)))
+                .collect(),
+            single_session: batch.submission.single_session,
             selection,
             blocked: blocked.map(str::to_owned),
         };
         Ok(Self {
             preview,
+            failed_ids,
             batch,
             program,
         })
@@ -134,6 +184,37 @@ impl Rerun {
             pytest_retry: h.pytest_retry,
             pytest_parallel: h.pytest_parallel,
         })
+    }
+
+    pub(super) fn check_units(&self, prepared: &crate::flow::Prepared) -> Result<()> {
+        if prepared.identities.len() != self.failed_ids.len()
+            || prepared.identities.iter().any(|(name, id)| {
+                self.failed_ids.get(name).map(String::as_str) != Some(id.as_str())
+            })
+        {
+            return Err(Error::Conflict(
+                "rerun identity changed during discovery".into(),
+            ));
+        }
+        let got: Vec<Vec<String>> = prepared
+            .units
+            .iter()
+            .filter(|u| u.len() > 1)
+            .map(|unit| unit.iter().map(|item| item.nodeid.clone()).collect())
+            .collect();
+        let expected: Vec<Vec<String>> = self
+            .preview
+            .groups
+            .iter()
+            .filter(|g| g.len() > 1)
+            .cloned()
+            .collect();
+        if super::normalized_groups(&got)? != super::normalized_groups(&expected)? {
+            return Err(Error::Conflict(
+                "rerun invocation boundaries changed".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn verify(&self, program: &Program, selectors: &[String]) -> Result<()> {

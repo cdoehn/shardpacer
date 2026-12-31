@@ -877,7 +877,9 @@ shardpacer batch rerun-failed "$batch" --repo . --submit --request-id fix-check-
 | `--submit` | Request a separate batch with a fresh discovery using the original settings. |
 | `--request-id <REQUEST_ID>` | Required with `--submit`. Repeat the same key to recover the accepted batch ID. |
 
-The controller refuses a changed source, a different execution environment, an empty or incomplete selection and unsafe session splits. Script jobs require explicit submission with their inputs. Use `batch diagnose` to investigate infrastructure failures.
+A required group can run again only if every member failed. With `--single-session` this applies to the whole original selection. Automatic scheduler bundles can be split. Preview lists the affected groups in JSON. The new batch keeps the original priority, adapter, environment reference, mandatory groups and the applicable retry and copy permissions.
+
+The controller checks the source again before discovery. It compares test identities, execution environment and group membership at admission. A new pytest session receives its own hash seed. Missing or cleaned evidence, a changed source or an empty selection blocks submission. Script jobs require explicit submission with their inputs. Use `batch diagnose` to investigate infrastructure failures.
 
 <a id="cmd-batch-results"></a>
 #### `shardpacer batch results`

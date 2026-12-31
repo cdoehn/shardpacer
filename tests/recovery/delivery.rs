@@ -1341,3 +1341,119 @@ def test_skip(): pytest.skip("skipped")
         before
     );
 }
+
+#[test]
+fn rerun_failed_keeps_whole_groups_and_rejects_split_cleaned_and_changed_sources() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    let file = repo.join("test_cases.py");
+    let source = "def test_ok(): pass\ndef test_a(): assert False\ndef test_b(): assert False\n";
+    fs::write(&file, source).unwrap();
+    let submit = |args: &[&str]| {
+        let id = checked(
+            command(&f, &repo, &pytest_python(), &["batch", "submit"])
+                .args(args)
+                .output()
+                .unwrap(),
+        )
+        .trim()
+        .to_owned();
+        assert_eq!(cli(&f, &["batch", "wait", &id]).status.code(), Some(1));
+        id
+    };
+    let run = |id: &str, extra: &[&str]| {
+        let mut args = vec![
+            "--json",
+            "batch",
+            "rerun-failed",
+            id,
+            "--repo",
+            repo.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        cli(&f, &args)
+    };
+    let count = || {
+        database(&f)
+            .query_row("SELECT count(*) FROM batches", [], |row| {
+                row.get::<_, usize>(0)
+            })
+            .unwrap()
+    };
+    let blocked = |id: &str, reason: &str| {
+        let before = count();
+        let out = run(id, &[]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(
+            v["preview"]["blocked"].as_str().unwrap().contains(reason),
+            "{v}"
+        );
+        assert!(
+            !run(id, &["--submit", "--request-id", "not-admitted"])
+                .status
+                .success()
+        );
+        assert_eq!(count(), before);
+    };
+    let (a, b, ok) = (
+        "test_cases.py::test_a",
+        "test_cases.py::test_b",
+        "test_cases.py::test_ok",
+    );
+    let partial = submit(&["--all", "--group", a, ok]);
+    blocked(&partial, "split a required");
+    let single = submit(&["--all", "--single-session"]);
+    blocked(&single, "split the original single session");
+    let whole = submit(&[
+        "--all",
+        "--group",
+        a,
+        b,
+        "--no-retry-test",
+        a,
+        "--no-retry-test",
+        ok,
+        "--allow-copy-test",
+        ok,
+    ]);
+    let v: Value = serde_json::from_str(&checked(run(&whole, &[]))).unwrap();
+    assert_eq!(v["preview"]["groups"], serde_json::json!([[a, b]]));
+    fs::write(&file, format!("{source}# changed\n")).unwrap();
+    blocked(&whole, "snapshot has changed");
+    fs::write(&file, source).unwrap();
+    let submit_args = ["--submit", "--request-id", "group-retry"];
+    let result: Value = serde_json::from_str(&checked(run(&whole, &submit_args))).unwrap();
+    let new = result["batch_id"].as_str().unwrap();
+    assert_eq!(cli(&f, &["batch", "wait", new]).status.code(), Some(1));
+    let show: Value =
+        serde_json::from_str(&checked(cli(&f, &["--json", "batch", "show", new]))).unwrap();
+    assert_eq!(show["submission"]["groups"], serde_json::json!([[a, b]]));
+    assert_eq!(
+        show["submission"]["pytest_retry"]["excluded"],
+        serde_json::json!([a])
+    );
+    assert!(show["submission"].get("pytest_parallel").is_none());
+    f.stop_controller();
+    f.start_controller();
+    let replay: Value = serde_json::from_str(&checked(run(&whole, &submit_args))).unwrap();
+    assert_eq!(replay, result);
+    assert!(!run(new, &submit_args).status.success());
+    assert_eq!(count(), 4);
+    checked(cli(
+        &f,
+        &[
+            "clean",
+            "tests",
+            "--batch",
+            &whole,
+            "--apply",
+            "--request-id",
+            "clean-original",
+        ],
+    ));
+    await_value(&f, "SELECT count(*) FROM cleaned_attempts", 3);
+    blocked(&whole, "cleaned");
+}

@@ -296,6 +296,7 @@ impl Store {
                 let current=Rerun::read(&tx,origin)?;
                 let checked=prepared.as_ref().ok_or_else(|| Error::Conflict("missing rerun preparation".into()))?;
                 current.verify(&checked.program,&upload.resolved)?;
+                current.check_units(checked)?;
             }
             if upload.resolved.is_empty() || upload.resolved.iter().any(String::is_empty) {
                 return Err(Error::Invalid("empty or incomplete selection".into()));
