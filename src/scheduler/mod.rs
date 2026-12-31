@@ -90,6 +90,7 @@ pub struct Prepared {
     pub optional_sessions: BTreeSet<usize>,
 }
 struct Waiting {
+    rerun: Option<Box<crate::batch::Rerun>>,
     query: Inquiry,
     submitted: Stamp,
     reply: mpsc::SyncSender<Result<Reply>>,
@@ -250,7 +251,56 @@ impl Engine {
         q.waiting.clear();
         self.wake.notify_all()
     }
-    pub fn inquire(&self, mut query: Inquiry, received: Stamp) -> Result<Reply> {
+    pub(crate) fn rerun_failed(
+        &self,
+        batch_id: BatchId,
+        repo: PathBuf,
+        request_id: Option<String>,
+        received: Stamp,
+    ) -> Result<Reply> {
+        let mut plan = self.store.rerun_plan(&batch_id)?;
+        if plan.preview.blocked.is_none() {
+            let s = &plan.batch.submission;
+            if snapshot::source(&repo)? != s.source {
+                plan.preview.blocked = Some("The repository is not the original source.".into());
+            } else if request_id.is_none() {
+                // A preview never publishes objects to the controller cache.
+                let scratch = tempfile::tempdir_in(&self.root)?;
+                let current = snapshot::capture_build(
+                    scratch.path(),
+                    &repo,
+                    &s.snapshot,
+                    s.git_commit_object,
+                )?;
+                if current.id != plan.preview.snapshot {
+                    plan.preview.blocked =
+                        Some("The requested source snapshot has changed.".into());
+                }
+            }
+        }
+        let Some(key) = request_id else {
+            return Ok(Reply::RerunPreview {
+                preview: plan.preview,
+            });
+        };
+        if key.trim().is_empty() {
+            return Err(Error::Invalid("empty request ID".into()));
+        }
+        if let Some(reason) = plan.preview.blocked {
+            return Err(Error::Conflict(reason));
+        }
+        let query = plan.inquiry(repo, key)?;
+        self.inquire_from(query, received, Some(Box::new(plan)))
+    }
+    pub fn inquire(&self, query: Inquiry, received: Stamp) -> Result<Reply> {
+        self.inquire_from(query, received, None)
+    }
+    fn inquire_from(
+        &self,
+        mut query: Inquiry,
+        received: Stamp,
+        rerun: Option<Box<crate::batch::Rerun>>,
+    ) -> Result<Reply> {
         if query.git_commit_object && !query.git_revision {
             return Err(Error::Invalid(
                 "--git-commit-object requires --git-revision".into(),
@@ -296,10 +346,11 @@ impl Engine {
         if query.priority.is_some() && query.request_id.is_some() {
             let mut original = header(&query);
             original.source = snapshot::source(&query.repo)?;
-            if let Some(batch_id) = self
-                .store
-                .original_submission(&original, &requested(&query))?
-            {
+            if let Some(batch_id) = self.store.original_for(
+                &original,
+                &requested(&query),
+                rerun.as_ref().map(|plan| &plan.preview.batch_id),
+            )? {
                 return Ok(Reply::Accepted { batch_id });
             }
         }
@@ -324,6 +375,7 @@ impl Engine {
             q.waiting.insert(
                 id,
                 Waiting {
+                    rerun,
                     query,
                     submitted: received,
                     reply: tx,
@@ -995,7 +1047,11 @@ impl Engine {
         let mut b = header(q);
         b.source = snapshot::source(&q.repo)?;
         if q.priority.is_some()
-            && let Some(id) = self.store.original_submission(&b, &requested(q))?
+            && let Some(id) = self.store.original_for(
+                &b,
+                &requested(q),
+                w.rerun.as_ref().map(|plan| &plan.preview.batch_id),
+            )?
         {
             return Ok(Reply::Accepted { batch_id: id });
         }
@@ -1011,6 +1067,12 @@ impl Engine {
         let result = (|| -> Result<Reply> {
             let captured =
                 snapshot::capture_build(&self.root, &q.repo, &q.revision, q.git_commit_object)?;
+            if let Some(plan) = &w.rerun
+                && (captured.id != plan.preview.snapshot
+                    || b.source != plan.batch.submission.source)
+            {
+                return Err(Error::Conflict("rerun source snapshot has changed".into()));
+            }
             let source = self.remember_source(captured)?;
             let snapshot = &source.snapshot;
             let git_revision = if q.git_revision {
@@ -1134,7 +1196,10 @@ impl Engine {
                     ))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let batch = self.store.accept_prepared(
+            if let Some(plan) = &w.rerun {
+                plan.verify(&program, &upload.resolved)?;
+            }
+            let batch = self.store.accept_origin(
                 upload,
                 snapshot.id.clone(),
                 Some(Prepared {
@@ -1145,6 +1210,7 @@ impl Engine {
                     units: selection.units,
                     optional_sessions: Default::default(),
                 }),
+                w.rerun.as_ref().map(|plan| plan.preview.batch_id.clone()),
             )?;
             let admitted = self.store.span();
             {

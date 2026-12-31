@@ -43,6 +43,7 @@ fn example(path: &str) -> String {
             "worker-a"
         }
         "shardpacer batch" => "list",
+        "shardpacer batch rerun-failed" => r#""$BATCH" --repo ."#,
         "shardpacer test" => "list --repo . --snapshot WORKTREE --env python3",
         "shardpacer test list" => "--adapter ctest --repo . --snapshot HEAD --env native",
         "shardpacer batch submit" => {
@@ -200,6 +201,9 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
         }
         "shardpacer batch results" => {
             "Read reason for each confirmed result. Use batch attempts for the diagnosis and logs of individual attempts."
+        }
+        "shardpacer batch rerun-failed" => {
+            "Preview confirmed failed tests in collection order. A changed snapshot, incomplete results or an inseparable selection blocks submission. Use --submit and a fresh --request-id for a new batch. Use the same key to recover a lost reply. No automatic retries."
         }
         "shardpacer batch diagnose" => {
             "Read confirmed failures, including earlier infrastructure incidents. Running batches are partial. Cleaned details are unavailable. Runner counts do not prove a runner fault. Use --json for IDs and attempt logs for evidence."

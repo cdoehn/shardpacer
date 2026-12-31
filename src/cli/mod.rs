@@ -274,6 +274,19 @@ enum BatchCommand {
     },
     /// Group confirmed failures and infrastructure incidents by symptom and runner.
     Diagnose { batch: String },
+    /// Preview confirmed failed tests, or explicitly submit a new batch for them.
+    RerunFailed {
+        batch: String,
+        /// Original repository with the same snapshot.
+        #[arg(long)]
+        repo: PathBuf,
+        /// Submit the exact preview selection as a new batch.
+        #[arg(long, requires = "request_id")]
+        submit: bool,
+        /// Unique submission key. Reuse it for retries of the same request.
+        #[arg(long, requires = "submit")]
+        request_id: Option<String>,
+    },
     /// List actual or prepared attempts, the winning result and copy decisions.
     Attempts {
         batch: String,
@@ -701,6 +714,22 @@ fn run(cli: Cli) -> Result<i32> {
             },
         )?,
         Action::Batch {
+            command:
+                BatchCommand::RerunFailed {
+                    batch,
+                    repo,
+                    submit,
+                    request_id,
+                },
+        } => service::request(
+            &socket,
+            &Request::BatchRerunFailed {
+                batch_id: batch.try_into()?,
+                repo: repo.canonicalize()?,
+                request_id: request_id.filter(|_| submit),
+            },
+        )?,
+        Action::Batch {
             command: BatchCommand::Diagnose { batch },
         } => service::request(
             &socket,
@@ -783,6 +812,7 @@ fn display(
     profile: Option<&shardpacer::batch::SavedProfile>,
 ) -> Result<i32> {
     let code = match &reply {
+        Reply::RerunPreview { preview } if preview.blocked.is_some() => 1,
         Reply::Preflight { report, .. } if !report.ready() => 1,
         Reply::BatchFinished { exit_code, .. } => *exit_code,
         Reply::Error { code, .. } | Reply::CollectionFailed { code, .. } => *code,
@@ -830,6 +860,24 @@ fn display(
                 println!("Runner {} · preflight", host.as_str());
                 for line in report.lines() {
                     println!("{line}");
+                }
+            }
+            Reply::RerunPreview { preview } => {
+                println!(
+                    "Preview · {} · {} failed test(s) · snapshot {}",
+                    preview.batch_id.as_str(),
+                    preview.selection.len(),
+                    preview.snapshot.as_str()
+                );
+                for selector in &preview.selection {
+                    println!("{selector}");
+                }
+                if let Some(reason) = &preview.blocked {
+                    println!("Blocked · {reason}");
+                } else {
+                    println!(
+                        "No tests started. Use --submit with a new --request-id to run this selection."
+                    );
                 }
             }
             Reply::Diagnosis { report } => {

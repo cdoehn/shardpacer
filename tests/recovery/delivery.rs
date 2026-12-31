@@ -1273,3 +1273,71 @@ fn batch_diagnosis_is_a_read_only_cli_query_in_both_formats() {
     );
     assert!(!cli(&f, &["batch", "diagnose", "no-batch"]).status.success());
 }
+
+#[test]
+fn rerun_failed_previews_then_submits_only_confirmed_failed_tests() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    fs::write(
+        repo.join("test_sample.py"),
+        r#"import pytest
+def test_pass(): pass
+def test_bad(): assert False
+def test_skip(): pytest.skip("skipped")
+"#,
+    )
+    .unwrap();
+    let id = checked(
+        command(&f, &repo, &pytest_python(), &["batch", "submit"])
+            .args(["--all", "--priority", "3"])
+            .output()
+            .unwrap(),
+    )
+    .trim()
+    .to_owned();
+    assert_eq!(cli(&f, &["batch", "wait", &id]).status.code(), Some(1));
+    let before = checked(cli(&f, &["--json", "batch", "results", &id]));
+    let request = |extra: &[&str]| {
+        let mut args = vec![
+            "--json",
+            "batch",
+            "rerun-failed",
+            &id,
+            "--repo",
+            repo.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        let text = checked(cli(&f, &args));
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    let preview = request(&[]);
+    let failed = serde_json::json!(["test_sample.py::test_bad"]);
+    assert_eq!(preview["preview"]["selection"], failed, "{preview}");
+    assert!(preview["preview"]["blocked"].is_null());
+    let count = || {
+        database(&f)
+            .query_row("SELECT count(*) FROM batches", [], |row| {
+                row.get::<_, usize>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(count(), 1);
+    let args = ["--submit", "--request-id", "retest-1"];
+    let result = request(&args);
+    let next = result["batch_id"].as_str().unwrap();
+    assert_ne!(id, next);
+    assert_eq!(request(&args)["batch_id"], next);
+    assert_eq!(count(), 2);
+    assert_eq!(cli(&f, &["batch", "wait", next]).status.code(), Some(1));
+    let show: Value =
+        serde_json::from_str(&checked(cli(&f, &["--json", "batch", "show", next]))).unwrap();
+    assert_eq!(show["selection"], failed);
+    assert_eq!(show["batch_priority"], 3);
+    assert_eq!(show["resolved_snapshot"], preview["preview"]["snapshot"]);
+    assert_eq!(
+        checked(cli(&f, &["--json", "batch", "results", &id])),
+        before
+    );
+}

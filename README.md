@@ -495,7 +495,7 @@ Every command below includes an example. Use the exact IDs returned by your cont
 | [`server`](#cmd-server) | [`server start`](#cmd-server-start) · [`server status`](#cmd-server-status) · [`server stop`](#cmd-server-stop) |
 | [`runner`](#cmd-runner) | [`runner add`](#cmd-runner-add) · [`runner check`](#cmd-runner-check) · [`runner list`](#cmd-runner-list) · [`runner remove`](#cmd-runner-remove) · [`runner set-performance`](#cmd-runner-set-performance) · [`runner set-slots`](#cmd-runner-set-slots) · [`runner show`](#cmd-runner-show) |
 | [`test`](#cmd-test) | [`test list`](#cmd-test-list) |
-| [`batch`](#cmd-batch) | [`batch attempts`](#cmd-batch-attempts) · [`batch cancel`](#cmd-batch-cancel) · [`batch diagnose`](#cmd-batch-diagnose) · [`batch list`](#cmd-batch-list) · [`batch results`](#cmd-batch-results) · [`batch set-priority`](#cmd-batch-set-priority) · [`batch show`](#cmd-batch-show) · [`batch submit`](#cmd-batch-submit) · [`batch tests`](#cmd-batch-tests) · [`batch wait`](#cmd-batch-wait) |
+| [`batch`](#cmd-batch) | [`batch attempts`](#cmd-batch-attempts) · [`batch cancel`](#cmd-batch-cancel) · [`batch diagnose`](#cmd-batch-diagnose) · [`batch list`](#cmd-batch-list) · [`batch rerun-failed`](#cmd-batch-rerun-failed) · [`batch results`](#cmd-batch-results) · [`batch set-priority`](#cmd-batch-set-priority) · [`batch show`](#cmd-batch-show) · [`batch submit`](#cmd-batch-submit) · [`batch tests`](#cmd-batch-tests) · [`batch wait`](#cmd-batch-wait) |
 | [`status`](#cmd-status) | Read a snapshot of focus, running batches, estimated completion and occupied slots. |
 | [`monitor`](#cmd-monitor) | Open the live terminal. |
 | [`attempt`](#cmd-attempt) | [`attempt artifacts`](#cmd-attempt-artifacts) · [`attempt logs`](#cmd-attempt-logs) · [`attempt show`](#cmd-attempt-show) |
@@ -771,7 +771,7 @@ Submit work, change its priority, track its tests and retrieve the final outcome
 
 **Usage** `shardpacer batch [OPTIONS] <COMMAND>`
 
-**Commands** · [`batch attempts`](#cmd-batch-attempts) · [`batch cancel`](#cmd-batch-cancel) · [`batch diagnose`](#cmd-batch-diagnose) · [`batch list`](#cmd-batch-list) · [`batch profile`](#cmd-batch-profile) · [`batch results`](#cmd-batch-results) · [`batch save-profile`](#cmd-batch-save-profile) · [`batch set-priority`](#cmd-batch-set-priority) · [`batch show`](#cmd-batch-show) · [`batch submit`](#cmd-batch-submit) · [`batch tests`](#cmd-batch-tests) · [`batch wait`](#cmd-batch-wait)
+**Commands** · [`batch attempts`](#cmd-batch-attempts) · [`batch cancel`](#cmd-batch-cancel) · [`batch diagnose`](#cmd-batch-diagnose) · [`batch list`](#cmd-batch-list) · [`batch profile`](#cmd-batch-profile) · [`batch rerun-failed`](#cmd-batch-rerun-failed) · [`batch results`](#cmd-batch-results) · [`batch save-profile`](#cmd-batch-save-profile) · [`batch set-priority`](#cmd-batch-set-priority) · [`batch show`](#cmd-batch-show) · [`batch submit`](#cmd-batch-submit) · [`batch tests`](#cmd-batch-tests) · [`batch wait`](#cmd-batch-wait)
 
 ```sh
 shardpacer batch --help
@@ -856,6 +856,28 @@ shardpacer batch profile local-tests
 ```
 
 [Global options](#global-options) apply here.
+
+<a id="cmd-batch-rerun-failed"></a>
+#### `shardpacer batch rerun-failed`
+
+Preview confirmed failed tests from a finished batch in collection order. Passing tests, skips and infrastructure incidents do not enter the selection. Preview runs no discovery or tests. It returns 1 for a blocked selection and explains why.
+
+**Usage** `shardpacer batch rerun-failed [OPTIONS] --repo <REPO> <BATCH>`
+
+```sh
+shardpacer batch rerun-failed "$batch" --repo .
+shardpacer batch rerun-failed "$batch" --repo . --submit --request-id fix-check-1
+```
+
+[Global options](#global-options) apply here.
+
+| Switch | Meaning |
+| --- | --- |
+| `--repo <REPO>` | Check the original repository and revision against the stored snapshot. |
+| `--submit` | Request a separate batch with a fresh discovery using the original settings. |
+| `--request-id <REQUEST_ID>` | Required with `--submit`. Repeat the same key to recover the accepted batch ID. |
+
+The controller refuses a changed source, a different execution environment, an empty or incomplete selection and unsafe session splits. Script jobs require explicit submission with their inputs. Use `batch diagnose` to investigate infrastructure failures.
 
 <a id="cmd-batch-results"></a>
 #### `shardpacer batch results`

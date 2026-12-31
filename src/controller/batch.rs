@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod gradle;
+mod rerun;
 mod saved;
+pub use rerun::Preview as RerunPreview;
+pub(crate) use rerun::Rerun;
 pub use saved::SavedProfile;
 pub(super) mod session;
 
@@ -101,6 +104,8 @@ pub struct Upload {
 }
 #[derive(Serialize, Deserialize)]
 struct Binding {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rerun_of: Option<BatchId>,
     header: Submission,
     selectors: Vec<String>,
 }
@@ -188,6 +193,14 @@ impl Store {
         header: &Submission,
         selectors: &[String],
     ) -> Result<Option<BatchId>> {
+        self.original_for(header, selectors, None)
+    }
+    pub(crate) fn original_for(
+        &self,
+        header: &Submission,
+        selectors: &[String],
+        origin: Option<&BatchId>,
+    ) -> Result<Option<BatchId>> {
         let Some(k) = &header.request_id else {
             return Ok(None);
         };
@@ -206,6 +219,7 @@ impl Store {
         h.groups = normalized_groups(&h.groups)?;
         if raw
             != json(&Binding {
+                rerun_of: origin.cloned(),
                 header: h,
                 selectors: selectors.to_vec(),
             })?
@@ -221,9 +235,18 @@ impl Store {
     }
     pub fn accept_prepared(
         &self,
+        upload: Upload,
+        resolved_snapshot: SnapshotId,
+        prepared: Option<crate::flow::Prepared>,
+    ) -> Result<BatchId> {
+        self.accept_origin(upload, resolved_snapshot, prepared, None)
+    }
+    pub(crate) fn accept_origin(
+        &self,
         mut upload: Upload,
         resolved_snapshot: SnapshotId,
         prepared: Option<crate::flow::Prepared>,
+        origin: Option<BatchId>,
     ) -> Result<BatchId> {
         let h = &mut upload.header;
         if [
@@ -241,6 +264,7 @@ impl Store {
         }
         h.groups = normalized_groups(&h.groups)?;
         let binding = Binding {
+            rerun_of: origin,
             header: upload.header,
             selectors: upload.requested,
         };
@@ -266,6 +290,12 @@ impl Store {
                     }
                     return Ok((BatchId::try_from(id)?,false));
                 }
+            }
+            if let Some(origin)=&binding.rerun_of {
+                // Cleanup may have raced discovery. Re-read inside the admission transaction.
+                let current=Rerun::read(&tx,origin)?;
+                let checked=prepared.as_ref().ok_or_else(|| Error::Conflict("missing rerun preparation".into()))?;
+                current.verify(&checked.program,&upload.resolved)?;
             }
             if upload.resolved.is_empty() || upload.resolved.iter().any(String::is_empty) {
                 return Err(Error::Invalid("empty or incomplete selection".into()));

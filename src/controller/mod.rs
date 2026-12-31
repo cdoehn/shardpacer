@@ -255,6 +255,13 @@ impl Service {
             } => Ok(Reply::Cleanup(self.clean.order(scope, apply, request_id)?)),
             Request::CleanStatus { id } => Ok(Reply::Cleanup(self.store.clean_status(&id)?)),
             Request::Inquire(q) => self.engine.inquire(q, received),
+            Request::BatchRerunFailed {
+                batch_id,
+                repo,
+                request_id,
+            } => self
+                .engine
+                .rerun_failed(batch_id, repo, request_id, received),
             Request::Status => Ok(Reply::Status { running: true }),
             Request::Config { key, value } => {
                 let updates_prefetch = value.is_some()

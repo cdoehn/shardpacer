@@ -112,6 +112,11 @@ pub enum Request {
         origin: String,
         diagnosis: String,
     },
+    BatchRerunFailed {
+        batch_id: BatchId,
+        repo: std::path::PathBuf,
+        request_id: Option<String>,
+    },
     BatchDiagnose {
         batch_id: BatchId,
     },
@@ -233,6 +238,9 @@ pub enum Reply {
         batch: Box<crate::batch::Batch>,
     },
     Focus(crate::batch::Focus),
+    RerunPreview {
+        preview: crate::batch::RerunPreview,
+    },
     Diagnosis {
         report: Box<crate::inspection::diagnosis::Report>,
     },
