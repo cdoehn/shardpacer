@@ -481,3 +481,18 @@ fn all_legacy_batch_reasons_are_available_in_english_in_narrow_details() {
     v.batches[0].wait_reason = None;
     assert!(s.detail_lines(&v).join("\n").contains("estimate pending"));
 }
+
+#[test]
+fn batch_diagnosis_opens_on_d_and_closes_without_changing_selection() {
+    let v = fixture();
+    let mut s = Screen::default();
+    render(&mut s, &v, 48, 12);
+    key(&mut s, &v, KeyCode::Down);
+    key(&mut s, &v, KeyCode::Char('d'));
+    render(&mut s, &v, 48, 12);
+    assert!(s.pos().detail);
+    assert!(s.detail_lines(&v)[0].contains("Diagnosis"));
+    key(&mut s, &v, KeyCode::Esc);
+    assert!(s.diagnosis.is_none());
+    assert_eq!(s.batch(), Some("batch-01"));
+}

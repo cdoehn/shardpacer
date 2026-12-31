@@ -218,3 +218,61 @@ fn batch_diagnosis_counts_winners_once_and_preserves_attempt_ids() -> Result<()>
     assert!(g.diagnosis.contains("Access denied"));
     Ok(())
 }
+
+#[test]
+fn batch_diagnosis_keeps_incomplete_evidence_separate_and_counts_hosts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = Store::open(dir.path())?;
+    let selectors = (0..6)
+        .map(|i| format!("x.py::test_{i}"))
+        .collect::<Vec<_>>();
+    let id = submit(&store, selectors.clone(), Default::default())?;
+    let truncated = "x".repeat(crate::pytest::REASON_LIMIT);
+    for (i, sel) in selectors.iter().enumerate() {
+        let reason = if i < 3 {
+            "Permission denied"
+        } else if i < 5 {
+            &truncated
+        } else {
+            "different"
+        };
+        record(&store, &id, sel, &format!("attempt{i}"), "failed", reason)?;
+        if i == 1 {
+            let partial = store.diagnose(&id)?;
+            assert_eq!(partial.exit_code, None);
+            assert_eq!(partial.confirmed_tests, 2);
+            assert_eq!(partial.selected_tests, 6);
+        }
+    }
+    store.write(|db|{
+        db.execute("UPDATE attempts SET start=json_set(start,'$.host_id','other') WHERE attempt_id='attempt1'",[])?;
+        db.execute("UPDATE attempts SET start=json_remove(start,'$.host_id') WHERE attempt_id='attempt5'",[])?;
+        Ok(())
+    })?;
+    let report = store.diagnose(&id)?;
+    assert_eq!(report.groups.len(), 4);
+    let known = report.groups.iter().find(|g| g.tests == 3).unwrap();
+    let mut counts = known.runners.iter().map(|r| r.tests).collect::<Vec<_>>();
+    counts.sort();
+    assert_eq!(counts, [1, 2]);
+    assert_eq!(
+        report
+            .groups
+            .iter()
+            .filter(|g| g.evidence == "insufficient detail")
+            .count(),
+        2
+    );
+    assert!(report.groups.iter().any(|g| g.runners[0].host_id.is_none()));
+    store.write(|db| {
+        db.execute(
+            "INSERT INTO cleaned_attempts SELECT attempt_id FROM attempts",
+            [],
+        )?;
+        Ok(())
+    })?;
+    let cleaned = store.diagnose(&id)?;
+    assert!(cleaned.groups.is_empty());
+    assert_eq!(cleaned.cleaned_attempts, 6);
+    Ok(())
+}

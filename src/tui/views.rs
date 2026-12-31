@@ -133,6 +133,9 @@ impl Screen {
         let i = p.index;
         match self.tab {
             Tab::Batches => v.batches.get(i).map(|b| {
+                if let Some(panel) = &self.diagnosis {
+                    return panel.lines(v, b);
+                }
                 if p.raw {
                     details::raw(b)
                 } else {
@@ -236,7 +239,14 @@ impl Screen {
         } else if self.tab == Tab::Tests && !self.pos().detail {
             self.tests.command(t, self.help)
         } else {
-            let keys: &[(&str, &str)] = if self.help {
+            let keys: &[(&str, &str)] = if self.diagnosis.is_some() && !self.help {
+                &[
+                    ("Esc", "Back"),
+                    ("d", "Refresh"),
+                    ("↑↓", "Scroll"),
+                    ("q", "Quit"),
+                ]
+            } else if self.help {
                 &[
                     ("b", "Batches"),
                     ("t", "Tests"),
@@ -245,6 +255,7 @@ impl Screen {
                     ("l", "Light/dark"),
                     ("x", "Raw"),
                     ("p", "Priority"),
+                    ("d", "Diagnose batch"),
                 ]
             } else if self.pos().detail {
                 &[
@@ -259,6 +270,7 @@ impl Screen {
                 &[
                     ("↑↓", "Select"),
                     ("Enter", "Details"),
+                    ("d", "Diagnose"),
                     ("Tab", "View"),
                     ("p", "Priority"),
                     ("?", "Help"),

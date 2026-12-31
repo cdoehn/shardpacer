@@ -73,6 +73,7 @@ pub(super) struct Screen {
     pub rows: usize,
     pub tests: test_list::TestList,
     pub runners: runners::RunnerList,
+    pub diagnosis: Option<diagnosis::Panel>,
     pub help: bool,
     pub tabs: Vec<(u16, u16, Tab)>,
 }
@@ -106,6 +107,11 @@ impl Screen {
             self.runners.sync(v);
         }
         self.sync(v);
+        if self.tab != Tab::Batches || !self.pos().detail || self.pos().raw {
+            self.diagnosis = None;
+        } else if let Some(panel) = self.diagnosis.as_mut() {
+            panel.poll();
+        }
         let mut lines = Vec::new();
         if self.pos().detail {
             lines = views::wrap(self.detail_lines(v), area.width, self.theme);
@@ -189,6 +195,7 @@ impl Screen {
     }
 
     fn switch(&mut self, tab: Tab) {
+        self.diagnosis = None;
         self.tests.close();
         self.runners.controller = false;
         self.runners.menu = None;
@@ -199,6 +206,7 @@ impl Screen {
     }
 
     fn open(&mut self, v: &Status, raw: bool) {
+        self.diagnosis = None;
         if self.pos().index < self.tab.count(v, &self.runners)
             || self.tab == Tab::Hosts && self.runners.controller
         {
@@ -311,7 +319,19 @@ impl Screen {
         let page = self.rows.max(1) as isize;
         match key.code {
             KeyCode::Esc if self.help => self.help = false,
+            KeyCode::Char('d') if self.tab == Tab::Batches => {
+                if let Some(batch) = v.batches.get(self.pos().index)
+                    && !self
+                        .diagnosis
+                        .as_ref()
+                        .is_some_and(diagnosis::Panel::loading)
+                {
+                    self.open(v, false);
+                    self.diagnosis = Some(diagnosis::Panel::request(socket, v, batch));
+                }
+            }
             KeyCode::Esc if self.pos().detail => {
+                self.diagnosis = None;
                 self.pos_mut().detail = false;
                 self.runners.controller = false;
             }

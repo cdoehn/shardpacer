@@ -1,4 +1,5 @@
 mod details;
+mod diagnosis;
 use crate::presentation::{local_date_time, local_time, millis, percent};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},

@@ -164,8 +164,7 @@ impl Store {
                 (SELECT count(*) FROM winners WHERE batch_id=?1),
                 (SELECT count(*) FROM attempts a JOIN cleaned_attempts z ON z.attempt=a.attempt_id WHERE a.batch_id=?1)
              FROM batches b LEFT JOIN batch_terminal t USING(batch_id) WHERE b.batch_id=?1",
-            [id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).optional()?.ok_or_else(|| Error::Missing("batch".into()))?
-            ;
+            [id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).optional()?.ok_or_else(|| Error::Missing("batch".into()))?;
         let mut statement = tx.prepare(
             "SELECT a.test_id,a.attempt_id,json_extract(a.start,'$.host_id'),
              json_extract(r.delivery,'$.outcome'),json_extract(r.delivery,'$.reason'),
