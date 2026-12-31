@@ -455,6 +455,16 @@ fn broken_build_reports_the_snapshot_configuration_and_compiler_diagnostic() {
     let error: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(error["type"], "collection_failed");
     assert_eq!(error["origin"], "ctest");
+    let report = &error["timing"]["native"];
+    assert_eq!(report["runner"], "fixture");
+    for (phase, count) in [
+        ("configure", 1),
+        ("build", 1),
+        ("discovery", 0),
+        ("execution", 0),
+    ] {
+        assert_eq!(report["calls"][phase]["measured"], count, "{error}");
+    }
     let id = error["snapshot"].as_str().unwrap();
     assert!(id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()));
     let reason = error["diagnosis"].as_str().unwrap();

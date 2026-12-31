@@ -1059,7 +1059,10 @@ impl Engine {
             let collected = self.clock.now();
             drop(reserved);
             let mut col = match result {
-                Collected::Failed(e) => {
+                Collected::Failed(mut e) => {
+                    if let Some(native) = &mut e.timing.native {
+                        native.runner = Some(slot.0.as_str().to_owned());
+                    }
                     return Ok(Reply::CollectionFailed {
                         code: 2,
                         collection_id: e.collection_id,

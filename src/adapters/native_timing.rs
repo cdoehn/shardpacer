@@ -21,7 +21,15 @@ pub(super) fn capture(run: impl FnOnce(&mut NativeCalls) -> Result<()>) -> Resul
 
 pub(super) fn read(dir: &Path, elapsed: u64) -> Option<Box<NativeObservation>> {
     let file = File::open(dir.join(MOUNT.0)).ok()?;
-    let calls: NativeCalls = serde_json::from_reader(file.take(2048)).ok()?;
+    let mut data = Vec::new();
+    file.take(2049).read_to_end(&mut data).ok()?;
+    if data.len() > 2048 {
+        return None;
+    }
+    let calls: NativeCalls = serde_json::from_slice(&data).ok()?;
+    if calls.configure.measured > 1 || calls.build.measured > 1 || calls.execution.measured > 1 {
+        return None;
+    }
     // These are disjoint commands in one sandbox. Reject impossible totals.
     let mut remaining = elapsed;
     for phase in calls.phases() {
@@ -51,4 +59,47 @@ pub(super) fn attach(dir: &Path, elapsed: u64, result: &mut MemberResult) -> Res
         report["invocation_timing"] = serde_json::to_value(timing)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::monitor::PhaseTotal;
+    use std::fs;
+
+    #[test]
+    fn native_calls_reject_truncation_overflow_and_inconsistent_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(MOUNT.0);
+        let sample = |n| PhaseTotal {
+            total_ns: Some(n),
+            measured: 1,
+            unknown: 0,
+        };
+        let mut calls = NativeCalls {
+            configure: sample(2),
+            build: sample(3),
+            ..Default::default()
+        };
+        let check = |calls: &NativeCalls, elapsed| {
+            fs::write(&path, serde_json::to_vec(calls).unwrap()).unwrap();
+            read(dir.path(), elapsed)
+        };
+        assert_eq!(check(&calls, 5).unwrap().calls, calls);
+        assert!(check(&calls, 4).is_none());
+        calls.build = sample(u64::MAX);
+        assert!(check(&calls, u64::MAX).is_none());
+        calls.build = sample(0);
+        assert!(check(&calls, 2).is_some());
+        calls.build.measured = 0;
+        assert!(check(&calls, 2).is_none());
+        calls.build.measured = 2;
+        assert!(check(&calls, 2).is_none());
+        calls.build = sample(3);
+        let raw = serde_json::to_vec(&calls).unwrap();
+        fs::write(&path, &raw[..raw.len() - 1]).unwrap();
+        assert!(read(dir.path(), 5).is_none());
+        fs::write(&path, [raw, vec![b' '; 2048]].concat()).unwrap();
+        assert!(read(dir.path(), 5).is_none());
+    }
 }

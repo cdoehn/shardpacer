@@ -183,6 +183,15 @@ set_tests_properties(one two PROPERTIES FIXTURES_REQUIRED store RESOURCE_LOCK re
         assert_eq!(fixtures[name]["status"], "run");
     }
     assert!(u.adapter_report.as_ref().unwrap().get("fixtures").is_none());
+    let t = timing(&f, &batch);
+    let runner = &t["native_runners"]["fixture"];
+    assert_eq!(runner["confirmed"], 2);
+    assert_eq!(runner["calls"]["configure"]["measured"], 2);
+    assert_eq!(runner["calls"]["build"]["measured"], 2);
+    assert_eq!(runner["calls"]["discovery"]["measured"], 4);
+    assert_eq!(runner["calls"]["execution"]["measured"], 1);
+    assert_eq!(runner["missing_reports"], 0);
+    assert_eq!(t["execution"]["measured"], 2);
     assert_eq!(fs::read_dir(repo).unwrap().count(), 1);
 }
 
@@ -253,4 +262,163 @@ endforeach()
     let text = crate::planning::cli(&f, &["batch", "show", id.trim()]);
     assert!(text.contains("Native calls per runner") && text.contains("Test commands"));
     eprintln!("CTEST calls={runner}");
+}
+
+#[test]
+fn isolated_ctest_builds_prevent_state_leaks_between_independent_registrations() {
+    // Change only the grouping constraint. Batching previously independent
+    // cases in one directory can change a result even for an identical build.
+    let f = Fixture::new(1);
+    let repo = project(
+        &f,
+        r#"
+cmake_minimum_required(VERSION 3.21)
+project(files LANGUAGES NONE)
+option(SHARED "Request a common CTest invocation" OFF)
+enable_testing()
+add_test(NAME first COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_BINARY_DIR}/state")
+add_test(NAME second COMMAND /usr/bin/test ! -f "${CMAKE_CURRENT_BINARY_DIR}/state")
+if(SHARED)
+ set_tests_properties(first second PROPERTIES RESOURCE_LOCK storage)
+ set_tests_properties(second PROPERTIES DEPENDS first)
+endif()
+"#,
+    );
+    let path = f.root.join("runner/environments/native/ctest.json");
+    let mut profile: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut snapshot = None;
+    for shared in [false, true] {
+        profile["definitions"] = json!({"SHARED":shared});
+        fs::write(&path, profile.to_string()).unwrap();
+        let id = invoke(&f, &repo, &["batch", "submit"], &["--all"]);
+        let results = reports(&f, &id, i32::from(shared));
+        let (first, a) = &results["first"];
+        let (second, b) = &results["second"];
+        assert_eq!(
+            *snapshot.get_or_insert_with(|| first.snapshot_id.clone()),
+            first.snapshot_id
+        );
+        assert_eq!(first.snapshot_id, second.snapshot_id);
+        assert_eq!(first.occupancy_id == second.occupancy_id, shared);
+        assert_eq!(a.outcome, Outcome::Passed);
+        assert_eq!(
+            b.outcome,
+            if shared {
+                Outcome::Failed
+            } else {
+                Outcome::Passed
+            }
+        );
+        let timing = timing(&f, &id);
+        let runner = &timing["native_runners"]["fixture"];
+        assert_eq!(runner["confirmed"], 2);
+        assert_eq!(
+            runner["calls"]["build"]["measured"],
+            if shared { 2 } else { 3 }
+        );
+        assert_eq!(
+            runner["calls"]["execution"]["measured"],
+            if shared { 1 } else { 2 }
+        );
+        assert_eq!(timing["execution"]["measured"], 2);
+        eprintln!("CTEST_ISOLATION shared={shared} calls={runner}");
+    }
+}
+
+#[test]
+fn concurrent_ctest_calls_distinguish_a_killed_process_from_a_late_complete_result() {
+    use std::{io::Write, net::TcpListener};
+    let barrier = TcpListener::bind("127.0.0.1:0").unwrap();
+    barrier.set_nonblocking(true).unwrap();
+    let f = Fixture::new(2);
+    let repo = project(
+        &f,
+        r#"
+cmake_minimum_required(VERSION 3.21)
+project(concurrent LANGUAGES NONE)
+enable_testing()
+add_test(NAME first COMMAND /bin/bash /work/wait.sh)
+add_test(NAME second COMMAND /bin/bash /work/wait.sh)
+"#,
+    );
+    fs::write(
+        repo.join("wait.sh"),
+        format!(
+            "set -e\nexec 3<>/dev/tcp/127.0.0.1/{}\nprintf C >&3\nread -r -t 45 reply <&3\n",
+            barrier.local_addr().unwrap().port()
+        ),
+    )
+    .unwrap();
+    for cancel in [false, true] {
+        let id = invoke(&f, &repo, &["batch", "submit"], &["--all"]);
+        let mut a = crate::planning::step(&barrier, b'C');
+        let mut b = crate::planning::step(&barrier, b'C');
+        let running = timing(&f, &id);
+        let runner = &running["native_runners"]["fixture"];
+        assert_eq!(runner["calls"]["build"]["measured"], 1);
+        assert_eq!(runner["confirmed"], 0);
+        assert!(runner["last_result_ns"].is_null());
+        if cancel {
+            let status = Command::new(binary())
+                .arg("--server")
+                .arg(&f.socket)
+                .args(["batch", "cancel", id.trim()])
+                .output()
+                .unwrap();
+            assert_eq!(status.status.code(), Some(4), "{status:?}");
+            // Cancellation closes admission. Stop one actual process as well,
+            // and let the other finish the work already granted.
+            use shardpacer::protocol::{Reply, Request};
+            let attempt: String = database(&f)
+                .query_row(
+                    "SELECT attempt_id FROM attempts WHERE batch_id=? ORDER BY rowid LIMIT 1",
+                    [id.trim()],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let reply = f.call(&Request::RunnerAbort {
+                attempt_id: attempt.try_into().unwrap(),
+                reason: "stop one of the CTest commands".into(),
+            });
+            assert!(matches!(reply, Reply::RunnerAttempt { .. }), "{reply:?}");
+            await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 1);
+        }
+        for socket in [&mut a, &mut b] {
+            let sent = socket.write_all(b"finish\n");
+            if !cancel {
+                sent.unwrap();
+            }
+        }
+        await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 0);
+        if !cancel {
+            let completed = reports(&f, &id, 0);
+            assert_eq!(completed.len(), 2);
+            let final_report = timing(&f, &id);
+            let runner = &final_report["native_runners"]["fixture"];
+            assert_eq!(runner["calls"]["build"]["measured"], 3);
+            assert_eq!(runner["calls"]["execution"]["measured"], 2);
+            assert_eq!(runner["confirmed"], 2);
+            assert!(runner["last_result_ns"].as_u64().unwrap() > 0);
+        } else {
+            let stopped = timing(&f, &id);
+            assert_eq!(
+                stopped["learning"]["new_pairs"]
+                    .as_u64()
+                    .unwrap_or_default(),
+                0
+            );
+            assert_eq!(stopped["learning"]["repeat_samples"], 1, "{stopped}");
+            let runner = &stopped["native_runners"]["fixture"];
+            assert_eq!(runner["confirmed"], 1, "{stopped}");
+            assert_eq!(runner["missing_reports"], 1, "{stopped}");
+            assert!(runner["last_result_ns"].as_u64().unwrap() > 0);
+            let status = Command::new(binary())
+                .arg("--server")
+                .arg(&f.socket)
+                .args(["batch", "wait", id.trim()])
+                .output()
+                .unwrap();
+            assert_eq!(status.status.code(), Some(4), "{status:?}");
+        }
+    }
 }
