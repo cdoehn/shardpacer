@@ -53,9 +53,31 @@ fn manual_check_measures_the_control_session_and_nine_mux_sessions() {
     ] {
         assert!(note.contains(expected), "{note}");
     }
-    let second = observed(&f);
+    // The writer can commit between the CLI reply and the next monitor frame.
+    // Check the text against the JSON from the same reply, including the backlog.
+    let Reply::Runner(checked) = serde_json::from_slice::<Reply>(&out.stdout).unwrap() else {
+        panic!("expected runner check reply")
+    };
+    assert_eq!(checked.host, f.registration.host);
+    let second = checked.ssh_capacity.unwrap();
     assert!(second.measured_unix_ms > first.measured_unix_ms);
     assert_eq!(second.observed, 10);
+    let counts = checked.ssh_rejections;
+    assert_eq!((counts.runtime.count, counts.probe.count), (0, 2));
+    assert!(
+        counts.pending <= counts.probe.count && !counts.write_delayed,
+        "{counts:?}"
+    );
+    let [runtime, probe, pending] = counts.lines();
+    assert_eq!(
+        note.lines().collect::<Vec<_>>(),
+        [second.message(&checked.host), runtime, probe, pending]
+    );
+    // Once drained, every count and timestamp must still match the CLI snapshot.
+    let settled = shardpacer::storage::ssh::Summary {
+        pending: 0,
+        ..counts
+    };
     let mut reader = shardpacer::monitor::Reader::connect(&f.socket).unwrap();
     reader
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -70,16 +92,16 @@ fn manual_check_measures_the_control_session_and_nine_mux_sessions() {
             .unwrap();
         if let Some(result) = &host.ssh_capacity
             && result.measured_unix_ms == second.measured_unix_ms
+            && host.ssh_rejections.pending == 0
         {
             assert_eq!(note.lines().next().unwrap(), result.message(&host.host));
-            for line in host.ssh_rejections.lines() {
-                assert!(note.contains(&line), "{note}");
-            }
+            assert_eq!(host.ssh_rejections, settled);
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "monitor did not publish the manual measurement"
+            "monitor did not publish the manual measurement with a drained backlog: {:?}",
+            host.ssh_rejections
         );
     }
     let Reply::Runner(h) = f.call(&Request::RunnerShow {
@@ -89,7 +111,11 @@ fn manual_check_measures_the_control_session_and_nine_mux_sessions() {
     };
     assert_eq!(h.status, "ready");
     assert_eq!((h.slots, h.free_slots), (16, 16));
-    assert_eq!(h.ssh_rejections.probe.count, 2);
+    assert_eq!(
+        h.ssh_capacity.unwrap().measured_unix_ms,
+        second.measured_unix_ms
+    );
+    assert_eq!(h.ssh_rejections, settled);
     f.stop_controller();
     let logs = std::fs::read_to_string(f.root.join("controller/service.log")).unwrap();
     assert_eq!(
