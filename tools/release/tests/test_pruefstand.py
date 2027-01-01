@@ -444,6 +444,34 @@ class AcceptanceRegister(unittest.TestCase):
                 path.with_suffix(".json").write_bytes(pkg.encode(rows[case]))
         self.assertEqual(rows, self.validate())
 
+    def test_resumed_diagnostics_use_the_original_candidate_and_exact_failed_selection(self):
+        rows = self.record()
+        case = "AK-217"
+        path = self.root / "laeufe" / (case + ".log")
+        original = path.read_bytes()
+        checks = check.read(path)["checks"]
+        profile = "runner::profiles::rerun_failed_identifies_a_changed_pytest_profile_without_creating_a_batch"
+        self.assertIn(profile, self.plan[case]["runners"])
+        for suite in ("runners", "minimum"):
+            self.assertIn(f"test {profile} ... ok", checks[suite])
+        # Each substitution still carries a matching receipt hash and successful test counts.
+        for key, wrong in (
+            ("candidate", dict(self.manifest, commit="9" * 40)),
+            ("selection", self.plan["AK-216"]),
+            ("step", self.cases["AK-216"]["step"]),
+        ):
+            with self.subTest(field=key):
+                altered = dict(json.loads(original), **{key: wrong})
+                path.write_bytes(pkg.encode(altered))
+                path.with_suffix(".json").write_bytes(
+                    pkg.encode(dict(rows[case], sha256=pkg.digest(path.read_bytes())))
+                )
+                with self.assertRaisesRegex(ValueError, "Unbound product report AK-217"):
+                    self.validate()
+        path.write_bytes(original)
+        path.with_suffix(".json").write_bytes(pkg.encode(rows[case]))
+        self.assertEqual(self.validate(), rows)
+
     def test_resume_rejects_rehashed_report_with_missing_raw_sample(self):
         rows = self.record()
         case = next(k for k, row in self.plan.items() if "learning" in row.get("extra", ()))

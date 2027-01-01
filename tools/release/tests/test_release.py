@@ -315,6 +315,22 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(result["sha256"], pkg.hashes(files))
         self.assertEqual(self.remote.published, 1)
 
+    def test_lost_publish_reply_cannot_rebind_identical_files_to_another_release(self):
+        files = self.files()
+        gh.upload(self.remote, files)
+        original = self.remote.find()
+        with self.assertRaises(ConnectionError):
+            transfer.finish(self.remote, original, files, lambda: "1" * 64)
+        self.remote.release["id"] += 1
+        with self.assertRaisesRegex(ValueError, "Release changed during acceptance"):
+            transfer.finish(self.remote, original, files, lambda: "1" * 64)
+        self.assertEqual(self.remote.published, 1)
+        self.remote.release["id"] = original["id"]
+        result = transfer.finish(self.remote, original, files, lambda: "1" * 64)
+        self.assertEqual((result["tag"], result["commit"]), (pkg.TAG, COMMIT))
+        self.assertEqual(result["release"], original["id"])
+        self.assertEqual(self.remote.published, 1)
+
     def test_tag_target_and_interrupted_push_in_isolated_git(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name)
