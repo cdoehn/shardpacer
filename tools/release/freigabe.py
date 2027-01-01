@@ -161,16 +161,34 @@ def approvals(records, cases):
     return sorted(i for i in scope if records[i]["maturity"] != "approved")
 
 
-# Previous owner decisions apply only to their original tags.
-OWNER_DECISION_DATE = "2026-12-31"
+def owner_decision(folder, commit):
+    """Read the operator's release record only from the private, verified series."""
+    path = folder / "owner-decision-v1.5.1.json"
+    if not path.exists():
+        return None
+    require(not path.is_symlink() and path.is_file() and not path.stat().st_mode & 0o077,
+            "Expected a private owner decision")
+    record = check.read(path)
+    when = datetime.strptime(record["date"], "%Y-%m-%d").date()
+    require(
+        when.isoformat() == record["date"] and "2027-01-01" <= record["date"] <= datetime.now().date().isoformat()
+        and record == {
+            "date": record["date"], "repository_id": 1478152172, "tag": "v1.5.1", "commit": commit,
+            "release_id": "SP-REL-17Q733SMF282T965DZVRZ9MSPD", "decision": "approved",
+            "scope": ["formal_drafts", "unreviewed_relations", "SP-R-01", "SP-R-02", "SP-R-03"],
+        },
+        "Owner decision outside the verified release or scope",
+    )
+    return record
 
 
-def authorized(records, cases, pending):
+def authorized(records, cases, pending, decision=None):
     """Allow only an explicit decision for this exact release and its drafts."""
     return (
-        OWNER_DECISION_DATE is not None
-        and pkg.TAG == "v1.5.0"
-        and check.RELEASE == "SP-REL-5T5BSJ85X98N582P4QFVVERQKN"
+        decision is not None and decision.get("decision") == "approved"
+        and decision.get("tag") == pkg.TAG and decision.get("release_id") == check.RELEASE
+        and pkg.TAG == "v1.5.1"
+        and check.RELEASE == "SP-REL-17Q733SMF282T965DZVRZ9MSPD"
         and records[check.RELEASE].get("name") == pkg.TAG
         and cases.keys() == check.CASES
         and all(records[i]["maturity"] == "draft" for i in pending)
@@ -185,7 +203,7 @@ RISK_DIGESTS = {
 }
 
 
-def exception_scope(project, cases):
+def exception_scope(project, cases, decision):
     """Derive the allowed findings independently from the projected native graph."""
     root = project / "spec"
     docs = {p.stem: check.read(p) for p in root.glob("*/*.json") if p.parent.name != "evidence"}
@@ -217,8 +235,8 @@ def exception_scope(project, cases):
             "Changed risk outside owner decision",
         )
     pending = sorted(i for i in scope - evidence if docs[i]["maturity"] != "approved")
-    require(authorized(docs, cases, pending), "Missing release authorization")
-    require(len(pending) <= 844 and len(links) <= 6057, "Additional items outside owner decision")
+    require(authorized(docs, cases, pending, decision), "Missing release authorization")
+    require(len(pending) <= 846 and len(links) <= 6354, "Additional items outside owner decision")
     return {"scope": sorted(scope), "pending": pending, "relations": links}
 
 
@@ -338,7 +356,7 @@ def validate_report(code, report, cases, configuration_hash, evaluation_hash, *,
     if pending:
         diagnostics = report["diagnostics"]
         require(
-            pkg.TAG == "v1.5.0"
+            pkg.TAG == "v1.5.1"
             and code == 3
             and report["status"] == "failed"
             and len(diagnostics) == 1
@@ -412,7 +430,7 @@ def validate_report(code, report, cases, configuration_hash, evaluation_hash, *,
         require(subjects <= set(gates[key]["subject_ids"]), f"Incomplete {key} coverage")
 
 
-def readiness(folder, records, cases, cfg, manifest):
+def readiness(folder, records, cases, cfg, manifest, owner=None):
     from specroad.authoring.code_qualification import project_code_services
     from specroad.cli import main
     from specroad.cli.invocation_context import InvocationContextBuilder
@@ -430,7 +448,7 @@ def readiness(folder, records, cases, cfg, manifest):
             ignore=shutil.ignore_patterns(".specroad", "__pycache__"),
         )
         project_runs(project, records, cases, runs, selection, now)
-        exception = exception_scope(project, cases) if approvals(records, cases) else None
+        exception = exception_scope(project, cases, owner) if approvals(records, cases) else None
         context = InvocationContextBuilder(restore_services=project_code_services(pkg.ROOT, None))
         with report.open("w") as log, redirect_stdout(log):
             code = main(
@@ -460,7 +478,7 @@ def readiness(folder, records, cases, cfg, manifest):
     if exception:
         decision = dict(
             exception, commit=manifest["commit"], tag=pkg.TAG, release_id=check.RELEASE,
-            owner_decision_date=OWNER_DECISION_DATE, native_report_sha256=digest, native_ready=False,
+            owner_decision_date=owner["date"], native_report_sha256=digest, native_ready=False,
             individual_reviews_granted=False, risks=RISK_DIGESTS, cases=len(cases),
         )
         (folder / "freigabeausnahme.json").write_text(json.dumps(decision, indent=2, sort_keys=True) + "\n")

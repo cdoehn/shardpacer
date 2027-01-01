@@ -2,6 +2,7 @@
 //! independent of which worker or machine executed it.
 use crate::Result;
 use crate::adapter::diagnostics::cause;
+use crate::store::history::PROCESS_TRACE;
 use rusqlite::Connection;
 use std::collections::{HashMap, hash_map::Entry};
 
@@ -28,9 +29,9 @@ pub(in crate::controller) fn for_exit(
 pub(super) fn advice(db: &Connection, batch: &str) -> Result<Option<String>> {
     // Resolve the stored outcome before decoding the grant. Read no test
     // selection, source manifest or logs, even for large batches.
-    let mut statement = db.prepare_cached(
+    let mut statement = db.prepare_cached(&format!(
         "SELECT json_extract(a.start,'$.selector'),json_extract(r.delivery,'$.adapter_report.outcome'),
-                json_extract(r.delivery,'$.reason'),p.leader,c.single_session
+                json_extract(r.delivery,'$.reason'),p.leader,c.single_session,{PROCESS_TRACE}
          FROM winners w
          JOIN results r USING(attempt_id)
          JOIN attempts a USING(attempt_id,batch_id,test_id)
@@ -43,7 +44,7 @@ pub(super) fn advice(db: &Connection, batch: &str) -> Result<Option<String>> {
            AND json_type(r.delivery,'$.reason')='text'
            AND json_extract(r.delivery,'$.adapter_report.nodeid')=json_extract(a.start,'$.selector')
            AND json_extract(r.delivery,'$.adapter_report.session_exit') IS NULL
-           AND NOT EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=w.attempt_id)")?;
+           AND NOT EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=w.attempt_id)"))?;
     let mut rows = statement.query([batch, crate::adapter::Kind::Pytest.id()])?;
     let mut seen = HashMap::new();
     let mut repeated = false;
@@ -62,7 +63,7 @@ pub(super) fn advice(db: &Connection, batch: &str) -> Result<Option<String>> {
         {
             continue;
         }
-        if let Some(cause) = cause::classify(&reason) {
+        if let Some(cause) = cause::pytest(&reason, row.get::<_, Option<String>>(5)?.as_deref()) {
             return Ok(Some(cause.advice()));
         }
         // A later failure may contain a better explanation. Once we have a

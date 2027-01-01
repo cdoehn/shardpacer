@@ -1,5 +1,6 @@
 """AK-156. Only the documented release-specific exceptions may pass."""
 
+import json
 import os
 import sys
 import tempfile
@@ -23,6 +24,8 @@ from test_freigabe import compact_coverage, envelope
 class PatchRelease(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.decision = {"date": "2027-01-01", "tag": "v1.5.1", "release_id": check.RELEASE,
+                        "decision": "approved"}
         cls.records, cls.entries = check.load()
         cls.cases = check.assignment(cls.records, cls.entries, finished=False)
         cls.subjects = sorted({s for row in cls.cases.values() for s in row["subjects"]})
@@ -59,30 +62,71 @@ class PatchRelease(unittest.TestCase):
             check.assignment(self.records, rows, finished=True)
 
     def test_no_exception_without_a_recorded_owner_decision(self):
-        with patch.object(gate, "OWNER_DECISION_DATE", None):
-            self.assertFalse(gate.authorized(self.records, self.cases, self.ids))
+        self.assertFalse(gate.authorized(self.records, self.cases, self.ids))
 
-    @patch.object(gate, "OWNER_DECISION_DATE", "fixture")
+    def test_private_decision_must_match_exact_commit_tag_and_scope(self):
+        commit = "b" * 40
+        record = {"date": "2027-01-01", "repository_id": 1478152172, "tag": "v1.5.1", "commit": commit,
+                  "release_id": check.RELEASE, "decision": "approved",
+                  "scope": ["formal_drafts", "unreviewed_relations", "SP-R-01", "SP-R-02", "SP-R-03"]}
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            path = folder / "owner-decision-v1.5.1.json"
+            self.assertIsNone(gate.owner_decision(folder, commit))
+            path.write_text(json.dumps(record))
+            path.chmod(0o600)
+            self.assertEqual(gate.owner_decision(folder, commit), record)
+            for key, value in (("commit", "a" * 40), ("tag", "v1.5.0"), ("scope", ["all"]),
+                               ("decision", "pending"), ("release_id", "other"), ("repository_id", 1)):
+                path.write_text(json.dumps(dict(record, **{key: value})))
+                with self.subTest(field=key), self.assertRaises(ValueError):
+                    gate.owner_decision(folder, commit)
+            path.write_text(json.dumps(record))
+            path.chmod(0o644)
+            with self.assertRaises(ValueError):
+                gate.owner_decision(folder, commit)
+
     def test_exception_is_bound_to_release_and_to_drafts(self):
         records = {k: dict(self.records[k], maturity="draft") for k in self.ids}
-        self.assertTrue(gate.authorized(records, self.cases, self.ids))
+        self.assertTrue(gate.authorized(records, self.cases, self.ids, self.decision))
         with patch.object(pkg, "TAG", "v1.0.8"):
-            self.assertFalse(gate.authorized(records, self.cases, self.ids))
+            self.assertFalse(gate.authorized(records, self.cases, self.ids, self.decision))
             with self.assertRaisesRegex(ValueError, "Wrong release version"):
                 check.assignment(records, self.entries, finished=False)
         records[self.subjects[0]]["maturity"] = "rejected"
-        self.assertFalse(gate.authorized(records, self.cases, self.ids))
+        self.assertFalse(gate.authorized(records, self.cases, self.ids, self.decision))
 
     def test_neither_previous_draft_nor_previous_release_can_use_current_exception(self):
         records = {k: dict(self.records[k], maturity="draft") for k in self.ids}
-        for tag in ("v1.2.0", "v1.2.1", "v1.3.0", "v1.4.0"):
+        for tag in ("v1.2.0", "v1.2.1", "v1.3.0", "v1.4.0", "v1.5.0"):
             with self.subTest(tag=tag):
                 records[check.RELEASE]["name"] = tag
-                self.assertFalse(gate.authorized(records, self.cases, self.ids))
+                self.assertFalse(gate.authorized(records, self.cases, self.ids, self.decision))
                 with self.assertRaisesRegex(ValueError, "Wrong release version"):
                     check.assignment(records, self.entries, finished=False)
                 with patch.object(pkg, "TAG", tag):
-                    self.assertFalse(gate.authorized(records, self.cases, self.ids))
+                    self.assertFalse(gate.authorized(records, self.cases, self.ids, self.decision))
+
+    def test_missing_or_withdrawn_decision_blocks_the_tag(self):
+        rows = [dict(row, implemented=True) for row in self.entries]
+        for decisions, message in (([None], "formale SpecRoad-Freigaben"),
+                                   ([self.decision, None], "Changed owner decision")):
+            with (
+                self.subTest(message=message),
+                tempfile.TemporaryDirectory() as name,
+                patch.object(uebergabe, "verify_series", return_value="b" * 40),
+                patch.object(check, "load", return_value=(self.records, rows)),
+                patch.object(gate, "owner_decision", side_effect=decisions),
+                patch.object(uebergabe.github, "verify_release_repository"),
+                patch.object(uebergabe, "ubuntu_tests") as matrix,
+                patch.object(uebergabe, "ensure_tag") as tag,
+                patch.object(uebergabe.worker, "read", return_value={"aktiv": True, "lauf": "trial"}),
+                patch.object(uebergabe, "git", return_value=name),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                uebergabe.handoff(Path(name), "trial", lambda *_: None)
+            self.assertEqual(matrix.call_count, int(len(decisions) == 2))
+            tag.assert_not_called()
 
     def test_ubuntu_failure_or_change_of_dev_prevents_the_tag_even_without_ci_setting(self):
         commit = "b" * 40
@@ -92,6 +136,7 @@ class PatchRelease(unittest.TestCase):
                 self.subTest(reason=reason),
                 tempfile.TemporaryDirectory() as name,
                 patch.dict(os.environ, {"SHARDPACER_RELEASE_CI": "0"}),
+                patch.object(gate, "owner_decision", return_value=self.decision),
                 patch.object(uebergabe, "verify_series", side_effect=[commit, "c" * 40]),
                 patch.object(check, "load", return_value=(self.records, rows)),
                 patch.object(uebergabe.github, "verify_release_repository"),

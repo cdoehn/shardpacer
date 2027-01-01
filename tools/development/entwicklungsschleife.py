@@ -105,15 +105,15 @@ class Loop:
     def release_v1(self, folder, token):
         series = read(folder / "serie.json")
         steps = series.get("steps", [])
-        if not any(step["step"] == "150-05.C" for step in steps):
+        if not any(step["step"] == "151.C" for step in steps):
             return False
-        if steps[-1]["step"] != "150-05.C" or "release" not in steps[-1].get("strict_reasons", []):
-            raise RuntimeError("150-05.C muss die Serie mit dem Prüfgrund release abschließen.")
+        if steps[-1]["step"] != "151.C" or "release" not in steps[-1].get("strict_reasons", []):
+            raise RuntimeError("151.C muss die Serie mit dem Prüfgrund release abschließen.")
         with self.lock():
             state = self.state()
             if not state["aktiv"] or state.get("lauf") != token or state["phase"] != "Prüfung":
                 return False
-            self.publish(state, "Prüfung", "150-05.C bestätigt. Prüfe den GitHub-Entwurf für das Linux-Release v1.5.0.")
+            self.publish(state, "Prüfung", "151.C bestätigt. Prüfe den GitHub-Entwurf für das Linux-Release v1.5.1.")
         interpreter = Path(shutil.which("specroad")).resolve().with_name("python3")
         script = self.repo / "tools/release/uebergabe.py"
         with (folder / "release.log").open("ab") as log:
@@ -125,7 +125,7 @@ class Loop:
             raise RuntimeError(f"Veröffentlichung unbestätigt. Siehe {folder / 'release.log'}.")
         receipt = read(folder / "release/veroeffentlicht.json")
         end = read(folder / "serienabschluss.json")
-        if (receipt.get("tag") != "v1.5.0" or receipt.get("commit") != end.get("commit")
+        if (receipt.get("tag") != "v1.5.1" or receipt.get("commit") != end.get("commit")
                 or not end.get("commit") or receipt.get("acceptance_passed") != 217):
             raise RuntimeError("Veröffentlichung passt nicht zum geprüften Commit.")
         return True
@@ -142,7 +142,7 @@ class Loop:
         message = "Serie auf dev bestätigt." if success else "Pflichtprüfung fehlgeschlagen. " + outcome["grund"]
         try:
             if success and self.release_v1(folder, token):
-                message = "v1.5.0 veröffentlicht und überprüft. Weiter mit dem signierten APT-Angebot."
+                message = "v1.5.1 veröffentlicht und überprüft. Weiter mit dem signierten APT-Angebot."
         except ReleaseCheckFailed as exc:
             message = str(exc)
         # A release may take hours. Count the delay from the final worker exit.

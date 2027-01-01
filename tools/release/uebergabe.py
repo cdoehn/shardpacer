@@ -35,11 +35,11 @@ def verify_series(folder, token):
     series = worker.read(folder / "serie.json")
     step = series["steps"][-1]
     require(
-        step["step"] == check.FINAL_STEP
+        step["step"] == check.RELEASE_STEP
         and "release" in step["strict_reasons"]
         and step["plan_id"] == check.CURRENT_PLAN
         and step["entry_id"] == check.FINAL_ENTRY,
-        f"Expected {check.FINAL_STEP} release series",
+        f"Expected {check.RELEASE_STEP} release series",
     )
     commit = end["commit"]
     require(
@@ -189,14 +189,21 @@ def handoff(folder, token, update):
     subjects = {s for item in cases.values() for s in item["subjects"]}
     pending = freigabe.approvals(records, cases)
     incomplete = sorted(i for i in subjects if records[i]["implementation_status"] != "implemented")
-    exception = bool(pending) and freigabe.authorized(records, cases, pending)
+    owner = freigabe.owner_decision(folder, commit) if pending else None
+    exception = bool(pending) and freigabe.authorized(records, cases, pending, owner)
+
+    def verify_decision():
+        if exception:
+            require(freigabe.owner_decision(folder, commit) == owner, "Changed owner decision")
+
     worker.save(
         folder / "freigabestand.json",
         {
             "commit": commit,
             "release": check.RELEASE,
             "tag": pkg.TAG,
-            "exception": f"Owner decision {freigabe.OWNER_DECISION_DATE} for {pkg.TAG} only. Formal draft approvals, unreviewed relations and SP-R-01 through SP-R-03. Technical checks remain mandatory." if exception else None,
+            "exception": f"Owner decision {owner['date']} for {pkg.TAG} only. Formal draft approvals, unreviewed relations and SP-R-01 through SP-R-03. Technical checks remain mandatory." if exception else None,
+            "owner_decision": owner,
             "pending_artifact_ids": pending,
             "missing_approvals": [records[i].get("display_id", i) for i in pending],
             "missing_implementations": [records[i].get("display_id", i) for i in incomplete],
@@ -222,6 +229,7 @@ def handoff(folder, token, update):
     require(verify_series(folder, token) == commit, "Series changed during CI")
     github.verify_release_repository()
     live()
+    verify_decision()
     ensure_tag(commit)
     remote = github.GitHub(commit)
     destination = folder / "release"
@@ -243,13 +251,15 @@ def handoff(folder, token, update):
             "Release · SpecRoad",
             "Prüfe die gespeicherten Läufe gegen die Originaldateien.",
         )
-        proof = freigabe.readiness(destination, records, cases, cfg, manifest)
+        verify_decision()
+        proof = freigabe.readiness(destination, records, cases, cfg, manifest, owner)
         require(
             pruefstand.validate(destination, manifest, cases) == receipts,
             "Changed product receipts",
         )
         require(verify_series(folder, token) == commit, "Series changed")
         live()
+        verify_decision()
         return proof
 
     result = finish(remote, release, originals, gate)

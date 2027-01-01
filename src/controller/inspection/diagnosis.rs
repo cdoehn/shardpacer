@@ -2,6 +2,7 @@
 use crate::adapter::diagnostics::{self, cause};
 use crate::domain::BatchId;
 use crate::store::Store;
+use crate::store::history::PROCESS_TRACE;
 use crate::{Error, Result};
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,8 @@ pub struct Group {
     pub phase: String,
     pub evidence: String,
     pub diagnosis: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<String>,
     pub tests: usize,
     pub runners: Vec<Runner>,
     pub attempts: Vec<Member>,
@@ -89,6 +92,9 @@ impl Report {
                 if group.attempts.len() == 1 { "" } else { "s" },
                 group.evidence
             ));
+            if let Some(name) = &group.example {
+                lines.push(format!("Example · {name}"));
+            }
             lines.push(group.diagnosis.clone());
             lines.push(format!("Runners · {runners}"));
         }
@@ -107,10 +113,38 @@ struct Key {
     matching_reason: Option<String>,
     original_phase: Option<String>,
     separate_attempt: Option<String>,
+    check_isolation: bool,
+}
+
+#[derive(Default)]
+struct Members {
+    attempts: Vec<Member>,
+    example: Option<String>,
+    empty_logs: bool,
+}
+
+// Keep the test name, never a path, argument list or parametrized value.
+fn example(selector: &str) -> Option<String> {
+    let name = selector.split(['[', '(']).next()?.rsplit('/').next()?;
+    (name.len() <= 160
+        && !diagnostics::sensitive(name)
+        && name
+            .split("::")
+            .all(|part| diagnostics::identifier(part) && !part.contains("..")))
+    .then(|| name.to_owned())
+}
+
+fn command_arg(value: &str) -> bool {
+    diagnostics::identifier(value) && !value.starts_with('-') && !diagnostics::sensitive(value)
 }
 
 impl Key {
-    fn group(self, attempts: Vec<Member>) -> Group {
+    fn group(self, members: Members) -> Group {
+        let Members {
+            attempts,
+            example,
+            empty_logs,
+        } = members;
         let mut by_host = BTreeMap::<_, BTreeSet<_>>::new();
         let mut tests = BTreeSet::new();
         for m in &attempts {
@@ -127,10 +161,32 @@ impl Key {
                 tests: ids.len(),
             })
             .collect();
+        let mut diagnosis = self.diagnosis;
+        if self.check_isolation {
+            let host = attempts
+                .iter()
+                .filter_map(|m| m.host_id.as_deref())
+                .find(|h| command_arg(h))
+                .unwrap_or("HOST");
+            diagnosis.push_str(&format!(
+                " Check nested isolation with shardpacer runner check {host} --isolation"
+            ));
+        }
+        if empty_logs {
+            let attempt = attempts
+                .first()
+                .map(|m| m.attempt_id.as_str())
+                .filter(|id| command_arg(id))
+                .unwrap_or("ATTEMPT");
+            diagnosis.push_str(&format!(" · First attempt has no log output. Inspect shardpacer --json attempt show {attempt}"));
+        } else if matches!(self.evidence, "message only" | "insufficient detail") {
+            diagnosis.push_str(" · inspect the attempt logs for the failing operation.");
+        }
         Group {
             outcome: self.outcome,
             phase: self.phase,
-            diagnosis: self.diagnosis,
+            diagnosis,
+            example,
             evidence: self.evidence.to_owned(),
             tests: tests.len(),
             runners,
@@ -170,13 +226,16 @@ impl Store {
             [id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         ).optional()?.ok_or_else(|| Error::Missing("batch".into()))?;
-        let mut statement = tx.prepare(
+        let mut statement = tx.prepare(&format!(
             "SELECT a.test_id,a.attempt_id,json_extract(a.start,'$.host_id'),
              json_extract(r.delivery,'$.outcome'),json_extract(r.delivery,'$.reason'),
              json_extract(r.delivery,'$.phase'),json_extract(r.delivery,'$.adapter_report.outcome'),
              json_extract(r.delivery,'$.adapter_report.build.task'),
              json_extract(r.delivery,'$.adapter_report.build_failure'),
-             json_extract(a.start,'$.identity.adapter')
+             json_extract(a.start,'$.identity.adapter'),{PROCESS_TRACE},
+             json_extract(a.start,'$.selector'),
+             NOT EXISTS(SELECT 1 FROM artifact_refs ar WHERE ar.attempt_id=a.attempt_id
+               AND ar.name IN ('stdout','stderr') AND ar.length>0)
              FROM attempts a JOIN results r USING(attempt_id)
              LEFT JOIN winners w USING(attempt_id,batch_id,test_id)
              WHERE a.batch_id=?1 AND r.durable IS NOT NULL
@@ -184,9 +243,9 @@ impl Store {
              AND (json_extract(r.delivery,'$.outcome')='infrastructure_error'
                OR (w.attempt_id IS NOT NULL AND (json_extract(r.delivery,'$.outcome')='failed'
                   OR json_type(r.delivery,'$.adapter_report.invocation_failed')='true')))
-             ORDER BY a.test_id,a.attempt_id",
-        )?;
-        let mut groups = BTreeMap::<Key, Vec<Member>>::new();
+             ORDER BY a.test_id,a.attempt_id"
+        ))?;
+        let mut groups = BTreeMap::<Key, Members>::new();
         let mut rows = statement.query([id])?;
         while let Some(row) = rows.next()? {
             let member = Member {
@@ -202,7 +261,7 @@ impl Store {
             let hint: Option<String> = row.get(8)?;
             let adapter: Option<String> = row.get(9)?;
             let text = reason.as_deref().unwrap_or_default();
-            let (outcome, stage, mut diagnosis, observed) = match outcome.as_str() {
+            let (outcome, stage, diagnosis, observed) = match outcome.as_str() {
                 "infrastructure_error" => (
                     "infrastructure_error",
                     phase(raw_phase.as_deref()),
@@ -213,6 +272,8 @@ impl Store {
                     let pytest = adapter.as_deref() == Some(crate::adapter::Kind::Pytest.id());
                     let native = native.as_deref().filter(|_| pytest);
                     let stage = if pytest { phase(native) } else { "execution" };
+                    let trace: Option<String> = row.get(10)?;
+                    let cause = cause::pytest(text, trace.as_deref().filter(|_| pytest));
                     (
                         "failed",
                         stage,
@@ -220,9 +281,9 @@ impl Store {
                             native,
                             task.as_deref(),
                             hint.as_deref(),
-                            reason.as_deref(),
+                            cause.as_ref(),
                         ),
-                        cause::classify(text),
+                        cause,
                     )
                 }
                 _ => (
@@ -239,10 +300,11 @@ impl Store {
                 None if complete => "message only",
                 None => "insufficient detail",
             };
-            if observed.is_none() {
-                diagnosis.push_str(" · inspect the attempt logs for the failing operation.");
-            }
             let key = Key {
+                check_isolation: matches!(
+                    observed,
+                    Some(cause::Cause::Sandbox | cause::Cause::Namespace)
+                ),
                 outcome: outcome.to_owned(),
                 phase: stage.to_owned(),
                 diagnosis,
@@ -251,7 +313,15 @@ impl Store {
                 original_phase: raw_phase,
                 separate_attempt: (!complete).then(|| member.attempt_id.clone()),
             };
-            groups.entry(key).or_default().push(member);
+            let members = groups.entry(key).or_default();
+            if members.attempts.is_empty() {
+                members.example = row
+                    .get::<_, Option<String>>(11)?
+                    .as_deref()
+                    .and_then(example);
+                members.empty_logs = row.get(12)?;
+            }
+            members.attempts.push(member);
         }
         Ok(Report {
             batch_id: batch.clone(),
@@ -261,5 +331,28 @@ impl Store {
             cleaned_attempts,
             groups: groups.into_iter().map(|(key, m)| key.group(m)).collect(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn examples_retain_test_names_without_paths_values_or_terminal_controls() {
+        assert_eq!(
+            example("path/to/test_api.py::Foo::test_get[secret/1]").as_deref(),
+            Some("test_api.py::Foo::test_get")
+        );
+        assert_eq!(example("foo::case(password)").as_deref(), Some("foo::case"));
+        for bad in [
+            "\x1b[31mcase",
+            "foo::test_token",
+            "foo::test\u{202e}abc",
+            "a\nb",
+            "",
+            &"long".repeat(90),
+        ] {
+            assert!(example(bad).is_none());
+        }
     }
 }

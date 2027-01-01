@@ -884,7 +884,22 @@ fn display(
                 }
             }
             Reply::CleanedDetails { key } => println!("{}: cleaned", key.attempt_id.as_str()),
-            Reply::Logs { logs, .. } => {
+            Reply::Logs { key, logs } => {
+                if logs.values().all(|artifact| artifact.length == 0) {
+                    let id = key.attempt_id.as_str();
+                    let arg = if !id.starts_with('-')
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+                    {
+                        id
+                    } else {
+                        "ATTEMPT"
+                    };
+                    eprintln!(
+                        "No stdout or stderr. Inspect the stored result with shardpacer --json attempt show {arg}"
+                    );
+                }
                 for (name, artifact) in logs {
                     let dir = tempfile::tempdir()?;
                     let path = dir.path().join(name);

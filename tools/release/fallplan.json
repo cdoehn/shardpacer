@@ -2462,11 +2462,13 @@
   "AK-209": {
     "lib": [
       "adapters::diagnostics::cause::tests::components_come_from_specific_messages_only",
-      "adapters::diagnostics::cause::tests::do_not_expose_secrets_paths_or_incomplete_names"
+      "adapters::diagnostics::cause::tests::do_not_expose_secrets_paths_or_incomplete_names",
+      "adapters::diagnostics::cause::python_tests::python_components_require_matching_safe_evidence"
     ],
     "runners": [
       "recovery::delivery::diagnostics_keep_environment_hints_ahead_of_session_advice_in_the_cli",
-      "runner::preflight::preflight_reports_each_dependency_without_creating_tests_or_running_programs"
+      "runner::preflight::preflight_reports_each_dependency_without_creating_tests_or_running_programs",
+      "recovery::delivery::diagnostic_python_components_empty_logs_and_group_examples"
     ]
   },
   "AK-210": {
@@ -2477,16 +2479,19 @@
     ],
     "runners": [
       "recovery::delivery::diagnostics_keep_environment_hints_ahead_of_session_advice_in_the_cli",
-      "recovery::delivery::pytest_session_advice_compares_confirmed_setup_failures_without_restarting_tests"
+      "recovery::delivery::pytest_session_advice_compares_confirmed_setup_failures_without_restarting_tests",
+      "recovery::delivery::diagnostic_python_components_empty_logs_and_group_examples"
     ]
   },
   "AK-211": {
     "lib": [
       "controller::batch::tests::advice::batch_diagnosis_counts_winners_once_and_preserves_attempt_ids",
-      "controller::batch::tests::advice::batch_diagnosis_keeps_incomplete_evidence_separate_and_counts_hosts"
+      "controller::batch::tests::advice::batch_diagnosis_keeps_incomplete_evidence_separate_and_counts_hosts",
+      "controller::inspection::diagnosis::tests::examples_retain_test_names_without_paths_values_or_terminal_controls"
     ],
     "runners": [
-      "recovery::delivery::batch_diagnosis_is_a_read_only_cli_query_in_both_formats"
+      "recovery::delivery::batch_diagnosis_is_a_read_only_cli_query_in_both_formats",
+      "recovery::delivery::diagnostic_python_components_empty_logs_and_group_examples"
     ]
   },
   "AK-212": {
@@ -2509,7 +2514,8 @@
     ],
     "runners": [
       "integration::monitor::monitor_accounts_for_cold_warm_and_changed_source_on_the_owning_ssh_host",
-      "recovery::delivery::batch_diagnosis_is_a_read_only_cli_query_in_both_formats"
+      "recovery::delivery::batch_diagnosis_is_a_read_only_cli_query_in_both_formats",
+      "recovery::delivery::diagnostic_python_components_empty_logs_and_group_examples"
     ]
   },
   "AK-214": {
@@ -2541,7 +2547,8 @@
   },
   "AK-216": {
     "runners": [
-      "recovery::delivery::batch_diagnosis_is_a_read_only_cli_query_in_both_formats"
+      "recovery::delivery::batch_diagnosis_is_a_read_only_cli_query_in_both_formats",
+      "recovery::delivery::diagnostic_python_components_empty_logs_and_group_examples"
     ],
     "cli": [
       "cli::help::tests::diagnostic_help_examples_match_the_readme_and_cli_parser",

@@ -10,6 +10,10 @@ Für den Wechsel auf SpecRoad 1.2.0 bleibt das unterstützte Projektschema 0.3.0
 
 Der aktive Entwurf verwendet das Projektkürzel `SP`. Die Kurznummer führt im Fließtext zur einzelnen Anforderung mit ihrem Wortlaut, den zugehörigen Abnahmefällen und dem verantwortlichen Implementierungsschritt. In der Leseansicht lassen sich zum Beispiel der [aktive Testaufruf](generated/ShardPacer.html#sp-01), die [SQLite-3-Datenbank](generated/ShardPacer.html#sp-02-01), die [SSH-Hostschlüsselprüfung](generated/ShardPacer.html#sp-02-03) und die [Kopiengrenze je Host](generated/ShardPacer.html#sp-12) direkt öffnen.
 
+## Diagnosekorrekturen in v1.5.1
+
+[SP-V-1.5.1](generated/ShardPacer.html#sp-v-1-5-1) übernimmt den Umfang von v1.5.0. Der Offplan-Commit `151.C` ist ein Nachtrag zu `150-05.C` im [bestehenden Plan](generated/ShardPacer-Implementierungsplan-v1.5.0.html). Die Abnahmen AK-209 bis AK-211, AK-213 und AK-216 prüfen die Python-Fehler, leere Ausgaben und die Anzeige der Fehlergruppen. AK-156 vergleicht v1.5.1 mit v1.5.0. Die sechs Pläne und 217 Abnahmen bleiben verbindlich.
+
 ## Entwicklung von v1.5.0
 
 [SP-V-1.5.0](generated/ShardPacer.html#sp-v-1-5-0) umfasst 287 Anforderungen und 217 Paketabnahmen. Die [neuen Fälle ab AK-208](generated/ShardPacer.html#ak-208) betreffen Diagnosen, Runner-Prüfungen und gezieltes erneutes Einreichen. Die Isolation bleibt unverändert.
@@ -105,7 +109,7 @@ Die Machbarkeitsstudie liefert historischen Kontext. [Studienspezifikation](../p
 
 ## Quellcode im Repository prüfen
 
-Alle Codepfade beginnen am Stamm des Git-Checkouts. Das SpecRoad-Modell bleibt in `specroad/`. Die strikte Prüfung mit `./specroad/pruefen` nutzt SpecRoad 1.2.1, sechs Jobs und den Quellleser des Checkouts. Der Release-Worker verwendet dieselben Quelldateien, auch wenn er das Modell zum Bewerten in ein temporäres Verzeichnis kopiert.
+Alle Codepfade beginnen am Stamm des Git-Checkouts. Das SpecRoad-Modell bleibt in `specroad/`. Die strikte Prüfung mit `./specroad/pruefen` nutzt SpecRoad 1.2.2, sechs Jobs und den Quellleser des Checkouts. Der Release-Worker verwendet dieselben Quelldateien, auch wenn er das Modell zum Bewerten in ein temporäres Verzeichnis kopiert.
 
 Für einzelne Codeverweise starte den folgenden Befehl im Repository-Stamm. Das Werkzeug stellt SpecRoad die echten Quelldateien über schreibgeschützte Bind-Mounts mit Bubblewrap bereit. Dadurch beziehen sich `capture`, `check` und `refresh` auf denselben Pfad wie die Vollprüfung. Die Zugriffs- und Freigaberegeln der installierten CLI gelten weiterhin.
 

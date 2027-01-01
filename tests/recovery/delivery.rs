@@ -1514,3 +1514,96 @@ fn rerun_failed_refuses_empty_active_and_unconfirmed_requests() {
         2
     );
 }
+
+#[test]
+fn diagnostic_python_components_empty_logs_and_group_examples() {
+    let f = Fixture::new(1);
+    f.add();
+    let repo = f.root.join("application");
+    fs::create_dir(&repo).unwrap();
+    fs::write(
+        repo.join("test_example.py"),
+        r#"import subprocess, ctypes, pytest
+
+def test_program():
+    subprocess.run(["sp-missing-tool-151"], check=True)
+
+def test_file():
+    open("sp-missing-tool-151")
+
+def test_library():
+    ctypes.CDLL("libspmissing151.so.9")
+
+@pytest.mark.parametrize('param', ['value151'])
+def test_sandbox(param):
+    raise RuntimeError("program or its sandbox reported an error")
+"#,
+    )
+    .unwrap();
+    let python = pytest_python();
+    let mut submit = command(&f, &repo, &python, &["batch", "submit"]);
+    let id = checked(submit.args(["--all", "--single-session"]).output().unwrap())
+        .trim()
+        .to_owned();
+    assert_eq!(cli(&f, &["batch", "wait", &id]).status.code(), Some(1));
+    let text = checked(cli(&f, &["batch", "diagnose", &id]));
+    assert_eq!(
+        text.matches("Missing executable sp-missing-tool-151")
+            .count(),
+        1,
+        "{text}"
+    );
+    assert!(
+        text.contains("Missing shared library libspmissing151.so.9")
+            && text.contains("runner check")
+            && text.contains("--isolation"),
+        "{text}"
+    );
+    for name in ["test_program", "test_library", "test_file", "test_sandbox"] {
+        assert!(
+            text.contains(&format!("Example · test_example.py::{name}")),
+            "{text}"
+        );
+    }
+    assert!(!text.contains("value151"));
+    let data: Value =
+        serde_json::from_slice(&cli(&f, &["--json", "batch", "attempts", &id]).stdout).unwrap();
+    let rows = data["attempts"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    let mut empty = 0;
+    for row in rows {
+        let attempt = row["attempt_id"].as_str().unwrap();
+        let name = row["selector"].as_str().unwrap();
+        let hint = row["diagnosis"].as_str().unwrap();
+        assert_eq!(
+            name.ends_with("::test_program"),
+            hint.contains("Missing executable"),
+            "{hint}"
+        );
+        assert_eq!(
+            name.ends_with("::test_library"),
+            hint.contains("Missing shared library"),
+            "{hint}"
+        );
+        if row["logs"]["stdout"]["length"] == 0 && row["logs"]["stderr"]["length"] == 0 {
+            empty += 1;
+            let output = cli(&f, &["attempt", "logs", attempt]);
+            assert!(output.status.success() && output.stdout.is_empty());
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains(&format!("shardpacer --json attempt show {attempt}"))
+            );
+            let logs = cli(&f, &["--json", "attempt", "logs", attempt]);
+            assert!(logs.status.success() && logs.stderr.is_empty());
+            assert_eq!(
+                serde_json::from_slice::<Value>(&logs.stdout).unwrap()["logs"],
+                row["logs"]
+            );
+            let show: Value =
+                serde_json::from_slice(&cli(&f, &["--json", "attempt", "show", attempt]).stdout)
+                    .unwrap();
+            assert!(show["record"]["result"]["reason"].is_string());
+        }
+    }
+    assert!(empty > 0);
+}

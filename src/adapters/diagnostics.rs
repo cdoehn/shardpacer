@@ -13,7 +13,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 const MAX_LINE: usize = 16 * 1024;
 
-fn sensitive(value: &str) -> bool {
+pub(crate) fn sensitive(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     let sensitive = [
         "token",
@@ -44,7 +44,7 @@ pub(crate) fn failed_test(
     outcome: Option<&str>,
     task_name: Option<&str>,
     hint: Option<&str>,
-    reason: Option<&str>,
+    observed: Option<&cause::Cause<'_>>,
 ) -> String {
     let label = match outcome {
         Some("setup_error") => "pytest setup failed",
@@ -62,7 +62,7 @@ pub(crate) fn failed_test(
     {
         return format!("{label} · {}", tool.advice());
     }
-    if let Some(cause) = reason.and_then(cause::classify) {
+    if let Some(cause) = observed {
         return format!("{label} · {}", cause.advice());
     }
     label.into()
@@ -146,7 +146,7 @@ pub(crate) struct BuildHint {
     #[serde(skip_serializing_if = "Option::is_none")]
     sdk_issue: Option<components::Issue>,
 }
-fn identifier(s: &str) -> bool {
+pub(crate) fn identifier(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 96
         && s.bytes()

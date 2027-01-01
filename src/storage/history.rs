@@ -8,6 +8,19 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// All three diagnostic views use the same failed pytest phase. Only a
+/// candidate missing executable requires looking at the stored traceback.
+/// No log files or other artifacts are opened. The results alias is r.
+pub(crate) const PROCESS_TRACE: &str = "CASE
+ WHEN json_extract(r.delivery,'$.outcome')='failed'
+ AND json_extract(r.delivery,'$.reason') GLOB 'FileNotFoundError: *'
+ THEN (SELECT json_extract(p.value,'$.details')
+       FROM json_each(r.delivery,'$.adapter_report.reports') p
+       WHERE json_extract(p.value,'$.outcome')='failed'
+         AND json_extract(p.value,'$.when')=CASE json_extract(r.delivery,'$.adapter_report.outcome')
+             WHEN 'setup_error' THEN 'setup' WHEN 'teardown_error' THEN 'teardown' WHEN 'failed' THEN 'call' END
+       LIMIT 1) END";
+
 /// CTest and Android store an intentional skip as a successful delivery with
 /// an incomplete time. Preserve that receipt and project the native result at
 /// read time, including on databases from earlier versions. The result table
@@ -211,7 +224,8 @@ pub(crate) fn attempts(
                   WHEN 'infrastructure_error' THEN json_extract(r.delivery,'$.reason')
                   WHEN 'failed' THEN CAST(json_extract(r.delivery,'$.adapter_report.build.task') AS TEXT) END,
                 CASE WHEN json_type(r.delivery,'$.adapter_report.build_failure')='object' THEN json_extract(r.delivery,'$.adapter_report.build_failure') END,
-                CASE WHEN json_extract(r.delivery,'$.outcome')='failed' THEN json_extract(r.delivery,'$.reason') END
+                CASE WHEN json_extract(r.delivery,'$.outcome')='failed' THEN json_extract(r.delivery,'$.reason') END,
+                {PROCESS_TRACE}
             FROM ledger l LEFT JOIN winners w ON w.batch_id=?1 AND w.test_id=l.test_id
             LEFT JOIN results r ON r.attempt_id=l.attempt_id LEFT JOIN pending_deliveries pending ON pending.attempt_id=l.attempt_id
             LEFT JOIN timings t ON t.attempt_id=l.attempt_id LEFT JOIN execution_starts e ON e.attempt=l.attempt_id
@@ -228,12 +242,21 @@ pub(crate) fn attempts(
                 row.get::<_, Option<String>>(21)?.as_deref(),
                 row.get::<_, Option<String>>(22)?.as_deref(),
             )),
-            Some("failed") => Some(crate::adapter::diagnostics::failed_test(
-                row.get::<_, Option<String>>(20)?.as_deref(),
-                row.get::<_, Option<String>>(21)?.as_deref(),
-                row.get::<_, Option<String>>(22)?.as_deref(),
-                row.get::<_, Option<String>>(23)?.as_deref(),
-            )),
+            Some("failed") => {
+                let native: Option<String> = row.get(20)?;
+                let reason: Option<String> = row.get(23)?;
+                let trace: Option<String> = row.get(24)?;
+                let observed = crate::adapter::diagnostics::cause::pytest(
+                    reason.as_deref().unwrap_or_default(),
+                    trace.as_deref().filter(|_| native.is_some()),
+                );
+                Some(crate::adapter::diagnostics::failed_test(
+                    native.as_deref(),
+                    row.get::<_, Option<String>>(21)?.as_deref(),
+                    row.get::<_, Option<String>>(22)?.as_deref(),
+                    observed.as_ref(),
+                ))
+            }
             _ => None,
         };
         summaries.push(AttemptSummary {

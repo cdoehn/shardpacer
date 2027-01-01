@@ -3,7 +3,7 @@
 </h1>
 
 [![Tests on Ubuntu 24.04 and 26.04](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml/badge.svg?branch=dev&event=workflow_dispatch)](https://github.com/cdoehn/shardpacer/actions/workflows/tests.yml?query=branch%3Adev)
-[![Release v1.5.0](https://img.shields.io/badge/release-v1.5.0-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.5.0)
+[![Release v1.5.1](https://img.shields.io/badge/release-v1.5.1-236b42)](https://github.com/cdoehn/shardpacer/releases/tag/v1.5.1)
 [![Linux x86-64](https://img.shields.io/badge/Linux-x86__64-444444?logo=linux&logoColor=white)](#requirements)
 [![Ubuntu CI targets](https://img.shields.io/badge/Ubuntu_CI-24.04_%7C_26.04-E95420?logo=ubuntu&logoColor=white)](#ci)
 [![Rust toolchain](https://img.shields.io/badge/Rust-1.97.1-95522b?logo=rust&logoColor=white)](rust-toolchain.toml)
@@ -13,7 +13,7 @@ ShardPacer distributes a batch of tests across Linux machines over SSH. One cont
 
 A **batch** is one request to run a selection against one snapshot. If you send the same 500 tests again as a new request, the two runs have independent IDs and priorities. Raise the priority of an urgent batch while the others are running. Already started tests keep their slots until they finish.
 
-ShardPacer v1.5.0 supports pytest, [Rust tests with Cargo](#cargo-preview), [C and C++ tests with CTest](#ctest-preview), [Flutter unit and widget tests](#flutter-preview), [local Android JVM tests](#android-preview) and [external script jobs](#script-jobs). The controller and adapters are written in Rust. Each runner needs the toolchain for the selected workload.
+ShardPacer v1.5.1 supports pytest, [Rust tests with Cargo](#cargo-preview), [C and C++ tests with CTest](#ctest-preview), [Flutter unit and widget tests](#flutter-preview), [local Android JVM tests](#android-preview) and [external script jobs](#script-jobs). The controller and adapters are written in Rust. Each runner needs the toolchain for the selected workload.
 
 **Source** · [Rust entry point](src/main.rs) · [Library](src/lib.rs) · [Scheduler](src/scheduler/) · [Runner](src/runner/) · [Adapters](src/adapters/) · [Helper crates](crates/) · [Integration tests](tests/) · [Benchmarks](benches/)
 
@@ -60,14 +60,14 @@ bwrap --unshare-user --unshare-pid --ro-bind / / /usr/bin/true
 
 For Ubuntu on amd64, the [signed APT repository](https://cdoehn.github.io/shardpacer/) lists the available package and setup instructions. Check the candidate version with `apt-cache policy shardpacer` and use the same version on every machine. If you have an older manual installation, check `command -v shardpacer` for a binary earlier in your `PATH`.
 
-To install the v1.5.0 archive directly, sign in with `gh` using an account that can read the repository. Run these commands in a new directory on each machine, or copy the verified installation tree to each runner. The checksum file covers the complete set of downloads.
+To install the v1.5.1 archive directly, sign in with `gh` using an account that can read the repository. Run these commands in a new directory on each machine, or copy the verified installation tree to each runner. The checksum file covers the complete set of downloads.
 
 ```sh
-gh release download v1.5.0 --repo cdoehn/shardpacer --dir downloads
+gh release download v1.5.1 --repo cdoehn/shardpacer --dir downloads
 (cd downloads && sha256sum -c SHA256SUMS)
-prefix="$HOME/.local/opt/shardpacer-1.5.0"
+prefix="$HOME/.local/opt/shardpacer-1.5.1"
 mkdir -p "$prefix"
-tar -xzf downloads/shardpacer-1.5.0-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
+tar -xzf downloads/shardpacer-1.5.1-x86_64-unknown-linux-gnu.tar.gz -C "$prefix"
 export PATH="$prefix/bin:$PATH"
 shardpacer --version
 ```
@@ -99,7 +99,7 @@ Start in a pytest repository. Replace the example SSH destination, executable an
 shardpacer server start
 shardpacer server status
 shardpacer runner add worker-a --ssh ci@worker-a.example.org --slots 2 \
-  --binary /home/ci/.local/opt/shardpacer-1.5.0/bin/shardpacer \
+  --binary /home/ci/.local/opt/shardpacer-1.5.1/bin/shardpacer \
   --known-hosts "$HOME/.ssh/known_hosts"
 shardpacer runner check worker-a
 
@@ -825,6 +825,10 @@ shardpacer batch diagnose --json "$batch"
 
 [Global options](#global-options) apply here.
 
+In v1.5.1 the CLI and monitor show one example test name per group when a safe name is available. The optional JSON field `report.groups[].example` omits directory names and parameter values. Names are for orientation. Use the test and attempt IDs to identify the exact case. For a possible sandbox restriction the report suggests a command such as `shardpacer runner check worker-a --isolation`. It checks the runner without changing permissions.
+
+When a Python test fails to launch a process, ShardPacer names the executable only if the stored pytest traceback confirms the failing launch and the name. A missing input file, an ambiguous working directory or a shortened traceback can leave the cause unknown. A Python `ctypes` loader error can identify a missing shared library. Check its visibility with `shardpacer runner check worker-a --library libexample.so.1`.
+
 Each group shows the outcome, phase, evidence, next check, affected tests and attempts per runner. Each runner counts distinct tests. A test retried elsewhere can appear on both runners. The report includes earlier infrastructure incidents even if a retry succeeded. A matching message or a concentration on one runner does not prove a common cause. Use the attempt IDs with `attempt logs` to investigate. The query reads no log files and starts no tests.
 
 <a id="cmd-batch-list"></a>
@@ -1072,7 +1076,7 @@ shardpacer status --batch "$batch" --offset 0 --limit 16
 
 Open the live terminal. Press Tab or click a heading to switch between Batches (`b`), Tests (`t`), Runners (`r`) and History (`h`). Select a batch before opening Tests. Use the arrow keys, Home, End, Page Up and Page Down to move. Click a row or press Enter to inspect it. Scroll with the arrows or mouse wheel. Press `x` to toggle exact values and Esc to return to the same selection. Press `p` to edit the selected open batch's priority, Enter to apply or Esc to cancel. Press `?` for shortcuts, `l` to switch between light and dark backgrounds or `q` to quit. Status symbols and text remain visible with `NO_COLOR` or `--no-color`.
 
-In **Batches**, select a batch and press `d` to request a diagnosis. The snapshot lists failure groups, runner counts and next checks in English. A change in the remaining test count or batch outcome marks the snapshot as outdated. Press `d` again to refresh it or Esc to return to the selection. Normal monitor updates never fetch diagnostics.
+In **Batches**, select a batch and press `d` to request a diagnosis. The snapshot lists failure groups, example tests where available, runner counts and next checks in English. A change in the remaining test count or batch outcome marks the snapshot as outdated. Press `d` again to refresh it or Esc to return to the selection. Normal monitor updates never fetch diagnostics.
 
 In Tests, click a column heading or press `s` and use the arrow keys and Enter to sort. Choose a column again to reverse the direction. The initial order is longest measured total first. Missing values appear as `—` at the bottom in both directions. Press `v` to cycle between totals, phases and both. Wide terminals also show local start and end times. Total sums the recorded setup, call and teardown intervals. Elapsed includes gaps between phases. A leading `~` marks a partial measurement. A running timer with `≥` shows the time observed since the controller first saw the test running in this view.
 
@@ -1127,7 +1131,7 @@ shardpacer attempt artifacts "$attempt"
 <a id="cmd-attempt-logs"></a>
 #### `shardpacer attempt logs`
 
-Fetch confirmed stdout and stderr for `ATTEMPT`. With `--json` the response lists the content hashes.
+Fetch confirmed stdout and stderr for `ATTEMPT`. If both streams are empty, the CLI prints a hint on stderr. Run `shardpacer --json attempt show "$attempt"` to inspect `record.result.reason` and the stored adapter report. A test in a shared pytest session can have a traceback even when its own output is empty. With `--json`, `attempt logs` keeps returning the original hashes and byte counts.
 
 **Usage** `shardpacer attempt logs [OPTIONS] <ATTEMPT>`
 
@@ -1186,9 +1190,9 @@ shardpacer artifact get "$sha256" --output ./test.log
 
 ### Timing
 
-**Upgrading from v1.4.0, v1.3.0, v1.2.1, v1.1.0 or v1.0.8.** Let running batches finish, stop the services and back up controller and runner state. Upgrade the controller, all runners and the pytest extension together. Check the profiles for the adapters you plan to use before submitting a batch.
+**Upgrading from v1.5.0, v1.4.0, v1.3.0, v1.2.1, v1.1.0 or v1.0.8.** Let running batches finish, stop the services and back up controller and runner state. Upgrade the controller, all runners and the pytest extension together. Check the profiles for the adapters you plan to use before submitting a batch.
 
-After upgrading from v1.4.0, try [runner preflight](#cmd-runner-check) before submitting work. The probe checks the existing sandbox without changing its permissions. Review [failure groups](#cmd-batch-diagnose) in the CLI or press `d` on a batch in the monitor. To [run failed tests again](#cmd-batch-rerun-failed), preview the selection first. Only an explicit submission starts a new batch. Upgrading the pytest adapter can change the recorded environment. If the check blocks a rerun, use `batch submit` to select tests in the new environment.
+After upgrading, try [runner preflight](#cmd-runner-check) before submitting work. The probe checks the existing sandbox without changing its permissions. Review [failure groups](#cmd-batch-diagnose) in the CLI or press `d` on a batch in the monitor. To [run failed tests again](#cmd-batch-rerun-failed), preview the selection first. Only an explicit submission starts a new batch. Upgrading the pytest adapter can change the recorded environment. If the check blocks a rerun, use `batch submit` to select tests in the new environment.
 
 When upgrading from v1.3.0, the controller keeps existing results and runtimes. It adds an index for full resets and records the source of each new learning sample. Where older results lack this information, the timing report shows incomplete coverage. You can continue with the same database. A full reset deletes stored state and is unnecessary for the upgrade.
 
@@ -1639,7 +1643,7 @@ cargo test --locked -p shardpacer --test runners -- integration::public_cli_meas
 | Collection fails before a batch ID appears | Inspect the collection ID, snapshot and diagnostic. Check the interpreter and plugins on the runner or reproduce the Cargo build for that snapshot. |
 | Tests need a shared session | Submit a group or the entire pytest selection with `--single-session`. |
 | An attempt reports a resource limit | Check the failing operation in `attempt logs`. A runner write can exhaust disk space or inodes. Creating a namespace can hit a kernel limit with the same `ENOSPC` code. A code alone leaves the resource unknown. |
-| A test reports a possible sandbox restriction | Read the attempt logs for a denied operation or a failed namespace creation. An application can mention its sandbox without identifying a specific policy. This hint changes neither isolation nor the recorded test outcome. |
+| A test reports a possible sandbox restriction | Run `shardpacer runner check HOST --isolation` on an affected runner. Look for a denied operation or a failed namespace creation in the attempt report. An application can mention its sandbox without identifying a specific policy. This hint changes neither isolation nor the recorded test outcome. |
 | A program, shared library or Python module is missing | Check the installation, search paths and selected Python environment on the affected runner. ShardPacer only names components it can extract from a complete, recognized error message. |
 | `batch wait` or `batch show` suggests `--single-session` | Two or more tests in the same file failed with the same error in the same phase across separate pytest invocations. Hints about the test environment take priority. If no such hint is present, try a new submission in one session to check whether session boundaries contributed. ShardPacer preserves the original results and never reruns tests based on this hint. |
 | A build failed before tests started | Check the first compiler error, file name and line in the discovery diagnostic or `batch attempts`. ShardPacer scans failed build output one line at a time and considers up to 16 KiB per line. Keep the original logs for details. |
@@ -1657,4 +1661,4 @@ The [native ShardPacer SpecRoad project](specroad/README.md) is the sole source 
 - [SpecRoad project, acceptance cases and decisions](specroad/README.md) · [Development instructions](AGENTS.md)
 - [Feasibility study](phase0/specroad/generated/Machbarkeitsstudie.html) · [Measurement report](phase0/ShardPacer_Machbarkeitsstudie_Ergebnisse.md)
 
-The project documents are maintained in German. Download the HTML files to view them locally. The [v1.5.0 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.5.0) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.
+The project documents are maintained in German. Download the HTML files to view them locally. The [v1.5.1 release](https://github.com/cdoehn/shardpacer/releases/tag/v1.5.1) includes checksums, a component inventory and the applicable third-party license texts. The release tooling verifies these files and checks whether any dependency requires a source attachment.

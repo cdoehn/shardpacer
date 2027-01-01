@@ -104,6 +104,12 @@ Im privaten `serie.json` stehen die Git-Basis `base`, die mit `specroad version 
 
 Treffen mehrere Gründe auf demselben Stand zusammen, genügt eine vollständige Prüfung. Ein grüner Zwischenstand ersetzt die Prüfung eines späteren Serienendes nicht. Der Vollnachweis umfasst den vollständigen JSON-Bericht, den SpecRoad-Build sowie Git-Commit und Baum. Der Worker prüft Exitcode, Vollständigkeit, Diagnosen und die erwartete Artefaktzahl. Nach einem grünen Serienende pusht er alle lokalen Seriencommits gemeinsam. Hat sich das Remote-Ziel zwischenzeitlich verändert, hält er vor dem Push an.
 
+### Offplan-Veröffentlichung von ShardPacer v1.5.1
+
+Am 1. Januar 2027 beauftragte der Auftraggeber die drei Diagnosekorrekturen als einen Offplan-Commit `151.C` im Anschluss an `150-05.C`. Halte den Nachtrag im bestehenden Diagnoseplan fest und prüfe alle sechs Pläne. Nutze die fünf freigegebenen Rechner, höchstens drei Worker auf dem Blade und einen stündlichen Zeitgeber im selben Thread wie für v1.5.0. Starte keine zweite Schleife.
+
+Prüfe mit SpecRoad 1.2.2 strikt mit sechs Jobs und den Gründen `release` und `version-change`. Veröffentliche v1.5.1 ausschließlich vom geprüften Commit auf origin/dev im öffentlichen Originalrepository cdoehn/shardpacer mit der ID 1478152172. Rust-Workspace, Ubuntu-CI, 217 Abnahmen am GitHub-Paket, Vergleich mit v1.5.0, AK-113 und Lizenzprüfung einschließlich etwaiger Quellpflichten bleiben verbindlich. Bestätige anschließend Tag, Anhänge und signiertes APT-Angebot und beende den Zeitgeber.
+
 ### Entwicklung und Veröffentlichung von ShardPacer v1.5.0
 
 Am 31. Dezember 2026 beauftragte der Auftraggeber ausschließlich die Diagnoseverbesserungen, einschließlich der beiden Fehlerkorrekturen und des expliziten erneuten Einreichens. Die Isolation und die SSH-Rechte bleiben unverändert. Für diesen Auftrag gilt anstelle der anderen Wiederaufnahmeintervalle ein einzelner skriptgesteuerter Zeitgeber mit stündlicher Prüfung im selben Thread und Überspringen aktiver Turns. Starte den Prüfworker direkt und vermeide eine gleichzeitige Zustellung durch die Zwei-Minuten-Schleife. Beende den Zeitgeber nach der verifizierten Veröffentlichung einschließlich APT.

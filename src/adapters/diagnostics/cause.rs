@@ -22,7 +22,7 @@ impl Cause<'_> {
             Self::Storage => "Runner write failed · no space left on device. Check free space and inodes on the runner.".into(),
             Self::Namespace => "Namespace creation failed · check namespace limits on the runner.".into(),
             Self::Denied => "Access denied · check permissions and isolation rules on the runner.".into(),
-            Self::Sandbox => "Possible sandbox restriction · check the sandbox error in the attempt logs.".into(),
+            Self::Sandbox => "Possible sandbox restriction · check whether the test needs nested isolation.".into(),
             Self::Capacity => "Resource limit reported · inspect the failing operation before assuming a full disk.".into(),
             Self::Program(name) => format!("Missing executable {name} · check the runner PATH and installation."),
             Self::Library(name) => format!("Missing shared library {name} · check the runner library search path."),
@@ -90,27 +90,75 @@ pub(crate) fn classify(reason: &str) -> Option<Cause<'_>> {
     component(reason)
 }
 
-fn component(reason: &str) -> Option<Cause<'_>> {
-    let safe = |name: &str| {
-        identifier(name)
-            && name.as_bytes()[0].is_ascii_alphanumeric()
-            && name.as_bytes()[name.len() - 1].is_ascii_alphanumeric()
-            && !name.contains("..")
+/// A FileNotFoundError alone can describe a missing input or working directory.
+/// Match the failed CPython launch frame, its executable and the exact exception.
+/// Never return a string taken from the traceback.
+pub(crate) fn pytest<'a>(reason: &'a str, details: Option<&str>) -> Option<Cause<'a>> {
+    if let Some(cause) = classify(reason) {
+        return Some(cause);
+    }
+    let name = reason
+        .strip_prefix("FileNotFoundError: [Errno 2] No such file or directory: '")?
+        .strip_suffix('\'')?;
+    if !safe_component(name) || sensitive(reason) {
+        return None;
+    }
+    let trace = details?;
+    let mut lines = trace.lines().rev().map(str::trim).filter(|l| !l.is_empty());
+    let last = lines.next()?.strip_suffix(": FileNotFoundError")?;
+    let (path, number) = last.rsplit_once(':')?;
+    if !path.ends_with("/subprocess.py")
+        || number.parse::<u32>().is_err()
+        || lines.next()?.strip_prefix("E ")?.trim() != reason
+        || !lines
+            .next()?
+            .strip_prefix('>')?
+            .trim()
+            .starts_with("raise child_exception_type(")
+    {
+        return None;
+    }
+    // Only the final frame's argument list counts, never strings in the test source.
+    let args = trace.rsplit_once("self = <Popen:")?.1;
+    let (args, _) = args.split_once("def _execute_child(")?;
+    let executable = format!("executable = b'{name}'");
+    let matches = |field: &str| {
+        args.lines().any(|line| {
+            line.trim()
+                .split(", ")
+                .any(|s| s.trim_end_matches(',') == field)
+        })
     };
+    (matches(&executable) && matches("cwd = None")).then_some(Cause::Program(name))
+}
+
+fn safe_component(name: &str) -> bool {
+    identifier(name)
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name.as_bytes()[name.len() - 1].is_ascii_alphanumeric()
+        && !name.contains("..")
+}
+
+fn component(reason: &str) -> Option<Cause<'_>> {
     if let Some(name) = reason
         .strip_prefix("ModuleNotFoundError: No module named '")
         .and_then(|s| s.strip_suffix('\''))
-        && safe(name)
+        && safe_component(name)
         && name
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.'))
     {
         return Some(Cause::Module(name));
     }
-    if let Some((_, tail)) = reason.split_once("error while loading shared libraries: ")
+    let loader = reason.strip_prefix("OSError: ").or_else(|| {
+        reason
+            .split_once("error while loading shared libraries: ")
+            .map(|(_, tail)| tail)
+    });
+    if let Some(tail) = loader
         && let Some(name) =
             tail.strip_suffix(": cannot open shared object file: No such file or directory")
-        && safe(name)
+        && safe_component(name)
         && let Some((base, suffix)) = name.split_once(".so")
         && !base.is_empty()
         && (suffix.is_empty()
@@ -133,7 +181,7 @@ fn component(reason: &str) -> Option<Cause<'_>> {
         line_number.parse::<usize>().ok()?;
         name
     };
-    safe(command).then_some(Cause::Program(command))
+    safe_component(command).then_some(Cause::Program(command))
 }
 
 #[cfg(test)]
@@ -228,5 +276,48 @@ mod tests {
         ] {
             assert_eq!(classify(reason), None, "{reason:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod python_tests {
+    use super::*;
+    #[test]
+    fn python_components_require_matching_safe_evidence() {
+        let reason = "FileNotFoundError: [Errno 2] No such file or directory: 'draw-img'";
+        let trace = format!(
+            "self = <Popen: returncode: 255 args: ['draw-img']>\nargs = ['draw-img'], executable = b'draw-img', preexec_fn = None\nclose_fds = True, cwd = None, env = None\n    def _execute_child(self, args, executable, preexec_fn, close_fds,\n>    raise child_exception_type(errno_num, err_msg, err_filename)\nE     {reason}\n\n/usr/lib/python3.12/subprocess.py:1955: FileNotFoundError"
+        );
+        assert_eq!(
+            pytest(reason, Some(&trace)),
+            Some(Cause::Program("draw-img"))
+        );
+        assert_eq!(pytest(reason, None), None);
+        for (old, new) in [
+            ("cwd = None", "cwd = 'assets'"),
+            ("b'draw-img'", "b'other'"),
+            ("subprocess.py", "custom.py"),
+            (":1955:", ":x:"),
+            ("E     ", ""),
+            ("raise child_exception_type(", "raise RuntimeError("),
+        ] {
+            assert_eq!(pytest(reason, Some(&trace.replace(old, new))), None);
+        }
+        let library =
+            "OSError: libimage.so.2: cannot open shared object file: No such file or directory";
+        assert_eq!(classify(library), Some(Cause::Library("libimage.so.2")));
+        for name in [
+            "token", "x/secret", "../image", "/bin/sh", "$(id)", "x\ny", "--flag", "x'bad",
+        ] {
+            assert_eq!(
+                pytest(
+                    &reason.replace("draw-img", name),
+                    Some(&trace.replace("draw-img", name))
+                ),
+                None
+            );
+            assert_eq!(classify(&library.replace("libimage", name)), None);
+        }
+        assert_eq!(classify(&library.replace(".so.2", ".txt")), None);
     }
 }

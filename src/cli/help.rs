@@ -206,10 +206,10 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
             "Preview confirmed failed tests in collection order. A changed snapshot, incomplete results or an inseparable selection blocks submission. The runner environment is checked at submission. Upgrading the pytest adapter can change it. Use --submit and a fresh --request-id for a new batch. Use the same key to recover a lost reply. No automatic retries."
         }
         "shardpacer batch diagnose" => {
-            "Read confirmed failures, including earlier infrastructure incidents. Running batches are partial. Cleaned details are unavailable. Runner counts do not prove a runner fault. Use --json for IDs and attempt logs for evidence."
+            "Read confirmed failures, including earlier infrastructure incidents. Running batches are partial. Cleaned details are unavailable. Runner counts do not prove a runner fault. Each group can show a test name without parameters. Use --json for IDs and attempt logs for evidence. For empty logs use shardpacer --json attempt show ATTEMPT."
         }
         "shardpacer batch attempts" => {
-            "Read diagnosis for each failed attempt. The infrastructure_failures summary groups matching failures and lists the runners involved. An ENOSPC code alone cannot identify a full disk. Use attempt logs for the complete output."
+            "Read diagnosis for each failed attempt. The infrastructure_failures summary groups matching failures and lists the runners involved. An ENOSPC code alone cannot identify a full disk. Use attempt logs for captured output. For empty logs use shardpacer --json attempt show ATTEMPT."
         }
         "shardpacer test list" => {
             "List the exact selectors before submission. For Cargo and CTest, --json includes timing.native for discovery and build costs. An empty CTest registry returns 0 with a diagnosis. Check the build definitions and configure_preset. Submitting an empty selection returns 2."
@@ -224,7 +224,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
             "The first durable batch outcome determines the exit code. A second client can wait again using the same batch ID. If Flutter finds no runnable VM cases in any selected file, the batch returns 2 with a diagnosis."
         }
         "shardpacer attempt logs" => {
-            "Read confirmed stdout and stderr. With --json, inspect their stored hashes and sizes."
+            "Read confirmed stdout and stderr. When both are empty, use shardpacer --json attempt show ATTEMPT for the stored result. With --json, inspect log hashes and sizes."
         }
         "shardpacer artifact get" => {
             "Write the verified artifact bytes to --output FILE. The file is published after the checksum and length match."
