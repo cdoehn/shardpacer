@@ -111,6 +111,9 @@ impl Kind {
     pub(crate) fn is_gradle(self) -> bool {
         matches!(self, Self::AndroidJvm | Self::GradleJvm)
     }
+    pub(crate) fn supports_single_session(self) -> bool {
+        self.is_pytest() || self.is_gradle()
+    }
     pub fn is_pytest(&self) -> bool {
         *self == Self::Pytest
     }

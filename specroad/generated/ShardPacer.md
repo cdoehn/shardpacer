@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: c7cc0db2872bb91e7d75a4165c5caa6180f22958783b6acd023ca2326dc068d0
+model\_root\_sha256: f87192ec2c36c49bcf5f50ab3f884db5582f74035d5ecb59def9467257ef0126
 
 tool\_version: 1\.2\.2
 
@@ -2302,7 +2302,7 @@ Bei JVM\-Fehlergruppen nennt batch diagnose in Text und JSON nach Möglichkeit e
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 text\_direction: auto
 
@@ -3464,7 +3464,7 @@ Mit \-\-adapter gradle\-jvm ermittelt und startet ShardPacer die ausgewählten l
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d36444a594a4253395942384256564341454e4850324557375250"></a>
 
@@ -3482,7 +3482,7 @@ Jeder JVM\-Selektor verbindet den vollständigen Gradle\-Aufgabenpfad mit Klasse
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d3548423452545444355239374b385033335a4434435943533033"></a>
 
@@ -3500,7 +3500,7 @@ Der Gradle\-JVM\-Adapter ordnet je Aufgabe die frischen JUnit\-XML\-Ergebnisse v
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d32574339303633434432395959524b5836543359414a57313631"></a>
 
@@ -3518,7 +3518,7 @@ Bei \-\-single\-session bleiben alle gewählten Gradle\-JVM\-Aufgaben in einem g
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d35323956354e4139575839314b384e334843394d37365931574d"></a>
 

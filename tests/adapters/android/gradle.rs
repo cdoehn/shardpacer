@@ -2,7 +2,7 @@
 use super::*;
 
 pub(super) fn plain_project(f: &Fixture, tasks: &[&str]) -> PathBuf {
-    let dir = f.root.join("plain java");
+    let dir = f.root.join("plain jvm");
     fs::create_dir_all(dir.join("gradle/wrapper")).unwrap();
     let wrapper = PathBuf::from(env("SHARDPACER_TEST_GRADLE_WRAPPER"));
     for file in [
@@ -62,23 +62,20 @@ public class SimpleTest {
     dir
 }
 
-#[test]
-fn plain_gradle_jvm_matches_java_without_android() {
-    let _guard = GRADLE_CACHE.lock().unwrap();
-    let f = Fixture::new(1);
-    let dir = java_project(&f);
-    let invoke = |action: &[&str], args: &[&str]| {
-        checked(
-            command(&f, &dir, "plain", action)
-                .args(["--adapter", "gradle-jvm"])
-                .args(args)
-                .output()
-                .unwrap(),
-        )
-    };
-    let list = invoke(&["test", "list"], &[]);
-    assert_eq!(list.lines().count(), 3);
-    let id = invoke(&["batch", "submit"], &["--all", "--single-session"]);
+type Outcomes = BTreeMap<String, String>;
+
+fn invoke(f: &Fixture, dir: &Path, action: &[&str], args: &[&str]) -> String {
+    checked(
+        command(f, dir, "plain", action)
+            .args(["--adapter", "gradle-jvm"])
+            .args(args)
+            .output()
+            .unwrap(),
+    )
+}
+
+fn run(f: &Fixture, dir: &Path, list: &str, selection: &[&str], code: i32) -> Outcomes {
+    let id = invoke(f, dir, &["batch", "submit"], selection);
     let batch = |verb: &str| {
         Command::new(binary())
             .arg("--server")
@@ -88,7 +85,7 @@ fn plain_gradle_jvm_matches_java_without_android() {
             .unwrap()
     };
     let wait = batch("wait");
-    assert_eq!(wait.status.code(), Some(1), "{wait:?}");
+    assert_eq!(wait.status.code(), Some(code), "{wait:?}");
     let result: Value = serde_json::from_str(&checked(batch("results"))).unwrap();
     let mut actual = BTreeMap::new();
     for row in result["results"].as_array().unwrap() {
@@ -96,14 +93,66 @@ fn plain_gradle_jvm_matches_java_without_android() {
         assert!(list.lines().any(|id| id == name));
         assert!(
             actual
-                .insert(name.to_owned(), row["outcome"].as_str().unwrap())
+                .insert(name.to_owned(), row["outcome"].as_str().unwrap().to_owned())
                 .is_none()
         );
     }
-    assert!(!dir.join("build").exists());
-    // Read a fresh direct build only after both ShardPacer snapshots have finished.
-    let direct = Command::new(dir.join("gradlew"))
-        .current_dir(&dir)
+    check_receipts(f, id.trim(), actual.len());
+    actual
+}
+
+fn check_receipts(f: &Fixture, id: &str, size: usize) {
+    let db = database(f);
+    let mut stm = db
+        .prepare(
+            "SELECT a.start,r.delivery FROM attempts a JOIN results r USING(attempt_id)
+             WHERE a.batch_id=? AND r.durable IS NOT NULL AND a.grant_sent IS NOT NULL",
+        )
+        .unwrap();
+    let mut rows = stm.query([id]).unwrap();
+    let mut invocation = None;
+    let mut count = 0;
+    let mut wall_reports = 0;
+    while let Some(row) = rows.next().unwrap() {
+        let start: Start = serde_json::from_str(&row.get::<_, String>(0).unwrap()).unwrap();
+        let finish: Finish = serde_json::from_str(&row.get::<_, String>(1).unwrap()).unwrap();
+        finish.validate_for(&start).unwrap();
+        assert_eq!(start.identity.adapter, "gradle-jvm/v1");
+        assert_eq!(
+            &start.occupancy_id,
+            invocation.get_or_insert_with(|| start.occupancy_id.clone())
+        );
+        let report = finish.adapter_report.as_ref().unwrap();
+        let (task, method) = start.selector.as_ref().unwrap().split_once('#').unwrap();
+        assert_eq!(report["build"]["task"], task);
+        assert_eq!(report["gradle_jvm"]["name"], method);
+        assert!(report.get("android_jvm").is_none());
+        assert!(report["build"].get("platform").is_none());
+        assert_eq!(report["gradle_methods"], size);
+        if let Some(duration) = report.get("gradle_invocation_nanos") {
+            assert!(duration.as_u64().unwrap() > 0);
+            wall_reports += 1;
+        }
+        if report["gradle_jvm"]["skipped"] == true {
+            assert!(matches!(finish.runtime, Runtime::Incomplete { .. }));
+        } else {
+            let seconds = report["gradle_jvm"]["seconds"].as_f64().unwrap();
+            let expected = std::time::Duration::from_secs_f64(seconds).as_nanos();
+            assert!(
+                matches!(finish.runtime, Runtime::Measured { nanos } if u128::from(nanos) == expected)
+            );
+        }
+        count += 1;
+    }
+    assert_eq!(count, size);
+    assert_eq!(wall_reports, 1);
+}
+
+// Perform the direct build only after all ShardPacer snapshots have finished.
+// Read the Gradle XML independently of the adapter's own result parser.
+fn direct(dir: &Path, tasks: &[(&str, &str)]) -> Outcomes {
+    let mut cmd = Command::new(dir.join("gradlew"));
+    cmd.current_dir(dir)
         .env("JAVA_HOME", env("SHARDPACER_TEST_JDK"))
         .env("GRADLE_USER_HOME", env("SHARDPACER_TEST_GRADLE_HOME"))
         .env_remove("ANDROID_HOME")
@@ -113,34 +162,58 @@ fn plain_gradle_jvm_matches_java_without_android() {
             "--no-daemon",
             "--max-workers=1",
             "--no-build-cache",
-            ":test",
-            "--rerun",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(direct.status.code(), Some(1), "{direct:?}");
-    let text = fs::read_to_string(dir.join("build/test-results/test/TEST-example.SimpleTest.xml"))
-        .unwrap();
-    let doc = roxmltree::Document::parse(&text).unwrap();
-    let mut expected = BTreeMap::new();
-    for case in doc.descendants().filter(|n| n.has_tag_name("testcase")) {
-        let state = if case.children().any(|n| n.has_tag_name("skipped")) {
-            "skipped"
-        } else if case.children().any(|n| n.has_tag_name("failure")) {
-            "failed"
-        } else {
-            "passed"
-        };
-        expected.insert(
-            format!(
-                ":test#example.SimpleTest.{}",
-                case.attribute("name").unwrap()
-            ),
-            state,
-        );
+            "--continue",
+        ]);
+    for (task, reports) in tasks {
+        assert!(!dir.join(reports).exists());
+        cmd.args([*task, "--rerun"]);
     }
+    let output = cmd.output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let mut expected = BTreeMap::new();
+    for (task, reports) in tasks {
+        for entry in fs::read_dir(dir.join(reports)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|ext| ext != "xml") {
+                continue;
+            }
+            let xml = fs::read_to_string(path).unwrap();
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            for case in doc.descendants().filter(|n| n.has_tag_name("testcase")) {
+                let key = format!(
+                    "{task}#{}.{}",
+                    case.attribute("classname").unwrap(),
+                    case.attribute("name").unwrap()
+                );
+                let state = if case.children().any(|n| n.has_tag_name("skipped")) {
+                    "skipped"
+                } else if case
+                    .children()
+                    .any(|n| n.has_tag_name("failure") || n.has_tag_name("error"))
+                {
+                    "failed"
+                } else {
+                    "passed"
+                };
+                assert!(expected.insert(key, state.to_owned()).is_none());
+            }
+        }
+    }
+    expected
+}
+
+#[test]
+fn plain_gradle_jvm_matches_java_without_android() {
+    let _guard = GRADLE_CACHE.lock().unwrap();
+    let f = Fixture::new(1);
+    let dir = java_project(&f);
+    let list = invoke(&f, &dir, &["test", "list"], &[]);
+    assert_eq!(list.lines().count(), 3);
+    let actual = run(&f, &dir, &list, &["--all", "--single-session"], 1);
+    assert!(!dir.join("build").exists());
+    let expected = direct(&dir, &[(":test", "build/test-results/test")]);
     assert_eq!(expected.len(), 3);
-    assert_eq!(actual, expected);
+    assert_eq!(expected, actual);
 }
 
 fn kotlin_project(f: &Fixture) -> PathBuf {
@@ -212,132 +285,24 @@ fn plain_gradle_jvm_matches_kotlin_across_two_modules_and_keeps_subset_exact() {
     let _guard = GRADLE_CACHE.lock().unwrap();
     let f = Fixture::new(1);
     let dir = kotlin_project(&f);
-    let invoke = |action: &[&str], args: &[&str]| {
-        checked(
-            command(&f, &dir, "plain", action)
-                .args(["--adapter", "gradle-jvm"])
-                .args(args)
-                .output()
-                .unwrap(),
-        )
-    };
-    let list = invoke(&["test", "list"], &[]);
+    let list = invoke(&f, &dir, &["test", "list"], &[]);
     assert_eq!(list.lines().count(), 8, "{list}");
-    let run = |selection: &[&str], code| {
-        let id = invoke(&["batch", "submit"], selection);
-        let batch = |verb: &str| {
-            Command::new(binary())
-                .arg("--server")
-                .arg(&f.socket)
-                .args(["--json", "batch", verb, id.trim()])
-                .output()
-                .unwrap()
-        };
-        let wait = batch("wait");
-        assert_eq!(wait.status.code(), Some(code), "{wait:?}");
-        let result: Value = serde_json::from_str(&checked(batch("results"))).unwrap();
-        let mut actual = BTreeMap::new();
-        for row in result["results"].as_array().unwrap() {
-            let name = row["selector"].as_str().unwrap();
-            assert!(list.lines().any(|id| id == name));
-            assert!(
-                actual
-                    .insert(name.to_owned(), row["outcome"].as_str().unwrap().to_owned())
-                    .is_none()
-            );
-        }
-        let db = database(&f);
-        let mut stm = db
-            .prepare(
-                "SELECT a.start,r.delivery FROM attempts a JOIN results r USING(attempt_id)
-        WHERE a.batch_id=? AND r.durable IS NOT NULL AND a.grant_sent IS NOT NULL",
-            )
-            .unwrap();
-        let mut rows = stm.query([id.trim()]).unwrap();
-        let mut invocation = None;
-        let mut count = 0;
-        let mut wall_reports = 0;
-        while let Some(row) = rows.next().unwrap() {
-            let start: Start = serde_json::from_str(&row.get::<_, String>(0).unwrap()).unwrap();
-            let finish: Finish = serde_json::from_str(&row.get::<_, String>(1).unwrap()).unwrap();
-            finish.validate_for(&start).unwrap();
-            assert_eq!(start.identity.adapter, "gradle-jvm/v1");
-            assert_eq!(
-                &start.occupancy_id,
-                invocation.get_or_insert_with(|| start.occupancy_id.clone())
-            );
-            let report = finish.adapter_report.as_ref().unwrap();
-            let (task, method) = start.selector.as_ref().unwrap().split_once('#').unwrap();
-            assert_eq!(report["build"]["task"], task);
-            assert_eq!(report["gradle_jvm"]["name"], method);
-            assert!(report.get("android_jvm").is_none());
-            assert!(report["build"].get("platform").is_none());
-            assert_eq!(report["gradle_methods"], actual.len());
-            if let Some(duration) = report.get("gradle_invocation_nanos") {
-                assert!(duration.as_u64().unwrap() > 0);
-                wall_reports += 1;
-            }
-            let secs = report["gradle_jvm"]["seconds"].as_f64().unwrap();
-            assert!(
-                matches!(finish.runtime,Runtime::Measured{nanos} if u128::from(nanos)==std::time::Duration::from_secs_f64(secs).as_nanos())
-            );
-            count += 1;
-        }
-        assert_eq!(count, actual.len());
-        assert_eq!(wall_reports, 1);
-        actual
-    };
-    let all = run(&["--all", "--single-session"], 1);
+    let all = run(&f, &dir, &list, &["--all", "--single-session"], 1);
     let beta = ":beta:test#probe.KotlinTest.sameName";
     assert_eq!(
-        run(&["--test", beta], 0),
+        run(&f, &dir, &list, &["--test", beta], 0),
         BTreeMap::from([(beta.to_owned(), "passed".to_owned())])
     );
     for module in ["alpha", "beta"] {
         assert!(!dir.join(module).join("build").exists());
     }
-    let direct = Command::new(dir.join("gradlew"))
-        .current_dir(&dir)
-        .env("JAVA_HOME", env("SHARDPACER_TEST_JDK"))
-        .env("GRADLE_USER_HOME", env("SHARDPACER_TEST_GRADLE_HOME"))
-        .env_remove("ANDROID_HOME")
-        .env_remove("ANDROID_SDK_ROOT")
-        .args([
-            "--offline",
-            "--no-daemon",
-            "--max-workers=1",
-            "--no-build-cache",
-            "--continue",
-            ":alpha:test",
-            "--rerun",
-            ":beta:test",
-            "--rerun",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(direct.status.code(), Some(1), "{direct:?}");
-    let mut expected = BTreeMap::new();
-    for module in ["alpha", "beta"] {
-        for class in ["KotlinTest", "Values"] {
-            let text = fs::read_to_string(dir.join(format!(
-                "{module}/build/effective reports/TEST-probe.{class}.xml"
-            )))
-            .unwrap();
-            let doc = roxmltree::Document::parse(&text).unwrap();
-            for case in doc.descendants().filter(|n| n.has_tag_name("testcase")) {
-                let key = format!(
-                    ":{module}:test#probe.{class}.{}",
-                    case.attribute("name").unwrap()
-                );
-                let state = if case.children().any(|n| n.has_tag_name("failure")) {
-                    "failed"
-                } else {
-                    "passed"
-                };
-                assert!(expected.insert(key, state.to_owned()).is_none());
-            }
-        }
-    }
+    let expected = direct(
+        &dir,
+        &[
+            (":alpha:test", "alpha/build/effective reports"),
+            (":beta:test", "beta/build/effective reports"),
+        ],
+    );
     assert_eq!(expected.len(), 8);
     assert_eq!(all, expected);
 }

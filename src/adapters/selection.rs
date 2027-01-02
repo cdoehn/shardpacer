@@ -49,8 +49,7 @@ impl Collection {
         if single && let Environment::Gradle(build) = &self.environment {
             if !groups.is_empty() || requested.is_some_and(|ids| ids.len() != self.items.len()) {
                 return Err(Error::Invalid(
-                    "Android JVM --single-session requires unique methods and no pytest groups"
-                        .into(),
+                    "Gradle --single-session requires unique methods and no pytest groups".into(),
                 ));
             }
             gradle_selection =

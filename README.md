@@ -315,6 +315,16 @@ shardpacer batch submit --adapter gradle-jvm --env plain --repo . --snapshot HEA
 
 Use `--test ':core:test#example.ParserTest.acceptsInput'` in place of `--all` for one listed method. Keep the selector exactly as printed. With `--single-session`, all selected tasks run in one Gradle invocation. A method still has its own result, runtime and acknowledgment. Inspect `record.result.adapter_report.gradle_jvm` in `shardpacer --json attempt show ATTEMPT_ID`. A skipped method contributes no runtime sample.
 
+For example, to run just two methods across modules, use a runner profile with `"tasks": [":core:test", ":ui:test"]`. Copy the exact method names from `test list`.
+
+```bash
+shardpacer batch submit --adapter gradle-jvm --env plain --repo . --snapshot HEAD \
+  --single-session --test ':core:test#example.ParserTest.acceptsInput' \
+  --test ':ui:test#example.ParserTest.acceptsInput'
+```
+
+Even when methods have identical names, the task prefix keeps them separate. Explicit selections keep their filters. In a shared session the controller records the invocation duration once, alongside the individual JUnit durations. A missing or mismatched report prevents the session from confirming results.
+
 For offline builds, add an absolute `gradle_user_home` with the wrapper distribution and cached dependencies. An optional `maven_repository` supplies the dedicated local Maven repository. The runner gives each invocation a private writable view of those caches. Android projects continue to use their separate `android-jvm.json` profiles.
 
 <a id="android-preview"></a>

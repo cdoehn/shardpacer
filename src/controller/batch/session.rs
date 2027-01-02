@@ -1,6 +1,7 @@
 //! Read only final winners. Session membership is the runner invocation,
 //! independent of which worker or machine executed it.
 use crate::Result;
+use crate::adapter::Kind;
 use crate::adapter::diagnostics::cause;
 use crate::store::history::PROCESS_TRACE;
 use rusqlite::Connection;
@@ -15,15 +16,20 @@ pub(in crate::controller) fn for_exit(
 ) -> Result<Option<String>> {
     // The adapter is fixed at admission. Use a single indexed grant to avoid
     // scanning non-Gradle batches or reloading a potentially huge submission.
-    if matches!(code, Some(0 | 1 | 3 | 4)) && db.query_row(
-        "SELECT coalesce((SELECT json_extract(start,'$.identity.adapter') IN (?2, ?3) FROM attempts WHERE batch_id=?1 LIMIT 1),0)",
-        [batch,crate::adapter::Kind::AndroidJvm.id(), crate::adapter::Kind::GradleJvm.id()], |row|row.get::<_,bool>(0))? {
-        return super::gradle::advice(db,batch);
-    }
-    if code != Some(1) {
+    if !matches!(code, Some(0 | 1 | 3 | 4)) {
         return Ok(None);
     }
-    advice(db, batch)
+    let adapter: Option<String> = db.query_row(
+        "SELECT (SELECT json_extract(start, '$.identity.adapter')
+         FROM attempts WHERE batch_id=?1 LIMIT 1)",
+        [batch],
+        |row| row.get(0),
+    )?;
+    match adapter.as_deref().and_then(Kind::from_id) {
+        Some(kind) if kind.is_gradle() => super::gradle::advice(db, batch),
+        Some(Kind::Pytest) if code == Some(1) => advice(db, batch),
+        _ => Ok(None),
+    }
 }
 
 pub(super) fn advice(db: &Connection, batch: &str) -> Result<Option<String>> {
@@ -45,7 +51,7 @@ pub(super) fn advice(db: &Connection, batch: &str) -> Result<Option<String>> {
            AND json_extract(r.delivery,'$.adapter_report.nodeid')=json_extract(a.start,'$.selector')
            AND json_extract(r.delivery,'$.adapter_report.session_exit') IS NULL
            AND NOT EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=w.attempt_id)"))?;
-    let mut rows = statement.query([batch, crate::adapter::Kind::Pytest.id()])?;
+    let mut rows = statement.query([batch, Kind::Pytest.id()])?;
     let mut seen = HashMap::new();
     let mut repeated = false;
     while let Some(row) = rows.next()? {

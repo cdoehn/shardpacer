@@ -312,14 +312,7 @@ impl Engine {
                     .into(),
             ));
         }
-        if query.single_session
-            && !matches!(
-                query.adapter,
-                crate::adapter::Kind::Pytest
-                    | crate::adapter::Kind::AndroidJvm
-                    | crate::adapter::Kind::GradleJvm
-            )
-        {
+        if query.single_session && !query.adapter.supports_single_session() {
             return Err(Error::Invalid(
                 "--single-session requires pytest, a Gradle JVM or an Android JVM build".into(),
             ));

@@ -1,4 +1,4 @@
-//! Project bounded diagnostics from the durable receipts for one Android batch.
+//! Project bounded diagnostics from the durable receipts for one Gradle batch.
 use crate::Result;
 use crate::adapter::diagnostics::download::{Distribution, Maven};
 use rusqlite::Connection;
