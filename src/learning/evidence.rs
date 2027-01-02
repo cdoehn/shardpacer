@@ -58,6 +58,7 @@ impl Evidence {
                 (Outcome::Failed, _) => Sample::Failed,
                 (Outcome::Passed, Runtime::Incomplete { .. })
                     if report["android_jvm"]["skipped"] == true
+                        || report["gradle_jvm"]["skipped"] == true
                         || report["ctest"]["status"] == "disabled"
                         || (report["ctest"]["status"] == "notrun"
                             && report["ctest"]["message"]
@@ -87,8 +88,10 @@ impl Evidence {
         };
         let marked = start.purpose == Purpose::Learning;
         let junit_zero = matches!(finish.runtime, Runtime::Measured { nanos: 0 })
-            && start.identity.adapter == Kind::AndroidJvm.id()
-            && report["android_jvm"]["seconds"].as_f64() == Some(0.0);
+            && ((start.identity.adapter == Kind::AndroidJvm.id()
+                && report["android_jvm"]["seconds"].as_f64() == Some(0.0))
+                || (start.identity.adapter == Kind::GradleJvm.id()
+                    && report["gradle_jvm"]["seconds"].as_f64() == Some(0.0)));
         Ok(sample as u8
             | (u8::from(marked) * Self::MARKED)
             | (u8::from(junit_zero) * Self::JUNIT_ZERO))

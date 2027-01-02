@@ -29,6 +29,7 @@ pub(crate) const DISPLAY_OUTCOME: &str = "CASE
     WHEN json_extract(r.delivery,'$.runtime.quality')='incomplete/censored'
       AND json_extract(r.delivery,'$.outcome')='passed' AND (
         json_type(r.delivery,'$.adapter_report.android_jvm.skipped')='true'
+        OR json_type(r.delivery,'$.adapter_report.gradle_jvm.skipped')='true'
         OR json_extract(r.delivery,'$.adapter_report.ctest.status')='disabled'
         OR (json_extract(r.delivery,'$.adapter_report.ctest.status')='notrun'
             AND json_extract(r.delivery,'$.adapter_report.ctest.message') GLOB 'SKIP_*'))

@@ -65,7 +65,7 @@ pub struct Discovery {
     /// Use a saved batch profile and validate its settings for this snapshot.
     #[arg(long,conflicts_with_all=["adapter","git_revision","git_commit_object"])]
     pub(super) profile: Option<String>,
-    /// Use pytest (default), cargo, ctest, flutter, android-jvm or script (submit only). Android JVM needs a named --env profile. CTest and Flutter accept --env ctest or --env flutter respectively, a tool path or a runner profile.
+    /// Use pytest (default), cargo, ctest, flutter, android-jvm, gradle-jvm or script (submit only). Each JVM adapter needs a named --env profile. CTest and Flutter accept --env ctest or --env flutter respectively, a tool path or a runner profile.
     #[arg(long, value_enum, default_value = "pytest")]
     adapter: shardpacer::adapter::Kind,
 }
@@ -113,7 +113,7 @@ pub struct Submit {
     /// Read a JSON array of groups outside the repository.
     #[arg(long)]
     groups_from: Option<PathBuf>,
-    /// Run the selected tests in one pytest process or one Gradle invocation for a local Android JVM build.
+    /// Run the selected tests in one pytest process or one Gradle invocation for a Gradle JVM or local Android JVM build.
     #[arg(long)]
     single_session: bool,
     /// Disable automatic replacement attempts for this batch.

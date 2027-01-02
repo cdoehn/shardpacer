@@ -932,7 +932,7 @@ pub(crate) fn reserve(db: &Connection, grants: &[Start], bound_unit: bool) -> Re
     if let Some(reason) = context.eligibility.wait_reason {
         return Err(Error::Conflict(reason));
     }
-    if first.identity.adapter == crate::adapter::Kind::AndroidJvm.id() {
+    if crate::adapter::Kind::from_id(&first.identity.adapter).is_some_and(|k| k.is_gradle()) {
         let session_size = if context.single_session {
             if !bound_unit {
                 return Err(Error::Conflict("group_start_required".into()));

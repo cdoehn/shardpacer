@@ -2,6 +2,57 @@
 use super::*;
 
 #[derive(Serialize, Deserialize)]
+pub(super) enum Project {
+    Android(Context),
+    Jvm { tasks: Vec<String> },
+}
+
+impl Project {
+    pub(super) fn tasks(&self) -> Result<Vec<String>> {
+        let mut tasks = match self {
+            Self::Android(context) => return context.tasks(),
+            Self::Jvm { tasks } => tasks.clone(),
+        };
+        tasks.sort_unstable();
+        if tasks.is_empty()
+            || tasks.windows(2).any(|p| p[0] == p[1])
+            || !tasks.iter().all(|task| {
+                task.strip_prefix(':').is_some_and(|path| {
+                    let mut parts = path.split(':');
+                    parts.next_back() == Some("test") && parts.all(valid_module)
+                })
+            })
+        {
+            return Err(invalid(
+                "expected distinct :test or :module:test Gradle tasks",
+            ));
+        }
+        Ok(tasks)
+    }
+
+    pub(super) fn hint(&self) -> super::super::diagnostics::BuildHint {
+        match self {
+            Self::Jvm { .. } => Default::default(),
+            Self::Android(p) => {
+                super::super::diagnostics::BuildHint::android(components::Versions {
+                    platform: p.platform.to_string(),
+                    build_tools: p.build_tools.clone(),
+                    ndk: p.ndk.clone(),
+                })
+            }
+        }
+    }
+}
+
+fn valid_module(part: &str) -> bool {
+    !part.is_empty()
+        && !matches!(part, "." | "..")
+        && part
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Target {
     pub module: String,
@@ -45,15 +96,7 @@ impl Target {
             .module
             .strip_prefix(':')
             .ok_or_else(|| invalid("expected :module"))?;
-        if !path.is_empty()
-            && path.split(':').any(|part| {
-                part.is_empty()
-                    || matches!(part, "." | "..")
-                    || !part
-                        .chars()
-                        .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
-            })
-        {
+        if !path.is_empty() && !path.split(':').all(valid_module) {
             return Err(invalid("invalid Gradle module"));
         }
         let mut variant = self.variant.chars();

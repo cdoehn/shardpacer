@@ -46,7 +46,7 @@ impl Collection {
             return Err(Error::Invalid("empty or unknown test selection".into()));
         }
         let mut gradle_selection = None;
-        if single && let Environment::AndroidJvm(build) = &self.environment {
+        if single && let Environment::Gradle(build) = &self.environment {
             if !groups.is_empty() || requested.is_some_and(|ids| ids.len() != self.items.len()) {
                 return Err(Error::Invalid(
                     "Android JVM --single-session requires unique methods and no pytest groups"

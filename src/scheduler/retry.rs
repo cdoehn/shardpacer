@@ -166,12 +166,13 @@ pub(crate) fn released(db: &Connection, leader: &str) -> Result<bool> {
     let aborted_gradle: bool = db
         .prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM attempts a JOIN results r USING(attempt_id)
-         WHERE a.attempt_id=?1 AND json_extract(a.start,'$.identity.adapter')=?2
+         WHERE a.attempt_id=?1 AND json_extract(a.start,'$.identity.adapter') IN (?2, ?3)
            AND json_extract(r.delivery,'$.outcome')='aborted')",
         )?
-        .query_row(params![first_missing, Kind::AndroidJvm.id()], |row| {
-            row.get(0)
-        })?;
+        .query_row(
+            params![first_missing, Kind::AndroidJvm.id(), Kind::GradleJvm.id()],
+            |row| row.get(0),
+        )?;
     if aborted_gradle {
         return crate::batch::cancel_open(db, &batch);
     }

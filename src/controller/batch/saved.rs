@@ -45,7 +45,10 @@ impl SavedProfile {
         if (self.git_commit_object && !self.git_revision)
             || (self.git_revision && matches!(self.adapter, Kind::Pytest | Kind::Script))
             || ((self.single_session || self.no_retry)
-                && !matches!(self.adapter, Kind::Pytest | Kind::AndroidJvm))
+                && !matches!(
+                    self.adapter,
+                    Kind::Pytest | Kind::AndroidJvm | Kind::GradleJvm
+                ))
         {
             return Err(Error::Invalid("inconsistent batch profile settings".into()));
         }

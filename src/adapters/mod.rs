@@ -75,6 +75,8 @@ pub enum Kind {
     Flutter,
     #[serde(rename = "android-jvm")]
     AndroidJvm,
+    #[serde(rename = "gradle-jvm")]
+    GradleJvm,
     Script,
 }
 impl Kind {
@@ -85,6 +87,7 @@ impl Kind {
             Self::Ctest => "ctest/v1",
             Self::Flutter => "flutter/v1",
             Self::AndroidJvm => "android-jvm/v1",
+            Self::GradleJvm => "gradle-jvm/v1",
             Self::Script => "script/v1",
         }
     }
@@ -101,8 +104,12 @@ impl Kind {
             Self::Ctest => Some("ctest_infrastructure_error"),
             Self::Flutter => Some("flutter_infrastructure_error"),
             Self::AndroidJvm => Some("android_jvm_infrastructure_error"),
+            Self::GradleJvm => Some("gradle_jvm_infrastructure_error"),
             Self::Script => Some("script_infrastructure_error"),
         }
+    }
+    pub(crate) fn is_gradle(self) -> bool {
+        matches!(self, Self::AndroidJvm | Self::GradleJvm)
     }
     pub fn is_pytest(&self) -> bool {
         *self == Self::Pytest
@@ -117,7 +124,7 @@ pub enum Environment {
     Cargo(crate::cargo::Build),
     Ctest(Box<ctest::Build>),
     Flutter(flutter::Build),
-    AndroidJvm(Box<android::Build>),
+    Gradle(Box<android::Build>),
     Script(script::Profile),
 }
 impl From<crate::pytest::Environment> for Environment {
@@ -132,7 +139,7 @@ impl Environment {
             Self::Cargo(_) => Kind::Cargo,
             Self::Ctest(_) => Kind::Ctest,
             Self::Flutter(_) => Kind::Flutter,
-            Self::AndroidJvm(_) => Kind::AndroidJvm,
+            Self::Gradle(build) => build.kind(),
             Self::Script(_) => Kind::Script,
         }
     }
@@ -142,7 +149,7 @@ impl Environment {
             Self::Cargo(_)
             | Self::Ctest(_)
             | Self::Flutter(_)
-            | Self::AndroidJvm(_)
+            | Self::Gradle(_)
             | Self::Script(_) => 0,
         }
     }

@@ -197,7 +197,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
             "Use --profile NAME with test list or batch submit. Profiles store references to runner environments. Their tools are checked again on every new request."
         }
         "shardpacer batch submit" => {
-            "The selected tests must collect successfully. With --single-session, local Android JVM methods run in one Gradle invocation on one runner, including selections across tasks. On acceptance stdout contains the batch ID. Retry a lost reply using the same --request-id and inputs."
+            "The selected tests must collect successfully. With --single-session, Gradle JVM and local Android JVM methods run in one Gradle invocation on one runner, including selections across tasks. On acceptance stdout contains the batch ID. Retry a lost reply using the same --request-id and inputs."
         }
         "shardpacer batch results" => {
             "Read reason for each confirmed result. Use batch attempts for the diagnosis and logs of individual attempts."

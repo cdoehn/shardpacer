@@ -260,6 +260,11 @@ pub(super) fn results(
 }
 
 fn result(r: Receipt) -> Result<MemberResult> {
+    let native = if r.build.kind() == Kind::GradleJvm {
+        "gradle_jvm"
+    } else {
+        "android_jvm"
+    };
     let failed = r.case.failure.is_some();
     let nanos = std::time::Duration::try_from_secs_f64(r.case.seconds)
         .ok()
@@ -285,7 +290,7 @@ fn result(r: Receipt) -> Result<MemberResult> {
         phases: vec![],
         reason: r.case.failure.clone(),
         adapter_report: Some(
-            json!({"selector":r.selector,"build":r.build,"exit_code":r.exit_code,"android_jvm":r.case}),
+            json!({"selector":r.selector,"build":r.build,"exit_code":r.exit_code,(native):r.case}),
         ),
     })
 }
@@ -311,11 +316,13 @@ mod tests {
                 maven_sha256: None,
                 wrapper_sha256: "a".repeat(64),
                 jdk_sha256: "b".repeat(64),
-                platform: sdk::Platform::Api(35),
-                ndk: None,
-                android_jar_sha256: "c".repeat(64),
-                build_tools: "35.0.0".into(),
-                build_tools_sha256: "d".repeat(64),
+                tools: BuildTools::Android {
+                    platform: sdk::Platform::Api(35),
+                    ndk: None,
+                    android_jar_sha256: "c".repeat(64),
+                    build_tools: "35.0.0".into(),
+                    build_tools_sha256: "d".repeat(64),
+                },
             },
             exit_code,
             case: Case {

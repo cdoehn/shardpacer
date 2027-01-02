@@ -308,17 +308,20 @@ impl Engine {
         }
         if query.git_revision && !profiles::required(query.adapter) {
             return Err(Error::Invalid(
-                "--git-revision requires a Cargo, CTest, Flutter or Android JVM build".into(),
+                "--git-revision requires a Cargo, CTest, Flutter, Gradle JVM or Android JVM build"
+                    .into(),
             ));
         }
         if query.single_session
             && !matches!(
                 query.adapter,
-                crate::adapter::Kind::Pytest | crate::adapter::Kind::AndroidJvm
+                crate::adapter::Kind::Pytest
+                    | crate::adapter::Kind::AndroidJvm
+                    | crate::adapter::Kind::GradleJvm
             )
         {
             return Err(Error::Invalid(
-                "--single-session requires pytest or an Android JVM build".into(),
+                "--single-session requires pytest, a Gradle JVM or an Android JVM build".into(),
             ));
         }
         if !query.adapter.is_pytest()

@@ -359,15 +359,17 @@ def release_review_coverage(main, menu, records, plans, reviews, evidence_ids, r
     }
     # Die Freigabe des Updates umfasst auch die bisherigen V1-Abnahmen.
     releases = {release['id']}
-    if version in ('1.1.0', '1.2.0', '1.2.1', '1.3.0', '1.4.0', '1.5.0', '1.5.1'):
+    if version in ('1.1.0', '1.2.0', '1.2.1', '1.3.0', '1.4.0', '1.5.0', '1.5.1', '1.6.0'):
         included = {'SP-V-01', 'SP-V-02', 'SP-V-03', 'SP-V-1.0.7', 'SP-V-1.0.8'}
-        if version == '1.5.1':
+        if version == '1.6.0':
+            included.add('SP-V-1.5.1')
+        if version in ('1.5.1', '1.6.0'):
             included.add('SP-V-1.5.0')
-        if version in ('1.5.0', '1.5.1'):
+        if version in ('1.5.0', '1.5.1', '1.6.0'):
             included.add('SP-V-1.4.0')
-        if version in ('1.4.0', '1.5.0', '1.5.1'):
+        if version in ('1.4.0', '1.5.0', '1.5.1', '1.6.0'):
             included.add('SP-V-1.3.0')
-        if version in ('1.3.0', '1.4.0', '1.5.0', '1.5.1'):
+        if version in ('1.3.0', '1.4.0', '1.5.0', '1.5.1', '1.6.0'):
             included.update({'SP-V-1.1.0', 'SP-V-1.2.1'})
         releases.update(r['id'] for r in records.values() if r.get('display_id') in included)
     if version == '1.0.8':
@@ -716,6 +718,7 @@ def main():
     parser.add_argument('diagnostics_plan',type=Path,help='JSON des Plans für v1.3.0')
     parser.add_argument('learning_plan',type=Path,help='JSON des Plans für v1.4.0')
     parser.add_argument('environment_plan',type=Path,help='JSON des Plans für v1.5.0')
+    parser.add_argument('adapter_plan',type=Path,help='JSON des Plans für v1.6.0')
     args=parser.parse_args()
     project=Path(__file__).resolve().parent
     records, hashes = {}, {}
@@ -726,6 +729,7 @@ def main():
     evidence_ids = current_review_evidence(project, records)
     reviews = review_index(records, hashes, selected_evidence=evidence_ids or set())
     plans = {
+        'ShardPacer-Implementierungsplan-v1.6.0.html': json.loads(args.adapter_plan.read_bytes()),
         'ShardPacer-Implementierungsplan-v1.5.0.html': json.loads(args.environment_plan.read_bytes()),
         'ShardPacer-Implementierungsplan-v1.4.0.html': json.loads(args.learning_plan.read_bytes()),
         'ShardPacer-Implementierungsplan-v1.3.0.html': json.loads(args.diagnostics_plan.read_bytes()),

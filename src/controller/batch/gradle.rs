@@ -20,9 +20,13 @@ pub(super) fn advice(db: &Connection, batch: &str) -> Result<Option<String>> {
          FROM attempts a JOIN results r USING(attempt_id)
          LEFT JOIN winners w ON w.attempt_id=a.attempt_id AND w.batch_id=a.batch_id AND w.test_id=a.test_id
          WHERE a.batch_id=?1 AND r.durable IS NOT NULL
-           AND json_extract(a.start,'$.identity.adapter')=?2
+           AND json_extract(a.start,'$.identity.adapter') IN (?2, ?3)
            AND NOT EXISTS(SELECT 1 FROM cleaned_attempts z WHERE z.attempt=a.attempt_id)")?;
-    let mut rows = statement.query([batch, crate::adapter::Kind::AndroidJvm.id()])?;
+    let mut rows = statement.query([
+        batch,
+        crate::adapter::Kind::AndroidJvm.id(),
+        crate::adapter::Kind::GradleJvm.id(),
+    ])?;
     let mut causes = BTreeMap::<Maven, Affected>::new();
     let mut downloads = BTreeSet::new();
     while let Some(row) = rows.next()? {

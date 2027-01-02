@@ -96,6 +96,7 @@ fn basic(phase: Option<&str>, reason: Option<&str>) -> String {
     for tool in [
         "pytest",
         "Android JVM",
+        "Gradle JVM",
         "Cargo",
         "CTest",
         "Flutter",

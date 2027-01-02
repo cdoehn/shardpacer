@@ -1,5 +1,6 @@
 mod bundles;
 mod diagnostics;
+mod gradle;
 mod maven;
 mod modules;
 mod reference;

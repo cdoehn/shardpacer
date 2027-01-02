@@ -10,6 +10,12 @@ Für den Wechsel auf SpecRoad 1.2.0 bleibt das unterstützte Projektschema 0.3.0
 
 Der aktive Entwurf verwendet das Projektkürzel `SP`. Die Kurznummer führt im Fließtext zur einzelnen Anforderung mit ihrem Wortlaut, den zugehörigen Abnahmefällen und dem verantwortlichen Implementierungsschritt. In der Leseansicht lassen sich zum Beispiel der [aktive Testaufruf](generated/ShardPacer.html#sp-01), die [SQLite-3-Datenbank](generated/ShardPacer.html#sp-02-01), die [SSH-Hostschlüsselprüfung](generated/ShardPacer.html#sp-02-03) und die [Kopiengrenze je Host](generated/ShardPacer.html#sp-12) direkt öffnen.
 
+## Entwicklung von v1.6.0
+
+Der [WRC-Plan v1.6.0](generated/ShardPacer-Implementierungsplan-v1.6.0.html) beginnt mit Gradle für Java und Kotlin ohne Android. Go folgt mit ganzen Paketen, Vitest und Jest mit vollständigen Testdateien. Der fünfte Schritt umfasst den gemeinsamen Betrieb und die Veröffentlichung auf dev und main. Die [native Planquelle](spec/implementation-plans/SP-IPLAN-7XHV4A1XPB8J6AHJSQ1GZHPT2P.md) enthält die Abhängigkeiten und den geprüften Umsetzungsstand. Die 18 zusätzlichen Anforderungen gehören zu [SP-V-1.6.0](generated/ShardPacer.html#sp-v-1-6-0). AK-218 bis AK-235 ergänzen die Paketabnahme.
+
+SpecRoad 1.2.2 verarbeitet das bestehende Schema 0.3.0. Vor dem Versionsvergleich mit v1.5.1 sind die vollständigen Bindungen der sieben Pläne zu prüfen.
+
 ## Diagnosekorrekturen in v1.5.1
 
 [SP-V-1.5.1](generated/ShardPacer.html#sp-v-1-5-1) übernimmt den Umfang von v1.5.0. Der Offplan-Commit `151.C` ist ein Nachtrag zu `150-05.C` im [bestehenden Plan](generated/ShardPacer-Implementierungsplan-v1.5.0.html). Die Abnahmen AK-209 bis AK-211, AK-213 und AK-216 prüfen die Python-Fehler, leere Ausgaben und die Anzeige der Fehlergruppen. AK-156 vergleicht v1.5.1 mit v1.5.0. Die sechs Pläne und 217 Abnahmen bleiben verbindlich.
@@ -121,7 +127,7 @@ Für den Einstiegspunkt muss die Antwort `src/main.rs` und `current` enthalten. 
 
 ## Lesen, prüfen und erneut exportieren
 
-Änderungen an der Spezifikation erfolgen direkt auf dem Git-Branch `dev` im ShardPacer-Repository. Zum Prüfen und Exportieren wird der Befehl `specroad` benötigt. Die folgenden Befehle beginnen im Projektstamm. Die drei Pläne stammen aus den jeweiligen nativen JSON-Exporten. Die HTML-Erzeugung bricht ab, falls eine Anforderung fehlt oder doppelt vorkommt. Die HTML-Leseansicht übernimmt das gerenderte SpecRoad-Dokument und ergänzt kurze Sprungziele, einen Themenindex sowie Links zwischen Regel, Abnahme und Plan. Der unveränderte native Markdown-Export steht in [generated/ShardPacer.md](generated/ShardPacer.md).
+Änderungen an der Spezifikation erfolgen direkt auf dem Git-Branch `dev` im ShardPacer-Repository. Zum Prüfen und Exportieren wird der Befehl `specroad` benötigt. Die folgenden Befehle beginnen im Projektstamm. Die sieben Pläne stammen aus den jeweiligen nativen JSON-Exporten. Die HTML-Erzeugung bricht ab, falls eine Anforderung fehlt oder doppelt vorkommt. Die HTML-Leseansicht übernimmt das gerenderte SpecRoad-Dokument und ergänzt kurze Sprungziele, einen Themenindex sowie Links zwischen Regel, Abnahme und Plan. Der unveränderte native Markdown-Export steht in [generated/ShardPacer.md](generated/ShardPacer.md).
 
 ```bash
 cd specroad
@@ -139,6 +145,8 @@ specroad plan progress --project . SP-IPLAN-17MFV9QNPAKVNRVN2HM4K2BPG2
 specroad plan progress --project . SP-IPLAN-5TZ1TZREZ994PRHDFWN9FCACNS
 specroad plan progress --project . SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK
 specroad plan progress --project . SP-IPLAN-6DKAQAWWV597HAT50TYADZG717
+specroad plan coverage --project . SP-IPLAN-7XHV4A1XPB8J6AHJSQ1GZHPT2P
+specroad plan progress --project . SP-IPLAN-7XHV4A1XPB8J6AHJSQ1GZHPT2P
 specroad query --project . --type issue --select /display_id --select /issue_status --sort /display_id:asc
 
 sr_export=$(mktemp -d)
@@ -149,6 +157,7 @@ specroad render --project . --plan SP-IPLAN-4E71X8X5VM8248F0H1Y0PP08MK --output-
 specroad render --project . --plan SP-IPLAN-6DKAQAWWV597HAT50TYADZG717 --output-format json --output-root "$sr_export" --output plan130.json
 specroad render --project . --plan SP-IPLAN-5P7YEGPPT18B0AEHZ62T3RGM8Q --output-format json --output-root "$sr_export" --output plan140.json
 specroad render --project . --plan SP-IPLAN-5SPGK0XRVR8ZFB4EB3RYT557EF --output-format json --output-root "$sr_export" --output plan150.json
+specroad render --project . --plan SP-IPLAN-7XHV4A1XPB8J6AHJSQ1GZHPT2P --output-format json --output-root "$sr_export" --output plan160.json
 specroad render --project . SP-DOC-7Y83HF8RKFKTQ5B7GM467H5GNF --output-format markdown --format json > "$sr_export/dokument-md.json"
 python3 - "$sr_export" <<'PYEXPORT'
 import json
@@ -165,7 +174,7 @@ for receipt, target in [
         raise SystemExit(result["diagnostics"])
     target.write_bytes(result["result"]["rendered"]["utf8"].encode())
 PYEXPORT
-python3 lesefassung.py "$sr_export/dokument.html" "$sr_export/plan.json" "$sr_export/plan107.json" "$sr_export/plan120.json" "$sr_export/plan130.json" "$sr_export/plan140.json" "$sr_export/plan150.json"
+python3 lesefassung.py "$sr_export/dokument.html" "$sr_export/plan.json" "$sr_export/plan107.json" "$sr_export/plan120.json" "$sr_export/plan130.json" "$sr_export/plan140.json" "$sr_export/plan150.json" "$sr_export/plan160.json"
 ```
 
 ## Historisches Archiv der Fachreviews und der Freigabe des V1-Ausgangsstands

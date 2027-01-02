@@ -53,10 +53,12 @@ pub(super) fn run(request: Request) -> Result<()> {
         "--max-workers=1",
         "--no-build-cache",
         "--console=plain",
-        "-Pandroid.builder.sdkDownload=false",
         "-Dorg.gradle.java.home=/tools/jdk",
         "-Pkotlin.compiler.execution.strategy=in-process",
     ]);
+    if build.kind() == Kind::AndroidJvm {
+        gradle.arg("-Pandroid.builder.sdkDownload=false");
+    }
     if request.offline {
         gradle.arg("--offline");
     }

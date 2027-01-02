@@ -50,10 +50,10 @@ pub(super) fn check(
             (Kind::Cargo, Some(Environment::Cargo(build))) => {
                 crate::cargo::mount(&mut cmd, &area, &job, Some((build, "")))?
             }
-            (Kind::AndroidJvm, None) => {
+            (Kind::AndroidJvm | Kind::GradleJvm, None) => {
                 crate::adapter::android::check_tools(&mut cmd, root, &area, &job, None)?
             }
-            (Kind::AndroidJvm, Some(Environment::AndroidJvm(build))) => {
+            (Kind::AndroidJvm | Kind::GradleJvm, Some(Environment::Gradle(build))) => {
                 crate::adapter::android::check_tools(
                     &mut cmd,
                     root,

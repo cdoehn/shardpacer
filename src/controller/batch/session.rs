@@ -14,10 +14,10 @@ pub(in crate::controller) fn for_exit(
     code: Option<i32>,
 ) -> Result<Option<String>> {
     // The adapter is fixed at admission. Use a single indexed grant to avoid
-    // scanning non-Android batches or reloading a potentially huge submission.
+    // scanning non-Gradle batches or reloading a potentially huge submission.
     if matches!(code, Some(0 | 1 | 3 | 4)) && db.query_row(
-        "SELECT coalesce((SELECT json_extract(start,'$.identity.adapter')=?2 FROM attempts WHERE batch_id=?1 LIMIT 1),0)",
-        [batch,crate::adapter::Kind::AndroidJvm.id()], |row|row.get::<_,bool>(0))? {
+        "SELECT coalesce((SELECT json_extract(start,'$.identity.adapter') IN (?2, ?3) FROM attempts WHERE batch_id=?1 LIMIT 1),0)",
+        [batch,crate::adapter::Kind::AndroidJvm.id(), crate::adapter::Kind::GradleJvm.id()], |row|row.get::<_,bool>(0))? {
         return super::gradle::advice(db,batch);
     }
     if code != Some(1) {

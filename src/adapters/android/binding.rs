@@ -71,9 +71,7 @@ fn ndk(sdk: &Path, revision: &str) -> Result<sdk::Ndk> {
     })
 }
 
-pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> Result<Build> {
-    let context = &request.profile;
-    let mut tasks = context.tasks()?.into_iter();
+fn android(context: &selection::Context, sdk: &Path) -> Result<BuildTools> {
     let platform = sdk.join(format!("platforms/android-{}", context.platform));
     let tools = sdk.join("build-tools").join(&context.build_tools);
     component(&platform, "android.jar")?;
@@ -87,6 +85,25 @@ pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> 
         }
     }
     check_revision(&tools, &context.build_tools, Field::BuildTools)?;
+    Ok(BuildTools::Android {
+        platform: context.platform.clone(),
+        ndk: context
+            .ndk
+            .as_deref()
+            .map(|revision| ndk(sdk, revision))
+            .transpose()?,
+        android_jar_sha256: fingerprint(&platform, &["android.jar"])?,
+        build_tools: context.build_tools.clone(),
+        build_tools_sha256: fingerprint(
+            &tools,
+            &["source.properties", "aapt2", "core-lambda-stubs.jar"],
+        )?,
+    })
+}
+
+pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> Result<Build> {
+    let context = &request.profile;
+    let mut tasks = context.tasks()?.into_iter();
     let build = Build {
         task: tasks.next().ok_or_else(|| invalid("missing Gradle task"))?,
         additional_tasks: tasks.collect(),
@@ -113,18 +130,12 @@ pub(super) fn verify(request: &Request, work: &Path, jdk: &Path, sdk: &Path) -> 
             )?
         },
         jdk_sha256: fingerprint(jdk, &["release", "bin/java", "bin/javac"])?,
-        platform: context.platform.clone(),
-        ndk: context
-            .ndk
-            .as_deref()
-            .map(|revision| ndk(sdk, revision))
-            .transpose()?,
-        android_jar_sha256: fingerprint(&platform, &["android.jar"])?,
-        build_tools: context.build_tools.clone(),
-        build_tools_sha256: fingerprint(
-            &tools,
-            &["source.properties", "aapt2", "core-lambda-stubs.jar"],
-        )?,
+        tools: match context {
+            selection::Project::Android(profile) => android(profile, sdk)?,
+            selection::Project::Jvm { .. } => BuildTools::Jvm {
+                gradle_jvm: JavaProfile::V1,
+            },
+        },
     };
     if request
         .run
@@ -183,7 +194,7 @@ mod tests {
         write("ndk/29.0.1/source.properties", "Pkg.Revision=29.0.1");
         let mut req = Request {
             gradle_selection: None,
-            profile: selection::Context {
+            profile: selection::Project::Android(selection::Context {
                 modules: vec![selection::Target {
                     module: ":app".into(),
                     variant: "debug".into(),
@@ -191,11 +202,17 @@ mod tests {
                 platform: sdk::Platform::Minor("37.1".into()),
                 ndk: Some("29.0.1".into()),
                 build_tools: "35.0.0".into(),
-            },
+            }),
             offline: true,
             maven: false,
             run: None,
         };
+        fn android_profile(req: &mut Request) -> &mut selection::Context {
+            match &mut req.profile {
+                selection::Project::Android(p) => p,
+                _ => panic!("expected Android fixture"),
+            }
+        }
         let check = |r: &Request| verify(r, &base, &base, &base);
         let build = check(&req).unwrap();
         assert!(
@@ -223,7 +240,7 @@ mod tests {
         assert!(maven::bind(Some(&packages), Some(&build)).is_err());
         write(archive, "other");
         assert!(maven::bind(Some(&packages), Some(&with_maven)).is_err());
-        req.profile.modules.push(selection::Target {
+        android_profile(&mut req).modules.push(selection::Target {
             module: ":shop:lib".into(),
             variant: "release".into(),
         });
@@ -238,29 +255,29 @@ mod tests {
                 .is_err()
         );
         req.run = Some((vec![other.into()], both.clone()));
-        req.profile.modules.reverse();
+        android_profile(&mut req).modules.reverse();
         assert_eq!(check(&req).unwrap(), both);
-        req.profile.modules.remove(0);
+        android_profile(&mut req).modules.remove(0);
         assert!(check(&req).is_err());
         req.run = Some((
             vec![":app:testDebugUnitTest#probe.Test.method".into()],
             build,
         ));
         assert!(check(&req).is_ok());
-        req.profile.platform = sdk::Platform::Api(37);
+        android_profile(&mut req).platform = sdk::Platform::Api(37);
         assert!(check(&req).is_err());
-        req.profile.platform = sdk::Platform::Minor("37.1".into());
-        req.profile.ndk = None;
+        android_profile(&mut req).platform = sdk::Platform::Minor("37.1".into());
+        android_profile(&mut req).ndk = None;
         assert!(check(&req).is_err());
         req.run = None;
-        req.profile.platform = sdk::Platform::Api(37);
+        android_profile(&mut req).platform = sdk::Platform::Api(37);
         let legacy = check(&req).unwrap();
         let data = serde_json::to_value(&legacy).unwrap();
         assert_eq!(data["platform"], 37);
         assert!(data.get("ndk").is_none());
         assert_eq!(serde_json::from_value::<Build>(data).unwrap(), legacy);
-        req.profile.ndk = Some("29.0.1".into());
-        req.profile.platform = sdk::Platform::Minor("37.1".into());
+        android_profile(&mut req).ndk = Some("29.0.1".into());
+        android_profile(&mut req).platform = sdk::Platform::Minor("37.1".into());
         req.run = Some((
             vec![":app:testDebugUnitTest#probe.Test.method".into()],
             check(&req).unwrap(),

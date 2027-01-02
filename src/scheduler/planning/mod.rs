@@ -303,7 +303,7 @@ impl Agenda {
                 (crate::adapter::Environment::Pytest(_), [_]) if rank.is_some() => {
                     Some(bundle::Scope::Pytest)
                 }
-                (crate::adapter::Environment::AndroidJvm(build), [item]) => {
+                (crate::adapter::Environment::Gradle(build), [item]) => {
                     build.task_index(item).map(bundle::Scope::Gradle)
                 }
                 _ => None,

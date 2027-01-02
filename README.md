@@ -15,6 +15,8 @@ A **batch** is one request to run a selection against one snapshot. If you send 
 
 ShardPacer v1.5.1 supports pytest, [Rust tests with Cargo](#cargo-preview), [C and C++ tests with CTest](#ctest-preview), [Flutter unit and widget tests](#flutter-preview), [local Android JVM tests](#android-preview) and [external script jobs](#script-jobs). The controller and adapters are written in Rust. Each runner needs the toolchain for the selected workload.
 
+On `dev`, the [Gradle JVM adapter](#gradle-preview) also runs standard Java and Kotlin tests without an Android SDK.
+
 **Source** · [Rust entry point](src/main.rs) · [Library](src/lib.rs) · [Scheduler](src/scheduler/) · [Runner](src/runner/) · [Adapters](src/adapters/) · [Helper crates](crates/) · [Integration tests](tests/) · [Benchmarks](benches/)
 
 **Guides** · [Architecture](docs/architecture/) · [Installation](docs/installation/) · [Configuration](docs/configuration/) · [Development](docs/development/) · [Troubleshooting](docs/troubleshooting/)
@@ -23,7 +25,7 @@ ShardPacer v1.5.1 supports pytest, [Rust tests with Cargo](#cargo-preview), [C a
 ## Contents
 
 1. [Quickstart](#quickstart) · [Requirements](#requirements) · [Installation](#install) · [First batch](#first-batch)
-2. [Operator’s guide](#operations) · [Groups and retries](#groups) · [Scheduling and data](#scheduling) · [Cargo](#cargo-preview) · [CTest](#ctest-preview) · [Flutter](#flutter-preview) · [Android JVM](#android-preview)
+2. [Operator’s guide](#operations) · [Groups and retries](#groups) · [Scheduling and data](#scheduling) · [Cargo](#cargo-preview) · [CTest](#ctest-preview) · [Flutter](#flutter-preview) · [Gradle JVM](#gradle-preview) · [Android JVM](#android-preview)
 3. [Automation](#automation) · [Exit codes](#exit-codes) · [Settings](#settings)
 4. [Command reference](#commands) · [Global options](#global-options) · [Internal processes](#internal)
 5. [Testing and CI](#ci) · [Troubleshooting](#troubleshooting) · [Project documents and licenses](#documents)
@@ -42,6 +44,7 @@ ShardPacer v1.5.1 supports pytest, [Rust tests with Cargo](#cargo-preview), [C a
 | pytest runner | CPython 3.10 or later with `pytest >=9.0.0,<10`, project dependencies and required plugins already available. Use a matching environment on each eligible runner. The compatibility checks use pytest 9.0.0 and 9.2.0. |
 | Cargo runner | An installed Linux Rust toolchain with Cargo, rustc, a linker and the dependencies needed by the submitted project. See [Cargo](#cargo-preview). |
 | CTest runner | CMake and CTest 3.21 or newer, Make or Ninja, a suitable C/C++ toolchain and the project dependencies. See [CTest](#ctest-preview). |
+| Gradle JVM runner | A compatible JDK, the project’s Gradle wrapper with test dry-run support, and a [JVM profile](#gradle-preview). |
 | Android JVM runner | A Linux JDK, Android platform and Build Tools matching the Gradle project, and a [runner profile](#android-preview). |
 | Script runner | The executable, libraries and configuration required by the job. See [external script jobs](#script-jobs). |
 | Flutter runner | A prepared Linux Flutter SDK with Dart and the local test engine, plus access to the project dependencies. See [Flutter](#flutter-preview). |
@@ -181,14 +184,14 @@ Choose either `--profile` or explicit `--env`, adapter and Git options. Saved si
 
 - **Focus.** Higher priorities win. At equal priority the current batch keeps focus, then arrival order breaks ties. Priority also applies to collecting a submission. A standalone `test list` uses spare capacity. Once the final work of a batch has started, free slots can serve the next batch before the last result arrives.
 - **Learning.** ShardPacer can reuse a measured runtime across commits when the repository, adapter and full pytest node ID match. It checks the parameter evidence, Python environment, runner and performance class. For built-in Python dictionaries, it compares keys and values recursively, including types and insertion order. An exact `frozenset` can contribute a reusable time when every member has a complete typed representation. Its iteration order may differ between processes. A mutable `set`, an unsupported member or a subclass leaves that parameter opaque. Cycles, unsupported objects and deeply nested or oversized structures can still run, but their times do not train the scheduler. A relocated but equivalent environment can reuse the same measurements. Each runner contributes its latest valid runtime for the test. When the scheduler can compare runners, it defers automatic learning if a move would extend the remaining batch time by more than both 10% and one second. The gap stays open for a later run. Explicit measurement requests keep their priority. A changed snapshot gets a new execution ID and every batch runs its own tests. A worker slot is shared across batches and includes learning attempts and copies. Use `calibration run` to compare worker counts with a fixed pytest selection.
-- **Git revision for builds.** For Cargo, CTest, Flutter and local Android JVM tests that read a version from Git, add `--git-revision` to both `test list` and `batch submit`. Use the same commit ID for both calls to pin the source even if the branch moves. `HEAD` resolves independently on each call. `WORKTREE` and folders without a commit cannot supply a revision. The default keeps Git metadata out of the build.
+- **Git revision for builds.** For Cargo, CTest, Flutter, Gradle JVM and local Android JVM tests that read a version from Git, add `--git-revision` to both `test list` and `batch submit`. Use the same commit ID for both calls to pin the source even if the branch moves. `HEAD` resolves independently on each call. `WORKTREE` and folders without a commit cannot supply a revision. The default keeps Git metadata out of the build.
 - **Read the commit ID.** With `--git-revision` alone, the runner creates a detached, read-only `HEAD`. Builds can use `git rev-parse HEAD`, `git rev-parse --short HEAD` or `git rev-parse --short=12 HEAD`. The short form is a prefix of the commit ID. It does not account for collisions in the original repository.
 - **Read commit metadata.** For a build that needs `git log -1 --format=%s` or `git cat-file -t HEAD`, use `--git-revision --git-commit-object` for both commands. This requires Git on the runner. The single verified commit exposes the author, committer, message, any signature, tree ID and parent IDs. When exactly one local branch points to that commit, `git branch --show-current` returns its name. Otherwise `HEAD` stays detached. Branches are resolved when the snapshot is captured. Renaming a branch can therefore change the next build's view of the same commit.
 - **Limits of the Git view.** The source files come from the snapshot. Their Git tree and blob objects, parent commits, tags, hooks, credentials, remotes and local configuration stay outside the view. Commands that need a tree or history, including `git show` and `git describe`, can fail. The extra metadata is opt-in and bound to this snapshot.
 - **Python environment.** For a registered virtual environment, the runner sets `VIRTUAL_ENV` and puts its `bin` directory first in `PATH`. Python subprocesses inherit the same environment. Each pytest batch uses one random nonzero `PYTHONHASHSEED` from collection through retries. Worker-count trials in a calibration share one seed. This stabilizes hash-dependent iteration, but cannot stabilize directory order, object addresses or random test names.
 - **Timing quality.** The Rust adapter measures test phases with the Linux monotonic clock. If pytest reports an invalid duration, the completed test keeps its actual outcome. The incomplete measurement cannot replace a valid runtime in the scheduler.
 - **Automatic pytest sessions.** ShardPacer schedules tests individually. Just before dispatch it groups consecutive measured tests assigned to the same worker, using predicted test time on that host. Inside each automatic session, pytest runs the selected cases in collection order, even when the scheduler ranked a slower test first. Separate workers can still run concurrently. Use `--single-session` if the whole selection needs one process. Fixture use, plugins and parameters are allowed. Unmeasured tests run alone by default. To share startup across new parameter cases of the same function in the same file, enable `bundle_unmeasured_parameters`. Each case still gets its own result, runtime and acknowledgement. The worker checks elapsed test time and batch priority between cases. Use a single-member `--group` for a test that requires its own process. Tests marked `forked` also run separately. The forecast counts shared startup costs once per predicted invocation. Explicit groups and `--single-session` keep their required boundaries.
-- **Skipped tests.** On `dev`, `batch tests`, `batch results`, `batch attempts` and the monitor show disabled and intentionally skipped CTest cases and ignored Android JVM methods as `skipped`. They add no runtime sample. A missing executable or failed fixture still fails the batch. For the original receipt, inspect `attempt show` and its `adapter_report.ctest` or `adapter_report.android_jvm` fields.
+- **Skipped tests.** On `dev`, `batch tests`, `batch results`, `batch attempts` and the monitor show disabled and intentionally skipped CTest cases and ignored Gradle and Android JVM methods as `skipped`. They add no runtime sample. A missing executable or failed fixture still fails the batch. For the original receipt, inspect `attempt show` and its `adapter_report.ctest` or `adapter_report.android_jvm` fields.
 - **Results.** A logical test can have several attempts. Use `batch results` for the confirmed result and `batch attempts` for the history. The controller checks artifact lengths and SHA-256 hashes, then commits the outcome, references and timing in SQLite before confirming delivery. A repeated identical delivery can recover its acknowledgement.
 - **Filesystem visibility.** Each attempt gets private directories for `HOME`, `XDG_CACHE_HOME`, `/tmp` and `/var/tmp`. The runner creates them with mode `0700` regardless of the host umask and verifies their permissions before starting the tests. The host’s `/tmp` stays unchanged. Offline service checks can write to a private `/run/systemd` on disk. If `/etc/resolv.conf` links to the systemd resolver stub or its upstream configuration, the sandbox mounts that file read-only. POSIX shared memory at `/dev/shm` is private to the sandbox and disappears when it exits. No host service sockets or shared memory are exposed. Each regular file in the shared checkout has a single directory entry. ShardPacer uses reflinks when available and copies files once per snapshot otherwise. Logical cache size includes both objects and checkout files. Physical disk usage may be lower.
 - **Database health.** The controller coalesces requests for live runner metrics. The batch overview refreshes from the controller every 500 ms. Switching to the Runners tab requests live resource probes over SSH. A stalled reader does not keep triggering probes. Each update reads the overview and requested detail pages from one snapshot. The monitor releases its SQLite read transaction before sending the in-memory update, so slow readers allow WAL recycling. The status stream shows SQLite and WAL bytes, free disk space, queue depth, average and maximum write time, lock waits and retries. A runner with a prolonged lock pauses new work until writes resume. Results are staged on disk before the runner commits them. Keep the controller and all runners on the same release. Stop work and back up the databases before upgrading from v1.0.1. The first open upgrades each database. Restore the backup before downgrading.
@@ -290,6 +293,29 @@ With `pub_cache` set, ShardPacer uses `pub get --offline`. Omit the field to all
 `shardpacer --json attempt show ATTEMPT_ID` includes the exact file and the counts under `record.result.adapter_report.flutter`. The mandatory `stdout` artifact retains the complete machine stream, including individual results, skips and failure diagnostics. A failed case fails its file while the other cases remain visible in that stream.
 
 A file with no runnable VM cases (for example a browser-only suite) is marked `skipped` when the SDK returns 79 with a complete, successful empty report. Other files continue. Check `batch tests` for the reason or `record.result.adapter_report.flutter.no_vm_tests` for the flag. If every selected file is empty, `batch wait` returns 2 with a diagnosis. A visible test skipped by the suite still counts as a case. A file with only such skips returns 0. Neither kind of skip supplies a runtime sample.
+
+<a id="gradle-preview"></a>
+### Run Java and Kotlin tests with Gradle
+
+Use `--adapter gradle-jvm` for standard JVM projects on Linux. Keep the executable `gradlew`, the wrapper JAR, wrapper properties and build files in the snapshot. The wrapper must support `--test-dry-run` and the selected tasks must produce JUnit XML reports. The adapter needs no Android SDK or ShardPacer files in the submitted project.
+
+Create `environments/plain/gradle-jvm.json` in the state directory of each eligible runner. Point `jdk` at a complete JDK. The default task is `:test`. For a multi-module project, set `tasks` to an array of distinct absolute Gradle task paths such as `[":core:test", ":ui:test"]`.
+
+```json
+{
+  "version": 1,
+  "jdk": "/opt/jdk-17"
+}
+```
+
+```bash
+shardpacer test list --adapter gradle-jvm --env plain --repo . --snapshot HEAD
+shardpacer batch submit --adapter gradle-jvm --env plain --repo . --snapshot HEAD --all --single-session
+```
+
+Use `--test ':core:test#example.ParserTest.acceptsInput'` in place of `--all` for one listed method. Keep the selector exactly as printed. With `--single-session`, all selected tasks run in one Gradle invocation. A method still has its own result, runtime and acknowledgment. Inspect `record.result.adapter_report.gradle_jvm` in `shardpacer --json attempt show ATTEMPT_ID`. A skipped method contributes no runtime sample.
+
+For offline builds, add an absolute `gradle_user_home` with the wrapper distribution and cached dependencies. An optional `maven_repository` supplies the dedicated local Maven repository. The runner gives each invocation a private writable view of those caches. Android projects continue to use their separate `android-jvm.json` profiles.
 
 <a id="android-preview"></a>
 ### Run local Android JVM tests
@@ -758,8 +784,8 @@ shardpacer test list --repo . --snapshot HEAD --env "$python_env"
 | `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
 | `--env <ENV>` | Select a runner toolchain, interpreter, virtual environment or named profile. |
 | `--profile <PROFILE>` | Load saved controller settings instead of specifying the environment, adapter or Git options. The selected tools are checked again. |
-| `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter` or `android-jvm`. Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
-| `--git-revision` | Expose the verified Git commit as a read-only HEAD in Cargo, CTest, Flutter or Android JVM builds. Requires a Git snapshot. |
+| `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter`, `gradle-jvm` or `android-jvm`. Gradle JVM requires a [JVM profile](#gradle-preview). Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
+| `--git-revision` | Expose the verified Git commit as a read-only HEAD in Cargo, CTest, Flutter, Gradle JVM or Android JVM builds. Requires a Git snapshot. |
 | `--git-commit-object` | With `--git-revision`, also expose the verified Git commit object and a uniquely matching local branch. |
 
 ### Batch
@@ -1003,8 +1029,8 @@ shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all --pri
 | `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
 | `--env <ENV>` | Select a runner toolchain, interpreter, virtual environment or named profile. |
 | `--profile <PROFILE>` | Load saved controller settings instead of specifying the environment, adapter or Git options. The selected tools are checked again. |
-| `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter`, `android-jvm` or `script`. Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
-| `--git-revision` | Expose the verified Git commit as a read-only HEAD in Cargo, CTest, Flutter or Android JVM builds. Requires a Git snapshot. |
+| `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter`, `gradle-jvm`, `android-jvm` or `script`. Gradle JVM requires a [JVM profile](#gradle-preview). Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
+| `--git-revision` | Expose the verified Git commit as a read-only HEAD in Cargo, CTest, Flutter, Gradle JVM or Android JVM builds. Requires a Git snapshot. |
 | `--git-commit-object` | With `--git-revision`, also expose the verified Git commit object and a uniquely matching local branch. |
 | `--all` | Select every test discovered for the submitted snapshot. |
 | `--test <TEST>` | Supply one exact selector from `test list`. Repeat the option to select several tests. |
@@ -1013,7 +1039,7 @@ shardpacer batch submit --repo . --snapshot HEAD --env "$python_env" --all --pri
 | `--priority <PRIORITY>` | Supply a signed integer. Higher values take precedence. The default is 0. |
 | `--group <GROUP>...` | Run the listed selected pytest node IDs together. Repeat the flag for another group. |
 | `--groups-from <GROUPS_FROM>` | Read a JSON array of pytest groups from an external file. Each group is an array of selected node IDs. |
-| `--single-session` | Run the whole selection in one pytest process or one Gradle invocation for a local Android JVM build. This keeps compatible tasks on one runner. |
+| `--single-session` | Run the whole selection in one pytest process or one Gradle invocation for a Gradle JVM or local Android JVM build. This keeps compatible tasks on one runner. |
 | `--no-retry` | Disable automatic replacement attempts for this batch. Use this or individual exclusions. |
 | `--no-retry-test <NO_RETRY_TEST>` | Exclude one exact pytest node ID from replacement. Repeat to exclude several tests. |
 | `--allow-copies` | Permit an end-of-batch parallel copy for each eligible independent pytest test. Mutually exclusive with per-test opt-in. |

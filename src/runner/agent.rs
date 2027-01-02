@@ -198,7 +198,7 @@ pub(super) fn dispatch_db(
             if job.adapter == crate::adapter::Kind::Script {
                 return Err(Error::Invalid("script jobs do not collect tests".into()));
             }
-            if job.adapter == crate::adapter::Kind::AndroidJvm {
+            if job.adapter.is_gradle() {
                 return protocol::write(
                     out,
                     &AgentReply::Collected(Box::new(crate::adapter::android::collect(
@@ -537,7 +537,7 @@ fn accept(
     let grant = grants
         .first()
         .ok_or_else(|| Error::Invalid("empty session".into()))?;
-    if let Some(crate::adapter::Environment::AndroidJvm(build)) = environment {
+    if let Some(crate::adapter::Environment::Gradle(build)) = environment {
         crate::adapter::android::validate_grants(build, grants)?;
     }
     let _pin = super::source_cache::pin_checkout(root, &job.checkout, &grant.snapshot_id)?;
@@ -1068,7 +1068,7 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             Ok(())
         };
         match &expected {
-            Some(crate::adapter::Environment::AndroidJvm(build)) => {
+            Some(crate::adapter::Environment::Gradle(build)) => {
                 use crate::adapter::android;
                 let invocation = android::prepare(&mut cmd, root, &dir, &job, build, &grants)?;
                 let child = run_child(cmd, namespace_lease, &dir, &db, &grant, grants.len() > 1)?;

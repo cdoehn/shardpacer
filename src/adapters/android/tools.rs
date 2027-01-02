@@ -98,63 +98,29 @@ fn cache_parts(home: &Path) -> Result<Vec<String>> {
     Ok(parts)
 }
 
-pub(crate) fn mount(
-    cmd: &mut Command,
-    root: &Path,
-    area: &Path,
-    job: &Job,
-    run: Option<(Vec<String>, Build)>,
-) -> Result<()> {
-    configure(cmd, root, area, job, run).map(|_| ())
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlainProfile {
+    version: u8,
+    jdk: PathBuf,
+    #[serde(default = "root_task")]
+    tasks: Vec<String>,
+    gradle_user_home: Option<PathBuf>,
+    #[serde(default, deserialize_with = "present")]
+    maven_repository: Option<PathBuf>,
 }
 
-pub(super) fn configure(
-    cmd: &mut Command,
-    root: &Path,
-    area: &Path,
-    job: &Job,
-    run: Option<(Vec<String>, Build)>,
-) -> Result<Request> {
-    let path = &job.python;
-    let [Component::Normal(_)] = path.components().collect::<Vec<_>>()[..] else {
-        return Err(invalid("expected a registered profile name"));
-    };
-    let file = root
-        .join("environments")
-        .join(path)
-        .join("android-jvm.json");
-    let p: Profile = serde_json::from_reader(
-        File::open(&file).map_err(|e| invalid(format!("profile {}: {e}", file.display())))?,
-    )?;
-    let profile = selection::Context {
-        modules: match (p.module, p.variant, p.modules) {
-            (Some(module), Some(variant), None) => vec![selection::Target { module, variant }],
-            (None, None, Some(modules)) => modules,
-            _ => {
-                return Err(invalid(
-                    "use either module and variant or an explicit modules list",
-                ));
-            }
-        },
-        platform: p.platform,
-        ndk: p.ndk,
-        build_tools: p.build_tools,
-    };
-    let tasks = profile.tasks()?;
-    let sdk = directory(&p.android_sdk)?;
-    let jdk = directory(&p.jdk)?;
-    if p.version != 1
-        || !jdk.join("bin/java").is_file()
-        || !jdk.join("bin/javac").is_file()
-        || run
-            .as_ref()
-            .is_some_and(|(_, build)| build.tasks().ne(tasks.iter().map(String::as_str)))
-    {
-        return Err(invalid(
-            "expected version 1, a complete JDK and the collected task",
-        ));
-    }
-    cmd.arg("--ro-bind").arg(jdk).arg("/tools/jdk");
+fn root_task() -> Vec<String> {
+    vec![":test".into()]
+}
+
+fn read_profile<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    Ok(serde_json::from_reader(File::open(path).map_err(|e| {
+        invalid(format!("profile {}: {e}", path.display()))
+    })?)?)
+}
+
+fn mount_sdk(cmd: &mut Command, profile: &selection::Context, sdk: &Path) -> Result<()> {
     for (field, version, prefix) in [
         (
             Field::Platform,
@@ -190,9 +156,98 @@ pub(super) fn configure(
             .arg(source)
             .arg(format!("/tools/android/{part}"));
     }
+    cmd.args([
+        "--setenv",
+        "ANDROID_HOME",
+        "/tools/android",
+        "--setenv",
+        "ANDROID_SDK_ROOT",
+        "/tools/android",
+    ]);
+    Ok(())
+}
+
+pub(crate) fn mount(
+    cmd: &mut Command,
+    root: &Path,
+    area: &Path,
+    job: &Job,
+    run: Option<(Vec<String>, Build)>,
+) -> Result<()> {
+    configure(cmd, root, area, job, run).map(|_| ())
+}
+
+pub(super) fn configure(
+    cmd: &mut Command,
+    root: &Path,
+    area: &Path,
+    job: &Job,
+    run: Option<(Vec<String>, Build)>,
+) -> Result<Request> {
+    let path = &job.python;
+    let [Component::Normal(_)] = path.components().collect::<Vec<_>>()[..] else {
+        return Err(invalid("expected a registered profile name"));
+    };
+    let base = root.join("environments").join(path);
+    let (version, jdk, gradle_user_home, maven_repository, profile) = match job.adapter {
+        Kind::GradleJvm => {
+            let p: PlainProfile = read_profile(&base.join("gradle-jvm.json"))?;
+            (
+                p.version,
+                p.jdk,
+                p.gradle_user_home,
+                p.maven_repository,
+                selection::Project::Jvm { tasks: p.tasks },
+            )
+        }
+        Kind::AndroidJvm => {
+            let p: Profile = read_profile(&base.join("android-jvm.json"))?;
+            let profile = selection::Context {
+                modules: match (p.module, p.variant, p.modules) {
+                    (Some(module), Some(variant), None) => {
+                        vec![selection::Target { module, variant }]
+                    }
+                    (None, None, Some(modules)) => modules,
+                    _ => {
+                        return Err(invalid(
+                            "use either module and variant or an explicit modules list",
+                        ));
+                    }
+                },
+                platform: p.platform,
+                ndk: p.ndk,
+                build_tools: p.build_tools,
+            };
+            profile.tasks()?;
+            let sdk = directory(&p.android_sdk)?;
+            mount_sdk(cmd, &profile, &sdk)?;
+            (
+                p.version,
+                p.jdk,
+                p.gradle_user_home,
+                p.maven_repository,
+                selection::Project::Android(profile),
+            )
+        }
+        _ => return Err(invalid("expected a Gradle adapter")),
+    };
+    let tasks = profile.tasks()?;
+    let jdk = directory(&jdk)?;
+    if version != 1
+        || !jdk.join("bin/java").is_file()
+        || !jdk.join("bin/javac").is_file()
+        || run.as_ref().is_some_and(|(_, build)| {
+            build.kind() != job.adapter || build.tasks().ne(tasks.iter().map(String::as_str))
+        })
+    {
+        return Err(invalid(
+            "expected version 1, a complete JDK and the collected task",
+        ));
+    }
+    cmd.arg("--ro-bind").arg(jdk).arg("/tools/jdk");
     // Never expose a developer's init scripts, properties, signing keys or daemon.
     // Gradle must be able to lock and update its own view of the offline caches.
-    if let Some(home) = &p.gradle_user_home {
+    if let Some(home) = &gradle_user_home {
         let home = directory(home)?;
         for (index, part) in cache_parts(&home)?.iter().enumerate() {
             let source = directory(&home.join(part))?;
@@ -208,15 +263,15 @@ pub(super) fn configure(
             )?;
         }
     }
-    if let Some(repo) = &p.maven_repository {
+    if let Some(repo) = &maven_repository {
         maven::mount(cmd, area, repo)?;
     }
     let file = area.join("android-request.json");
     let request = Request {
         gradle_selection: job.gradle_selection.clone(),
         profile,
-        offline: p.gradle_user_home.is_some(),
-        maven: p.maven_repository.is_some(),
+        offline: gradle_user_home.is_some(),
+        maven: maven_repository.is_some(),
         run,
     };
     serde_json::to_writer(File::create(&file)?, &request)?;
@@ -237,8 +292,6 @@ pub(super) fn configure(
             "-Duser.home=/home/test -XX:ActiveProcessorCount=2",
         ),
         ("PATH", "/tools/jdk/bin:/usr/bin:/bin"),
-        ("ANDROID_HOME", "/tools/android"),
-        ("ANDROID_SDK_ROOT", "/tools/android"),
         ("GRADLE_USER_HOME", "/home/test/.gradle"),
         ("CI", "true"),
     ] {

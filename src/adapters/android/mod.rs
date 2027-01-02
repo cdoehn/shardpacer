@@ -33,15 +33,57 @@ pub struct Build {
     maven_sha256: Option<String>,
     wrapper_sha256: String,
     jdk_sha256: String,
-    platform: sdk::Platform,
-    android_jar_sha256: String,
-    build_tools: String,
-    build_tools_sha256: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    ndk: Option<sdk::Ndk>,
+    #[serde(flatten)]
+    tools: BuildTools,
+}
+
+// Android keeps its v1 wire representation. A plain JVM build must declare
+// its own marker, so a truncated Android fingerprint cannot change adapters.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged, deny_unknown_fields)]
+enum BuildTools {
+    Android {
+        platform: sdk::Platform,
+        android_jar_sha256: String,
+        build_tools: String,
+        build_tools_sha256: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ndk: Option<sdk::Ndk>,
+    },
+    Jvm {
+        gradle_jvm: JavaProfile,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+enum JavaProfile {
+    #[serde(rename = "v1")]
+    V1,
 }
 
 impl Build {
+    pub(crate) fn kind(&self) -> Kind {
+        match self.tools {
+            BuildTools::Android { .. } => Kind::AndroidJvm,
+            BuildTools::Jvm { .. } => Kind::GradleJvm,
+        }
+    }
+
+    fn hint(&self) -> super::diagnostics::BuildHint {
+        match &self.tools {
+            BuildTools::Android {
+                platform,
+                build_tools,
+                ndk,
+                ..
+            } => super::diagnostics::BuildHint::android(components::Versions {
+                platform: platform.to_string(),
+                build_tools: build_tools.clone(),
+                ndk: ndk.as_ref().map(|n| n.revision.clone()),
+            }),
+            BuildTools::Jvm { .. } => Default::default(),
+        }
+    }
     fn tasks(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.task.as_str()).chain(self.additional_tasks.iter().map(String::as_str))
     }
@@ -80,7 +122,7 @@ impl Build {
 struct Request {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gradle_selection: Option<Box<FullSelection>>,
-    profile: selection::Context,
+    profile: selection::Project,
     offline: bool,
     maven: bool,
     run: Option<(Vec<String>, Build)>,
@@ -157,7 +199,7 @@ fn missing_report(dir: &Path) -> Option<super::diagnostics::BuildHint> {
 }
 
 fn invalid(message: impl std::fmt::Display) -> Error {
-    Error::Invalid(format!("Android JVM: {message}"))
+    Error::Invalid(format!("Gradle JVM: {message}"))
 }
 
 pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -> Collected {
@@ -171,13 +213,10 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
             if let Some(hint) = missing_report(&area) {
                 return Err(invalid(hint.render("discovery".into())));
             }
-            let profile = request.profile;
-            let hint = super::diagnostics::BuildHint::android(components::Versions {
-                platform: profile.platform.to_string(),
-                build_tools: profile.build_tools,
-                ndk: profile.ndk,
-            })
-            .with_revision(job.git_revision.as_deref());
+            let hint = request
+                .profile
+                .hint()
+                .with_revision(job.git_revision.as_deref());
             let mut message = hint.discovery(&output, format!("discovery {}", output.status));
             if let Some(advice) = [&output.stdout, &output.stderr]
                 .into_iter()
@@ -192,9 +231,17 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
             return Err(invalid(message));
         }
         let discovery: Discovery = serde_json::from_reader(File::open(area.join(REPORT))?)?;
+        if discovery.build.kind() != job.adapter
+            || discovery
+                .build
+                .tasks()
+                .ne(request.profile.tasks()?.iter().map(String::as_str))
+        {
+            return Err(invalid("unexpected Gradle project or task"));
+        }
         Ok(Collection {
             timing: crate::monitor::InvocationTiming::selection(start),
-            environment: Environment::AndroidJvm(Box::new(discovery.build)),
+            environment: Environment::Gradle(Box::new(discovery.build)),
             required_groups: vec![],
             items: discovery
                 .tests
@@ -214,7 +261,12 @@ pub(crate) fn collect(root: &Path, job: &Job, id: &str, snapshot: &SnapshotId) -
             timing: Default::default(),
             collection_id: id.into(),
             snapshot_id: snapshot.clone(),
-            origin: "android".into(),
+            origin: if job.adapter == Kind::GradleJvm {
+                "gradle-jvm"
+            } else {
+                "android"
+            }
+            .into(),
             diagnostic: e.to_string(),
         }),
     }
@@ -313,7 +365,7 @@ pub(crate) fn validate_grants(build: &Build, grants: &[Start]) -> Result<Vec<Str
                         && grant.host_id == leader.host_id
                         && grant.worker_id == leader.worker_id
                         && grant.environment == leader.environment
-                        && grant.identity.adapter == Kind::AndroidJvm.id()
+                        && grant.identity.adapter == build.kind().id()
                         && **s == grant.identity.logical_path
                 })
                 .cloned()
@@ -391,13 +443,10 @@ fn execution_results(
                 ""
             };
             let failure = missing_report(dir).unwrap_or_else(|| {
-                super::diagnostics::BuildHint::android(components::Versions {
-                    platform: build.platform.to_string(),
-                    build_tools: build.build_tools.clone(),
-                    ndk: build.ndk.as_ref().map(|n| n.revision.clone()),
-                })
-                .with_revision(invocation.revision.as_deref())
-                .read_logs(dir, task)
+                build
+                    .hint()
+                    .with_revision(invocation.revision.as_deref())
+                    .read_logs(dir, task)
             });
             failure.report()
         } else {
@@ -414,7 +463,7 @@ fn execution_results(
                 reason: Some(
                     aborted
                         .clone()
-                        .unwrap_or_else(|| format!("Android JVM execution {status}")),
+                        .unwrap_or_else(|| format!("Gradle JVM execution {status}")),
                 ),
                 runtime: Runtime::Incomplete {
                     lower_bound_nanos: 0,
