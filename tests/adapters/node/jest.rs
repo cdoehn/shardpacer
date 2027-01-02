@@ -1,4 +1,6 @@
 //! Exercise the real local package, including its JSON file reporter.
+mod boundaries;
+mod hooks;
 use super::*;
 
 const TARGET: &str = "web/[a] (1)+/same.test.js";
@@ -54,6 +56,10 @@ fn call(f: &Fixture, dir: &Path, action: &[&str], opts: &[&str]) -> String {
 }
 
 fn reference(dir: &Path, file: Option<&str>) -> Value {
+    reference_with_code(dir, file, 0)
+}
+
+fn reference_with_code(dir: &Path, file: Option<&str>, code: i32) -> Value {
     let out = dir.join(if file.is_some() {
         "result.json"
     } else {
@@ -76,7 +82,11 @@ fn reference(dir: &Path, file: Option<&str>) -> Value {
     } else {
         cmd.arg("--listTests");
     }
-    checked(cmd.output().unwrap());
+    if out.exists() {
+        fs::remove_file(&out).unwrap();
+    }
+    let actual = cmd.output().unwrap();
+    assert_eq!(actual.status.code(), Some(code), "{actual:?}");
     serde_json::from_slice(&fs::read(out).unwrap()).unwrap()
 }
 

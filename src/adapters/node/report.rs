@@ -284,6 +284,64 @@ pub(crate) fn validate(grant: &Start, finish: &crate::domain::Finish) -> Result<
 mod tests {
     use super::*;
     #[test]
+    fn jest_requires_one_complete_uninterrupted_suite_and_consistent_process_status() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("jest.json");
+        let data = json!({
+            "success":true,"wasInterrupted":false,
+            "numTotalTestSuites":1,"numPassedTestSuites":1,"numPendingTestSuites":0,
+            "numFailedTestSuites":0,"numRuntimeErrorTestSuites":0,
+            "numTotalTests":1,"numPassedTests":1,"numFailedTests":0,"numPendingTests":0,"numTodoTests":0,
+            "testResults":[{"name":"/work/a.ts","status":"passed","message":"",
+                "assertionResults":[{"fullName":"test","status":"passed"}],"startTime":1,"endTime":5}]});
+        let read = |doc: &serde_json::Value, adapter: Kind| {
+            fs::write(&path, serde_json::to_vec(doc).unwrap()).unwrap();
+            native(&path, adapter)
+        };
+        let report = read(&data, Kind::Jest).unwrap();
+        assert_eq!(
+            report.observation("a.ts", 0, Some(7)).unwrap(),
+            (Outcome::Passed, Runtime::Measured { nanos: 4_000_000 })
+        );
+        assert!(report.observation("a.ts", 7, Some(7)).is_err());
+        assert!(report.observation("a.ts", 0, None).is_err());
+        assert!(read(&data, Kind::Vitest).is_err());
+        for (key, bad) in [
+            ("wasInterrupted", json!(true)),
+            ("numTotalTestSuites", json!(2)),
+            ("numPassedTestSuites", json!(0)),
+            ("numFailedTestSuites", json!(1)),
+            ("numPendingTestSuites", json!(1)),
+            ("numRuntimeErrorTestSuites", json!(1)),
+        ] {
+            let mut changed = data.clone();
+            changed[key] = bad;
+            assert!(
+                read(&changed, Kind::Jest)
+                    .unwrap()
+                    .observation("a.ts", 0, Some(7))
+                    .is_err(),
+                "{key}"
+            );
+            changed.as_object_mut().unwrap().remove(key);
+            assert!(read(&changed, Kind::Jest).is_err(), "{key}");
+        }
+        let mut teardown = data;
+        teardown["success"] = json!(false);
+        teardown["numPassedTestSuites"] = json!(0);
+        teardown["numFailedTestSuites"] = json!(1);
+        teardown["numRuntimeErrorTestSuites"] = json!(1);
+        teardown["testResults"][0]["status"] = json!("failed");
+        let report = read(&teardown, Kind::Jest).unwrap();
+        assert_eq!(
+            report.observation("a.ts", 7, Some(7)).unwrap().0,
+            Outcome::Failed
+        );
+        assert!(report.observation("a.ts", 1, Some(7)).is_err());
+        assert!(report.observation("a.ts", 0, Some(7)).is_err());
+    }
+
+    #[test]
     fn native_failure_traces_keep_plain_text_and_withhold_sensitive_details() {
         assert_eq!(
             message("Error: setup failed\n  at /work/setup.js"),
