@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 704ab725dc477b4a091e029cea103ea2a83108058a90c98f79c5f60d09e5cb5f
+model\_root\_sha256: c7cc0db2872bb91e7d75a4165c5caa6180f22958783b6acd023ca2326dc068d0
 
 tool\_version: 1\.2\.2
 
@@ -2302,7 +2302,7 @@ Bei JVM\-Fehlergruppen nennt batch diagnose in Text und JSON nach Möglichkeit e
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 text\_direction: auto
 
@@ -3518,7 +3518,7 @@ Bei \-\-single\-session bleiben alle gewählten Gradle\-JVM\-Aufgaben in einem g
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d35323956354e4139575839314b384e334843394d37365931574d"></a>
 

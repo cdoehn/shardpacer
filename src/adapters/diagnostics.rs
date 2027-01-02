@@ -153,8 +153,10 @@ pub(crate) fn identifier(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_.-+".contains(&b))
 }
-fn task(s: &str) -> bool {
+pub(crate) fn task(s: &str) -> bool {
     s.len() <= 160
+        && !sensitive(s)
+        && !s.contains("..")
         && s.strip_prefix(':')
             .is_some_and(|t| t.split(':').all(identifier))
 }

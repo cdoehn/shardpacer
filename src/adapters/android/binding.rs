@@ -227,6 +227,41 @@ mod tests {
                 .get("maven_sha256")
                 .is_none()
         );
+        let mut plain = Request {
+            gradle_selection: None,
+            profile: selection::Project::Jvm {
+                tasks: vec![":test".into()],
+            },
+            offline: true,
+            maven: false,
+            run: None,
+        };
+        let plain_check = |r: &Request| verify(r, &base, &base, &base.join("no-sdk"));
+        let jvm = plain_check(&plain).unwrap();
+        assert_eq!(jvm.kind(), Kind::GradleJvm);
+        let mut mixed = serde_json::to_value(&build).unwrap();
+        mixed["gradle_jvm"] = serde_json::json!("v1");
+        assert!(serde_json::from_value::<Build>(mixed).is_err());
+        plain.run = Some((vec![":test#p.C.method".to_string()], build.clone()));
+        assert!(plain_check(&plain).is_err());
+        plain.run = Some((vec![":test#p.C.method".to_string()], jvm.clone()));
+        for file in [
+            "gradlew",
+            "gradle/wrapper/gradle-wrapper.jar",
+            "gradle/wrapper/gradle-wrapper.properties",
+            "release",
+            "bin/java",
+            "bin/javac",
+        ] {
+            write(file, "changed");
+            assert!(plain_check(&plain).is_err(), "{file}");
+            write(file, "original");
+            assert_eq!(plain_check(&plain).unwrap(), jvm);
+        }
+        plain.profile = selection::Project::Jvm {
+            tasks: vec![":other:test".into()],
+        };
+        assert!(plain_check(&plain).is_err());
         let packages = base.join("repository");
         let archive = "repository/sample/helper/1/helper-1.jar";
         write(archive, "first");

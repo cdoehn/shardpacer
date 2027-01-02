@@ -851,7 +851,9 @@ shardpacer batch diagnose --json "$batch"
 
 [Global options](#global-options) apply here.
 
-In v1.5.1 the CLI and monitor show one example test name per group when a safe name is available. The optional JSON field `report.groups[].example` omits directory names and parameter values. Names are for orientation. Use the test and attempt IDs to identify the exact case. For a possible sandbox restriction the report suggests a command such as `shardpacer runner check worker-a --isolation`. It checks the runner without changing permissions.
+The CLI and monitor show one example test name per group when a safe name is available. The optional JSON field `report.groups[].example` omits directory names and parameter values. Names are for orientation. Use the test and attempt IDs to identify the exact case. For a possible sandbox restriction the report suggests a command such as `shardpacer runner check worker-a --isolation`. It checks the runner without changing permissions.
+
+For Java and Kotlin, a group can show `ImageTest.tinyImage` as its example and `Test failed · task :core:test · reported UnsupportedOperationException` in its diagnosis. The same fields appear in `report.groups[]` for both JVM adapters. ShardPacer recognizes selected exception types, including an explicit cause inside a wrapper exception, and distinguishes comparisons from other assertions. It omits unverified names and raw messages. Two matching failures can share a group even when their methods differ. If the evidence is incomplete, inspect the recorded attempt.
 
 When a Python test fails to launch a process, ShardPacer names the executable only if the stored pytest traceback confirms the failing launch and the name. A missing input file, an ambiguous working directory or a shortened traceback can leave the cause unknown. A Python `ctypes` loader error can identify a missing shared library. Check its visibility with `shardpacer runner check worker-a --library libexample.so.1`.
 

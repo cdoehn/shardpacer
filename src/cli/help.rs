@@ -206,7 +206,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
             "Preview confirmed failed tests in collection order. A changed snapshot, incomplete results or an inseparable selection blocks submission. The runner environment is checked at submission. Upgrading the pytest adapter can change it. Use --submit and a fresh --request-id for a new batch. Use the same key to recover a lost reply. No automatic retries."
         }
         "shardpacer batch diagnose" => {
-            "Read confirmed failures, including earlier infrastructure incidents. Running batches are partial. Cleaned details are unavailable. Runner counts do not prove a runner fault. Each group can show a test name without parameters. Use --json for IDs and attempt logs for evidence. For empty logs use shardpacer --json attempt show ATTEMPT."
+            "Read confirmed failures, including earlier infrastructure incidents. Running batches are partial. Cleaned details are unavailable. Runner counts do not prove a runner fault. Each group can show a test name without parameters. JVM groups can include the Gradle task and a reported exception or assertion, for example ImageTest.tinyImage and UnsupportedOperationException. Use --json for IDs and attempt logs for evidence. For empty logs use shardpacer --json attempt show ATTEMPT."
         }
         "shardpacer batch attempts" => {
             "Read diagnosis for each failed attempt. The infrastructure_failures summary groups matching failures and lists the runners involved. An ENOSPC code alone cannot identify a full disk. Use attempt logs for captured output. For empty logs use shardpacer --json attempt show ATTEMPT."

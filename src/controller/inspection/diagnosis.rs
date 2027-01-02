@@ -1,4 +1,6 @@
 //! A requested point-in-time view. Never read artifact contents or update a batch.
+mod jvm;
+use crate::adapter::Kind;
 use crate::adapter::diagnostics::{self, cause};
 use crate::domain::BatchId;
 use crate::store::Store;
@@ -112,6 +114,7 @@ struct Key {
     evidence: &'static str,
     matching_reason: Option<String>,
     original_phase: Option<String>,
+    hidden_task: Option<String>,
     separate_attempt: Option<String>,
     check_isolation: bool,
 }
@@ -120,6 +123,7 @@ struct Key {
 struct Members {
     attempts: Vec<Member>,
     example: Option<String>,
+    reported: Option<&'static str>,
     empty_logs: bool,
 }
 
@@ -143,6 +147,7 @@ impl Key {
         let Members {
             attempts,
             example,
+            reported,
             empty_logs,
         } = members;
         let mut by_host = BTreeMap::<_, BTreeSet<_>>::new();
@@ -162,6 +167,10 @@ impl Key {
             })
             .collect();
         let mut diagnosis = self.diagnosis;
+        if let Some(label) = reported {
+            diagnosis.push_str(" · reported ");
+            diagnosis.push_str(label);
+        }
         if self.check_isolation {
             let host = attempts
                 .iter()
@@ -300,7 +309,17 @@ impl Store {
                 None if complete => "message only",
                 None => "insufficient detail",
             };
+            let jvm = outcome == "failed"
+                && adapter
+                    .as_deref()
+                    .and_then(Kind::from_id)
+                    .is_some_and(Kind::is_gradle);
+            let reported = if jvm { jvm::reported(text) } else { None };
             let key = Key {
+                hidden_task: task
+                    .as_ref()
+                    .filter(|name| jvm && !diagnostics::task(name))
+                    .cloned(),
                 check_isolation: matches!(
                     observed,
                     Some(cause::Cause::Sandbox | cause::Cause::Namespace)
@@ -315,11 +334,18 @@ impl Store {
             };
             let members = groups.entry(key).or_default();
             if members.attempts.is_empty() {
-                members.example = row
-                    .get::<_, Option<String>>(11)?
-                    .as_deref()
-                    .and_then(example);
                 members.empty_logs = row.get(12)?;
+                members.reported = reported;
+            }
+            if members.example.is_none() && (jvm || members.attempts.is_empty()) {
+                let selector: Option<String> = row.get(11)?;
+                members.example = selector.as_deref().and_then(|s| {
+                    if jvm {
+                        jvm::example(task.as_deref(), s)
+                    } else {
+                        example(s)
+                    }
+                });
             }
             members.attempts.push(member);
         }

@@ -205,6 +205,33 @@ mod tests {
     }
 
     #[test]
+    fn plain_gradle_requires_distinct_absolute_test_tasks() {
+        let parse = |values: &[&str]| {
+            Project::Jvm {
+                tasks: values.iter().map(|name| name.to_string()).collect(),
+            }
+            .tasks()
+        };
+        assert_eq!(
+            parse(&[":shop:core:test", ":test", ":lib:test"]).unwrap(),
+            [":lib:test", ":shop:core:test", ":test"]
+        );
+        for tasks in [
+            &[][..],
+            &[":test", ":test"],
+            &["test"],
+            &[":foo::test"],
+            &[":..:test"],
+            &[":app:testDebugUnitTest"],
+            &[":app:assemble"],
+            &[":app:test --tests"],
+            &[":abc/def:test"],
+        ] {
+            assert!(parse(tasks).is_err(), "{tasks:?}");
+        }
+    }
+
+    #[test]
     fn local_task_accepts_nested_modules_and_rejects_path_and_task_injection() {
         let mut profile = Target {
             module: ":shop:app".into(),

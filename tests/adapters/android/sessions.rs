@@ -5,7 +5,11 @@ const BETA_KOTLIN: &str = ":beta:testReleaseUnitTest#probe.KotlinTest.sameName";
 
 fn session_project(f: &Fixture) -> PathBuf {
     let (repo, _) = modules::multi(f);
-    fs::write(repo.join("gradlew"),r#"#!/bin/sh
+    fs::write(repo.join("gradlew"), SESSION_WRAPPER).unwrap();
+    repo
+}
+
+const SESSION_WRAPPER: &str = r#"#!/bin/sh
 set -eu
 alpha=:alpha:testDebugUnitTest
 beta=:beta:testReleaseUnitTest
@@ -57,8 +61,77 @@ if [ "${seen_a:-0}" = 1 ] && [ -z "$a" ]; then a="$full"; fi
 if [ "${seen_b:-0}" = 1 ] && [ -z "$b" ]; then b="$full"; fi
 if [ -n "$b" ];then write "$beta" $b; fi
 if [ -n "$a" ];then write "$alpha" $a; fi
-"#).unwrap();
-    repo
+"#;
+
+fn plain_session(f: &Fixture) -> PathBuf {
+    let dir = gradle::plain_project(f, &[":alpha:test", ":beta:test"]);
+    let script = SESSION_WRAPPER
+        .replace(":alpha:testDebugUnitTest", ":alpha:test")
+        .replace(":beta:testReleaseUnitTest", ":beta:test");
+    fs::write(dir.join("gradlew"), script).unwrap();
+    dir
+}
+
+#[test]
+fn plain_gradle_jvm_session_filters_each_task_and_rejects_a_missing_report() {
+    let f = Fixture::new(1);
+    let dir = plain_session(&f);
+    let submit = || {
+        checked(
+            command(&f, &dir, "plain", &["batch", "submit"])
+                .args([
+                    "--adapter",
+                    "gradle-jvm",
+                    "--single-session",
+                    "--test",
+                    ":alpha:test#probe.JavaTest.sameName",
+                    "--test",
+                    ":beta:test#probe.KotlinTest.sameName",
+                ])
+                .output()
+                .unwrap(),
+        )
+    };
+    let id = submit();
+    session_exit(&f, "wait", &id, 0);
+    let db = database(&f);
+    let sql = "SELECT a.start,r.delivery FROM attempts a JOIN results r USING(attempt_id)
+        WHERE a.batch_id=? AND r.durable IS NOT NULL";
+    let mut statement = db.prepare(sql).unwrap();
+    let mut rows = statement.query([id.trim()]).unwrap();
+    let mut occupancies = std::collections::BTreeSet::new();
+    let mut members = 0;
+    while let Some(row) = rows.next().unwrap() {
+        let start: Start = serde_json::from_str(&row.get::<_, String>(0).unwrap()).unwrap();
+        let finish: Finish = serde_json::from_str(&row.get::<_, String>(1).unwrap()).unwrap();
+        let args = fs::read_to_string(
+            f.root
+                .join("controller/objects")
+                .join(&finish.artifacts["stdout"].sha256),
+        )
+        .unwrap();
+        assert!(args.contains(":alpha:test --rerun --tests probe.JavaTest.sameName :beta:test --rerun --tests probe.KotlinTest.sameName"),"{args}");
+        assert_eq!(finish.outcome, Outcome::Passed);
+        occupancies.insert(start.occupancy_id);
+        members += 1;
+    }
+    assert_eq!((members, occupancies.len()), (2, 1));
+    let path = dir.join("gradlew");
+    let script = fs::read_to_string(&path).unwrap().replace(
+        r#"write "$beta" $b"#,
+        r#"if [ "$dry" = 1 ]; then write "$beta" $b; fi"#,
+    );
+    fs::write(&path, script).unwrap();
+    let bad = submit();
+    session_exit(&f, "wait", &bad, 3);
+    let winners: i64 = db
+        .query_row(
+            "SELECT count(*) FROM winners WHERE batch_id=?",
+            [bad.trim()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(winners, 0);
 }
 
 #[test]
@@ -264,31 +337,39 @@ fn android_session_missing_one_task_report_never_confirms_a_partial_selection() 
 
 #[test]
 fn android_session_batch_cancel_precedes_late_method_results() {
-    interrupt_session(false);
+    interrupt_session(false, false);
 }
 
 #[test]
 fn android_session_process_abort_never_creates_a_replacement() {
-    interrupt_session(true);
+    interrupt_session(true, false);
 }
 
-fn interrupt_session(kill_process: bool) {
+#[test]
+fn plain_gradle_jvm_session_abort_is_final_after_restart() {
+    interrupt_session(true, true);
+}
+
+fn interrupt_session(kill_process: bool, plain: bool) {
     use shardpacer::protocol::{Reply, Request};
     let barrier = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     barrier.set_nonblocking(true).unwrap();
     let f = Fixture::new(1);
-    let repo = session_project(&f);
+    let (repo, profile, adapter) = if plain {
+        (plain_session(&f), "plain", "gradle-jvm")
+    } else {
+        (session_project(&f), "alpha", "android-jvm")
+    };
     let wrapper = repo.join("gradlew");
     let script = fs::read_to_string(&wrapper).unwrap()
         .replace("#!/bin/sh","#!/bin/bash")
         .replace("write() {",&format!("if [ \"$dry\" = 0 ];then\nexec 3<>/dev/tcp/127.0.0.1/{}\nprintf A >&3\nread -r -t 45 reply <&3\nfi\nwrite() {{",barrier.local_addr().unwrap().port()));
     fs::write(wrapper, script).unwrap();
-    let id = invoke(
-        &f,
-        &repo,
-        "alpha",
-        &["batch", "submit"],
-        &["--single-session", "--all"],
+    let id = checked(
+        command(&f, &repo, profile, &["batch", "submit"])
+            .args(["--adapter", adapter, "--single-session", "--all"])
+            .output()
+            .unwrap(),
     );
     let mut process = crate::planning::step(&barrier, b'A');
     crate::collection::await_value(&f, "SELECT count(*) FROM runner_bookings WHERE active", 1);
