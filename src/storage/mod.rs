@@ -465,7 +465,18 @@ impl Store {
             .optional()?
             .ok_or_else(|| Error::Missing("attempt".into()))?;
         let (start, received, ready, sent, delivery, binding, durable, pending, cleaned) = row;
-        let start: Start = serde_json::from_str(&start)?;
+        let mut start: Start = serde_json::from_str(&start)?;
+        if !full && start.identity.adapter == crate::adapter::Kind::Go.id() {
+            // The compact row intentionally omits parameters. A Go receipt
+            // also binds the package directory. Read only those parameters,
+            // without expanding the manifest or duplicating it per attempt.
+            let parameters: String = conn
+                .prepare_cached(
+                    "SELECT json_extract(identity,'$.parameters') FROM test_proofs WHERE test_id=?",
+                )?
+                .query_row([start.key.test_id.as_str()], |r| r.get(0))?;
+            start.identity.parameters = serde_json::from_str(&parameters)?;
+        }
         let ack = binding.map(|binding_sha256| Ack {
             key: start.key.clone(),
             binding_sha256,

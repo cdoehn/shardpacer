@@ -91,7 +91,7 @@ fn reports(f: &Fixture, batch: &str, exit: i32) -> BTreeMap<String, (Finish, Str
     let db = database(f);
     let mut stmt = db
         .prepare(
-            "SELECT a.start,r.delivery FROM attempts a JOIN results r USING(attempt_id)
+            "SELECT a.original,r.delivery FROM full_attempts a JOIN results r USING(attempt_id)
         WHERE a.batch_id=? AND r.durable IS NOT NULL AND a.grant_sent IS NOT NULL",
         )
         .unwrap();
@@ -106,6 +106,24 @@ fn reports(f: &Fixture, batch: &str, exit: i32) -> BTreeMap<String, (Finish, Str
         let start: Start = serde_json::from_str(&start).unwrap();
         let finish: Finish = serde_json::from_str(&delivery).unwrap();
         finish.validate_for(&start).unwrap();
+        if finish.outcome.is_test_result() {
+            for field in ["selector", "directory"] {
+                let mut other = finish.clone();
+                other.adapter_report.as_mut().unwrap()[field] = json!("another/package");
+                assert!(other.validate_for(&start).is_err());
+            }
+            let mut altered = finish.clone();
+            let clock = &mut altered.adapter_report.as_mut().unwrap()["go"]["package_ns"];
+            *clock = json!(clock.as_u64().unwrap() + 1);
+            assert!(altered.validate_for(&start).is_err());
+            let mut altered = finish.clone();
+            altered.outcome = if finish.outcome == Outcome::Passed {
+                Outcome::Failed
+            } else {
+                Outcome::Passed
+            };
+            assert!(altered.validate_for(&start).is_err());
+        }
         assert_eq!(start.identity.adapter, "go/v1");
         assert_eq!(start.selector.as_ref(), Some(&start.identity.logical_path));
         let content = |name: &str| {
@@ -196,6 +214,20 @@ fn selects_whole_go_packages_and_preserves_native_subtests_over_ssh() {
         assert_eq!(finish.runtime, Runtime::Measured { nanos });
     }
     assert_eq!(observed, cases(&reference));
+    let count_samples = || {
+        database(&f)
+            .query_row(
+                "SELECT coalesce(sum(samples),0) FROM learning_latest",
+                [],
+                |row| row.get::<_, usize>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(count_samples(), 2);
+    f.stop_controller();
+    f.start_controller();
+    assert_eq!(reports(&f, &all, 0), results);
+    assert_eq!(count_samples(), 2);
     let (finish, alpha) = &results[FIRST];
     assert_eq!(alpha.matches("MAIN-ALPHA").count(), 1);
     assert!(alpha.contains("TestLocal/dynamic_case"));

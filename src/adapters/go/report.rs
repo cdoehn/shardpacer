@@ -17,7 +17,7 @@ struct Event {
     output: Option<String>,
 }
 
-#[derive(Default, Debug, Serialize)]
+#[derive(Default, Debug, Serialize, Deserialize)]
 struct Summary {
     passed: u64,
     failed: u64,
@@ -102,39 +102,79 @@ fn summarize(reader: impl BufRead, name: &str, code: i32) -> Result<Summary> {
     Ok(counts)
 }
 
-pub(super) fn read(dir: &Path, package: &str, build: &Build, elapsed: u64) -> Result<MemberResult> {
+impl Summary {
+    fn observation(&self, code: i32) -> Result<(Outcome, Runtime)> {
+        match code {
+            0 if self.failed == 0 => Ok((
+                Outcome::Passed,
+                Runtime::Measured {
+                    nanos: self.package_ns,
+                },
+            )),
+            // A panic or failing TestMain can cut the package short.
+            1 => Ok((
+                Outcome::Failed,
+                Runtime::Incomplete {
+                    lower_bound_nanos: self.package_ns,
+                },
+            )),
+            _ => Err(invalid("inconsistent package result")),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Report {
+    #[serde(flatten)]
+    binding: Binding,
+    build: Build,
+    exit_code: i32,
+    go: Summary,
+}
+
+// A durable delivery must refer to the granted package. Reuse the same rule
+// for the package clock on both sides of the transport, including redelivery.
+pub(crate) fn validate(grant: &Start, finish: &crate::domain::Finish) -> Result<()> {
+    let report = finish
+        .adapter_report
+        .as_ref()
+        .ok_or_else(|| invalid("missing package report"))?;
+    let parsed = Report::deserialize(report)?;
+    if parsed.binding != Binding::from_grant(grant)?
+        || report["go"]["events"] != "stdout"
+        || !finish.artifacts.contains_key("stdout")
+        || parsed.go.observation(parsed.exit_code)? != (finish.outcome, finish.runtime.clone())
+    {
+        return Err(invalid("package report differs from the grant or result"));
+    }
+    Ok(())
+}
+
+pub(super) fn read(dir: &Path, grant: &Start, build: &Build, elapsed: u64) -> Result<MemberResult> {
     let receipt: Receipt = serde_json::from_reader(File::open(dir.join(REPORT))?)?;
-    if receipt.package != package || receipt.build != *build {
+    if receipt.binding != Binding::from_grant(grant)? || receipt.build != *build {
         return Err(invalid("result differs from package or toolchain"));
     }
     let counts = summarize(
         BufReader::new(File::open(dir.join("stdout"))?),
-        package,
+        &receipt.binding.selector,
         receipt.exit_code,
     )?;
     // Go rounds its package clock to milliseconds. Reject implausible values.
     if counts.package_ns > elapsed.saturating_add(1_000_000) {
         return Err(invalid("package duration exceeds the invocation"));
     }
-    let mut report =
-        json!({"selector":package,"build":build,"exit_code":receipt.exit_code,"go":counts});
+    let (outcome, runtime) = counts.observation(receipt.exit_code)?;
+    let mut report = serde_json::to_value(Report {
+        binding: receipt.binding,
+        build: receipt.build,
+        exit_code: receipt.exit_code,
+        go: counts,
+    })?;
     report["go"]["events"] = json!("stdout");
     Ok(MemberResult {
-        outcome: if receipt.exit_code == 0 {
-            Outcome::Passed
-        } else {
-            Outcome::Failed
-        },
-        runtime: if receipt.exit_code == 0 {
-            Runtime::Measured {
-                nanos: counts.package_ns,
-            }
-        } else {
-            // A panic or failing TestMain can cut the package short.
-            Runtime::Incomplete {
-                lower_bound_nanos: counts.package_ns,
-            }
-        },
+        outcome,
+        runtime,
         reason: None,
         phases: vec![],
         adapter_report: Some(report),

@@ -323,6 +323,8 @@ For a named profile such as `--env toolkit`, create `environments/toolkit/go.jso
 
 Read `record.result.adapter_report.go` in `shardpacer --json attempt show ATTEMPT_ID` for case counts and package duration. The mandatory `stdout` artifact retains Go's individual events. Only the package clock from a successful run supplies a learning sample. Parallel subtest times can overlap.
 
+An unresolved test import can stop discovery. A compiler failure, an interrupted invocation or incomplete package events produce an infrastructure error. A test failure leaves the package available for `batch rerun-failed`, including after a controller restart. Use `batch diagnose` to distinguish these cases and inspect the attempt logs for compiler output. To run one failed subtest again, submit its entire package.
+
 <a id="gradle-preview"></a>
 ### Run Java and Kotlin tests with Gradle
 

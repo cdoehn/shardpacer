@@ -59,6 +59,9 @@ fn build_failure_test_failure_and_missing_dependencies_have_distinct_outcomes() 
         cases(std::str::from_utf8(&fail.stdout).unwrap())
     );
     assert_eq!(finish.adapter_report.as_ref().unwrap()["go"]["failed"], 1);
+    f.stop_controller();
+    f.start_controller();
+    assert_eq!(reports(&f, &batch, 1), results);
     let preview: Value = serde_json::from_str(&cli(
         &f,
         &[
@@ -77,6 +80,31 @@ fn build_failure_test_failure_and_missing_dependencies_have_distinct_outcomes() 
         "{preview}"
     );
     assert!(preview["preview"]["blocked"].is_null(), "{preview}");
+    let rerun = || {
+        let reply: Value = serde_json::from_str(&cli(
+            &f,
+            &[
+                "--json",
+                "batch",
+                "rerun-failed",
+                batch.trim(),
+                "--repo",
+                dir.to_str().unwrap(),
+                "--submit",
+                "--request-id",
+                "retry-go",
+            ],
+        ))
+        .unwrap();
+        reply["batch_id"].as_str().unwrap().to_owned()
+    };
+    let next = rerun();
+    assert_ne!(next, batch.trim());
+    assert_eq!(rerun(), next);
+    let repeated = reports(&f, &next, 1);
+    assert_eq!(repeated.len(), 1);
+    assert_eq!(repeated[SECOND].0.outcome, Outcome::Failed);
+
     assert_eq!(samples(&f), 0);
     fs::write(
         &test,
@@ -126,7 +154,7 @@ fn build_failure_test_failure_and_missing_dependencies_have_distinct_outcomes() 
     fs::write(dir.join("go.mod"), "invalid-module-directive\n").unwrap();
     let malformed = submission_error(&f, &dir, &["--all"]);
     assert!(malformed.contains("go.mod"), "{malformed}");
-    await_value(&f, "SELECT count(*) FROM batches", 2);
+    await_value(&f, "SELECT count(*) FROM batches", 3);
     assert_eq!(samples(&f), 0);
 }
 

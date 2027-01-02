@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: b83299a8fa9a0321e3936aa18b4ef5adfcc46ced581f9701a85021f2ebe3f7ab
+model\_root\_sha256: 4dd7b64b9118d7462dcaaa80dae3de7be63cb1e531150f16481151a953121d80
 
 tool\_version: 1\.2\.2
 
@@ -3536,7 +3536,7 @@ Mit \-\-adapter go ermittelt ShardPacer auf Linux die testbaren Pakete eines gew
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d363541355133394d56453842485441354451304434545857424d"></a>
 
@@ -3554,7 +3554,7 @@ Der Go\-Adapter führt go test mit JSON\-Ereignissen und deaktiviertem Testergeb
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d30465158525a31483345394a39544356424e4b35503143443058"></a>
 
@@ -3572,7 +3572,7 @@ Der Go\-Adapter unterscheidet Fehler der Ermittlung, des Builds und der Tests\. 
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d324e384a31375036594e3846354152544854413136564e314632"></a>
 
@@ -3590,7 +3590,7 @@ Der Runner prüft die gewählte Go\-Toolchain gegen die ermittelte Umgebung\. Er
 
 artifact\_type: requirement
 
-revision: 3
+revision: 4
 
 <a id="artifact-53502d424c4f434b2d34384a5647305a53304d385646544a544b45465632464d313444"></a>
 

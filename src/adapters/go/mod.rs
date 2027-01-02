@@ -1,5 +1,6 @@
 //! The native Go process owns TestMain, parallel tests and dynamic subtests.
 //! One package is one grant, one event stream and one duration.
+mod binding;
 mod native;
 mod report;
 mod tools;
@@ -8,6 +9,8 @@ use super::{Collected, Collection, CollectionError, Environment, Item, Kind, Mem
 use crate::domain::{Outcome, Runtime, SnapshotId, Start};
 use crate::runner::{Job, sandbox};
 use crate::{Error, Result};
+use binding::Binding;
+pub(crate) use report::validate;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::path::Path;
@@ -37,11 +40,7 @@ struct Toolchain {
 enum Request {
     Probe(Option<Build>),
     Discover,
-    Run {
-        build: Build,
-        package: String,
-        directory: String,
-    },
+    Run { build: Build, binding: Binding },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -53,7 +52,7 @@ struct Discovery {
 #[derive(Serialize, Deserialize)]
 struct Receipt {
     build: Build,
-    package: String,
+    binding: Binding,
     exit_code: i32,
 }
 
@@ -113,20 +112,9 @@ pub(crate) fn prepare(
     build: &Build,
     grant: &Start,
 ) -> Result<()> {
-    let package = &grant.identity.logical_path;
-    if job.adapter != Kind::Go
-        || grant.identity.adapter != Kind::Go.id()
-        || grant.selector.as_ref() != Some(package)
-    {
-        return Err(invalid("missing or changed package selection"));
+    if job.adapter != Kind::Go {
+        return Err(invalid("inconsistent adapter"));
     }
-    let directory = grant
-        .identity
-        .parameters
-        .get("directory")
-        .filter(|p| p.kind == "go_directory")
-        .and_then(|p| p.value.as_str())
-        .ok_or_else(|| invalid("missing bound package directory"))?;
     tools::mount(
         cmd,
         root,
@@ -134,8 +122,7 @@ pub(crate) fn prepare(
         job,
         Request::Run {
             build: build.clone(),
-            package: package.clone(),
-            directory: directory.into(),
+            binding: Binding::from_grant(grant)?,
         },
     )
 }
@@ -171,7 +158,7 @@ pub(crate) fn result(
         ));
     }
     // Seal the raw log even for malformed or interrupted output.
-    match report::read(dir, &grant.identity.logical_path, build, elapsed) {
+    match report::read(dir, grant, build, elapsed) {
         Ok(report) => Ok(report),
         Err(e) => Ok(incomplete(e.to_string(), Outcome::InfrastructureError)),
     }

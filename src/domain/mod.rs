@@ -319,6 +319,9 @@ impl Finish {
             }
         }
         if self.outcome.is_test_result() {
+            if start.identity.adapter == crate::adapter::Kind::Go.id() {
+                crate::adapter::go::validate(start, self)?;
+            }
             if start.identity.adapter == crate::adapter::Kind::Script.id() {
                 crate::adapter::script::validate(start, self)?;
             }

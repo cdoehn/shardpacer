@@ -1,9 +1,7 @@
 use super::*;
-use crate::domain::Parameter;
 use serde_json::json;
 use std::collections::HashSet;
 use std::io::Write;
-use std::path::Component;
 
 fn toolchain() -> Result<Build> {
     let output = Command::new(GO)
@@ -43,21 +41,6 @@ struct Package {
     external: Vec<String>,
 }
 
-fn target(directory: &str) -> Result<String> {
-    if directory.is_empty() {
-        return Ok(".".into());
-    }
-    if directory.contains("...")
-        || directory.chars().any(char::is_control)
-        || Path::new(directory)
-            .components()
-            .any(|c| !matches!(c, Component::Normal(_)))
-    {
-        return Err(invalid("expected one local package directory"));
-    }
-    Ok(format!("./{directory}"))
-}
-
 // go list emits consecutive, multi-line JSON objects. No test binaries run here.
 fn items(bytes: &[u8]) -> Result<Vec<Item>> {
     let mut items = Vec::new();
@@ -70,11 +53,8 @@ fn items(bytes: &[u8]) -> Result<Vec<Item>> {
             continue;
         }
         let nodeid = p.import_path;
-        if nodeid.is_empty()
-            || nodeid.chars().any(char::is_control)
-            || !names.insert(nodeid.clone())
-        {
-            return Err(invalid("missing or duplicate package import path"));
+        if !names.insert(nodeid.clone()) {
+            return Err(invalid("duplicate package import path"));
         }
         let directory = p
             .dir
@@ -82,20 +62,13 @@ fn items(bytes: &[u8]) -> Result<Vec<Item>> {
             .ok()
             .and_then(Path::to_str)
             .ok_or_else(|| invalid("package outside checkout"))?;
-        target(directory)?;
-        items.push(Item {
-            logical_path: nodeid.clone(),
-            nodeid,
-            compatible_module: None,
-            parameters: [(
-                "directory".into(),
-                Parameter {
-                    kind: "go_directory".into(),
-                    value: json!(directory),
-                },
-            )]
-            .into(),
-        });
+        items.push(
+            Binding {
+                selector: nodeid,
+                directory: directory.into(),
+            }
+            .into_item()?,
+        );
     }
     Ok(items)
 }
@@ -124,7 +97,7 @@ fn discover(build: Build) -> Result<()> {
 
 pub(super) fn run(request: Request) -> Result<()> {
     let installed = toolchain()?;
-    let (build, package, directory) = match request {
+    let (build, binding) = match request {
         Request::Probe(expected) if crate::runner::tools::probing() => {
             if expected.is_some_and(|expected| expected != installed) {
                 return Err(invalid("toolchain differs from discovery"));
@@ -133,11 +106,7 @@ pub(super) fn run(request: Request) -> Result<()> {
         }
         Request::Probe(_) => return Err(invalid("missing probe flag")),
         Request::Discover => return discover(installed),
-        Request::Run {
-            build,
-            package,
-            directory,
-        } => (build, package, directory),
+        Request::Run { build, binding } => (build, binding),
     };
     if installed != build {
         return Err(invalid("toolchain differs from discovery"));
@@ -147,7 +116,7 @@ pub(super) fn run(request: Request) -> Result<()> {
         writeln!(
             events,
             "{}",
-            json!({"version":1,"type":kind,"nodeid":package})
+            json!({"version":1,"type":kind,"nodeid":binding.selector})
         )?;
         Ok(())
     };
@@ -155,7 +124,7 @@ pub(super) fn run(request: Request) -> Result<()> {
     // cannot widen the selection. Limit compilation, not in-package parallelism.
     let mut child = Command::new(GO)
         .args(["test", "-json", "-count=1", "-p=1"])
-        .arg(target(&directory)?)
+        .arg(binding.target()?)
         .stdin(Stdio::null())
         .spawn()?;
     journal("started")?;
@@ -168,7 +137,7 @@ pub(super) fn run(request: Request) -> Result<()> {
         File::create(RESULT)?,
         &Receipt {
             build,
-            package,
+            binding,
             exit_code,
         },
     )?;
@@ -188,6 +157,13 @@ mod tests {
         let entries = items(cases).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].nodeid, "all");
+        let target = |directory: &str| {
+            Binding {
+                selector: "all".into(),
+                directory: directory.into(),
+            }
+            .target()
+        };
         assert_eq!(target("").unwrap(), ".");
         assert_eq!(target("std").unwrap(), "./std");
         assert!(items(&[cases.as_slice(), cases].concat()).is_err());
