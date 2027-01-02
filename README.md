@@ -15,7 +15,7 @@ A **batch** is one request to run a selection against one snapshot. If you send 
 
 ShardPacer v1.5.1 supports pytest, [Rust tests with Cargo](#cargo-preview), [C and C++ tests with CTest](#ctest-preview), [Flutter unit and widget tests](#flutter-preview), [local Android JVM tests](#android-preview) and [external script jobs](#script-jobs). The controller and adapters are written in Rust. Each runner needs the toolchain for the selected workload.
 
-On `dev`, the [Gradle JVM adapter](#gradle-preview) also runs standard Java and Kotlin tests without an Android SDK.
+On `dev`, the [Gradle JVM adapter](#gradle-preview) also runs standard Java and Kotlin tests without an Android SDK. The [Go adapter](#go-preview) distributes whole packages from a Go module.
 
 **Source** · [Rust entry point](src/main.rs) · [Library](src/lib.rs) · [Scheduler](src/scheduler/) · [Runner](src/runner/) · [Adapters](src/adapters/) · [Helper crates](crates/) · [Integration tests](tests/) · [Benchmarks](benches/)
 
@@ -25,7 +25,7 @@ On `dev`, the [Gradle JVM adapter](#gradle-preview) also runs standard Java and 
 ## Contents
 
 1. [Quickstart](#quickstart) · [Requirements](#requirements) · [Installation](#install) · [First batch](#first-batch)
-2. [Operator’s guide](#operations) · [Groups and retries](#groups) · [Scheduling and data](#scheduling) · [Cargo](#cargo-preview) · [CTest](#ctest-preview) · [Flutter](#flutter-preview) · [Gradle JVM](#gradle-preview) · [Android JVM](#android-preview)
+2. [Operator’s guide](#operations) · [Groups and retries](#groups) · [Scheduling and data](#scheduling) · [Cargo](#cargo-preview) · [CTest](#ctest-preview) · [Flutter](#flutter-preview) · [Go](#go-preview) · [Gradle JVM](#gradle-preview) · [Android JVM](#android-preview)
 3. [Automation](#automation) · [Exit codes](#exit-codes) · [Settings](#settings)
 4. [Command reference](#commands) · [Global options](#global-options) · [Internal processes](#internal)
 5. [Testing and CI](#ci) · [Troubleshooting](#troubleshooting) · [Project documents and licenses](#documents)
@@ -44,6 +44,7 @@ On `dev`, the [Gradle JVM adapter](#gradle-preview) also runs standard Java and 
 | pytest runner | CPython 3.10 or later with `pytest >=9.0.0,<10`, project dependencies and required plugins already available. Use a matching environment on each eligible runner. The compatibility checks use pytest 9.0.0 and 9.2.0. |
 | Cargo runner | An installed Linux Rust toolchain with Cargo, rustc, a linker and the dependencies needed by the submitted project. See [Cargo](#cargo-preview). |
 | CTest runner | CMake and CTest 3.21 or newer, Make or Ninja, a suitable C/C++ toolchain and the project dependencies. See [CTest](#ctest-preview). |
+| Go runner | A Linux Go SDK compatible with the module and its dependencies. Use the same toolchain on each runner. See [Go](#go-preview). |
 | Gradle JVM runner | A compatible JDK, the project’s Gradle wrapper with test dry-run support, and a [JVM profile](#gradle-preview). |
 | Android JVM runner | A Linux JDK, Android platform and Build Tools matching the Gradle project, and a [runner profile](#android-preview). |
 | Script runner | The executable, libraries and configuration required by the job. See [external script jobs](#script-jobs). |
@@ -293,6 +294,34 @@ With `pub_cache` set, ShardPacer uses `pub get --offline`. Omit the field to all
 `shardpacer --json attempt show ATTEMPT_ID` includes the exact file and the counts under `record.result.adapter_report.flutter`. The mandatory `stdout` artifact retains the complete machine stream, including individual results, skips and failure diagnostics. A failed case fails its file while the other cases remain visible in that stream.
 
 A file with no runnable VM cases (for example a browser-only suite) is marked `skipped` when the SDK returns 79 with a complete, successful empty report. Other files continue. Check `batch tests` for the reason or `record.result.adapter_report.flutter.no_vm_tests` for the flag. If every selected file is empty, `batch wait` returns 2 with a diagnosis. A visible test skipped by the suite still counts as a case. A file with only such skips returns 0. Neither kind of skip supplies a runtime sample.
+
+<a id="go-preview"></a>
+### Go packages
+
+Use a repository with a `go.mod` at its root. ShardPacer runs `go list` for the module and lists packages with internal or external test files. Discovery does not execute test binaries. Select complete import paths from the list. In the example, replace `example.org/shop/cart` with a listed package.
+
+```sh
+shardpacer test list --adapter go --env go --repo . --snapshot HEAD
+shardpacer batch submit --adapter go --env go --repo . --snapshot HEAD --all
+shardpacer batch submit --adapter go --env go --repo . --snapshot HEAD --test example.org/shop/cart
+```
+
+Each selected package runs once per attempt with `go test -json -count=1`. Its `TestMain`, examples, parallel tests and dynamic subtests share the native process. The runner limits build concurrency with `-p=1`. Package selection uses the directory from discovery. It never passes a user-supplied pattern to Go. Selectors do not address individual functions or subtests. The `--single-session` option and pytest groups are unavailable for Go.
+
+Use `--env go` for `/usr/local/go/bin/go` or `/usr/bin/go`, or provide the absolute path to the SDK's `bin/go`. ShardPacer checks the Go version, operating system, architecture and cgo setting. It disables automatic toolchain downloads. Normal dependency resolution and the module's vendor directory follow Go's rules inside the private checkout.
+
+For a named profile such as `--env toolkit`, create `environments/toolkit/go.json` in the runner state directory. Both caches are optional. Use dedicated absolute paths. The runner gives each invocation a private writable layer over the prepared cache. Setting `module_cache` disables module downloads with `GOPROXY=off`.
+
+```json
+{
+  "version": 1,
+  "go": "/usr/bin/go",
+  "module_cache": "/srv/shardpacer/go-modules",
+  "build_cache": "/srv/shardpacer/go-build"
+}
+```
+
+Read `record.result.adapter_report.go` in `shardpacer --json attempt show ATTEMPT_ID` for case counts and package duration. The mandatory `stdout` artifact retains Go's individual events. Only the package clock from a successful run supplies a learning sample. Parallel subtest times can overlap.
 
 <a id="gradle-preview"></a>
 ### Run Java and Kotlin tests with Gradle
@@ -794,8 +823,8 @@ shardpacer test list --repo . --snapshot HEAD --env "$python_env"
 | `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
 | `--env <ENV>` | Select a runner toolchain, interpreter, virtual environment or named profile. |
 | `--profile <PROFILE>` | Load saved controller settings instead of specifying the environment, adapter or Git options. The selected tools are checked again. |
-| `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter`, `gradle-jvm` or `android-jvm`. Gradle JVM requires a [JVM profile](#gradle-preview). Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
-| `--git-revision` | Expose the verified Git commit as a read-only HEAD in Cargo, CTest, Flutter, Gradle JVM or Android JVM builds. Requires a Git snapshot. |
+| `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter`, `go`, `gradle-jvm` or `android-jvm`. Go selects [whole packages](#go-preview). Gradle JVM requires a [JVM profile](#gradle-preview). Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
+| `--git-revision` | Expose the verified Git commit as a read-only HEAD in Cargo, CTest, Flutter, Go, Gradle JVM or Android JVM builds. Requires a Git snapshot. |
 | `--git-commit-object` | With `--git-revision`, also expose the verified Git commit object and a uniquely matching local branch. |
 
 ### Batch

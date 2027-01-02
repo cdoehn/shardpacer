@@ -185,7 +185,7 @@ impl Checks {
 pub(super) fn required(adapter: Kind) -> bool {
     matches!(
         adapter,
-        Kind::Ctest | Kind::Flutter | Kind::AndroidJvm | Kind::GradleJvm | Kind::Cargo
+        Kind::Ctest | Kind::Flutter | Kind::Go | Kind::AndroidJvm | Kind::GradleJvm | Kind::Cargo
     )
 }
 impl Queue {

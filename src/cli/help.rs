@@ -212,7 +212,7 @@ fn help(mut cmd: Command, path: &str, colour: bool) -> Command {
             "Read diagnosis for each failed attempt. The infrastructure_failures summary groups matching failures and lists the runners involved. An ENOSPC code alone cannot identify a full disk. Use attempt logs for captured output. For empty logs use shardpacer --json attempt show ATTEMPT."
         }
         "shardpacer test list" => {
-            "List the exact selectors before submission. For gradle-jvm use a named profile with gradle-jvm.json. Keep the task prefix in selectors such as :core:test#example.ParserTest.acceptsInput. For Cargo and CTest, --json includes timing.native for discovery and build costs. An empty CTest registry returns 0 with a diagnosis. Check the build definitions and configure_preset. Submitting an empty selection returns 2."
+            "List the exact selectors before submission. For Go, select whole packages by import path. TestMain and dynamic subtests run together. For gradle-jvm use a named profile with gradle-jvm.json. Keep the task prefix in selectors such as :core:test#example.ParserTest.acceptsInput. For Cargo and CTest, --json includes timing.native for discovery and build costs. An empty CTest registry returns 0 with a diagnosis. Check the build definitions and configure_preset. Submitting an empty selection returns 2."
         }
         "shardpacer batch show" => {
             "Check batch results for individual reasons. In timing.learning, compare marked_attempts with new_pairs at confirmation. Missing evidence leaves the gain unknown. junit_reported_zero counts measured zero times from JUnit."

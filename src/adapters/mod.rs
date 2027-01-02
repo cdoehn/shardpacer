@@ -73,6 +73,7 @@ pub enum Kind {
     Cargo,
     Ctest,
     Flutter,
+    Go,
     #[serde(rename = "android-jvm")]
     AndroidJvm,
     #[serde(rename = "gradle-jvm")]
@@ -86,6 +87,7 @@ impl Kind {
             Self::Cargo => "cargo/v1",
             Self::Ctest => "ctest/v1",
             Self::Flutter => "flutter/v1",
+            Self::Go => "go/v1",
             Self::AndroidJvm => "android-jvm/v1",
             Self::GradleJvm => "gradle-jvm/v1",
             Self::Script => "script/v1",
@@ -103,6 +105,7 @@ impl Kind {
             Self::Cargo => Some("cargo_infrastructure_error"),
             Self::Ctest => Some("ctest_infrastructure_error"),
             Self::Flutter => Some("flutter_infrastructure_error"),
+            Self::Go => Some("go_infrastructure_error"),
             Self::AndroidJvm => Some("android_jvm_infrastructure_error"),
             Self::GradleJvm => Some("gradle_jvm_infrastructure_error"),
             Self::Script => Some("script_infrastructure_error"),
@@ -127,6 +130,7 @@ pub enum Environment {
     Cargo(crate::cargo::Build),
     Ctest(Box<ctest::Build>),
     Flutter(flutter::Build),
+    Go(go::Build),
     Gradle(Box<android::Build>),
     Script(script::Profile),
 }
@@ -142,6 +146,7 @@ impl Environment {
             Self::Cargo(_) => Kind::Cargo,
             Self::Ctest(_) => Kind::Ctest,
             Self::Flutter(_) => Kind::Flutter,
+            Self::Go(_) => Kind::Go,
             Self::Gradle(build) => build.kind(),
             Self::Script(_) => Kind::Script,
         }
@@ -152,6 +157,7 @@ impl Environment {
             Self::Cargo(_)
             | Self::Ctest(_)
             | Self::Flutter(_)
+            | Self::Go(_)
             | Self::Gradle(_)
             | Self::Script(_) => 0,
         }
@@ -272,5 +278,6 @@ pub mod android;
 pub mod cargo;
 pub mod ctest;
 pub mod flutter;
+pub mod go;
 pub mod pytest;
 pub mod script;

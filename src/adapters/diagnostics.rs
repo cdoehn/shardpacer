@@ -100,6 +100,7 @@ fn basic(phase: Option<&str>, reason: Option<&str>) -> String {
         "Cargo",
         "CTest",
         "Flutter",
+        "Go",
         "script",
     ] {
         if let Some(code) = reason

@@ -9,6 +9,7 @@ mod adapters {
     pub(crate) mod collection;
     mod ctest;
     mod flutter;
+    mod go;
     mod group_workspace;
     mod script;
 }
