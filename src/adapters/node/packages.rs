@@ -9,9 +9,21 @@ pub(super) struct Manager {
     version: String,
 }
 
+fn manager_command(entry: &Path) -> Command {
+    let mut cmd = Command::new(NODE);
+    cmd.arg(entry);
+    // Ubuntu packages npm's dependencies separately. The selected Node path
+    // inside the namespace has a different prefix. Keep this search path
+    // local to npm so it never supplies test dependencies.
+    if entry.ends_with("bin/npm-cli.js") && Path::new("/usr/share/nodejs").is_dir() {
+        cmd.env("NODE_PATH", "/usr/share/nodejs");
+    }
+    cmd
+}
+
 fn version(entry: Option<&Path>) -> Result<String> {
-    let out = Command::new(NODE)
-        .args(entry)
+    let out = entry
+        .map_or_else(|| Command::new(NODE), manager_command)
         .arg("--version")
         .stdin(Stdio::null())
         .stderr(Stdio::inherit())
@@ -91,8 +103,8 @@ fn select<'a>(name: Option<&'a str>, locks: &[&'a str], prepared: bool) -> Resul
 }
 
 fn install(m: &Manager, offline: bool) -> Result<()> {
-    let mut command = Command::new(NODE);
-    command.arg(executable(&m.name)?).stdin(Stdio::null());
+    let mut command = manager_command(&executable(&m.name)?);
+    command.stdin(Stdio::null());
     match m.name.as_str() {
         "npm" => {
             command.args(["ci", "--no-audit", "--no-fund", "--cache=/cache/store"]);

@@ -1,0 +1,22 @@
+#!/bin/bash
+# Prepare disposable fixture dependencies. Test runs themselves use no registry.
+set -euo pipefail
+umask 077
+root=$(realpath -m "$1")
+mkdir -p "$root"
+cd "$root"
+registry=https://registry.npmjs.org
+export npm_config_registry="$registry" npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false
+export npm_config_cache="$root/downloads"
+npm install --prefix "$root/tools" --ignore-scripts --no-audit --no-fund vitest@4.0.18 semver@7.7.3 pnpm@10.28.0 yarn@1.22.22
+for manager in npm pnpm yarn; do
+  mkdir -p "$root/$manager/cache"
+  cd "$root/$manager"
+  printf '%s\n' '{"name":"pacer-locked","private":true,"type":"module","devDependencies":{"vitest":"4.0.18","semver":"7.7.3"}}' > package.json
+  case "$manager" in
+    npm) npm install --ignore-scripts --cache="$PWD/cache" ;;
+    pnpm) node "$root/tools/node_modules/pnpm/bin/pnpm.cjs" install --ignore-scripts --store-dir="$PWD/cache" ;;
+    yarn) node "$root/tools/node_modules/yarn/bin/yarn.js" install --non-interactive --ignore-scripts --registry "$registry" --cache-folder "$PWD/cache" ;;
+  esac
+  test -s node_modules/vitest/package.json
+done

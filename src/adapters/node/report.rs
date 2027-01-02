@@ -108,6 +108,16 @@ impl Native {
         if self.file != format!("/work/{file}") {
             return Err(invalid("unexpected file in test report"));
         }
+        if self.success
+            && (!self.message.is_empty()
+                || self
+                    .cases
+                    .iter()
+                    .flat_map(|case| &case.failure_messages)
+                    .any(|s| !s.is_empty()))
+        {
+            return Err(invalid("unexpected failure in successful test report"));
+        }
         let mut counts = [0; 4];
         for case in &self.cases {
             let i = match case.status.as_str() {
@@ -184,7 +194,7 @@ mod tests {
     #[test]
     fn only_a_complete_matching_file_supplies_one_duration() {
         let mut data = json!({"success":true,"numTotalTests":1,"numPassedTests":1,"numFailedTests":0,"numPendingTests":0,"numTodoTests":0,
-            "testResults":[{"name":"/work/a.ts","status":"passed","message":"","assertionResults":[{"fullName":"test","status":"passed","duration":999}],"startTime":1,"endTime":3.5}]});
+            "testResults":[{"name":"/work/a.ts","status":"passed","message":"","assertionResults":[{"fullName":"test","status":"passed","duration":999,"failureMessages":[]}],"startTime":1,"endTime":3.5}]});
         let read = |data: &serde_json::Value| parse(Output::deserialize(data).unwrap());
         let report = read(&data).unwrap();
         assert_eq!(
@@ -198,6 +208,25 @@ mod tests {
             read(&data).unwrap().observation("a.ts", 0).unwrap().1,
             Runtime::Incomplete { .. }
         ));
+        for (pointer, value) in [
+            ("/numPassedTests", json!(0)),
+            ("/testResults/0/assertionResults/0/status", json!("unknown")),
+            (
+                "/testResults/0/assertionResults/0/failureMessages",
+                json!(["hook failed"]),
+            ),
+            ("/testResults/0/message", json!("hook failed")),
+            ("/success", json!(false)),
+        ] {
+            let mut corrupt = data.clone();
+            *corrupt
+                .pointer_mut(pointer)
+                .unwrap_or_else(|| panic!("{pointer}")) = value;
+            assert!(
+                read(&corrupt).unwrap().observation("a.ts", 0).is_err(),
+                "{pointer}"
+            );
+        }
         let copy = data["testResults"][0].clone();
         data["testResults"].as_array_mut().unwrap().push(copy);
         assert!(read(&data).is_err());

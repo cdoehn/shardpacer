@@ -1,4 +1,7 @@
 //! Compare complete native test files with the pinned SSH runner.
+mod behavior;
+mod faults;
+mod managers;
 use crate::{
     Fixture, binary,
     collection::{checked, command, database},
@@ -114,6 +117,24 @@ fn finish(f: &Fixture, batch: &str, exit: i32) -> Finish {
     let grant: Start = serde_json::from_str(a).unwrap();
     let result: Finish = serde_json::from_str(r).unwrap();
     result.validate_for(&grant).unwrap();
+    if result.outcome == Outcome::Passed {
+        for (pointer, value) in [
+            ("/build/adapter", json!("go")),
+            ("/node/passed", json!(0)),
+            ("/node/message", json!("hook failed")),
+            ("/node/duration_ns", json!(0)),
+            ("/file", json!("different.js")),
+        ] {
+            let mut changed = result.clone();
+            *changed
+                .adapter_report
+                .as_mut()
+                .unwrap()
+                .pointer_mut(pointer)
+                .unwrap() = value;
+            assert!(changed.validate_for(&grant).is_err(), "{pointer}");
+        }
+    }
     let stderr = result
         .artifacts
         .get("stderr")
