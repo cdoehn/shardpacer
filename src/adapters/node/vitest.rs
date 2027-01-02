@@ -1,7 +1,6 @@
 //! Vitest's CLI matches substrings even for absolute arguments. Ask the local
 //! tool which files it would run, exclude extra hits and verify the narrowed set.
 use super::*;
-use std::collections::BTreeSet;
 
 pub(super) const FRAMEWORK: Framework = Framework {
     package: "vitest",
@@ -24,20 +23,6 @@ fn invocation(tool: &Path, mode: &str, filter: Option<&str>, exclusions: &[Strin
     cmd
 }
 
-fn files(rows: Vec<Found>) -> Result<Vec<String>> {
-    let mut paths = BTreeSet::new();
-    for found in rows {
-        let file = found
-            .file
-            .strip_prefix("/work/")
-            .ok_or_else(|| invalid("Vitest file outside the snapshot"))?;
-        if !paths.insert(relative(file)?.to_string()) {
-            return Err(invalid("ambiguous Vitest file in multiple projects"));
-        }
-    }
-    Ok(paths.into_iter().collect())
-}
-
 fn list(tool: &Path, filter: Option<&str>, exclusions: &[String]) -> Result<Vec<String>> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("list.json");
@@ -49,9 +34,11 @@ fn list(tool: &Path, filter: Option<&str>, exclusions: &[String]) -> Result<Vec<
     if !status.success() {
         return Err(invalid(format!("Vitest list {status}")));
     }
-    files(serde_json::from_reader(
+    let rows: Vec<Found> = serde_json::from_reader(
         File::open(&path).map_err(|_| invalid("missing Vitest file list"))?,
-    )?)
+    )?;
+    let paths = listed_files("Vitest", rows.into_iter().map(|row| row.file))?;
+    Ok(paths.into_iter().collect())
 }
 
 fn exclude(path: &str) -> String {

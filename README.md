@@ -375,7 +375,9 @@ shardpacer batch submit --adapter jest --env web --repo . --snapshot HEAD --test
 
 ShardPacer checks the resolved Jest configuration and uses `--listTests` to discover files. Give each project in a multi-project configuration a distinct `displayName`. Each file must belong to exactly one project. ShardPacer checks the per-project lists because the combined list can hide duplicates.
 
-Each slot runs one complete file with `--runTestsByPath`, `--runInBand`, watch mode disabled and concurrency limited to one. Check `record.result.adapter_report.node` in `shardpacer --json attempt show ATTEMPT_ID` for the file status, individual cases and failure messages. A suite can fail during setup or teardown even if no assertion failed. Missing or inconsistent reports prevent confirmation. Only successful files with a measured duration contribute a timing sample.
+Each slot runs one complete file with `--runTestsByPath`, `--runInBand`, watch mode disabled and concurrency limited to one. Check `record.result.adapter_report.node` in `shardpacer --json attempt show ATTEMPT_ID` for the file status, individual cases and failure messages. The status of each case comes from its own reporter. For example, Jest uses `pending` for a skipped case and Vitest uses `skipped`. A file containing only skipped or todo cases contributes no timing sample.
+
+A suite can fail during setup or teardown even if no assertion failed. Jest must use a nonzero `testFailureExitCode` between 1 and 255. If the process stops without a complete report, the attempt records an infrastructure error. Only a successful file with a measured duration contributes a timing sample, even if a runner needs to resend the result.
 
 <a id="gradle-preview"></a>
 ### Run Java and Kotlin tests with Gradle

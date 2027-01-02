@@ -23,6 +23,13 @@ struct Suite {
     end_time: Option<f64>,
 }
 
+// Reject a present but null Jest marker even for the Vitest decoder.
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Output {
@@ -33,6 +40,16 @@ struct Output {
     num_pending_tests: usize,
     num_todo_tests: usize,
     test_results: Vec<Suite>,
+    // Vitest can count nested describe blocks as suites. Only Jest must
+    // report one suite per file, together with the two Jest-only fields.
+    #[serde(default, deserialize_with = "present")]
+    was_interrupted: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    num_runtime_error_test_suites: Option<usize>,
+    num_total_test_suites: Option<usize>,
+    num_passed_test_suites: Option<usize>,
+    num_failed_test_suites: Option<usize>,
+    num_pending_test_suites: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -74,7 +91,31 @@ fn message(raw: &str) -> String {
         .collect()
 }
 
-fn parse(output: Output) -> Result<Native> {
+impl Output {
+    fn summary(&self, adapter: Kind) -> Result<Option<JestSummary>> {
+        let (interrupted, runtime_errors) =
+            (self.was_interrupted, self.num_runtime_error_test_suites);
+        match (adapter, interrupted, runtime_errors) {
+            (Kind::Vitest, None, None) => Ok(None),
+            (Kind::Jest, Some(was_interrupted), Some(num_runtime_error_test_suites)) => {
+                let required =
+                    |n: Option<usize>| n.ok_or_else(|| invalid("missing Jest suite count"));
+                Ok(Some(JestSummary {
+                    was_interrupted,
+                    num_runtime_error_test_suites,
+                    num_total_test_suites: required(self.num_total_test_suites)?,
+                    num_passed_test_suites: required(self.num_passed_test_suites)?,
+                    num_failed_test_suites: required(self.num_failed_test_suites)?,
+                    num_pending_test_suites: required(self.num_pending_test_suites)?,
+                }))
+            }
+            _ => Err(invalid("missing or foreign Node reporter fields")),
+        }
+    }
+}
+
+fn parse(output: Output, adapter: Kind) -> Result<Native> {
+    let jest = output.summary(adapter)?;
     let [suite]: [Suite; 1] = output
         .test_results
         .try_into()
@@ -100,7 +141,7 @@ fn parse(output: Output) -> Result<Native> {
         }
     }
     Ok(Native {
-        jest: None,
+        jest,
         file: suite.name,
         status: suite.status,
         message: message(&suite.message),
@@ -116,15 +157,11 @@ fn parse(output: Output) -> Result<Native> {
 
 pub(super) fn native(path: &Path, adapter: Kind) -> Result<Native> {
     let f = File::open(path).map_err(|_| invalid("missing test report"))?;
-    let raw: serde_json::Value =
-        serde_json::from_reader(f).map_err(|_| invalid("invalid JSON test report"))?;
-    let mut report = parse(Output::deserialize(&raw)?)?;
-    match adapter {
-        Kind::Jest => report.jest = Some(JestSummary::deserialize(&raw)?),
-        Kind::Vitest if raw.get("wasInterrupted").is_none() => (),
-        _ => return Err(invalid("unexpected Node reporter")),
-    }
-    Ok(report)
+    // Decode once, skipping coverage and other unneeded fields. Duplicate
+    // result keys must not silently overwrite an earlier observation.
+    let output = serde_json::from_reader(std::io::BufReader::new(f))
+        .map_err(|_| invalid("invalid JSON test report"))?;
+    parse(output, adapter)
 }
 
 impl JestSummary {
@@ -141,6 +178,11 @@ impl JestSummary {
             self.num_pending_test_suites,
             self.num_runtime_error_test_suites,
         ];
+        let expected_status = if native.skipped > 0 {
+            "focused"
+        } else {
+            "passed"
+        };
         match (code, native.success, native.status.as_str(), suites) {
             (0, true, "skipped", [0, 0, 1, 0])
                 if native.skipped > 0 && native.skipped == native.cases.len() =>
@@ -150,12 +192,7 @@ impl JestSummary {
             (0, true, status, [1, 0, 0, 0])
                 if native.failed == 0
                     && (native.passed > 0 || native.todo > 0)
-                    && status
-                        == if native.skipped > 0 {
-                            "focused"
-                        } else {
-                            "passed"
-                        } =>
+                    && status == expected_status =>
             {
                 Ok(if native.passed > 0 {
                     Outcome::Passed
@@ -177,6 +214,17 @@ impl JestSummary {
 }
 
 impl Native {
+    fn vitest_outcome(&self, code: i32) -> Result<Outcome> {
+        match (code, self.success, self.status.as_str()) {
+            (0, true, "passed") if self.failed == 0 && self.passed > 0 => Ok(Outcome::Passed),
+            (0, true, "passed") if self.failed == 0 && !self.cases.is_empty() => {
+                Ok(Outcome::Skipped)
+            }
+            (1, false, "failed") => Ok(Outcome::Failed),
+            _ => Err(invalid("incomplete or inconsistent Vitest file result")),
+        }
+    }
+
     fn observation(
         &self,
         file: &str,
@@ -216,14 +264,7 @@ impl Native {
         }
         let outcome = match (&self.jest, jest_failure_code) {
             (Some(jest), Some(failure)) => jest.outcome(self, code, failure)?,
-            (None, None) => match (code, self.success, self.status.as_str()) {
-                (0, true, "passed") if self.failed == 0 && self.passed > 0 => Outcome::Passed,
-                (0, true, "passed") if self.failed == 0 && !self.cases.is_empty() => {
-                    Outcome::Skipped
-                }
-                (1, false, "failed") => Outcome::Failed,
-                _ => return Err(invalid("incomplete or inconsistent file result")),
-            },
+            (None, None) => self.vitest_outcome(code)?,
             _ => return Err(invalid("missing or foreign Jest summary")),
         };
         let runtime = match (outcome, self.duration_ns) {
@@ -281,125 +322,4 @@ pub(crate) fn validate(grant: &Start, finish: &crate::domain::Finish) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn jest_requires_one_complete_uninterrupted_suite_and_consistent_process_status() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("jest.json");
-        let data = json!({
-            "success":true,"wasInterrupted":false,
-            "numTotalTestSuites":1,"numPassedTestSuites":1,"numPendingTestSuites":0,
-            "numFailedTestSuites":0,"numRuntimeErrorTestSuites":0,
-            "numTotalTests":1,"numPassedTests":1,"numFailedTests":0,"numPendingTests":0,"numTodoTests":0,
-            "testResults":[{"name":"/work/a.ts","status":"passed","message":"",
-                "assertionResults":[{"fullName":"test","status":"passed"}],"startTime":1,"endTime":5}]});
-        let read = |doc: &serde_json::Value, adapter: Kind| {
-            fs::write(&path, serde_json::to_vec(doc).unwrap()).unwrap();
-            native(&path, adapter)
-        };
-        let report = read(&data, Kind::Jest).unwrap();
-        assert_eq!(
-            report.observation("a.ts", 0, Some(7)).unwrap(),
-            (Outcome::Passed, Runtime::Measured { nanos: 4_000_000 })
-        );
-        assert!(report.observation("a.ts", 7, Some(7)).is_err());
-        assert!(report.observation("a.ts", 0, None).is_err());
-        assert!(read(&data, Kind::Vitest).is_err());
-        for (key, bad) in [
-            ("wasInterrupted", json!(true)),
-            ("numTotalTestSuites", json!(2)),
-            ("numPassedTestSuites", json!(0)),
-            ("numFailedTestSuites", json!(1)),
-            ("numPendingTestSuites", json!(1)),
-            ("numRuntimeErrorTestSuites", json!(1)),
-        ] {
-            let mut changed = data.clone();
-            changed[key] = bad;
-            assert!(
-                read(&changed, Kind::Jest)
-                    .unwrap()
-                    .observation("a.ts", 0, Some(7))
-                    .is_err(),
-                "{key}"
-            );
-            changed.as_object_mut().unwrap().remove(key);
-            assert!(read(&changed, Kind::Jest).is_err(), "{key}");
-        }
-        let mut teardown = data;
-        teardown["success"] = json!(false);
-        teardown["numPassedTestSuites"] = json!(0);
-        teardown["numFailedTestSuites"] = json!(1);
-        teardown["numRuntimeErrorTestSuites"] = json!(1);
-        teardown["testResults"][0]["status"] = json!("failed");
-        let report = read(&teardown, Kind::Jest).unwrap();
-        assert_eq!(
-            report.observation("a.ts", 7, Some(7)).unwrap().0,
-            Outcome::Failed
-        );
-        assert!(report.observation("a.ts", 1, Some(7)).is_err());
-        assert!(report.observation("a.ts", 0, Some(7)).is_err());
-    }
-
-    #[test]
-    fn native_failure_traces_keep_plain_text_and_withhold_sensitive_details() {
-        assert_eq!(
-            message("Error: setup failed\n  at /work/setup.js"),
-            "Error: setup failed\n  at /work/setup.js"
-        );
-        assert_eq!(
-            message("Unexpected output\n  token: secret-value"),
-            "[details withheld]"
-        );
-        assert_eq!(
-            message("Unexpected output\n  \x1b[32m"),
-            "[details withheld]"
-        );
-    }
-
-    #[test]
-    fn only_a_complete_matching_file_supplies_one_duration() {
-        let mut data = json!({"success":true,"numTotalTests":1,"numPassedTests":1,"numFailedTests":0,"numPendingTests":0,"numTodoTests":0,
-            "testResults":[{"name":"/work/a.ts","status":"passed","message":"","assertionResults":[{"fullName":"test","status":"passed","duration":999,"failureMessages":[]}],"startTime":1,"endTime":3.5}]});
-        let read = |data: &serde_json::Value| parse(Output::deserialize(data).unwrap());
-        let report = read(&data).unwrap();
-        assert_eq!(
-            report.observation("a.ts", 0, None).unwrap(),
-            (Outcome::Passed, Runtime::Measured { nanos: 2_500_000 })
-        );
-        assert!(report.observation("b.ts", 0, None).is_err());
-        assert!(report.observation("a.ts", 1, None).is_err());
-        data["testResults"][0]["endTime"] = json!(null);
-        assert!(matches!(
-            read(&data).unwrap().observation("a.ts", 0, None).unwrap().1,
-            Runtime::Incomplete { .. }
-        ));
-        for (pointer, value) in [
-            ("/numPassedTests", json!(0)),
-            ("/testResults/0/assertionResults/0/status", json!("unknown")),
-            (
-                "/testResults/0/assertionResults/0/failureMessages",
-                json!(["hook failed"]),
-            ),
-            ("/testResults/0/message", json!("hook failed")),
-            ("/success", json!(false)),
-        ] {
-            let mut corrupt = data.clone();
-            *corrupt
-                .pointer_mut(pointer)
-                .unwrap_or_else(|| panic!("{pointer}")) = value;
-            assert!(
-                read(&corrupt)
-                    .unwrap()
-                    .observation("a.ts", 0, None)
-                    .is_err(),
-                "{pointer}"
-            );
-        }
-        let copy = data["testResults"][0].clone();
-        data["testResults"].as_array_mut().unwrap().push(copy);
-        assert!(read(&data).is_err());
-        data["testResults"] = json!([]);
-        assert!(read(&data).is_err());
-    }
-}
+mod tests;

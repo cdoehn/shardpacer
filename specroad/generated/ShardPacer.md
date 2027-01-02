@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: ff7167955decae5a20d67d55491bc8d33586479860bb630ac5f4daf0001747cd
+model\_root\_sha256: 67404fc082ab0b689b7fd9b43f6d651004d826f56ba87e2806772f147dd130da
 
 tool\_version: 1\.2\.2
 
@@ -3680,7 +3680,7 @@ Vitest und Jest binden jeweils Adapter, Laufzeit, Paketmanager, Testwerkzeug und
 
 artifact\_type: requirement
 
-revision: 4
+revision: 5
 
 <a id="artifact-53502d424c4f434b2d3559524a56574a5a5a4638485339534138355a53584231324258"></a>
 
@@ -3698,7 +3698,7 @@ Mit \-\-adapter jest listet ShardPacer die vom lokalen Jest im gewählten Projek
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d34583659595139415652393330424d514b4b394630365a473551"></a>
 
@@ -3716,7 +3716,7 @@ Der Adapter führt die ausgewählten Jest\-Dateien ohne Watch\-Modus über die e
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d365152443850413933593844364250544a394d345a5839515647"></a>
 
@@ -3734,7 +3734,7 @@ ShardPacer gleicht frische Jest\-Ergebnisse mit den erwarteten Dateien und dem P
 
 artifact\_type: requirement
 
-revision: 2
+revision: 3
 
 <a id="artifact-53502d424c4f434b2d303044364745474e54363851425338445254484237364d444a56"></a>
 

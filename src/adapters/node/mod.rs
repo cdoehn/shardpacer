@@ -12,6 +12,7 @@ use crate::{Error, Result};
 pub(crate) use report::validate;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -23,8 +24,7 @@ const RESULT: &str = "/run/node-result.json";
 const REPORT: &str = "node-result.json";
 const EVENTS: &str = "/run/shardpacer-events";
 
-/// Only the local package knows how to list and select exact test files.
-/// Environment checks, namespace setup and receipt delivery are shared.
+/// Local package and project files used to fingerprint the toolchain.
 struct Framework {
     package: &'static str,
     config_prefixes: &'static [&'static str],
@@ -98,6 +98,23 @@ fn relative(value: &str) -> Result<&str> {
         return Err(invalid("expected a relative test file inside the snapshot"));
     }
     Ok(value)
+}
+
+/// Both native file lists refer to absolute paths in the same private mount.
+/// Reject duplicate entries before converting the list to a scheduling unit.
+fn listed_files(label: &str, paths: impl IntoIterator<Item = String>) -> Result<BTreeSet<String>> {
+    let mut files = BTreeSet::new();
+    for path in paths {
+        let path = path
+            .strip_prefix("/work/")
+            .ok_or_else(|| invalid(format!("{label} file outside the snapshot")))?;
+        if !files.insert(relative(path)?.to_owned()) {
+            return Err(invalid(format!(
+                "ambiguous {label} file in multiple projects: {path}"
+            )));
+        }
+    }
+    Ok(files)
 }
 
 fn require_file(root: &Path, file: &str) -> Result<()> {

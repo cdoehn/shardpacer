@@ -1,7 +1,6 @@
 //! Jest deduplicates paths across projects in --listTests but can run them
 //! twice. Check ownership in the project lists before offering a file.
 use super::*;
-use std::collections::BTreeSet;
 
 pub(super) const FRAMEWORK: Framework = Framework {
     package: "jest",
@@ -56,9 +55,12 @@ fn configuration(mut config: serde_json::Value, build: &mut Build) -> Result<Pro
             )?;
         }
         if configs.len() > 1 {
-            let name = spec["displayName"]["name"].as_str()
+            let name = spec["displayName"]["name"]
+                .as_str()
                 .filter(|name| !name.trim().is_empty() && !name.chars().any(char::is_control))
-                .ok_or_else(||invalid("multiple Jest projects need distinct displayName values for file selection"))?;
+                .ok_or_else(|| {
+                    invalid("multiple Jest projects need distinct displayName values")
+                })?;
             if !names.insert(name.to_owned()) {
                 return Err(invalid("duplicate Jest project displayName"));
             }
@@ -101,16 +103,7 @@ fn list(tool: &Path, project: Option<&str>, file: Option<&str>) -> Result<BTreeS
     }
     let rows: Vec<String> =
         serde_json::from_reader(File::open(path).map_err(|_| invalid("missing Jest file list"))?)?;
-    let mut files = BTreeSet::new();
-    for row in rows {
-        let path = row
-            .strip_prefix("/work/")
-            .ok_or_else(|| invalid("Jest file outside the snapshot"))?;
-        if !files.insert(relative(path)?.to_owned()) {
-            return Err(invalid("duplicate Jest file in list"));
-        }
-    }
-    Ok(files)
+    listed_files("Jest", rows)
 }
 
 impl Projects {
@@ -140,11 +133,13 @@ impl Projects {
             let mut owner = None;
             for name in &self.names {
                 let hits = list(tool, Some(name), Some(file))?;
-                if !hits.is_empty()
-                    && (hits.len() != 1 || !hits.contains(file) || owner.replace(name).is_some())
-                {
+                if hits.is_empty() {
+                    continue;
+                }
+                if hits.len() != 1 || !hits.contains(file) || owner.is_some() {
                     return Err(invalid("ambiguous Jest project selection"));
                 }
+                owner = Some(name);
             }
             let name =
                 owner.ok_or_else(|| invalid("no Jest project selected the requested file"))?;
