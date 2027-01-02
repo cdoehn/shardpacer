@@ -173,13 +173,19 @@ fn json_file(path: &Path) -> Result<Value> {
     Ok(value)
 }
 
-fn local_tool(adapter: Kind, node: &str) -> Result<(PathBuf, String, String)> {
-    let name = match adapter {
-        Kind::Vitest => "vitest",
-        _ => return Err(invalid("unknown local test tool")),
-    };
+fn local_file(path: &Path) -> Result<PathBuf> {
+    let path = path
+        .canonicalize()
+        .map_err(|e| invalid(format!("{}: {e}", path.display())))?;
+    if !path.is_file() || !path.starts_with("/work/node_modules") {
+        return Err(invalid("local test tool outside node_modules"));
+    }
+    Ok(path)
+}
+
+fn local_tool(name: &str, node: &str) -> Result<(PathBuf, String, String)> {
     let root = Path::new("/work/node_modules").join(name);
-    let meta = root.join("package.json");
+    let meta = local_file(&root.join("package.json"))?;
     let pkg = json_file(&meta)?;
     if pkg["name"] != name {
         return Err(invalid("unexpected local test tool"));
@@ -192,24 +198,15 @@ fn local_tool(adapter: Kind, node: &str) -> Result<(PathBuf, String, String)> {
         .as_str()
         .filter(|s| !s.is_empty())
         .ok_or_else(|| invalid("missing test package version"))?;
-    let entry = root.join(bin).canonicalize()?;
-    if !entry.is_file()
-        || !entry.starts_with("/work/node_modules")
-        || !meta.canonicalize()?.starts_with("/work/node_modules")
-    {
-        return Err(invalid("local test tool outside node_modules"));
-    }
+    let entry = local_file(&root.join(bin))?;
     if let Some(range) = pkg["engines"]["node"].as_str() {
         matches_range(node, range, "Node")?;
     }
-    let hash = digest(&serde_json::to_vec(&(
-        pkg.clone(),
-        digest(&fs::read(&entry)?),
-    ))?);
+    let hash = digest(&serde_json::to_vec(&(&pkg, digest(&fs::read(&entry)?)))?);
     Ok((entry, version.into(), hash))
 }
 
-pub(super) fn probe(req: &Request, expected: Option<&Build>) -> Result<()> {
+pub(super) fn probe(req: &Request, framework: &Framework, expected: Option<&Build>) -> Result<()> {
     let node = version(None)?;
     if let Some(build) = expected {
         if node != build.node || req.prepared != build.prepared || req.adapter != build.adapter {
@@ -222,7 +219,7 @@ pub(super) fn probe(req: &Request, expected: Option<&Build>) -> Result<()> {
         }
     }
     if req.prepared {
-        let (_, v, h) = local_tool(req.adapter, &node)?;
+        let (_, v, h) = local_tool(framework.package, &node)?;
         if expected.is_some_and(|b| b.package_version != v || b.tool_digest != h) {
             return Err(invalid("local test tool differs from discovery"));
         }
@@ -230,7 +227,7 @@ pub(super) fn probe(req: &Request, expected: Option<&Build>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn prepare(req: &Request) -> Result<(Build, PathBuf)> {
+pub(super) fn prepare(req: &Request, framework: &Framework) -> Result<(Build, PathBuf)> {
     let node = version(None)?;
     let project = json_file(Path::new("package.json"))?;
     let mut config = BTreeMap::new();
@@ -253,9 +250,16 @@ pub(super) fn prepare(req: &Request) -> Result<(Build, PathBuf)> {
         let name = entry.file_name().to_string_lossy().into_owned();
         if (matches!(
             name.as_str(),
-            "package.json" | "tsconfig.json" | ".npmrc" | ".yarnrc.yml"
-        ) || name.starts_with("vitest.config.")
-            || name.starts_with("vite.config."))
+            "package.json"
+                | "tsconfig.json"
+                | ".npmrc"
+                | ".yarnrc"
+                | ".yarnrc.yml"
+                | "pnpm-workspace.yaml"
+        ) || framework
+            .config_prefixes
+            .iter()
+            .any(|prefix| name.starts_with(prefix)))
             && entry.path().is_file()
         {
             config.insert(name, digest(&fs::read(entry.path())?));
@@ -273,12 +277,12 @@ pub(super) fn prepare(req: &Request) -> Result<(Build, PathBuf)> {
             req.offline,
         )?;
     }
-    let (entry, package_version, tool_digest) = local_tool(req.adapter, &node)?;
-    if let Some(range) = project["devDependencies"]["vitest"]
+    let (entry, package_version, tool_digest) = local_tool(framework.package, &node)?;
+    if let Some(range) = project["devDependencies"][framework.package]
         .as_str()
-        .or_else(|| project["dependencies"]["vitest"].as_str())
+        .or_else(|| project["dependencies"][framework.package].as_str())
     {
-        matches_range(&package_version, range, "Vitest")?;
+        matches_range(&package_version, range, framework.package)?;
     }
     Ok((
         Build {

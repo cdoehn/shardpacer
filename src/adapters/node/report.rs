@@ -105,6 +105,9 @@ pub(super) fn native(path: &Path) -> Result<Native> {
 
 impl Native {
     fn observation(&self, file: &str, code: i32) -> Result<(Outcome, Runtime)> {
+        if self.duration_ns == Some(0) {
+            return Err(invalid("zero duration in a measurement"));
+        }
         if self.file != format!("/work/{file}") {
             return Err(invalid("unexpected file in test report"));
         }

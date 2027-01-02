@@ -347,7 +347,18 @@ For `--env web`, create `environments/web/node.json` under the runner state dire
 }
 ```
 
-Each invocation gets its own writable layer over the prepared modules. Without `modules`, installation takes place in the isolated checkout. For a system installation use `--env node` or an absolute path to the Node executable. Install a compatible Node.js runtime and package manager on the runner. ShardPacer uses the project's `packageManager` declaration or the single matching lockfile. A prepared tree can also be used without a lockfile. There is no global Vitest fallback.
+The profile uses schema version 1. Keep tool paths consistent across runners. Use dedicated absolute directories without symlinks for the optional fields.
+
+| Field | Role |
+| --- | --- |
+| `node` | Required absolute path to the Node.js executable. The reference setup uses Node.js 22.22.1. |
+| `modules` | A prepared `node_modules` tree for this project. ShardPacer mounts a separate writable layer for each invocation and skips installation. |
+| `npm`, `pnpm`, `yarn` | Package directories containing `bin/npm-cli.js`, `bin/pnpm.cjs` or `bin/yarn.js`. For example, Ubuntu packages npm under `/usr/share/nodejs/npm`. Without a path, the runner looks in `/usr/bin` for the selected manager. |
+| `cache` | An existing npm cache, pnpm store or Yarn cache. This requests an offline install with private writes. Populate it with the same package manager and lockfile before submitting a batch. |
+
+For a system installation use `--env node` or an absolute path to Node. Without `modules`, discovery and each file run install dependencies in separate checkouts. ShardPacer uses `npm ci`, pnpm or Yarn Classic with a frozen lockfile, or modern Yarn with an immutable install. Use a layout that provides local `node_modules`. A prepared tree avoids repeated installations.
+
+If `package.json` declares `packageManager`, the installed manager must match its version. Otherwise select one lockfile family per project. A prepared tree also works without a lockfile. Node engine and tool version ranges require the `semver` CLI from npm, the system or the local modules. A missing or incompatible local Vitest stops the batch before admission. ShardPacer never substitutes a global Vitest.
 
 A run checks the exact file selection before starting Vitest in run mode with one worker. If the file filter matches additional files, ShardPacer excludes them and checks the resulting list again. A missing, extra or ambiguous file prevents success. Inspect `record.result.adapter_report.node` in `shardpacer --json attempt show ATTEMPT_ID` for individual cases and the file result. Only a successful file with a measured duration contributes a timing sample.
 
@@ -1683,6 +1694,17 @@ Older images without overlay support build a pinned Bubblewrap version on the di
 The test badge at the top follows the workflow result for manual runs on `dev`. Open the badge to see the revision and the two job logs. A missing first run or a private repository without an authenticated viewer can leave a badge without a status. Release verification has separate acceptance and licensing checks.
 
 ### Test locally
+
+The Node adapter tests need Node.js and npm. On a development host, run the following once in a fresh directory to prepare the local tools and offline caches. The helper downloads fixture dependencies. Each runner test then uses an isolated copy or writable layer.
+
+```sh
+export SHARDPACER_TEST_NODE_BIN="$(command -v node)"
+export SHARDPACER_TEST_NPM="$(dirname "$(dirname "$(realpath "$(command -v npm)")")")"
+export SHARDPACER_TEST_NODE_CACHE="$(mktemp -d)"
+tools/validation/prepare-node "$SHARDPACER_TEST_NODE_CACHE"
+export SHARDPACER_TEST_NODE_MODULES="$SHARDPACER_TEST_NODE_CACHE/tools/node_modules"
+cargo test --locked --test runners adapters::node::
+```
 
 For the Android JVM integration tests, set `JAVA_HOME` to JDK 17 and `ANDROID_HOME` to an SDK with platform 35 and Build Tools 35.0.0. Run the following from the repository root with a fresh directory. Preparation downloads Gradle 8.10.2, checks its distribution digest and resolves the dependencies for the sample Android library. It writes the four `SHARDPACER_TEST_` paths for the JDK, SDK, Gradle cache and wrapper to `android.env`.
 

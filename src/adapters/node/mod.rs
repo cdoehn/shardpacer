@@ -22,6 +22,22 @@ const RESULT: &str = "/run/node-result.json";
 const REPORT: &str = "node-result.json";
 const EVENTS: &str = "/run/shardpacer-events";
 
+/// Only the local package knows how to list and select exact test files.
+/// Environment checks, namespace setup and receipt delivery are shared.
+struct Framework {
+    package: &'static str,
+    config_prefixes: &'static [&'static str],
+    discover: fn(&Path) -> Result<Vec<String>>,
+    select: fn(&Path, &str, &Path) -> Result<Command>,
+}
+
+fn framework(kind: Kind) -> Result<&'static Framework> {
+    match kind {
+        Kind::Vitest => Ok(&vitest::FRAMEWORK),
+        _ => Err(invalid("not a Node test adapter")),
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Build {
     pub(crate) adapter: Kind,
@@ -211,19 +227,17 @@ pub fn inside() -> Result<()> {
         return Err(invalid("missing runner namespace"));
     }
     let req: Request = serde_json::from_reader(File::open(REQUEST)?)?;
-    if !req.adapter.is_node() {
-        return Err(invalid("not a Node test adapter"));
-    }
+    let framework = framework(req.adapter)?;
     if let Task::Probe(expected) = &req.task {
         if !crate::runner::tools::probing() {
             return Err(invalid("missing probe flag"));
         }
-        return packages::probe(&req, expected.as_ref());
+        return packages::probe(&req, framework, expected.as_ref());
     }
-    let (build, tool) = packages::prepare(&req)?;
+    let (build, tool) = packages::prepare(&req, framework)?;
     let file = match req.task {
         Task::Discover => {
-            let files = vitest::list(&tool, None, &[])?;
+            let files = (framework.discover)(&tool)?;
             serde_json::to_writer(File::create(RESULT)?, &Discovery { build, files })?;
             return Ok(());
         }
@@ -236,7 +250,7 @@ pub fn inside() -> Result<()> {
     require_file(Path::new("/work"), &file)?;
     let scratch = tempfile::tempdir()?;
     let output = scratch.path().join("report.json");
-    let mut command = vitest::exact(&tool, &file, &output)?;
+    let mut command = (framework.select)(&tool, &file, &output)?;
     let mut events = File::create(EVENTS)?;
     let mut note =
         |kind: &str| writeln!(events, "{}", json!({"version":1,"type":kind,"nodeid":file}));

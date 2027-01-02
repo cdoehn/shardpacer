@@ -230,8 +230,30 @@ fn selects_exact_vitest_file_with_native_js_and_ts_discovery_over_ssh() {
     }
     assert_eq!(report["node"]["skipped"], 1);
     assert_eq!(report["node"]["todo"], 1);
+    checked(
+        native_vitest(&reference)
+            .args([
+                "run",
+                THIRD,
+                "--maxWorkers=1",
+                "--reporter=json",
+                "--outputFile=js.json",
+            ])
+            .output()
+            .unwrap(),
+    );
+    let expected: Value =
+        serde_json::from_slice(&fs::read(reference.join("js.json")).unwrap()).unwrap();
     let id = invoke(&f, &dir, &["batch", "submit"], &["--test", THIRD]);
-    assert_eq!(finish(&f, &id, 0).outcome, Outcome::Passed);
+    let js = finish(&f, &id, 0);
+    assert_eq!(js.outcome, Outcome::Passed);
+    let received = js.adapter_report.unwrap();
+    let native = &expected["testResults"][0]["assertionResults"];
+    assert_eq!(native.as_array().unwrap().len(), 1);
+    assert_eq!(received["node"]["cases"].as_array().unwrap().len(), 1);
+    for field in ["fullName", "status"] {
+        assert_eq!(received["node"]["cases"][0][field], native[0][field]);
+    }
     assert!(!dir.join("node_modules").exists());
     assert!(!dir.join("report.json").exists());
 }

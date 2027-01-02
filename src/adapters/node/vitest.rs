@@ -3,6 +3,13 @@
 use super::*;
 use std::collections::BTreeSet;
 
+pub(super) const FRAMEWORK: Framework = Framework {
+    package: "vitest",
+    config_prefixes: &["vite.config.", "vitest.config.", "vitest.workspace."],
+    discover: |tool| list(tool, None, &[]),
+    select: exact,
+};
+
 #[derive(Deserialize)]
 struct Found {
     file: String,
@@ -33,11 +40,7 @@ fn files(rows: Vec<Found>) -> Result<Vec<String>> {
     Ok(paths.into_iter().collect())
 }
 
-pub(super) fn list(
-    tool: &Path,
-    filter: Option<&str>,
-    exclusions: &[String],
-) -> Result<Vec<String>> {
+fn list(tool: &Path, filter: Option<&str>, exclusions: &[String]) -> Result<Vec<String>> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("list.json");
     let status = invocation(tool, "list", filter, exclusions)
@@ -64,7 +67,7 @@ fn exclude(path: &str) -> String {
     arg
 }
 
-pub(super) fn exact(tool: &Path, file: &str, output: &Path) -> Result<Command> {
+fn exact(tool: &Path, file: &str, output: &Path) -> Result<Command> {
     let hits = list(tool, Some(file), &[])?;
     if !hits.iter().any(|name| name == file) {
         return Err(invalid("Vitest did not select the requested file"));

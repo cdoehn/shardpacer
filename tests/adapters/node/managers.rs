@@ -137,3 +137,25 @@ fn ambiguous_locks_and_incompatible_versions_block_admission() {
     assert!(why.contains("vitest/package.json"), "{why}");
     await_value(&f, "SELECT count(*) FROM batches", 0);
 }
+
+#[test]
+fn prepared_test_tool_must_stay_inside_its_installed_modules() {
+    let f = Fixture::new(1);
+    let dir = project(&f);
+    // The profile probe runs before the checkout is available. Target a
+    // real file outside the module tree that is present even in that probe.
+    let fake = f.root.join("outside");
+    put(
+        &fake,
+        "vitest/package.json",
+        r#"{"name":"vitest","version":"4.0.18","bin":"../../../tools/bin/node"}"#,
+    );
+    put(
+        &f.root,
+        "runner/environments/web/node.json",
+        &json!({"version":1,"node":node(),"modules":fake}).to_string(),
+    );
+    let why = rejected(&f, &dir, &["--all"]);
+    assert!(why.contains("outside node_modules"), "{why}");
+    await_value(&f, "SELECT count(*) FROM batches", 0);
+}
