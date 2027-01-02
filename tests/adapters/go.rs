@@ -1,4 +1,7 @@
 //! Run unchanged modules through both the native Go command and a real runner.
+mod boundaries;
+mod interruptions;
+
 use crate::{
     Fixture, binary,
     collection::{checked, command, database},
@@ -117,7 +120,11 @@ fn reports(f: &Fixture, batch: &str, exit: i32) -> BTreeMap<String, (Finish, Str
         let stdout = content("stdout");
         let stderr = content("stderr");
         assert!(
-            finish.outcome.is_test_result(),
+            if exit == 3 {
+                finish.outcome == Outcome::InfrastructureError
+            } else {
+                finish.outcome.is_test_result()
+            },
             "{finish:?} {stderr} {stdout}"
         );
         assert!(

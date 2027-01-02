@@ -14,6 +14,7 @@ struct Event {
     test: Option<String>,
     elapsed: Option<f64>,
     failed_build: Option<String>,
+    output: Option<String>,
 }
 
 #[derive(Default, Debug, Serialize)]
@@ -29,6 +30,7 @@ fn summarize(reader: impl BufRead, name: &str, code: i32) -> Result<Summary> {
     let mut ended = false;
     let mut running = HashSet::new();
     let mut counts = Summary::default();
+    let mut build_marker = false;
     for line in reader.lines() {
         let line = line?;
         let event: Event =
@@ -61,6 +63,19 @@ fn summarize(reader: impl BufRead, name: &str, code: i32) -> Result<Summary> {
                     _ => counts.failed += 1,
                 }
             }
+            // Older Go releases only report setup and compilation errors
+            // in the package-level FAIL line preceding the terminal event.
+            ("output", None) => {
+                build_marker = event.output.as_deref().is_some_and(|line| {
+                    let mut fields = line.split_whitespace();
+                    fields.next() == Some("FAIL")
+                        && fields.next() == Some(name)
+                        && matches!(fields.next(), Some("[build" | "[setup"))
+                        && fields.next() == Some("failed]")
+                        && fields.next().is_none()
+                });
+            }
+            ("fail", None) if build_marker => return Err(invalid("package build failed")),
             (status @ ("pass" | "fail"), None) => {
                 if !running.is_empty()
                     || code != i32::from(status == "fail")
@@ -110,8 +125,15 @@ pub(super) fn read(dir: &Path, package: &str, build: &Build, elapsed: u64) -> Re
         } else {
             Outcome::Failed
         },
-        runtime: Runtime::Measured {
-            nanos: counts.package_ns,
+        runtime: if receipt.exit_code == 0 {
+            Runtime::Measured {
+                nanos: counts.package_ns,
+            }
+        } else {
+            // A panic or failing TestMain can cut the package short.
+            Runtime::Incomplete {
+                lower_bound_nanos: counts.package_ns,
+            }
         },
         reason: None,
         phases: vec![],
@@ -144,6 +166,44 @@ mod tests {
             format!("{START}\n{START}\n{PASS}"),
         ] {
             assert!(summarize(malformed.as_bytes(), "example/p", 0).is_err());
+        }
+    }
+
+    #[test]
+    fn build_failures_and_unfinished_cases_never_count_as_completed_tests() {
+        let fail = r#"{"Action":"fail","Package":"example/p","Elapsed":0}"#;
+        for stream in [
+            format!(
+                r#"{{"Action":"build-fail","ImportPath":"example/missing"}}
+{START}
+{fail}"#
+            ),
+            format!(
+                "{START}\n{}",
+                r#"{"Action":"fail","FailedBuild":"other","Package":"example/p","Elapsed":0}"#
+            ),
+            format!(
+                "{START}\n{}\n{fail}",
+                r#"{"Action":"output","Package":"example/p","Output":"FAIL\texample/p [build failed]\n"}"#
+            ),
+        ] {
+            assert_eq!(
+                summarize(stream.as_bytes(), "example/p", 1)
+                    .unwrap_err()
+                    .to_string(),
+                "Go: package build failed"
+            );
+        }
+        let start_case = r#"{"Action":"run","Package":"example/p","Test":"TestBad"}"#;
+        let end_case = r#"{"Action":"fail","Package":"example/p","Test":"TestBad","Elapsed":1.0}"#;
+        for stream in [
+            format!("{START}\n{start_case}\n{PASS}"),
+            format!("{START}\n{start_case}\n{end_case}\n{PASS}"),
+            format!("{START}\n{}", PASS.replace("0.012", "-0.1")),
+            format!("{START}\n{}", PASS.replace("0.012", "1e60")),
+            format!("{START}\n{}", PASS.replace("Elapsed", "Other")),
+        ] {
+            assert!(summarize(stream.as_bytes(), "example/p", 0).is_err());
         }
     }
 }

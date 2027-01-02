@@ -33,6 +33,8 @@ fn toolchain() -> Result<Build> {
 struct Package {
     #[serde(rename = "ImportPath")]
     import_path: String,
+    #[serde(rename = "ForTest")]
+    for_test: Option<String>,
     #[serde(rename = "Dir")]
     dir: std::path::PathBuf,
     #[serde(default, rename = "TestGoFiles")]
@@ -62,7 +64,9 @@ fn items(bytes: &[u8]) -> Result<Vec<Item>> {
     let mut names = HashSet::new();
     for package in serde_json::Deserializer::from_slice(bytes).into_iter::<Package>() {
         let p = package?;
-        if p.tests.is_empty() && p.external.is_empty() {
+        // -test also validates imports used only by tests. Exclude its
+        // synthetic test binaries and recompiled variants of real packages.
+        if p.for_test.is_some() || (p.tests.is_empty() && p.external.is_empty()) {
             continue;
         }
         let nodeid = p.import_path;
@@ -103,7 +107,8 @@ fn discover(build: Build) -> Result<()> {
     let output = Command::new(GO)
         .args([
             "list",
-            "-json=ImportPath,Dir,TestGoFiles,XTestGoFiles",
+            "-test",
+            "-json=ImportPath,Dir,TestGoFiles,XTestGoFiles,ForTest",
             "./...",
         ])
         .stdin(Stdio::null())
@@ -168,4 +173,34 @@ pub(super) fn run(request: Request) -> Result<()> {
         },
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn list_does_not_schedule_generated_packages_patterns_or_outside_work() {
+        let cases = br#"
+{"ImportPath":"all","Dir":"/work","XTestGoFiles":["check_test.go"]}
+{"ImportPath":"all.test","Dir":"/work"}
+{"ImportPath":"all [all.test]","Dir":"/work","ForTest":"all","TestGoFiles":["check_test.go"]}
+"#;
+        let entries = items(cases).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].nodeid, "all");
+        assert_eq!(target("").unwrap(), ".");
+        assert_eq!(target("std").unwrap(), "./std");
+        assert!(items(&[cases.as_slice(), cases].concat()).is_err());
+        for dir in [
+            "/tmp/foo",
+            "/work/../foo",
+            "/worker/file",
+            "/work/...",
+            "/work/a/.../b",
+        ] {
+            let item =
+                json!({"ImportPath":"example.invalid/name","Dir":dir,"TestGoFiles":["x_test.go"]});
+            assert!(items(&serde_json::to_vec(&item).unwrap()).is_err(), "{dir}");
+        }
+    }
 }

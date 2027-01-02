@@ -298,7 +298,7 @@ A file with no runnable VM cases (for example a browser-only suite) is marked `s
 <a id="go-preview"></a>
 ### Go packages
 
-Use a repository with a `go.mod` at its root. ShardPacer runs `go list` for the module and lists packages with internal or external test files. Discovery does not execute test binaries. Select complete import paths from the list. In the example, replace `example.org/shop/cart` with a listed package.
+Use a repository with a `go.mod` at its root. ShardPacer runs `go list -test` for the module, checks test-only imports and lists packages with internal or external test files. Discovery does not execute test binaries. Select complete import paths from the list. In the example, replace `example.org/shop/cart` with a listed package.
 
 ```sh
 shardpacer test list --adapter go --env go --repo . --snapshot HEAD

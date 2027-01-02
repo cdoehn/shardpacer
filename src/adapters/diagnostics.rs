@@ -93,6 +93,21 @@ fn basic(phase: Option<&str>, reason: Option<&str>) -> String {
         })
         .unwrap_or("infrastructure");
     let reason = reason.unwrap_or_default();
+    match reason {
+        "Go: package build failed" => {
+            return "build · Go package compilation or setup failed".into();
+        }
+        "Go: missing package start"
+        | "Go: incomplete package event stream"
+        | "Go: invalid test event JSON"
+        | "Go: unexpected event after package result"
+        | "Go: unexpected package in test events"
+        | "Go: inconsistent package result"
+        | "Go: unexpected test event" => {
+            return "execution · incomplete or inconsistent Go test events".into();
+        }
+        _ => (),
+    }
     for tool in [
         "pytest",
         "Android JVM",
