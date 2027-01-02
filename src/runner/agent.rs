@@ -551,6 +551,7 @@ fn accept(
                 | crate::adapter::Kind::Flutter
                 | crate::adapter::Kind::Go
                 | crate::adapter::Kind::Vitest
+                | crate::adapter::Kind::Jest
                 | crate::adapter::Kind::Script
         ) && grants.len() != 1)
     {

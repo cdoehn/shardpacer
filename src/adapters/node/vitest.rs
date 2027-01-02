@@ -6,8 +6,6 @@ use std::collections::BTreeSet;
 pub(super) const FRAMEWORK: Framework = Framework {
     package: "vitest",
     config_prefixes: &["vite.config.", "vitest.config.", "vitest.workspace."],
-    discover: |tool| list(tool, None, &[]),
-    select: exact,
 };
 
 #[derive(Deserialize)]
@@ -67,7 +65,11 @@ fn exclude(path: &str) -> String {
     arg
 }
 
-fn exact(tool: &Path, file: &str, output: &Path) -> Result<Command> {
+pub(super) fn discover(tool: &Path) -> Result<Vec<String>> {
+    list(tool, None, &[])
+}
+
+pub(super) fn exact(tool: &Path, file: &str, output: &Path) -> Result<Command> {
     let hits = list(tool, Some(file), &[])?;
     if !hits.iter().any(|name| name == file) {
         return Err(invalid("Vitest did not select the requested file"));

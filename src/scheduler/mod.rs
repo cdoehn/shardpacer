@@ -308,7 +308,7 @@ impl Engine {
         }
         if query.git_revision && !profiles::required(query.adapter) {
             return Err(Error::Invalid(
-                "--git-revision requires a Cargo, CTest, Flutter, Go, Vitest, Gradle JVM or Android JVM build"
+                "--git-revision requires a Cargo, CTest, Flutter, Go, Vitest, Jest, Gradle JVM or Android JVM build"
                     .into(),
             ));
         }

@@ -65,7 +65,7 @@ pub struct Discovery {
     /// Use a saved batch profile and validate its settings for this snapshot.
     #[arg(long,conflicts_with_all=["adapter","git_revision","git_commit_object"])]
     pub(super) profile: Option<String>,
-    /// Use pytest (default), cargo, ctest, flutter, go, vitest, android-jvm, gradle-jvm or script (submit only). For Vitest select complete files with project-relative paths and use --env node, an absolute Node.js path or a node.json profile. For Go use --env go, an absolute bin/go path or a runner profile. Select whole packages by import path. Each JVM adapter needs a named --env profile. CTest and Flutter accept --env ctest or --env flutter respectively, a tool path or a runner profile.
+    /// Use pytest (default), cargo, ctest, flutter, go, vitest, jest, android-jvm, gradle-jvm or script (submit only). For Vitest or Jest select complete files with project-relative paths and use --env node, an absolute Node.js path or a node.json profile. For Go use --env go, an absolute bin/go path or a runner profile. Select whole packages by import path. Each JVM adapter needs a named --env profile. CTest and Flutter accept --env ctest or --env flutter respectively, a tool path or a runner profile.
     #[arg(long, value_enum, default_value = "pytest")]
     adapter: shardpacer::adapter::Kind,
 }

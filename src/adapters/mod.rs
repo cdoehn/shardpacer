@@ -75,6 +75,7 @@ pub enum Kind {
     Flutter,
     Go,
     Vitest,
+    Jest,
     #[serde(rename = "android-jvm")]
     AndroidJvm,
     #[serde(rename = "gradle-jvm")]
@@ -90,6 +91,7 @@ impl Kind {
             Self::Flutter => "flutter/v1",
             Self::Go => "go/v1",
             Self::Vitest => "vitest/v1",
+            Self::Jest => "jest/v1",
             Self::AndroidJvm => "android-jvm/v1",
             Self::GradleJvm => "gradle-jvm/v1",
             Self::Script => "script/v1",
@@ -109,13 +111,14 @@ impl Kind {
             Self::Flutter => Some("flutter_infrastructure_error"),
             Self::Go => Some("go_infrastructure_error"),
             Self::Vitest => Some("vitest_infrastructure_error"),
+            Self::Jest => Some("jest_infrastructure_error"),
             Self::AndroidJvm => Some("android_jvm_infrastructure_error"),
             Self::GradleJvm => Some("gradle_jvm_infrastructure_error"),
             Self::Script => Some("script_infrastructure_error"),
         }
     }
     pub(crate) fn is_node(self) -> bool {
-        matches!(self, Self::Vitest)
+        matches!(self, Self::Vitest | Self::Jest)
     }
     pub(crate) fn is_gradle(self) -> bool {
         matches!(self, Self::AndroidJvm | Self::GradleJvm)

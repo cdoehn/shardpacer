@@ -293,6 +293,7 @@ pub(super) fn prepare(req: &Request, framework: &Framework) -> Result<(Build, Pa
             package_version,
             tool_digest,
             configuration: digest(&serde_json::to_vec(&config)?),
+            jest_failure_code: None,
         },
         entry,
     ))

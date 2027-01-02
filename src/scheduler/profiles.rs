@@ -189,6 +189,7 @@ pub(super) fn required(adapter: Kind) -> bool {
             | Kind::Flutter
             | Kind::Go
             | Kind::Vitest
+            | Kind::Jest
             | Kind::AndroidJvm
             | Kind::GradleJvm
             | Kind::Cargo

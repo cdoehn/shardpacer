@@ -1,6 +1,7 @@
 //! Compare complete native test files with the pinned SSH runner.
 mod behavior;
 mod faults;
+mod jest;
 mod managers;
 use crate::{
     Fixture, binary,

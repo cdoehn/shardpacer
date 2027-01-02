@@ -1,4 +1,5 @@
 //! One local test file is one runner grant, report and scheduling sample.
+mod jest;
 mod packages;
 mod report;
 mod tools;
@@ -27,13 +28,12 @@ const EVENTS: &str = "/run/shardpacer-events";
 struct Framework {
     package: &'static str,
     config_prefixes: &'static [&'static str],
-    discover: fn(&Path) -> Result<Vec<String>>,
-    select: fn(&Path, &str, &Path) -> Result<Command>,
 }
 
 fn framework(kind: Kind) -> Result<&'static Framework> {
     match kind {
         Kind::Vitest => Ok(&vitest::FRAMEWORK),
+        Kind::Jest => Ok(&jest::FRAMEWORK),
         _ => Err(invalid("not a Node test adapter")),
     }
 }
@@ -47,6 +47,8 @@ pub struct Build {
     package_version: String,
     tool_digest: String,
     configuration: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    jest_failure_code: Option<i32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -234,10 +236,16 @@ pub fn inside() -> Result<()> {
         }
         return packages::probe(&req, framework, expected.as_ref());
     }
-    let (build, tool) = packages::prepare(&req, framework)?;
+    let (mut build, tool) = packages::prepare(&req, framework)?;
+    let projects = (req.adapter == Kind::Jest)
+        .then(|| jest::resolve(&tool, &mut build))
+        .transpose()?;
     let file = match req.task {
         Task::Discover => {
-            let files = (framework.discover)(&tool)?;
+            let files = match &projects {
+                Some(settings) => settings.discover(&tool)?,
+                None => vitest::discover(&tool)?,
+            };
             serde_json::to_writer(File::create(RESULT)?, &Discovery { build, files })?;
             return Ok(());
         }
@@ -250,7 +258,10 @@ pub fn inside() -> Result<()> {
     require_file(Path::new("/work"), &file)?;
     let scratch = tempfile::tempdir()?;
     let output = scratch.path().join("report.json");
-    let mut command = (framework.select)(&tool, &file, &output)?;
+    let mut command = match &projects {
+        Some(settings) => settings.exact(&tool, &file, &output)?,
+        None => vitest::exact(&tool, &file, &output)?,
+    };
     let mut events = File::create(EVENTS)?;
     let mut note =
         |kind: &str| writeln!(events, "{}", json!({"version":1,"type":kind,"nodeid":file}));
@@ -261,7 +272,7 @@ pub fn inside() -> Result<()> {
     let exit_code = status
         .code()
         .ok_or_else(|| invalid("test tool terminated by signal"))?;
-    let node = report::native(&output)?;
+    let node = report::native(&output, build.adapter)?;
     serde_json::to_writer(
         File::create(RESULT)?,
         &Receipt {

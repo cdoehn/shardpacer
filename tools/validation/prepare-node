@@ -8,7 +8,7 @@ cd "$root"
 registry=https://registry.npmjs.org
 export npm_config_registry="$registry" npm_config_audit=false npm_config_fund=false npm_config_update_notifier=false
 export npm_config_cache="$root/downloads"
-npm install --prefix "$root/tools" --ignore-scripts --no-audit --no-fund vitest@4.0.18 semver@7.7.3 pnpm@10.28.0 yarn@1.22.22
+npm install --prefix "$root/tools" --ignore-scripts --no-audit --no-fund vitest@4.0.18 jest@30.2.0 typescript@5.9.3 semver@7.7.3 pnpm@10.28.0 yarn@1.22.22
 for manager in npm pnpm yarn; do
   mkdir -p "$root/$manager/cache"
   cd "$root/$manager"

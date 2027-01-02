@@ -35,8 +35,21 @@ struct Output {
     test_results: Vec<Suite>,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JestSummary {
+    was_interrupted: bool,
+    num_total_test_suites: usize,
+    num_passed_test_suites: usize,
+    num_failed_test_suites: usize,
+    num_pending_test_suites: usize,
+    num_runtime_error_test_suites: usize,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Native {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    jest: Option<JestSummary>,
     file: String,
     status: String,
     message: String,
@@ -50,7 +63,9 @@ pub(super) struct Native {
 }
 
 fn message(raw: &str) -> String {
-    if crate::adapter::diagnostics::sensitive(raw) {
+    // Inspect the whole message, including any sensitive lines in the stack.
+    // Ordinary line breaks in a native failure trace are expected here.
+    if crate::adapter::diagnostics::sensitive(&raw.replace(['\r', '\n'], " ")) {
         return "[details withheld]".into();
     }
     raw.chars()
@@ -85,6 +100,7 @@ fn parse(output: Output) -> Result<Native> {
         }
     }
     Ok(Native {
+        jest: None,
         file: suite.name,
         status: suite.status,
         message: message(&suite.message),
@@ -98,13 +114,75 @@ fn parse(output: Output) -> Result<Native> {
     })
 }
 
-pub(super) fn native(path: &Path) -> Result<Native> {
+pub(super) fn native(path: &Path, adapter: Kind) -> Result<Native> {
     let f = File::open(path).map_err(|_| invalid("missing test report"))?;
-    parse(serde_json::from_reader(f).map_err(|_| invalid("invalid JSON test report"))?)
+    let raw: serde_json::Value =
+        serde_json::from_reader(f).map_err(|_| invalid("invalid JSON test report"))?;
+    let mut report = parse(Output::deserialize(&raw)?)?;
+    match adapter {
+        Kind::Jest => report.jest = Some(JestSummary::deserialize(&raw)?),
+        Kind::Vitest if raw.get("wasInterrupted").is_none() => (),
+        _ => return Err(invalid("unexpected Node reporter")),
+    }
+    Ok(report)
+}
+
+impl JestSummary {
+    fn outcome(&self, native: &Native, code: i32, failure_code: i32) -> Result<Outcome> {
+        if self.was_interrupted
+            || self.num_total_test_suites != 1
+            || !(1..=255).contains(&failure_code)
+        {
+            return Err(invalid("interrupted or inconsistent Jest suite"));
+        }
+        let suites = [
+            self.num_passed_test_suites,
+            self.num_failed_test_suites,
+            self.num_pending_test_suites,
+            self.num_runtime_error_test_suites,
+        ];
+        match (code, native.success, native.status.as_str(), suites) {
+            (0, true, "skipped", [0, 0, 1, 0])
+                if native.skipped > 0 && native.skipped == native.cases.len() =>
+            {
+                Ok(Outcome::Skipped)
+            }
+            (0, true, status, [1, 0, 0, 0])
+                if native.failed == 0
+                    && (native.passed > 0 || native.todo > 0)
+                    && status
+                        == if native.skipped > 0 {
+                            "focused"
+                        } else {
+                            "passed"
+                        } =>
+            {
+                Ok(if native.passed > 0 {
+                    Outcome::Passed
+                } else {
+                    Outcome::Skipped
+                })
+            }
+            // Setup and teardown can fail before or after *all* assertions.
+            (rc, false, "failed", [0, 1, 0, errors @ 0..=1])
+                if rc == failure_code && (native.failed > 0 || errors == 1) =>
+            {
+                Ok(Outcome::Failed)
+            }
+            _ => Err(invalid(
+                "Jest file, suite counts and process status disagree",
+            )),
+        }
+    }
 }
 
 impl Native {
-    fn observation(&self, file: &str, code: i32) -> Result<(Outcome, Runtime)> {
+    fn observation(
+        &self,
+        file: &str,
+        code: i32,
+        jest_failure_code: Option<i32>,
+    ) -> Result<(Outcome, Runtime)> {
         if self.duration_ns == Some(0) {
             return Err(invalid("zero duration in a measurement"));
         }
@@ -126,7 +204,8 @@ impl Native {
             let i = match case.status.as_str() {
                 "passed" => 0,
                 "failed" => 1,
-                "skipped" => 2,
+                "skipped" if self.jest.is_none() => 2,
+                "pending" if self.jest.is_some() => 2,
                 "todo" => 3,
                 _ => return Err(invalid("unexpected test case status")),
             };
@@ -135,11 +214,17 @@ impl Native {
         if counts != [self.passed, self.failed, self.skipped, self.todo] {
             return Err(invalid("case counts differ from summary"));
         }
-        let outcome = match (code, self.success, self.status.as_str()) {
-            (0, true, "passed") if self.failed == 0 && self.passed > 0 => Outcome::Passed,
-            (0, true, "passed") if self.failed == 0 && !self.cases.is_empty() => Outcome::Skipped,
-            (1, false, "failed") => Outcome::Failed,
-            _ => return Err(invalid("incomplete or inconsistent file result")),
+        let outcome = match (&self.jest, jest_failure_code) {
+            (Some(jest), Some(failure)) => jest.outcome(self, code, failure)?,
+            (None, None) => match (code, self.success, self.status.as_str()) {
+                (0, true, "passed") if self.failed == 0 && self.passed > 0 => Outcome::Passed,
+                (0, true, "passed") if self.failed == 0 && !self.cases.is_empty() => {
+                    Outcome::Skipped
+                }
+                (1, false, "failed") => Outcome::Failed,
+                _ => return Err(invalid("incomplete or inconsistent file result")),
+            },
+            _ => return Err(invalid("missing or foreign Jest summary")),
         };
         let runtime = match (outcome, self.duration_ns) {
             (Outcome::Passed, Some(nanos)) if nanos > 0 => Runtime::Measured { nanos },
@@ -153,10 +238,14 @@ impl Native {
 
 impl Receipt {
     fn outcome(&self, grant: &Start) -> Result<(Outcome, Runtime)> {
-        if self.file != selector(grant)? || self.build.adapter.id() != grant.identity.adapter {
+        if self.file != selector(grant)?
+            || self.build.adapter.id() != grant.identity.adapter
+            || (self.build.adapter == Kind::Jest) != self.node.jest.is_some()
+        {
             return Err(invalid("result differs from selected file or adapter"));
         }
-        self.node.observation(&self.file, self.exit_code)
+        self.node
+            .observation(&self.file, self.exit_code, self.build.jest_failure_code)
     }
 }
 
@@ -195,20 +284,36 @@ pub(crate) fn validate(grant: &Start, finish: &crate::domain::Finish) -> Result<
 mod tests {
     use super::*;
     #[test]
+    fn native_failure_traces_keep_plain_text_and_withhold_sensitive_details() {
+        assert_eq!(
+            message("Error: setup failed\n  at /work/setup.js"),
+            "Error: setup failed\n  at /work/setup.js"
+        );
+        assert_eq!(
+            message("Unexpected output\n  token: secret-value"),
+            "[details withheld]"
+        );
+        assert_eq!(
+            message("Unexpected output\n  \x1b[32m"),
+            "[details withheld]"
+        );
+    }
+
+    #[test]
     fn only_a_complete_matching_file_supplies_one_duration() {
         let mut data = json!({"success":true,"numTotalTests":1,"numPassedTests":1,"numFailedTests":0,"numPendingTests":0,"numTodoTests":0,
             "testResults":[{"name":"/work/a.ts","status":"passed","message":"","assertionResults":[{"fullName":"test","status":"passed","duration":999,"failureMessages":[]}],"startTime":1,"endTime":3.5}]});
         let read = |data: &serde_json::Value| parse(Output::deserialize(data).unwrap());
         let report = read(&data).unwrap();
         assert_eq!(
-            report.observation("a.ts", 0).unwrap(),
+            report.observation("a.ts", 0, None).unwrap(),
             (Outcome::Passed, Runtime::Measured { nanos: 2_500_000 })
         );
-        assert!(report.observation("b.ts", 0).is_err());
-        assert!(report.observation("a.ts", 1).is_err());
+        assert!(report.observation("b.ts", 0, None).is_err());
+        assert!(report.observation("a.ts", 1, None).is_err());
         data["testResults"][0]["endTime"] = json!(null);
         assert!(matches!(
-            read(&data).unwrap().observation("a.ts", 0).unwrap().1,
+            read(&data).unwrap().observation("a.ts", 0, None).unwrap().1,
             Runtime::Incomplete { .. }
         ));
         for (pointer, value) in [
@@ -226,7 +331,10 @@ mod tests {
                 .pointer_mut(pointer)
                 .unwrap_or_else(|| panic!("{pointer}")) = value;
             assert!(
-                read(&corrupt).unwrap().observation("a.ts", 0).is_err(),
+                read(&corrupt)
+                    .unwrap()
+                    .observation("a.ts", 0, None)
+                    .is_err(),
                 "{pointer}"
             );
         }
