@@ -1,6 +1,6 @@
 GENERATED — DO NOT EDIT
 
-model\_root\_sha256: 4dd7b64b9118d7462dcaaa80dae3de7be63cb1e531150f16481151a953121d80
+model\_root\_sha256: 2db213e9896a28a6debbc0c2737363021834b3af2c4a4f53f1cf30f79590ff3b
 
 tool\_version: 1\.2\.2
 
@@ -3608,7 +3608,7 @@ Für Vitest und Jest verwendet der Runner das projektlokale Testwerkzeug, die ge
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d35464348464730375645383651525753384a3851415944315435"></a>
 
@@ -3626,7 +3626,7 @@ Mit \-\-adapter vitest ermittelt ShardPacer über das lokale Vitest die nach Pro
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d36594534415054475634393238525057434132415a4a4430414e"></a>
 
@@ -3644,7 +3644,7 @@ Jede gewählte Vitest\-Datei läuft vollständig im einmaligen Testmodus mit ihr
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d30395733335633343457394b454236395a364153444439393351"></a>
 
@@ -3662,7 +3662,7 @@ Der Vitest\-Adapter prüft einen frischen maschinenlesbaren Bericht gegen Dateia
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d314a34594b4e4441504a3952385646474e394d44425737333937"></a>
 
@@ -3680,7 +3680,7 @@ Vitest und Jest binden jeweils Adapter, Laufzeit, Paketmanager, Testwerkzeug und
 
 artifact\_type: requirement
 
-revision: 1
+revision: 2
 
 <a id="artifact-53502d424c4f434b2d3559524a56574a5a5a4638485339534138355a53584231324258"></a>
 

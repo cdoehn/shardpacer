@@ -11,6 +11,7 @@ mod adapters {
     mod flutter;
     mod go;
     mod group_workspace;
+    mod node;
     mod script;
 }
 mod integration {

@@ -1,0 +1,207 @@
+//! Only a complete, matching file can contribute one observation. Never add
+//! per-assertion clocks: tests and suite hooks can overlap.
+use super::*;
+use std::time::Duration;
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Case {
+    full_name: String,
+    status: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    failure_messages: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Suite {
+    name: String,
+    status: String,
+    message: String,
+    assertion_results: Vec<Case>,
+    start_time: Option<f64>,
+    end_time: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Output {
+    success: bool,
+    num_total_tests: usize,
+    num_passed_tests: usize,
+    num_failed_tests: usize,
+    num_pending_tests: usize,
+    num_todo_tests: usize,
+    test_results: Vec<Suite>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct Native {
+    file: String,
+    status: String,
+    message: String,
+    success: bool,
+    passed: usize,
+    failed: usize,
+    skipped: usize,
+    todo: usize,
+    cases: Vec<Case>,
+    duration_ns: Option<u64>,
+}
+
+fn message(raw: &str) -> String {
+    if crate::adapter::diagnostics::sensitive(raw) {
+        return "[details withheld]".into();
+    }
+    raw.chars()
+        .filter(|ch| !ch.is_control() || *ch == '\n')
+        .take(1536)
+        .collect()
+}
+
+fn parse(output: Output) -> Result<Native> {
+    let [suite]: [Suite; 1] = output
+        .test_results
+        .try_into()
+        .map_err(|_| invalid("expected exactly one file report"))?;
+    if output.num_total_tests != suite.assertion_results.len() {
+        return Err(invalid("incomplete case list"));
+    }
+    let duration_ns = match (suite.start_time, suite.end_time) {
+        (Some(start), Some(end)) if start >= 0.0 && end >= start => {
+            let time = Duration::try_from_secs_f64((end - start) / 1000.0)
+                .map_err(|_| invalid("invalid file duration"))?;
+            let n =
+                u64::try_from(time.as_nanos()).map_err(|_| invalid("file duration overflow"))?;
+            (n != 0).then_some(n)
+        }
+        (Some(_), Some(_)) => return Err(invalid("invalid file interval")),
+        _ => None,
+    };
+    let mut cases = suite.assertion_results;
+    for case in &mut cases {
+        for text in &mut case.failure_messages {
+            *text = message(text);
+        }
+    }
+    Ok(Native {
+        file: suite.name,
+        status: suite.status,
+        message: message(&suite.message),
+        success: output.success,
+        passed: output.num_passed_tests,
+        failed: output.num_failed_tests,
+        skipped: output.num_pending_tests,
+        todo: output.num_todo_tests,
+        cases,
+        duration_ns,
+    })
+}
+
+pub(super) fn native(path: &Path) -> Result<Native> {
+    let f = File::open(path).map_err(|_| invalid("missing test report"))?;
+    parse(serde_json::from_reader(f).map_err(|_| invalid("invalid JSON test report"))?)
+}
+
+impl Native {
+    fn observation(&self, file: &str, code: i32) -> Result<(Outcome, Runtime)> {
+        if self.file != format!("/work/{file}") {
+            return Err(invalid("unexpected file in test report"));
+        }
+        let mut counts = [0; 4];
+        for case in &self.cases {
+            let i = match case.status.as_str() {
+                "passed" => 0,
+                "failed" => 1,
+                "skipped" => 2,
+                "todo" => 3,
+                _ => return Err(invalid("unexpected test case status")),
+            };
+            counts[i] += 1;
+        }
+        if counts != [self.passed, self.failed, self.skipped, self.todo] {
+            return Err(invalid("case counts differ from summary"));
+        }
+        let outcome = match (code, self.success, self.status.as_str()) {
+            (0, true, "passed") if self.failed == 0 && self.passed > 0 => Outcome::Passed,
+            (0, true, "passed") if self.failed == 0 && !self.cases.is_empty() => Outcome::Skipped,
+            (1, false, "failed") => Outcome::Failed,
+            _ => return Err(invalid("incomplete or inconsistent file result")),
+        };
+        let runtime = match (outcome, self.duration_ns) {
+            (Outcome::Passed, Some(nanos)) if nanos > 0 => Runtime::Measured { nanos },
+            _ => Runtime::Incomplete {
+                lower_bound_nanos: 0,
+            },
+        };
+        Ok((outcome, runtime))
+    }
+}
+
+impl Receipt {
+    fn outcome(&self, grant: &Start) -> Result<(Outcome, Runtime)> {
+        if self.file != selector(grant)? || self.build.adapter.id() != grant.identity.adapter {
+            return Err(invalid("result differs from selected file or adapter"));
+        }
+        self.node.observation(&self.file, self.exit_code)
+    }
+}
+
+pub(super) fn read(dir: &Path, grant: &Start, build: &Build, elapsed: u64) -> Result<MemberResult> {
+    let r: Receipt = serde_json::from_reader(File::open(dir.join(REPORT))?)?;
+    if r.build != *build
+        || r.node
+            .duration_ns
+            .is_some_and(|n| n > elapsed.saturating_add(1_000_000))
+    {
+        return Err(invalid("unexpected toolchain or file duration"));
+    }
+    let (outcome, runtime) = r.outcome(grant)?;
+    Ok(MemberResult {
+        outcome,
+        runtime,
+        reason: (outcome == Outcome::Skipped).then(|| "all cases skipped or todo".into()),
+        phases: vec![],
+        adapter_report: Some(serde_json::to_value(r)?),
+    })
+}
+
+pub(crate) fn validate(grant: &Start, finish: &crate::domain::Finish) -> Result<()> {
+    let report = finish
+        .adapter_report
+        .as_ref()
+        .ok_or_else(|| invalid("missing file report"))?;
+    let parsed = Receipt::deserialize(report)?;
+    if parsed.outcome(grant)? != (finish.outcome, finish.runtime.clone()) {
+        return Err(invalid("file report differs from delivered result"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_complete_matching_file_supplies_one_duration() {
+        let mut data = json!({"success":true,"numTotalTests":1,"numPassedTests":1,"numFailedTests":0,"numPendingTests":0,"numTodoTests":0,
+            "testResults":[{"name":"/work/a.ts","status":"passed","message":"","assertionResults":[{"fullName":"test","status":"passed","duration":999}],"startTime":1,"endTime":3.5}]});
+        let read = |data: &serde_json::Value| parse(Output::deserialize(data).unwrap());
+        let report = read(&data).unwrap();
+        assert_eq!(
+            report.observation("a.ts", 0).unwrap(),
+            (Outcome::Passed, Runtime::Measured { nanos: 2_500_000 })
+        );
+        assert!(report.observation("b.ts", 0).is_err());
+        assert!(report.observation("a.ts", 1).is_err());
+        data["testResults"][0]["endTime"] = json!(null);
+        assert!(matches!(
+            read(&data).unwrap().observation("a.ts", 0).unwrap().1,
+            Runtime::Incomplete { .. }
+        ));
+        let copy = data["testResults"][0].clone();
+        data["testResults"].as_array_mut().unwrap().push(copy);
+        assert!(read(&data).is_err());
+        data["testResults"] = json!([]);
+        assert!(read(&data).is_err());
+    }
+}

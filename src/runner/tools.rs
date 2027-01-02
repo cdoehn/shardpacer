@@ -62,6 +62,12 @@ pub(super) fn check(
                     Some((vec![], *build.clone())),
                 )?
             }
+            (kind, None) if kind.is_node() => {
+                crate::adapter::node::probe(&mut cmd, root, &area, &job, None)?
+            }
+            (kind, Some(Environment::Node(build))) if kind.is_node() && kind == build.adapter => {
+                crate::adapter::node::probe(&mut cmd, root, &area, &job, Some(build))?
+            }
             (Kind::Go, None) => crate::adapter::go::probe(&mut cmd, root, &area, &job, None)?,
             (Kind::Go, Some(Environment::Go(build))) => {
                 crate::adapter::go::probe(&mut cmd, root, &area, &job, Some(build))?

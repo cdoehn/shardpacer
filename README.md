@@ -15,7 +15,7 @@ A **batch** is one request to run a selection against one snapshot. If you send 
 
 ShardPacer v1.5.1 supports pytest, [Rust tests with Cargo](#cargo-preview), [C and C++ tests with CTest](#ctest-preview), [Flutter unit and widget tests](#flutter-preview), [local Android JVM tests](#android-preview) and [external script jobs](#script-jobs). The controller and adapters are written in Rust. Each runner needs the toolchain for the selected workload.
 
-On `dev`, the [Gradle JVM adapter](#gradle-preview) also runs standard Java and Kotlin tests without an Android SDK. The [Go adapter](#go-preview) distributes whole packages from a Go module.
+On `dev`, the [Gradle JVM adapter](#gradle-preview) also runs standard Java and Kotlin tests without an Android SDK. The [Go adapter](#go-preview) distributes whole packages from a Go module. The [Vitest adapter](#vitest-preview) runs JavaScript and TypeScript files.
 
 **Source** · [Rust entry point](src/main.rs) · [Library](src/lib.rs) · [Scheduler](src/scheduler/) · [Runner](src/runner/) · [Adapters](src/adapters/) · [Helper crates](crates/) · [Integration tests](tests/) · [Benchmarks](benches/)
 
@@ -25,7 +25,7 @@ On `dev`, the [Gradle JVM adapter](#gradle-preview) also runs standard Java and 
 ## Contents
 
 1. [Quickstart](#quickstart) · [Requirements](#requirements) · [Installation](#install) · [First batch](#first-batch)
-2. [Operator’s guide](#operations) · [Groups and retries](#groups) · [Scheduling and data](#scheduling) · [Cargo](#cargo-preview) · [CTest](#ctest-preview) · [Flutter](#flutter-preview) · [Go](#go-preview) · [Gradle JVM](#gradle-preview) · [Android JVM](#android-preview)
+2. [Operator’s guide](#operations) · [Groups and retries](#groups) · [Scheduling and data](#scheduling) · [Cargo](#cargo-preview) · [CTest](#ctest-preview) · [Flutter](#flutter-preview) · [Go](#go-preview) · [Vitest](#vitest-preview) · [Gradle JVM](#gradle-preview) · [Android JVM](#android-preview)
 3. [Automation](#automation) · [Exit codes](#exit-codes) · [Settings](#settings)
 4. [Command reference](#commands) · [Global options](#global-options) · [Internal processes](#internal)
 5. [Testing and CI](#ci) · [Troubleshooting](#troubleshooting) · [Project documents and licenses](#documents)
@@ -44,6 +44,7 @@ On `dev`, the [Gradle JVM adapter](#gradle-preview) also runs standard Java and 
 | pytest runner | CPython 3.10 or later with `pytest >=9.0.0,<10`, project dependencies and required plugins already available. Use a matching environment on each eligible runner. The compatibility checks use pytest 9.0.0 and 9.2.0. |
 | Cargo runner | An installed Linux Rust toolchain with Cargo, rustc, a linker and the dependencies needed by the submitted project. See [Cargo](#cargo-preview). |
 | CTest runner | CMake and CTest 3.21 or newer, Make or Ninja, a suitable C/C++ toolchain and the project dependencies. See [CTest](#ctest-preview). |
+| Vitest runner | Node.js, a compatible package manager or prepared modules, and local Vitest. See [Vitest](#vitest-preview). |
 | Go runner | A Linux Go SDK compatible with the module and its dependencies. Use the same toolchain on each runner. See [Go](#go-preview). |
 | Gradle JVM runner | A compatible JDK, the project’s Gradle wrapper with test dry-run support, and a [JVM profile](#gradle-preview). |
 | Android JVM runner | A Linux JDK, Android platform and Build Tools matching the Gradle project, and a [runner profile](#android-preview). |
@@ -324,6 +325,31 @@ For a named profile such as `--env toolkit`, create `environments/toolkit/go.jso
 Read `record.result.adapter_report.go` in `shardpacer --json attempt show ATTEMPT_ID` for case counts and package duration. The mandatory `stdout` artifact retains Go's individual events. Only the package clock from a successful run supplies a learning sample. Parallel subtest times can overlap.
 
 An unresolved test import can stop discovery. A compiler failure, an interrupted invocation or incomplete package events produce an infrastructure error. A test failure leaves the package available for `batch rerun-failed`, including after a controller restart. Use `batch diagnose` to distinguish these cases and inspect the attempt logs for compiler output. To run one failed subtest again, submit its entire package.
+
+<a id="vitest-preview"></a>
+### Vitest files
+
+Use a JavaScript or TypeScript project with a root `package.json` and a project-local Vitest supporting `list --filesOnly --json=FILE` and the JSON reporter. The reference uses Vitest 4.0.18. Keep the project's configuration and setup hooks. A selector is one complete file relative to the snapshot. Cases within that file run together.
+
+```sh
+shardpacer test list --adapter vitest --env web --repo . --snapshot HEAD
+shardpacer batch submit --adapter vitest --env web --repo . --snapshot HEAD --all
+shardpacer batch submit --adapter vitest --env web --repo . --snapshot HEAD --test 'web/cart (1).test.ts'
+```
+
+For `--env web`, create `environments/web/node.json` under the runner state directory on every eligible host. Provide absolute paths. For example, prepare the dependencies for the same project and lockfile outside the checkout and point `modules` at that installation's `node_modules` directory.
+
+```json
+{
+  "version": 1,
+  "node": "/usr/bin/node",
+  "modules": "/srv/shardpacer/web/node_modules"
+}
+```
+
+Each invocation gets its own writable layer over the prepared modules. Without `modules`, installation takes place in the isolated checkout. For a system installation use `--env node` or an absolute path to the Node executable. Install a compatible Node.js runtime and package manager on the runner. ShardPacer uses the project's `packageManager` declaration or the single matching lockfile. A prepared tree can also be used without a lockfile. There is no global Vitest fallback.
+
+A run checks the exact file selection before starting Vitest in run mode with one worker. If the file filter matches additional files, ShardPacer excludes them and checks the resulting list again. A missing, extra or ambiguous file prevents success. Inspect `record.result.adapter_report.node` in `shardpacer --json attempt show ATTEMPT_ID` for individual cases and the file result. Only a successful file with a measured duration contributes a timing sample.
 
 <a id="gradle-preview"></a>
 ### Run Java and Kotlin tests with Gradle
@@ -825,8 +851,8 @@ shardpacer test list --repo . --snapshot HEAD --env "$python_env"
 | `--snapshot <SNAPSHOT>` | Choose a Git revision such as `HEAD` or `WORKTREE` for the working tree. |
 | `--env <ENV>` | Select a runner toolchain, interpreter, virtual environment or named profile. |
 | `--profile <PROFILE>` | Load saved controller settings instead of specifying the environment, adapter or Git options. The selected tools are checked again. |
-| `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter`, `go`, `gradle-jvm` or `android-jvm`. Go selects [whole packages](#go-preview). Gradle JVM requires a [JVM profile](#gradle-preview). Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
-| `--git-revision` | Expose the verified Git commit as a read-only HEAD in Cargo, CTest, Flutter, Go, Gradle JVM or Android JVM builds. Requires a Git snapshot. |
+| `--adapter <ADAPTER>` | Select `pytest` (default), `cargo`, `ctest`, `flutter`, `go`, `vitest`, `gradle-jvm` or `android-jvm`. Vitest selects [complete files](#vitest-preview). Go selects [whole packages](#go-preview). Gradle JVM requires a [JVM profile](#gradle-preview). Android JVM requires a [module profile](#android-preview). For Flutter see [file selection and SDK profiles](#flutter-preview). For CTest see [runner profiles](#ctest-preview). For Cargo, `--env` accepts `cargo`, an installed Rustup toolchain name or an absolute Cargo path. |
+| `--git-revision` | Expose the verified Git commit as a read-only HEAD in Cargo, CTest, Flutter, Go, Vitest, Gradle JVM or Android JVM builds. Requires a Git snapshot. |
 | `--git-commit-object` | With `--git-revision`, also expose the verified Git commit object and a uniquely matching local branch. |
 
 ### Batch

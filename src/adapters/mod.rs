@@ -74,6 +74,7 @@ pub enum Kind {
     Ctest,
     Flutter,
     Go,
+    Vitest,
     #[serde(rename = "android-jvm")]
     AndroidJvm,
     #[serde(rename = "gradle-jvm")]
@@ -88,6 +89,7 @@ impl Kind {
             Self::Ctest => "ctest/v1",
             Self::Flutter => "flutter/v1",
             Self::Go => "go/v1",
+            Self::Vitest => "vitest/v1",
             Self::AndroidJvm => "android-jvm/v1",
             Self::GradleJvm => "gradle-jvm/v1",
             Self::Script => "script/v1",
@@ -106,10 +108,14 @@ impl Kind {
             Self::Ctest => Some("ctest_infrastructure_error"),
             Self::Flutter => Some("flutter_infrastructure_error"),
             Self::Go => Some("go_infrastructure_error"),
+            Self::Vitest => Some("vitest_infrastructure_error"),
             Self::AndroidJvm => Some("android_jvm_infrastructure_error"),
             Self::GradleJvm => Some("gradle_jvm_infrastructure_error"),
             Self::Script => Some("script_infrastructure_error"),
         }
+    }
+    pub(crate) fn is_node(self) -> bool {
+        matches!(self, Self::Vitest)
     }
     pub(crate) fn is_gradle(self) -> bool {
         matches!(self, Self::AndroidJvm | Self::GradleJvm)
@@ -131,6 +137,7 @@ pub enum Environment {
     Ctest(Box<ctest::Build>),
     Flutter(flutter::Build),
     Go(go::Build),
+    Node(Box<node::Build>),
     Gradle(Box<android::Build>),
     Script(script::Profile),
 }
@@ -147,6 +154,7 @@ impl Environment {
             Self::Ctest(_) => Kind::Ctest,
             Self::Flutter(_) => Kind::Flutter,
             Self::Go(_) => Kind::Go,
+            Self::Node(build) => build.adapter,
             Self::Gradle(build) => build.kind(),
             Self::Script(_) => Kind::Script,
         }
@@ -158,6 +166,7 @@ impl Environment {
             | Self::Ctest(_)
             | Self::Flutter(_)
             | Self::Go(_)
+            | Self::Node(_)
             | Self::Gradle(_)
             | Self::Script(_) => 0,
         }
@@ -279,5 +288,6 @@ pub mod cargo;
 pub mod ctest;
 pub mod flutter;
 pub mod go;
+pub mod node;
 pub mod pytest;
 pub mod script;

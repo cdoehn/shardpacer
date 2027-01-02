@@ -209,6 +209,17 @@ pub(super) fn dispatch_db(
                     ))),
                 );
             }
+            if job.adapter.is_node() {
+                return protocol::write(
+                    out,
+                    &AgentReply::Collected(Box::new(crate::adapter::node::collect(
+                        root,
+                        &job,
+                        &collection_id,
+                        &snapshot,
+                    ))),
+                );
+            }
             if job.adapter == crate::adapter::Kind::Go {
                 return protocol::write(
                     out,
@@ -539,6 +550,7 @@ fn accept(
             crate::adapter::Kind::Cargo
                 | crate::adapter::Kind::Flutter
                 | crate::adapter::Kind::Go
+                | crate::adapter::Kind::Vitest
                 | crate::adapter::Kind::Script
         ) && grants.len() != 1)
     {
@@ -1054,6 +1066,13 @@ pub fn supervise(root: &Path, attempt: &str) -> Result<()> {
             let child = run_child(cmd, namespace_lease, &dir, &db, &grant, false)?;
             let (result, files) = crate::adapter::script::finish(&dir, &task, child)?;
             return seal_files(&db, &grant, &dir, result, &files);
+        }
+        if let Some(crate::adapter::Environment::Node(build)) = &expected {
+            use crate::adapter::node;
+            node::prepare(&mut cmd, root, &dir, &job, build, &grant)?;
+            let child = run_child(cmd, namespace_lease, &dir, &db, &grant, false)?;
+            let result = node::result(&dir, &grant, build, job.git_revision.as_deref(), child)?;
+            return seal(&db, &grant, &dir, result);
         }
         if let Some(crate::adapter::Environment::Go(build)) = &expected {
             use crate::adapter::go;

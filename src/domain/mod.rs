@@ -311,7 +311,9 @@ impl Finish {
                 ));
             }
         }
-        if self.outcome == Outcome::Skipped {
+        let node = crate::adapter::Kind::from_id(&start.identity.adapter)
+            .is_some_and(crate::adapter::Kind::is_node);
+        if self.outcome == Outcome::Skipped && !node {
             if start.identity.adapter == crate::adapter::Kind::Pytest.id() {
                 crate::pytest::validate_skip(start, self)?;
             } else {
@@ -319,6 +321,9 @@ impl Finish {
             }
         }
         if self.outcome.is_test_result() {
+            if node {
+                crate::adapter::node::validate(start, self)?;
+            }
             if start.identity.adapter == crate::adapter::Kind::Go.id() {
                 crate::adapter::go::validate(start, self)?;
             }

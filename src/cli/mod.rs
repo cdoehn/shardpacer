@@ -94,6 +94,8 @@ enum Action {
     #[command(hide = true)]
     RunnerGo,
     #[command(hide = true)]
+    RunnerNode,
+    #[command(hide = true)]
     RunnerAndroidJvm,
     #[command(hide = true)]
     RunnerAndroidReport { task: String, directory: PathBuf },
@@ -510,6 +512,10 @@ fn run(cli: Cli) -> Result<i32> {
         }
         Action::RunnerAndroidJvm => {
             shardpacer::adapter::android::inside()?;
+            return Ok(0);
+        }
+        Action::RunnerNode => {
+            shardpacer::adapter::node::inside()?;
             return Ok(0);
         }
         Action::RunnerGo => {

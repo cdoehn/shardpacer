@@ -96,6 +96,15 @@ jobs:
           echo "SHARDPACER_TEST_PYTEST_MIN=$RUNNER_TEMP/pytest-9.0.0/bin/python" >> "$GITHUB_ENV"
           echo "SHARDPACER_TEST_PYTEST_REF=$RUNNER_TEMP/pytest-9.2.0/bin/python" >> "$GITHUB_ENV"
 
+      - name: Prepare project-local Node test tools
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/node-test-tools"
+          mkdir -p "$root"
+          npm install --prefix "$root" --ignore-scripts --no-audit --no-fund vitest@4.0.18 semver@7.7.3
+          echo "SHARDPACER_TEST_NODE_BIN=$(command -v node)" >> "$GITHUB_ENV"
+          echo "SHARDPACER_TEST_NODE_MODULES=$root/node_modules" >> "$GITHUB_ENV"
+
       - name: Prepare the Flutter SDK and offline test dependencies
         env:
           FLUTTER_SUPPRESS_ANALYTICS: "true"
